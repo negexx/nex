@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <initializer_list>
 #include <iterator>
@@ -536,14 +537,67 @@ TEST(NativeCodegen, EachFunctionHasAnUnwindTable) {
     }
 }
 
+// ----- Values in memory -----
+
+// The callee must not write to the memory of its caller, and a result may be a part of an argument.
+TEST(NativeCodegen, AValueInMemoryIsCopiedByTheCalleeAndGivenThroughATemporary) {
+    const std::string ir = llvm_ir_of("struct P { a: u64, b: u8 }\n"
+                                      "fn swap(take p: P) -> P { return p }\n"
+                                      "fn twice(take p: P) -> P { return swap(p) }\n");
+    const std::string swap = definition(ir, "nex$main$swap");
+    EXPECT_TRUE(has(swap, "define void @\"nex$main$swap\"(ptr %, ptr %)"));
+    EXPECT_TRUE(has_in_order(
+        swap,
+        {"%p = alloca [16 x i8], align 8",
+         "call void @llvm.memmove.p0.p0.i64(ptr align 8 %p, ptr align 8 %, i64 16, i1 false)"}));
+    const std::string twice = definition(ir, "nex$main$twice");
+    EXPECT_TRUE(has_in_order(twice, {"%made = alloca [16 x i8], align 8",
+                                     "call void @\"nex$main$swap\"(ptr %made, ptr ",
+                                     "ptr align 8 %made, i64 16, i1 false)"}));
+}
+
+TEST(NativeCodegen, AnAggregateIsBuiltInATemporary) {
+    const std::string made = definition(llvm_ir_of("struct P { a: u64, b: u8 }\n"
+                                                   "fn f(edit p: P) { p = P { a: 1, b: 2 } }\n"),
+                                        "nex$main$f");
+    EXPECT_TRUE(has_in_order(made, {"%made = alloca [16 x i8], align 8", "store i64 %, ptr %made",
+                                    "getelementptr i8, ptr %made, i64 8", "store i8 ",
+                                    "ptr align 8 %made, i64 16, i1 false)"}));
+}
+
+TEST(NativeCodegen, AViewIsTwoScalars) {
+    const std::string ir = llvm_ir_of("fn f(s: str, n: u8) -> str { return s }");
+    EXPECT_TRUE(has(ir, "define { ptr, i64 } @\"nex$main$f\"(ptr %0, i64 %1, i8 %2)"));
+}
+
+TEST(NativeCodegen, AConstantIsReadOnlyAndATextIsThereOnce) {
+    const std::string ir = llvm_ir_of("const word = \"twice\"\n"
+                                      "fn a() -> str { return \"twice\" }\n"
+                                      "fn b() -> str { return \"twice\" }\n"
+                                      "fn c() -> str { return word }\n");
+    const std::string text = "private unnamed_addr constant [5 x i8] c\"twice\", align 1";
+    ASSERT_TRUE(has(ir, text));
+    EXPECT_FALSE(ir.substr(ir.find(text) + 1).contains(text));
+}
+
 // ----- The whole module -----
 
 // Each of these would let LLVM assume what Nex does not promise, and so drop a check.
 TEST(NativeCodegen, NothingIsAssumed) {
-    const std::string ir = llvm_ir_of(std::string(kProgram));
+    const std::string ir = llvm_ir_of(std::string(kProgram) +
+                                      "struct P { a: [u16; 3], b: u8 }\n"
+                                      "fn part(take p: P, edit q: P, i: usize) -> Option<u16> {\n"
+                                      "    let one = p.a[1]\n"
+                                      "    q = p\n"
+                                      "    q.a[i] = one\n"
+                                      "    return q.a[1..].get(i)\n"
+                                      "}\n"
+                                      "fn cut(s: str, i: usize) -> str { return s[i..] }\n");
     EXPECT_TRUE(has(ir, "define i64 @\"nex$main$f\"("));
-    for (const std::string_view flag : {" nsw ", " nuw ", " nneg ", " exact ", " nonnull ",
-                                        " noalias ", " noundef ", " samesign ", " disjoint "}) {
+    EXPECT_TRUE(has(ir, "define void @\"nex$main$part\"("));
+    for (const std::string_view flag :
+         {" nsw ", " nuw ", " nneg ", " exact ", " nonnull ", " noalias ", " noundef ",
+          " samesign ", " disjoint ", " inbounds ", " sret", " dereferenceable"}) {
         EXPECT_FALSE(ir.contains(flag)) << flag << "in\n" << ir;
     }
 }
@@ -581,35 +635,43 @@ TEST(NativeCodegen, AnErrorThatLlvmReportsIsKept) {
 
 TEST(NativeCodegen, WhatIsNotLoweredIsNamed) {
     const auto refusal = [](std::string source) { return llvm_ir_of(std::move(source)); };
-    EXPECT_EQ(refusal("fn f(s: str) { }"),
-              "error: main.f: the native backend does not lower a str yet");
-    EXPECT_EQ(refusal("fn g() -> [u8; 2] { return [1, 2] }"),
-              "error: main.g: the native backend does not lower an array yet");
-    EXPECT_EQ(refusal("fn f(edit n: u8) { n = 1 }"),
-              "error: main.f: the native backend does not lower a reference yet");
+    EXPECT_EQ(refusal("fn f(take s: String) { }"),
+              "error: main.f: the native backend does not lower a String yet");
+    EXPECT_EQ(refusal("fn f(take b: Buffer<u8>) { }"),
+              "error: main.f: the native backend does not lower a Buffer yet");
+    EXPECT_EQ(refusal("fn f(b: Buffer<u8>) -> usize { return b.len }"),
+              "error: main.f: the native backend does not lower the length of a Buffer or String "
+              "yet");
     EXPECT_EQ(refusal("test \"t\" { expect.equal(1, 2) }"),
               "error: \"t\": the native backend does not lower expect_equal yet");
 }
 
-TEST(NativeCodegen, AGlobalIsNotLowered) {
-    const auto refusal = [](const auto& make) {
-        return hand_built(TypeKind::usize, TypeKind::usize, [&make](const Hand& f) {
-            Builder& b = *f.builder;
-            const auto three = b.constant({.value = number(3)});
-            const TypeId usize = b.type(TypeKind::usize);
-            const auto list = b.constant({.value = ir::ArrayConstant{{{.value = three}}}});
-            add(f, make(f, b.global("main.three", usize, three),
-                        b.global("main.list", b.array(usize, 1), list)));
-        });
+// Each spread doubles the constant before it, so a few lines stand for more than fits in memory.
+TEST(NativeCodegen, AConstantThatIsTooLargeIsRefused) {
+    const auto doubled = [](unsigned times) {
+        Builder b;
+        ir::ConstantId last =
+            b.constant({.value = ir::ArrayConstant{{{.value = b.constant({.value = number(0)})}}}});
+        for (unsigned at = 0; at < times; ++at) {
+            last = b.constant({.value = ir::ArrayConstant{{{.value = last, .spread = true},
+                                                           {.value = last, .spread = true}}}});
+        }
+        static_cast<void>(
+            b.global("main.big", b.array(b.type(TypeKind::u8), std::uint64_t{1} << times), last));
+        return emitted(b.module(), SourceMap{}, options_for(Form::llvm_ir));
     };
-    EXPECT_EQ(refusal([](const Hand& f, ir::GlobalId three, ir::GlobalId /*list*/) {
-                  return ir::Copy{.dst = at(f.r), .source = at(three)};
-              }),
-              "error: main.f: the native backend does not lower a global yet");
-    EXPECT_EQ(refusal([](const Hand& f, ir::GlobalId /*three*/, ir::GlobalId list) {
-                  return ir::Len{.dst = f.r, .source = at(list)};
-              }),
-              "error: main.f: the native backend does not lower len yet");
+    EXPECT_TRUE(has(doubled(4), "[16 x i8] zeroinitializer, align 1"));
+    EXPECT_EQ(doubled(27), "error: main.big: a constant is larger than 67108864 bytes");
+    EXPECT_EQ(doubled(60), "error: main.big: a constant is larger than 67108864 bytes");
+}
+
+TEST(NativeCodegen, AValueThatIsTooLargeIsRefused) {
+    Builder b;
+    const FunctionId f = b.function("main.f", b.type(TypeKind::void_type));
+    static_cast<void>(b.slot(f, b.array(b.type(TypeKind::u8), std::uint64_t{1} << 31U), "large"));
+    b.end(f, b.block(f), ir::Return{});
+    EXPECT_EQ(emitted(b.module(), SourceMap{}, options_for(Form::object)),
+              "error: main.f: a value is too large for the native backend");
 }
 
 TEST(NativeCodegen, AFunctionWithoutABodyIsRefused) {

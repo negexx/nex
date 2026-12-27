@@ -1,22 +1,29 @@
 #include "llvm/function.hpp"
 
 #include "ir/ir.hpp"
+#include "ir/layout.hpp"
 #include "llvm/symbols.hpp"
 
+#include <llvm-c/Core.h>
+#include <llvm/ADT/ArrayRef.h>
 #include <llvm/ADT/SmallVector.h>
 #include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/Function.h>
 #include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Instructions.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
+#include <llvm/Support/Alignment.h>
 #include <llvm/Support/CodeGen.h>
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <ranges>
@@ -41,59 +48,36 @@ constexpr std::array<std::string_view, std::variant_size_v<ir::InstructionData>>
     return names[index];
 }
 
-// The LLVM type of a value in memory and in a call. Only a result can be void.
-[[nodiscard]] std::expected<llvm::Type*, std::string> type_of(llvm::LLVMContext& context,
-                                                              ir::TypeKind kind) {
-    using enum ir::TypeKind;
-    if (ir::is_integer(kind)) {
-        return llvm::Type::getIntNTy(context, ir::bit_width(kind));
-    }
-    switch (kind) {
-        case boolean:
-            return llvm::Type::getInt8Ty(context);
-        case array:
-            return not_lowered("an array");
-        case view:
-            return not_lowered("a View");
-        case view_mut:
-            return not_lowered("a ViewMut");
-        case str:
-            return not_lowered("a str");
-        case reference:
-            return not_lowered("a reference");
-        case structure:
-            return not_lowered("a struct");
-        case enumeration:
-            return not_lowered("an enum");
-        case buffer:
-            return not_lowered("a Buffer");
-        case ir::TypeKind::string:
-            return not_lowered("a String");
-        case file:
-            return not_lowered("a File");
-        default:
-            return not_lowered("a slot of void");
-    }
-}
-
+// The LLVM type of a function: a pointer to the result where that is in memory, and then the
+// scalars of each parameter, or the address of one in memory.
 [[nodiscard]] std::expected<llvm::FunctionType*, std::string>
 signature_of(const ir::Module& module, const ir::Function& function, llvm::LLVMContext& context) {
-    const auto type = [&](ir::TypeId id) { return type_of(context, module.types.get(id).kind); };
+    llvm::Type* const pointer = llvm::PointerType::getUnqual(context);
     llvm::SmallVector<llvm::Type*> parameters;
+    const ir::TypeKind given = module.types.get(function.result_type).kind;
+    const auto results = scalars_of(context, given);
+    if (!results) {
+        return std::unexpected(results.error());
+    }
+    if (is_in_memory(given)) {
+        parameters.push_back(pointer);
+    }
     for (const ir::SlotId slot : function.parameters) {
-        const auto parameter = type(function.slots[slot.index].type);
-        if (!parameter) {
-            return std::unexpected(parameter.error());
+        const ir::TypeKind kind = module.types.get(function.slots[slot.index].type).kind;
+        const auto scalars = scalars_of(context, kind);
+        if (!scalars) {
+            return std::unexpected(scalars.error());
         }
-        parameters.push_back(*parameter);
+        if (is_in_memory(kind)) {
+            parameters.push_back(pointer);
+        }
+        parameters.append(scalars->begin(), scalars->end());
     }
     llvm::Type* result = llvm::Type::getVoidTy(context);
-    if (function.result) {
-        const auto given = type(function.result_type);
-        if (!given) {
-            return std::unexpected(given.error());
-        }
-        result = *given;
+    if (results->size() == 1) {
+        result = results->front();
+    } else if (!results->empty()) {
+        result = llvm::StructType::get(context, *results);
     }
     return llvm::FunctionType::get(result, parameters, false);
 }
@@ -108,6 +92,86 @@ signature_of(const ir::Module& module, const ir::Function& function, llvm::LLVMC
 std::unexpected<std::string> not_lowered(std::string_view what) {
     return std::unexpected(std::format("the native backend does not lower {} yet", what));
 }
+
+// ----- Values -----
+
+std::expected<llvm::SmallVector<llvm::Type*, 2>, std::string> scalars_of(llvm::LLVMContext& context,
+                                                                         ir::TypeKind kind) {
+    using enum ir::TypeKind;
+    using Types = llvm::SmallVector<llvm::Type*, 2>;
+    if (ir::is_integer(kind)) {
+        return Types{llvm::Type::getIntNTy(context, ir::bit_width(kind))};
+    }
+    switch (kind) {
+        case boolean:
+            return Types{llvm::Type::getInt8Ty(context)};
+        case reference:
+            return Types{llvm::PointerType::getUnqual(context)};
+        case view:
+        case view_mut:
+        case str:
+            return Types{llvm::PointerType::getUnqual(context), llvm::Type::getInt64Ty(context)};
+        case buffer:
+            return not_lowered("a Buffer");
+        case ir::TypeKind::string:
+            return not_lowered("a String");
+        case file:
+            return not_lowered("a File");
+        default:
+            return Types{};  // void, and what is in memory
+    }
+}
+
+llvm::Value* offset_by(llvm::IRBuilder<>& builder, llvm::Value* address, std::uint64_t bytes) {
+    return bytes == 0 ? address
+                      : builder.CreateGEP(builder.getInt8Ty(), address, builder.getInt64(bytes));
+}
+
+Scalars load_scalars(llvm::IRBuilder<>& builder, llvm::ArrayRef<llvm::Type*> types,
+                     llvm::Value* address, std::uint32_t align) {
+    Scalars scalars;
+    for (const auto [at, type] : std::views::enumerate(types)) {
+        llvm::Value* const from =
+            offset_by(builder, address, static_cast<std::uint64_t>(at) * kWordBytes);
+        scalars.push_back(
+            builder.CreateAlignedLoad(type, from, llvm::Align{align}, address->getName()));
+    }
+    return scalars;
+}
+
+void store_scalars(llvm::IRBuilder<>& builder, llvm::ArrayRef<llvm::Value*> scalars,
+                   llvm::Value* address, std::uint32_t align) {
+    for (const auto [at, scalar] : std::views::enumerate(scalars)) {
+        builder.CreateAlignedStore(
+            scalar, offset_by(builder, address, static_cast<std::uint64_t>(at) * kWordBytes),
+            llvm::Align{align});
+    }
+}
+
+Scalars call_function(llvm::IRBuilder<>& builder, llvm::Function* callee,
+                      llvm::ArrayRef<llvm::Value*> arguments, llvm::Value* result) {
+    llvm::SmallVector<llvm::Value*> all;
+    if (result != nullptr) {
+        all.push_back(result);
+    }
+    all.append(arguments.begin(), arguments.end());
+    llvm::Value* const given = builder.CreateCall(callee, all);
+    if (given->getType()->isVoidTy()) {
+        return {};
+    }
+    if (!given->getType()->isStructTy()) {
+        return {given};
+    }
+    return {extract(builder, given, 0), extract(builder, given, 1)};
+}
+
+// This goes through LLVM's C interface, as clang-tidy takes the way that the inline C++ one finds
+// the operand of its instruction for an access out of bounds.
+llvm::Value* extract(const llvm::IRBuilder<>& builder, const llvm::Value* pair, unsigned index) {
+    return llvm::unwrap(LLVMBuildExtractValue(llvm::wrap(&builder), llvm::wrap(pair), index, ""));
+}
+
+// ----- Functions -----
 
 Done declare_functions(Program& program) {
     const std::vector<ir::Function>& functions = program.module->functions;
@@ -129,7 +193,7 @@ Done declare_functions(Program& program) {
     return {};
 }
 
-FunctionEmitter::FunctionEmitter(const Program& program, ir::FunctionId id)
+FunctionEmitter::FunctionEmitter(Program& program, ir::FunctionId id)
     : program_{&program}, from_{&program.module->functions[id.index]},
       into_{program.functions[id.index]}, builder_{program.out->getContext()} {}
 
@@ -151,15 +215,14 @@ Done FunctionEmitter::add_entry() {
     builder_.SetInsertPoint(new_block("entry"));
     slots_.reserve(from_->slots.size());
     for (const ir::Slot& slot : from_->slots) {
-        const auto type =
-            type_of(builder_.getContext(), program_->module->types.get(slot.type).kind);
-        if (!type) {
-            return std::unexpected(type.error());
+        const auto made = allocate(slot.type, slot.name);
+        if (!made) {
+            return std::unexpected(made.error());
         }
-        slots_.push_back(builder_.CreateAlloca(*type, nullptr, slot.name));
+        slots_.push_back(*made);
     }
-    for (const auto [at, parameter] : std::views::enumerate(from_->parameters)) {
-        store(parameter, into_->getArg(static_cast<unsigned>(at)));
+    if (Done done = take_parameters(); !done) {
+        return done;
     }
     blocks_.reserve(from_->blocks.size());
     for (std::size_t at = 0; at < from_->blocks.size(); ++at) {
@@ -169,25 +232,79 @@ Done FunctionEmitter::add_entry() {
     return {};
 }
 
+// What is in memory is the caller's, so it is copied.
+Done FunctionEmitter::take_parameters() {
+    unsigned next = is_in_memory(kind_of(from_->result_type)) ? 1 : 0;
+    for (const ir::SlotId parameter : from_->parameters) {
+        llvm::Value* const slot = slots_[parameter.index];
+        const ir::TypeId type = type_of(parameter);
+        if (is_in_memory(kind_of(type))) {
+            if (Done done = copy_value(slot, into_->getArg(next), type); !done) {
+                return done;
+            }
+            ++next;
+            continue;
+        }
+        const auto types = scalars_of(builder_.getContext(), kind_of(type));
+        if (!types) {
+            return std::unexpected(types.error());
+        }
+        Scalars scalars;
+        for (std::size_t at = 0; at < types->size(); ++at) {
+            scalars.push_back(into_->getArg(next));
+            ++next;
+        }
+        store_to(slot, type, scalars);
+    }
+    return {};
+}
+
 llvm::BasicBlock* FunctionEmitter::new_block(const char* name) {
     return llvm::BasicBlock::Create(builder_.getContext(), name, into_);
 }
 
 // ----- Slots -----
 
-ir::TypeKind FunctionEmitter::kind_of(ir::SlotId slot) const {
-    return program_->module->types.get(from_->slots[slot.index].type).kind;
+ir::TypeKind FunctionEmitter::kind_of(ir::TypeId type) const {
+    return program_->module->types.get(type).kind;
 }
 
-std::expected<ir::SlotId, std::string> FunctionEmitter::slot_of(const ir::Place& place) {
-    const auto* const slot = std::get_if<ir::SlotId>(&place.root);
-    if (slot == nullptr) {
-        return not_lowered("a global");
+ir::TypeId FunctionEmitter::type_of(ir::SlotId slot) const { return from_->slots[slot.index].type; }
+
+ir::TypeKind FunctionEmitter::kind_of(ir::SlotId slot) const { return kind_of(type_of(slot)); }
+
+// One scalar has its own type. Any other value is bytes, of the size and alignment of its layout.
+std::expected<llvm::AllocaInst*, std::string> FunctionEmitter::allocate(ir::TypeId type,
+                                                                        const std::string& name) {
+    const auto scalars = scalars_of(builder_.getContext(), kind_of(type));
+    if (!scalars) {
+        return std::unexpected(scalars.error());
     }
-    if (!place.steps.empty()) {
-        return not_lowered("a part of a value");
+    const ir::TypeLayout layout = program_->layouts.of(type);
+    if (layout.too_large || layout.size > kMostObjectBytes) {
+        return std::unexpected("a value is too large for the native backend");
     }
-    return *slot;
+    llvm::Type* const held = scalars->size() == 1
+                                 ? scalars->front()
+                                 : llvm::ArrayType::get(builder_.getInt8Ty(), layout.size);
+    llvm::AllocaInst* const made = builder_.CreateAlloca(held, nullptr, name);
+    made->setAlignment(llvm::Align{layout.align});
+    return made;
+}
+
+std::expected<llvm::Value*, std::string> FunctionEmitter::temporary(ir::TypeId type) {
+    if (const auto found = temporaries_.find(type); found != temporaries_.end()) {
+        return found->second;
+    }
+    const llvm::IRBuilder<>::InsertPointGuard back(builder_);
+    llvm::BasicBlock& entry = into_->getEntryBlock();
+    builder_.SetInsertPoint(&entry, entry.begin());
+    const auto made = allocate(type, "made");
+    if (!made) {
+        return std::unexpected(made.error());
+    }
+    temporaries_.emplace(type, *made);
+    return *made;
 }
 
 llvm::Value* FunctionEmitter::load(ir::SlotId slot) {
@@ -205,6 +322,33 @@ void FunctionEmitter::store(ir::SlotId slot, llvm::Value* value) {
 
 void FunctionEmitter::store_bool(ir::SlotId slot, llvm::Value* value) {
     store(slot, builder_.CreateZExt(value, builder_.getInt8Ty()));
+}
+
+std::expected<Scalars, std::string> FunctionEmitter::load_from(llvm::Value* address,
+                                                               ir::TypeId type) {
+    return scalars_of(builder_.getContext(), kind_of(type)).transform([&](const auto& types) {
+        return load_scalars(builder_, types, address, program_->layouts.of(type).align);
+    });
+}
+
+void FunctionEmitter::store_to(llvm::Value* address, ir::TypeId type,
+                               llvm::ArrayRef<llvm::Value*> scalars) {
+    store_scalars(builder_, scalars, address, program_->layouts.of(type).align);
+}
+
+// Two payloads of one enum may overlap, so this is no memcpy.
+Done FunctionEmitter::copy_value(llvm::Value* to, llvm::Value* from, ir::TypeId type) {
+    if (is_in_memory(kind_of(type))) {
+        const ir::TypeLayout layout = program_->layouts.of(type);
+        if (layout.size != 0) {
+            const llvm::Align align{layout.align};
+            builder_.CreateMemMove(to, align, from, align, layout.size);
+        }
+        return {};
+    }
+    return load_from(from, type).transform([&](const Scalars& scalars) {
+        store_to(to, type, scalars);
+    });
 }
 
 // ----- Blocks -----
@@ -239,29 +383,63 @@ Done FunctionEmitter::finish(const ir::Terminator& terminator) {
         builder_.CreateCondBr(load_bool(branch->condition), blocks_[branch->on_true.index],
                               blocks_[branch->on_false.index]);
     } else if (std::holds_alternative<ir::Return>(terminator)) {
-        if (from_->result) {
-            builder_.CreateRet(load(*from_->result));
-        } else {
-            builder_.CreateRetVoid();
-        }
+        return give_back();
     } else if (std::holds_alternative<ir::Unreachable>(terminator)) {
         stop();
+    } else if (const auto* test = std::get_if<ir::CaseTest>(&terminator)) {
+        return finish(*test);
     } else {
-        return not_lowered("case_test");
+        return std::unexpected("a block has no terminator");
     }
+    return {};
+}
+
+Done FunctionEmitter::finish(const ir::CaseTest& test) {
+    return locate(test.place).transform([&](const Located& at) {
+        const ir::EnumId of = program_->module->types.get(at.type).enumeration;
+        llvm::Type* const type = tag_type(of);
+        llvm::Value* const tag = builder_.CreateAlignedLoad(
+            type, at.address, llvm::Align{program_->layouts.of(at.type).align}, "tag");
+        builder_.CreateCondBr(
+            builder_.CreateICmpEQ(tag, llvm::ConstantInt::get(type, test.case_index)),
+            blocks_[test.on_match.index], blocks_[test.on_other.index]);
+    });
+}
+
+// Returns, with the value of the result slot.
+Done FunctionEmitter::give_back() {
+    if (!from_->result) {
+        builder_.CreateRetVoid();
+        return {};
+    }
+    const ir::TypeId type = from_->result_type;
+    llvm::Value* const slot = slots_[from_->result->index];
+    if (is_in_memory(kind_of(type))) {
+        Done done = copy_value(into_->getArg(0), slot, type);
+        builder_.CreateRetVoid();
+        return done;
+    }
+    const auto scalars = load_from(slot, type);
+    if (!scalars) {
+        return std::unexpected(scalars.error());
+    }
+    if (scalars->size() == 1) {
+        builder_.CreateRet(scalars->front());
+        return {};
+    }
+    builder_.CreateAggregateRet(*scalars);
     return {};
 }
 
 // ----- Copies and calls -----
 
 Done FunctionEmitter::lower(const ir::Copy& copy) {
-    const auto dst = slot_of(copy.dst);
-    const auto source = slot_of(copy.source);
+    const auto dst = locate(copy.dst);
+    const auto source = locate(copy.source);
     if (!dst || !source) {
         return std::unexpected(dst ? source.error() : dst.error());
     }
-    store(*dst, load(*source));
-    return {};
+    return copy_value(dst->address, source->address, dst->type);
 }
 
 // What the source holds afterwards is never read: the checker saw to that.
@@ -270,24 +448,50 @@ Done FunctionEmitter::lower(const ir::Move& move) {
 }
 
 Done FunctionEmitter::lower(const ir::Call& call) {
+    Located dst;
+    llvm::Value* result = nullptr;  // where the callee writes a result in memory
+    if (call.dst) {
+        const auto found = locate(*call.dst);
+        if (!found) {
+            return std::unexpected(found.error());
+        }
+        dst = *found;
+        if (is_in_memory(kind_of(dst.type))) {
+            const auto made = temporary(dst.type);
+            if (!made) {
+                return std::unexpected(made.error());
+            }
+            result = *made;
+        }
+    }
     llvm::SmallVector<llvm::Value*> arguments;
     for (const ir::SlotId argument : call.arguments) {
-        arguments.push_back(load(argument));
+        llvm::Value* const slot = slots_[argument.index];
+        if (is_in_memory(kind_of(argument))) {
+            arguments.push_back(slot);
+            continue;
+        }
+        const auto scalars = load_from(slot, type_of(argument));
+        if (!scalars) {
+            return std::unexpected(scalars.error());
+        }
+        arguments.append(scalars->begin(), scalars->end());
     }
-    llvm::Value* const result =
-        builder_.CreateCall(program_->functions[call.callee.index], arguments);
-    if (!call.dst) {
-        return {};
+    const Scalars given =
+        call_function(builder_, program_->functions[call.callee.index], arguments, result);
+    if (result != nullptr) {
+        return copy_value(dst.address, result, dst.type);
     }
-    const auto dst = slot_of(*call.dst);
-    if (!dst) {
-        return std::unexpected(dst.error());
+    if (call.dst) {
+        store_to(dst.address, dst.type, given);
     }
-    store(*dst, result);
     return {};
 }
 
 Done FunctionEmitter::lower(const ir::CallBuiltin& call) {
+    if (call.builtin == ir::Builtin::get) {
+        return lower_get(call);
+    }
     return not_lowered(ir::to_string(call.builtin));
 }
 

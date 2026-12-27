@@ -1,11 +1,11 @@
 #include "ir/ir.hpp"
+#include "ir/layout.hpp"
 #include "llvm/function.hpp"
 #include "llvm/native.hpp"
 #include "llvm/target.hpp"
 #include "support/source_map.hpp"
 
 #include <llvm/ADT/SmallVector.h>
-#include <llvm/IR/Argument.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/DiagnosticHandler.h>
@@ -84,6 +84,9 @@ private:
     if (Done done = declare_functions(program); !done) {
         return done;
     }
+    if (Done done = define_globals(program); !done) {
+        return done;
+    }
     for (std::uint32_t at = 0; at < program.functions.size(); ++at) {
         if (Done done = FunctionEmitter(program, {at}).run(); !done) {
             return done;
@@ -111,7 +114,8 @@ void trace_calls(const Program& program) {
 }
 
 // Defines void symbol(void* result, void* const* arguments), which calls the function of the probe
-// with the values that the arguments point to and stores what it returns.
+// with the values that the arguments point to and stores what it returns. A value in memory is
+// passed where it is, and a result in memory is written where it belongs.
 [[nodiscard]] Done add_probe(const Program& program, const Probe& probe) {
     llvm::Module& out = *program.out;
     if (probe.function.index >= program.functions.size()) {
@@ -128,17 +132,30 @@ void trace_calls(const Program& program) {
         llvm::GlobalValue::ExternalLinkage, probe.symbol, out);
     thunk->setUWTableKind(llvm::UWTableKind::Default);
     builder.SetInsertPoint(llvm::BasicBlock::Create(out.getContext(), "entry", thunk));
+    const ir::Function& function = program.module->functions[probe.function.index];
+    const ir::TypeTable& types = program.module->types;
     llvm::SmallVector<llvm::Value*> arguments;
-    for (const llvm::Argument& parameter : probed->args()) {
+    for (const auto [at, slot] : std::views::enumerate(function.parameters)) {
+        const ir::TypeId type = function.slots[slot.index].type;
+        const ir::TypeKind kind = types.get(type).kind;
         llvm::Value* const from = builder.CreateLoad(
-            builder.getPtrTy(), builder.CreateConstInBoundsGEP1_64(
-                                    builder.getPtrTy(), thunk->getArg(1), parameter.getArgNo()));
-        arguments.push_back(builder.CreateLoad(parameter.getType(), from));
+            builder.getPtrTy(),
+            offset_by(builder, thunk->getArg(1), static_cast<std::uint64_t>(at) * kWordBytes));
+        const auto scalars = scalars_of(out.getContext(), kind);
+        if (!scalars) {
+            return std::unexpected(scalars.error());
+        }
+        if (is_in_memory(kind)) {
+            arguments.push_back(from);
+        }
+        const Scalars loaded =
+            load_scalars(builder, *scalars, from, program.layouts.of(type).align);
+        arguments.append(loaded.begin(), loaded.end());
     }
-    llvm::Value* const result = builder.CreateCall(probed, arguments);
-    if (!result->getType()->isVoidTy()) {
-        builder.CreateStore(result, thunk->getArg(0));
-    }
+    llvm::Value* const result = thunk->getArg(0);
+    const bool writes = is_in_memory(types.get(function.result_type).kind);
+    const Scalars given = call_function(builder, probed, arguments, writes ? result : nullptr);
+    store_scalars(builder, given, result, program.layouts.of(function.result_type).align);
     builder.CreateRetVoid();
     return {};
 }
@@ -194,7 +211,10 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
                     .sources = &sources,
                     .path_prefix = options.path_prefix,
                     .out = &out,
-                    .functions = {}};
+                    .layouts = ir::Layouts{module},
+                    .functions = {},
+                    .globals = {},
+                    .texts = {}};
     if (const Done built = build(program); !built) {
         return std::unexpected(built.error());
     }

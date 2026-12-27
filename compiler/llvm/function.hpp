@@ -1,15 +1,25 @@
 // The LLVM IR of the functions of a module: function.cpp has their signatures, slots, blocks and
-// calls, values.cpp the instructions that compute, and traps.cpp the checks and the calls of the
+// calls, values.cpp the instructions that compute, aggregates.cpp places, structs, arrays, enums
+// and views, constants.cpp the read-only data, and traps.cpp the checks and the calls of the
 // runtime's trap. Internal to nex_llvm and its tests.
+//
+// Where a part of a value is comes from ir::Layouts alone. LLVM sees a value of more than two
+// scalars as bytes, so no offset or size is ever that of an LLVM struct.
 #pragma once
 
 #include "ir/ir.hpp"
+#include "ir/layout.hpp"
 #include "support/source_map.hpp"
 
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/ADT/SmallVector.h>
+#include <llvm/ADT/StringMap.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Intrinsics.h>
 
+#include <cstdint>
 #include <expected>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -21,6 +31,7 @@ class Constant;
 class Function;
 class LLVMContext;
 class Module;
+class Type;
 class Value;
 }  // namespace llvm
 
@@ -39,8 +50,65 @@ struct Program {
     const SourceMap* sources{};
     std::string_view path_prefix;  // cut from source paths in traps
     llvm::Module* out{};
+    ir::Layouts layouts;
     std::vector<llvm::Function*> functions;  // by FunctionId, once they are declared
+    std::vector<llvm::Constant*> globals;    // by GlobalId, once they are defined
+    llvm::StringMap<llvm::Constant*> texts;  // the bytes of the str constants, each once
 };
+
+// The most bytes of one value and of one constant. Each part of a constant counts where it is
+// used, so a spread counts as what it stands for.
+inline constexpr std::uint64_t kMostObjectBytes = (std::uint64_t{1} << 31U) - 1;
+inline constexpr std::uint64_t kMostConstantBytes = std::uint64_t{64} << 20U;
+
+// ----- Values: function.cpp -----
+
+// The pointer and the length of a view and a str are this many bytes apart.
+inline constexpr std::uint64_t kWordBytes = 8;
+
+// A value outside of memory, as it is computed with and passed: nothing for void; one scalar for an
+// integer, a bool and a reference; and a pointer and an i64 for a view and a str. An array, a
+// struct and an enum are only ever in memory, and are passed by its address.
+using Scalars = llvm::SmallVector<llvm::Value*, 2>;
+
+[[nodiscard]] constexpr bool is_in_memory(ir::TypeKind kind) noexcept {
+    return kind == ir::TypeKind::array || kind == ir::TypeKind::structure ||
+           kind == ir::TypeKind::enumeration;
+}
+
+// The types of the scalars of a kind; none for one that is in memory. The error is a kind that is
+// not lowered yet.
+[[nodiscard]] std::expected<llvm::SmallVector<llvm::Type*, 2>, std::string>
+scalars_of(llvm::LLVMContext& context, ir::TypeKind kind);
+
+// The scalars at an address and back. The alignment is that of the type of the value.
+[[nodiscard]] Scalars load_scalars(llvm::IRBuilder<>& builder, llvm::ArrayRef<llvm::Type*> types,
+                                   llvm::Value* address, std::uint32_t align);
+void store_scalars(llvm::IRBuilder<>& builder, llvm::ArrayRef<llvm::Value*> scalars,
+                   llvm::Value* address, std::uint32_t align);
+
+// The address this many bytes further on.
+[[nodiscard]] llvm::Value* offset_by(llvm::IRBuilder<>& builder, llvm::Value* address,
+                                     std::uint64_t bytes);
+
+// A call of a function on arguments that are ready: scalars, and addresses of what is in memory. A
+// result in memory is written to the address given, which is null for any other result. No argument
+// may lead to that memory.
+[[nodiscard]] Scalars call_function(llvm::IRBuilder<>& builder, llvm::Function* callee,
+                                    llvm::ArrayRef<llvm::Value*> arguments, llvm::Value* result);
+
+// One of the two values of a pair that an LLVM instruction gives.
+[[nodiscard]] llvm::Value* extract(const llvm::IRBuilder<>& builder, const llvm::Value* pair,
+                                   unsigned index);
+
+// ----- Constants: constants.cpp -----
+
+// Defines every global as read-only bytes. The error is a constant that is too large, which is
+// found before any of it is made.
+[[nodiscard]] Done define_globals(Program& program);
+
+// The bytes of a str constant, which every use of the same text shares.
+[[nodiscard]] llvm::Constant* text_data(Program& program, std::string_view text);
 
 // Declares every function, so that one can call another before that is defined.
 [[nodiscard]] Done declare_functions(Program& program);
@@ -48,13 +116,18 @@ struct Program {
 // Builds the body of one function, once.
 //
 // Every slot is in memory, in an alloca of the entry block, and LLVM's passes promote what they
-// can. A value of a slot in memory, a parameter and a result have one LLVM type: that of the
-// width of an integer, and i8 for a bool, which is 0 or 1. Only where a bool is computed with is
-// it an i1. Nothing built here has a flag or attribute by which LLVM may assume more than Nex
-// promises, such as nsw or noalias.
+// can. An integer has the LLVM type of its width in memory and in a call, and a bool is an i8 of 0
+// or 1. Only where a bool is computed with is it an i1. Nothing built here has a flag or attribute
+// by which LLVM may assume more than Nex promises, such as nsw, inbounds or noalias.
+//
+// A function takes a value in memory by its address, which belongs to the caller: the callee
+// copies it and does not write to it. It gives one through a pointer that comes before its
+// parameters. An instruction finds the address of its destination first, then reads its operands,
+// and builds a value in memory in a temporary before it copies that to the destination, which an
+// operand may be a part of.
 class FunctionEmitter {
 public:
-    FunctionEmitter(const Program& program, ir::FunctionId id);
+    FunctionEmitter(Program& program, ir::FunctionId id);
 
     [[nodiscard]] Done run();
 
@@ -62,23 +135,67 @@ private:
     // ----- Slots, blocks and calls: function.cpp -----
 
     [[nodiscard]] Done add_entry();
+    [[nodiscard]] Done take_parameters();
     [[nodiscard]] Done lower(const ir::Block& block);
     [[nodiscard]] Done lower(const ir::Instruction& instruction);
     [[nodiscard]] Done lower(const ir::Copy& copy);
     [[nodiscard]] Done lower(const ir::Move& move);
     [[nodiscard]] Done lower(const ir::Call& call);
-    [[nodiscard]] static Done lower(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower(const ir::CallBuiltin& call);
     [[nodiscard]] Done finish(const ir::Terminator& terminator);
+    [[nodiscard]] Done finish(const ir::CaseTest& test);
+    [[nodiscard]] Done give_back();
 
     [[nodiscard]] llvm::BasicBlock* new_block(const char* name);
+    [[nodiscard]] ir::TypeKind kind_of(ir::TypeId type) const;
     [[nodiscard]] ir::TypeKind kind_of(ir::SlotId slot) const;
-    // The slot that a place is, as long as no place has a step.
-    [[nodiscard]] static std::expected<ir::SlotId, std::string> slot_of(const ir::Place& place);
-    // The value of a slot as it is in memory, and the i1 of one that is a bool.
+    [[nodiscard]] ir::TypeId type_of(ir::SlotId slot) const;
+    // Memory for a value of the type, in the entry block.
+    [[nodiscard]] std::expected<llvm::AllocaInst*, std::string> allocate(ir::TypeId type,
+                                                                         const std::string& name);
+    // The one of the type that instructions build their values in. No value stays there after the
+    // instruction.
+    [[nodiscard]] std::expected<llvm::Value*, std::string> temporary(ir::TypeId type);
+    // The one scalar of a slot as it is in memory, and the i1 of one that is a bool.
     [[nodiscard]] llvm::Value* load(ir::SlotId slot);
     [[nodiscard]] llvm::Value* load_bool(ir::SlotId slot);
     void store(ir::SlotId slot, llvm::Value* value);
     void store_bool(ir::SlotId slot, llvm::Value* value);
+    // The scalars of a value that is not in memory, from its address and back.
+    [[nodiscard]] std::expected<Scalars, std::string> load_from(llvm::Value* address,
+                                                                ir::TypeId type);
+    void store_to(llvm::Value* address, ir::TypeId type, llvm::ArrayRef<llvm::Value*> scalars);
+    // Copies a value of any type. The two may be the same place or overlap.
+    [[nodiscard]] Done copy_value(llvm::Value* to, llvm::Value* from, ir::TypeId type);
+
+    // ----- Places, aggregates and views: aggregates.cpp -----
+
+    // Where a place is, and the type of what is there.
+    struct Located {
+        llvm::Value* address{};
+        ir::TypeId type{};
+    };
+
+    [[nodiscard]] std::expected<Located, std::string> locate(const ir::Place& place);
+    // What a step leads to from there.
+    [[nodiscard]] std::expected<llvm::Value*, std::string> take_step(const Located& from,
+                                                                     const ir::Step& step);
+    // The pointer and the length of the view or the str at the address.
+    [[nodiscard]] llvm::Value* load_pointer(llvm::Value* address);
+    [[nodiscard]] llvm::Value* load_length(llvm::Value* address);
+    // The address of an element, that many elements of the type on.
+    [[nodiscard]] llvm::Value* element_at(llvm::Value* first, ir::TypeId element,
+                                          llvm::Value* index);
+    [[nodiscard]] llvm::Type* tag_type(ir::EnumId of);
+    void store_tag(llvm::Value* address, ir::EnumId of, std::uint32_t case_index);
+    [[nodiscard]] Done lower(const ir::Aggregate& made);
+    [[nodiscard]] Done build_array(llvm::Value* into, const std::vector<ir::Operand>& parts);
+    [[nodiscard]] Done lower(const ir::SetCase& set);
+    [[nodiscard]] Done lower(const ir::Ref& ref);
+    [[nodiscard]] Done lower(const ir::View& view);
+    [[nodiscard]] Done lower(const ir::Subview& cut);
+    [[nodiscard]] Done lower(const ir::Len& len);
+    [[nodiscard]] Done lower_get(const ir::CallBuiltin& call);
 
     // ----- Instructions that compute: values.cpp -----
 
@@ -97,6 +214,7 @@ private:
     [[nodiscard]] Done lower(const ir::CheckIndex& check);
     [[nodiscard]] Done lower(const ir::CheckRange& check);
     [[nodiscard]] Done lower(const ir::CheckBound& check);
+    [[nodiscard]] Done lower(const ir::CheckBoundary& check);
     [[nodiscard]] Done lower(const ir::CheckAssert& check);
     // Goes on where the condition holds and else traps, at the source of the instruction.
     [[nodiscard]] Done trap_unless(llvm::Value* holds, ir::TrapKind kind);
@@ -105,11 +223,12 @@ private:
     // Stops the program for good, at the end of a block.
     void stop();
 
-    const Program* program_;
+    Program* program_;
     const ir::Function* from_;
     llvm::Function* into_;
     llvm::IRBuilder<> builder_;
     std::vector<llvm::AllocaInst*> slots_;
+    std::map<ir::TypeId, llvm::AllocaInst*> temporaries_;
     std::vector<llvm::BasicBlock*> blocks_;
     Span span_{};                     // of the instruction that is lowered
     llvm::Constant* site_ = nullptr;  // of that instruction, once one of its traps needed it

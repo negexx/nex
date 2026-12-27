@@ -10,6 +10,7 @@
 #include "native/agree_cases.hpp"
 #include "native/harness.hpp"
 #include "native/image.hpp"
+#include "repo_root.hpp"
 #include "runtime/nex_rt.hpp"
 #include "temp_directory.hpp"
 
@@ -54,6 +55,11 @@ using ir::fixture::Builder;
 using Bytes = std::vector<std::byte>;
 
 [[nodiscard]] Value boolean(bool value) { return {.data = value}; }
+
+[[nodiscard]] std::string contents_of(const std::string& path) {
+    std::ifstream file(path, std::ios::binary);
+    return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
+}
 
 // ----- NativeImage: a function that is only a signature -----
 
@@ -391,6 +397,57 @@ TEST(NativeAgree, ValuesConversionsAndArguments) { expect_agreement(cases::value
 
 TEST(NativeAgree, CallsControlFlowAndTheirEvents) { expect_agreement(cases::call_cases()); }
 
+// Without its tests, which use expect.
+[[nodiscard]] std::string decoder() {
+    const std::string source = contents_of(
+        (nex_test::repo_root() / "tests" / "conformance" / "pass" / "payload_decoder.nex")
+            .string());
+    EXPECT_TRUE(source.contains("pub fn payload("));
+    return source.substr(0, source.find("\ntest "));
+}
+
+TEST(NativeAgree, TheFourRowsOfTheDecoder) { expect_agreement(cases::decoder_cases(decoder())); }
+
+TEST(NativeAgree, TheDecoderOnEveryFirstByte) {
+    const std::string source = decoder();
+    const std::vector<cases::FirstByte> rows = cases::first_bytes();
+    ASSERT_EQ(rows.size(), 256U);
+    expect_agreement(cases::first_byte_cases(source, rows));
+}
+
+TEST(NativeAgree, StructsAndResultsThatAliasTheirArguments) {
+    expect_agreement(cases::struct_cases());
+}
+
+TEST(NativeAgree, ArraysSpreadsAndElements) { expect_agreement(cases::array_cases()); }
+
+TEST(NativeAgree, BoundsOfViews) { expect_agreement(cases::view_cases()); }
+
+TEST(NativeAgree, ViewsOfArraysAndWritesThroughThem) { expect_agreement(cases::more_view_cases()); }
+
+TEST(NativeAgree, EnumsAndTheirPayloads) { expect_agreement(cases::enum_cases()); }
+
+TEST(NativeAgree, ResultsAndOptionsInEachOther) { expect_agreement(cases::result_cases()); }
+
+TEST(NativeAgree, AGetGivesAnElementOrNone) { expect_agreement(cases::get_cases()); }
+
+TEST(NativeAgree, EveryCutOfAStr) {
+    const std::vector<cases::CutEnd> rows = cases::cut_ends();
+    ASSERT_EQ(rows.size(), 169U);
+    expect_agreement(cases::cut_cases(rows));
+}
+
+TEST(NativeAgree, PartsOfTexts) { expect_agreement(cases::text_cases()); }
+
+TEST(NativeAgree, ConstantsAndViewsOfThem) { expect_agreement(cases::constant_cases()); }
+
+TEST(NativeAgree, WhatTakesNoSpace) { expect_agreement(cases::nothing_cases()); }
+
+TEST(NativeAgree, ATagOfTwoBytes) {
+    const std::string source = cases::many_source();
+    expect_agreement(cases::many_cases(source));
+}
+
 // ----- NativeAgree: the comparison finds what is wrong -----
 
 // main.f(9) as native code of one source and in the interpreter from another, against what the
@@ -523,11 +580,6 @@ void set_environment(const char* name, const std::string& value) {
     const std::uint32_t is_open = nex_rt_file_open(path.data(), path.size(), &file);
     EXPECT_EQ(is_open == 1, file != nullptr);
     return file;
-}
-
-[[nodiscard]] std::string contents_of(const std::string& path) {
-    std::ifstream file(path, std::ios::binary);
-    return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
 }
 
 // Opens and closes are counted from 0, also those that fail. An open that fails is no event and

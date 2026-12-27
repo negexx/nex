@@ -77,6 +77,27 @@ Done FunctionEmitter::lower(const ir::CheckBound& check) {
     return trap_unless(builder_.CreateICmpULE(offset, load(check.length)), check.kind);
 }
 
+// The byte at the offset is read only where there is one: not at the end of the text.
+Done FunctionEmitter::lower(const ir::CheckBoundary& check) {
+    llvm::Value* const text = slots_[check.text.index];
+    llvm::Value* const offset = load(check.offset);
+    llvm::BasicBlock* const inside = new_block("inside");
+    llvm::BasicBlock* const boundary = new_block("boundary");
+    builder_.CreateCondBr(builder_.CreateICmpEQ(offset, load_length(text)), boundary, inside);
+    builder_.SetInsertPoint(inside);
+    llvm::Value* const byte = builder_.CreateLoad(
+        builder_.getInt8Ty(), builder_.CreateGEP(builder_.getInt8Ty(), load_pointer(text), offset));
+    // 10xxxxxx continues a character.
+    llvm::Value* const starts = builder_.CreateICmpNE(
+        builder_.CreateAnd(byte, builder_.getInt8(0xC0)), builder_.getInt8(0x80));
+    if (Done done = trap_unless(starts, ir::TrapKind::range); !done) {
+        return done;
+    }
+    builder_.CreateBr(boundary);
+    builder_.SetInsertPoint(boundary);
+    return {};
+}
+
 Done FunctionEmitter::lower(const ir::CheckAssert& check) {
     return trap_unless(load_bool(check.condition), ir::TrapKind::assertion);
 }

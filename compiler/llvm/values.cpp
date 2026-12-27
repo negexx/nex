@@ -1,7 +1,6 @@
 #include "ir/ir.hpp"
 #include "llvm/function.hpp"
 
-#include <llvm-c/Core.h>
 #include <llvm/ADT/APInt.h>
 #include <llvm/IR/Constants.h>
 #include <llvm/IR/IRBuilder.h>
@@ -10,6 +9,8 @@
 #include <llvm/IR/Type.h>
 #include <llvm/IR/Value.h>
 
+#include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 
@@ -68,7 +69,10 @@ Done FunctionEmitter::lower(const ir::Const& made) {
         store_bool(made.dst, builder_.getInt1(*flag));
         return {};
     }
-    return not_lowered("a str constant");
+    const std::string_view text = std::get<std::string>(made.value);
+    store_to(slots_[made.dst.index], type_of(made.dst),
+             {text_data(*program_, text), builder_.getInt64(text.size())});
+    return {};
 }
 
 Done FunctionEmitter::lower(const ir::Unary& unary) {
@@ -94,17 +98,11 @@ Done FunctionEmitter::lower(const ir::Binary& binary) {
 Done FunctionEmitter::compute(llvm::Intrinsic::ID operation, ir::SlotId dst, llvm::Value* lhs,
                               llvm::Value* rhs) {
     const llvm::Value* const pair = builder_.CreateBinaryIntrinsic(operation, lhs, rhs);
-    // This goes through LLVM's C interface, as clang-tidy takes the way that the inline C++ one
-    // finds the operand of its instruction for an access out of bounds.
-    const auto part = [this, pair](unsigned index) {
-        return llvm::unwrap(
-            LLVMBuildExtractValue(llvm::wrap(&builder_), llvm::wrap(pair), index, ""));
-    };
-    llvm::Value* const overflowed = part(1);
+    llvm::Value* const overflowed = extract(builder_, pair, 1);
     if (Done done = trap_unless(builder_.CreateNot(overflowed), ir::TrapKind::overflow); !done) {
         return done;
     }
-    store(dst, part(0));
+    store(dst, extract(builder_, pair, 0));
     return {};
 }
 

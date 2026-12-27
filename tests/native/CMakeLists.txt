@@ -73,11 +73,24 @@ set_tests_properties(nex_native_wrong_llvm PROPERTIES
     PASS_REGULAR_EXPRESSION "version: 23\\.1\\.8"
     FAIL_REGULAR_EXPRESSION "the wrong LLVM was accepted")
 
-# A hand-built checked addition, emitted as an object and linked with a C host. The host is the only
-# C in the project, so the language is enabled here, with the compiler that builds the C++.
+# The hosts in this folder are the only C in the project, so the language is enabled here, with the
+# compiler that builds the C++.
 set(CMAKE_C_COMPILER "${CMAKE_CXX_COMPILER}")
 enable_language(C)
 
+# The layout of types against LLVM's data layout and against a C compiler. The C is a library of its
+# own, as the options of the tests are those of C++.
+add_library(nex_layout_host STATIC layout_host.c)
+target_compile_options(nex_layout_host PRIVATE /W4 /WX)
+add_executable(native_layout_test layout_test.cpp)
+target_include_directories(native_layout_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+target_include_directories(native_layout_test SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+target_compile_options(native_layout_test PRIVATE /GR-)
+target_link_libraries(native_layout_test PRIVATE nex_layout_host nex_llvm nex_options
+    GTest::gtest_main)
+gtest_discover_tests(native_layout_test)
+
+# A hand-built checked addition, emitted as an object and linked with a C host.
 add_executable(emit_add emit_add.cpp)
 target_include_directories(emit_add PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
 target_include_directories(emit_add SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
