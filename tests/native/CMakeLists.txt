@@ -214,3 +214,17 @@ target_link_libraries(native_link_test PRIVATE nex_cli nex_llvm nex_lower nex_ir
     GTest::gtest_main)
 add_dependencies(native_link_test nex_rt)
 gtest_discover_tests(native_link_test)
+
+# The C main of a hosted program, in programs linked with the real nex_rt or the scripted runtime.
+add_executable(native_main_test main_test.cpp)
+target_include_directories(native_main_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_main_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_main_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_RUNTIME=\"$<TARGET_FILE:nex_rt>\""
+    "NEX_NATIVE_SCRIPTED=\"$<TARGET_OBJECTS:nex_scripted_rt>\"")
+target_link_libraries(native_main_test PRIVATE nex_native_image nex_cli nex_llvm nex_lower
+    nex_options GTest::gtest_main)
+add_dependencies(native_main_test nex_rt nex_scripted_rt)
+gtest_discover_tests(native_main_test PROPERTIES TIMEOUT 300)
