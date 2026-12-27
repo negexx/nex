@@ -417,8 +417,8 @@
       "complexity": "medium",
       "failureCost": "medium",
       "startedAt": "2026-12-27T15:19:12.544Z",
-      "lastCheck": "failed",
-      "failures": 1
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s12",
@@ -801,6 +801,12 @@
       "at": "2026-12-27T16:47:02.107Z",
       "key": "s11",
       "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:49:20.282Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
     }
   ],
   "challengeRequired": true,
