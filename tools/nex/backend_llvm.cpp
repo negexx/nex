@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <cstddef>
-#include <exception>
 #include <expected>
 #include <filesystem>
 #include <format>
@@ -60,34 +59,28 @@ constexpr std::string_view kRuntimeName{"nex_rt.lib"};
     return found;
 }
 
-// Removes the folder with all that is in it, and tells whether it is gone. The library may throw
-// where there is no memory, also when it gives its errors back.
-bool remove_folder(const fs::path& folder) noexcept {
-    try {
-        std::error_code error;
-        fs::remove_all(folder, error);
-        return !error;
-    } catch (const std::exception&) {
-        return false;
-    }
-}
-
-// A folder that is gone with all that is in it when this is.
-class TemporaryFolder {
+// The object in a folder of its own, both gone when this is. They are removed by name, which cannot
+// throw as remove_all can. The linker leaves nothing else there.
+class TemporaryObject {
 public:
-    explicit TemporaryFolder(fs::path path) : path_{std::move(path)} {}
+    explicit TemporaryObject(fs::path folder)
+        : folder_{std::move(folder)}, path_{folder_ / kObjectName} {}
 
-    // A folder that stays among the temporary files does no harm.
-    ~TemporaryFolder() { remove_folder(path_); }
+    ~TemporaryObject() {
+        std::error_code ignored;
+        fs::remove(path_, ignored);
+        fs::remove(folder_, ignored);
+    }
 
-    TemporaryFolder(const TemporaryFolder&) = delete;
-    TemporaryFolder& operator=(const TemporaryFolder&) = delete;
-    TemporaryFolder(TemporaryFolder&&) = delete;
-    TemporaryFolder& operator=(TemporaryFolder&&) = delete;
+    TemporaryObject(const TemporaryObject&) = delete;
+    TemporaryObject& operator=(const TemporaryObject&) = delete;
+    TemporaryObject(TemporaryObject&&) = delete;
+    TemporaryObject& operator=(TemporaryObject&&) = delete;
 
     [[nodiscard]] const fs::path& path() const noexcept { return path_; }
 
 private:
+    fs::path folder_;
     fs::path path_;
 };
 
@@ -127,8 +120,8 @@ link_object(std::span<const std::byte> object, const fs::path& output, bool exec
     if (!made) {
         return std::unexpected(std::move(made.error()));
     }
-    const TemporaryFolder folder{std::move(*made)};
-    const LinkJob job{.object = folder.path() / kObjectName,
+    const TemporaryObject file{std::move(*made)};
+    const LinkJob job{.object = file.path(),
                       .runtime = program_folder() / kRuntimeName,
                       .output = output,
                       .executable = executable};

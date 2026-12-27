@@ -36,7 +36,7 @@ comment = "#" { any character }
 ```
 
 - `[package]` appears once, before any key.
-- `name` is required, once. It is an ASCII identifier that is not a keyword or a reserved word, and not `_`. This version checks it and does not use it.
+- `name` is required, once. It is an ASCII identifier that is not a keyword or a reserved word, and not `_`. `nex build` names its output after it. `nex check` checks it and does not use it otherwise.
 - `source` is optional, once. It is the source root, relative to the package directory, with `/`. It is not empty, has no empty, `.` or `..` segment (so it neither starts nor ends with `/`), and holds no `\` or `:`. The default is `src`.
 
 **Decided, not implemented (ADR 0021).** The `source` key is removed, so sources live in `src/`. The rules of this contract that name `source` or `<source>` then mean `src`. Today `nex check` still accepts the key as above.

@@ -20,8 +20,9 @@ namespace nex {
 // file without its extension. An earlier file there is replaced, but only when all went well.
 //
 // Returns 0 with nothing to write; 1 where a diagnostic is an error, or where the output cannot be
-// made, such as without a linker; 2 for a usage error, an output that is the source itself, and a
-// nex without the native backend, which then reads nothing; and kInternalStatus for a fault of nex.
+// made, such as without a linker; 2 for a usage error, an output that is a file of the package, and
+// a nex without the native backend, which then reads nothing; and kInternalStatus for a fault of
+// nex.
 [[nodiscard]] CheckRun run_build(std::span<const std::string_view> args,
                                  std::uintmax_t limit = kSourceSizeLimit);
 

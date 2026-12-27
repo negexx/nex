@@ -24,7 +24,8 @@ namespace {
 namespace fs = std::filesystem;
 
 constexpr std::string_view kRefusal{
-    "nex: build needs the native backend: configure nex with the CMake preset clang-cl-native\n"};
+    "nex: build needs the native backend: configure nex with the CMake preset clang-cl-native, "
+    "which sets NEX_ENABLE_LLVM=ON\n"};
 constexpr std::string_view kUsageLine{"usage: nex build [-o <path>] <path>\n"};
 
 TEST(BuildCommand, TheBackendIsAvailableExactlyWhenLlvmIsBuiltIn) {

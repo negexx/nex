@@ -8,6 +8,7 @@
 #include "nex/pipeline.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -107,6 +108,14 @@ parse_request(std::span<const std::string_view> args) {
     return name;
 }
 
+// Whether the path leads to one of the files, however it is spelled.
+[[nodiscard]] bool is_one_of(std::span<const fs::path> files, const fs::path& path) {
+    std::error_code ignored;
+    return fs::exists(path, ignored) && std::ranges::any_of(files, [&](const fs::path& file) {
+               return fs::equivalent(file, path, ignored);
+           });
+}
+
 // What stands before the paths inside the package in those of its sources: the directory of the
 // package, or that of a file on its own.
 [[nodiscard]] std::string path_prefix(std::string_view path, bool standalone) {
@@ -145,10 +154,9 @@ parse_request(std::span<const std::string_view> args) {
     if (!output) {
         return refused(output.error());
     }
-    std::error_code ignored;
-    if (fs::equivalent(source, *output, ignored)) {
+    if (is_one_of(checked.loaded.files, *output)) {
         return refused(
-            std::format("the output would replace the source: {}", utf8_path_text(*output)));
+            std::format("the output would replace a source: {}", utf8_path_text(*output)));
     }
     return build_native(lowered->module, map,
                         {.path_prefix = path_prefix(request.path, checked.loaded.standalone),
@@ -160,7 +168,7 @@ parse_request(std::span<const std::string_view> args) {
 CheckRun run_build(std::span<const std::string_view> args, std::uintmax_t limit) {
     if (!backend_available()) {
         return refused("build needs the native backend: configure nex with the CMake preset "
-                       "clang-cl-native");
+                       "clang-cl-native, which sets NEX_ENABLE_LLVM=ON");
     }
     const std::expected<Request, std::string> request = parse_request(args.subspan(1));
     if (!request) {

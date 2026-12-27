@@ -419,10 +419,40 @@ TEST_F(NativeBuild, TheSourceIsNotReplaced) {
          {Arguments{L"a.exe"}, Arguments{L"-o", L"../work/A.EXE", L"a.exe"}}) {
         const Ended ended = build(arguments);
         EXPECT_EQ(ended.status, 2U);
-        EXPECT_TRUE(ended.output.starts_with("nex: the output would replace the source: "))
+        EXPECT_TRUE(ended.output.starts_with("nex: the output would replace a source: "))
             << ended.output;
         EXPECT_EQ(read_text(work() / "a.exe"), kProgram);
     }
+}
+
+// Neither is a file of a package: a module, one in a folder, or the manifest, however it is
+// spelled.
+TEST_F(NativeBuild, NoFileOfThePackageIsReplaced) {
+    const std::wstring package{kSpaced};
+    const std::map<fs::path, std::string_view> files{
+        {"src/main.nex", kProgram},
+        {"src/tools/deep.nex", kLibrary},
+        {"nex.toml", "[package]\nname = \"records\"\n"}};
+    for (const auto& [name, text] : files) {
+        write_text(work() / package / name, text);
+    }
+    for (const std::wstring_view output :
+         {L"a \u00E9/src/main.nex", L"a \u00E9/src/tools/deep.nex", L"a \u00E9/nex.toml",
+          LR"(.\A )"
+          L"\u00C9"
+          LR"(\SRC\tools\..\Main.NEX)"}) {
+        const Ended ended = build({L"-o", std::wstring{output}, package});
+        EXPECT_EQ(ended.status, 2U);
+        EXPECT_TRUE(ended.output.starts_with("nex: the output would replace a source: "))
+            << ended.output;
+        for (const auto& [name, text] : files) {
+            EXPECT_EQ(read_text(work() / package / name), text);
+        }
+    }
+    // Any other file of the folder may be replaced.
+    write_text(work() / package / "src" / "main.exe", "before");
+    expect_built({L"-o", package + L"/src/main.exe", package});
+    expect_end(work() / package / "src" / "main.exe", {}, 7, "");
 }
 
 }  // namespace

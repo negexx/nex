@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 
@@ -19,6 +20,7 @@ struct SourceRoot {
     std::filesystem::path path;
     std::string shown;
     std::string name;
+    std::optional<std::filesystem::path> manifest;  // the file, where there is one
 };
 
 // The source root of the package in directory, which the argument names: what nex.toml says, which
