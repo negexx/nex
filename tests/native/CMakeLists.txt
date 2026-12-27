@@ -147,3 +147,56 @@ set_tests_properties(nex_native_add_llvm_ir PROPERTIES
 add_test(NAME nex_native_add_assembly COMMAND emit_add assembly)
 set_tests_properties(nex_native_add_assembly PROPERTIES
     PASS_REGULAR_EXPRESSION "callq[ \t]+nex_rt_trap")
+
+# The runtime library on real files.
+add_executable(native_runtime_test runtime_test.cpp)
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_runtime_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_runtime_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(native_runtime_test PRIVATE nex_rt nex_options GTest::gtest_main)
+gtest_discover_tests(native_runtime_test)
+
+# How it ends a process: the exit status and all of the output, in a process of its own.
+add_executable(runtime_trap runtime_trap.cpp)
+target_link_libraries(runtime_trap PRIVATE nex_rt nex_options)
+file(CONFIGURE OUTPUT expect_end.cmake @ONLY CONTENT [[
+separate_arguments(arguments UNIX_COMMAND "${ARGUMENTS}")
+execute_process(COMMAND "${PROGRAM}" ${arguments} TIMEOUT 30
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(NOT LINE STREQUAL "")
+    string(APPEND LINE "\n")
+endif()
+# CMake gives the status of a trap as a text with the number in it.
+string(STRIP "${status}" status)
+if(NOT status STREQUAL STATUS OR NOT output STREQUAL "" OR NOT errors STREQUAL LINE)
+    message(FATAL_ERROR "expected status '${STATUS}' and '${LINE}'\n"
+        "but got status '${status}', output '${output}' and '${errors}'")
+endif()
+]])
+function(nex_native_rt_test name arguments status line)
+    add_test(NAME nex_native_rt_${name} COMMAND ${CMAKE_COMMAND}
+        "-DPROGRAM=$<TARGET_FILE:runtime_trap>" "-DARGUMENTS=${arguments}" "-DSTATUS=${status}"
+        "-DLINE=${line}" -P "${CMAKE_CURRENT_BINARY_DIR}/expect_end.cmake")
+endfunction()
+
+set(nex_trap_status "Exit code 0xc0000409")
+set(nex_trap_place "at demo/add.nex:1:10-205:4294967295")
+set(kind 0)
+foreach(name IN ITEMS "overflow" "zero divisor" "index" "range" "assertion" "no capacity")
+    nex_native_rt_test(trap_${kind} ${kind} "${nex_trap_status}"
+        "nex: trap: ${name} ${nex_trap_place}")
+    math(EXPR kind "${kind} + 1")
+endforeach()
+nex_native_rt_test(trap_closed "0 closed" "${nex_trap_status}" "")
+nex_native_rt_test(error "error" 1 "nex: error: OpenError.missing")
+nex_native_rt_test(error_closed "error closed" 1 "")
+
+# The library asks for no C runtime and does not fix which one its user has.
+unset(NEX_READOBJ_PROGRAM CACHE)
+find_program(NEX_READOBJ_PROGRAM NAMES llvm-readobj PATHS "${LLVM_TOOLS_BINARY_DIR}"
+    NO_DEFAULT_PATH REQUIRED)
+add_test(NAME nex_native_rt_directives
+    COMMAND "${NEX_READOBJ_PROGRAM}" --coff-directives $<TARGET_FILE:nex_rt>)
+set_tests_properties(nex_native_rt_directives PROPERTIES
+    PASS_REGULAR_EXPRESSION "Format: COFF-x86-64"
+    FAIL_REGULAR_EXPRESSION "[Dd][Ee][Ff][Aa][Uu][Ll][Tt][Ll][Ii][Bb];FAILIFMISMATCH")
