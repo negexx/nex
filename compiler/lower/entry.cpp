@@ -5,6 +5,7 @@
 #include "lower/codes.hpp"
 #include "lower/lowerer.hpp"
 #include "names/package.hpp"
+#include "names/queries.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"

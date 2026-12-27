@@ -1,6 +1,5 @@
 // A lowering for nex build (slice 10): it finds main, checks its signature and leaves the test
 // blocks out. Without for_build none of this happens.
-#include "frontend/diagnostic_list.hpp"
 #include "ir/ir.hpp"
 #include "lower/lower.hpp"
 #include "lower_fixture.hpp"
@@ -19,7 +18,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace {
@@ -31,7 +29,6 @@ using lower_fixture::reports;
 using lower_fixture::source_of;
 using names_fixture::Module;
 using nex::ir::FunctionId;
-using nex::ir::TypeKind;
 using nex::ir::verify;
 using Strings = std::vector<std::string>;
 
@@ -149,6 +146,15 @@ TEST(LowerEntry, AGenericMainIsRejected) {
     EXPECT_EQ(entry_of(made), "none");
 }
 
+// The note on a second `main`, which names the first one.
+void expect_names_the_first(const Made& made, const nex::Diagnostic& diagnostic) {
+    ASSERT_EQ(diagnostic.related.size(), 1U);
+    const nex::RelatedLocation& first = diagnostic.related.front();
+    EXPECT_EQ(first.message, "the first `main` is here");
+    EXPECT_EQ(first.span.file, made.typed.checked.package.modules.front().tree.file());
+    EXPECT_EQ(source_of(made, first.span), "main");
+}
+
 TEST(LowerEntry, ASecondMainIsRejectedAndNamesTheFirst) {
     const Made made = built({{.path = "a", .text = "fn main() {}\n"},
                              {.path = "b", .text = "fn main() -> i32 { return 0 }\n"},
@@ -159,11 +165,7 @@ TEST(LowerEntry, ASecondMainIsRejectedAndNamesTheFirst) {
               (std::vector<names_fixture::Reported>{{.code = "NX1003", .module = "b", .line = 1},
                                                     {.code = "NX1003", .module = "c", .line = 1}}));
     for (const nex::Diagnostic& diagnostic : made.lowered.diagnostics) {
-        ASSERT_EQ(diagnostic.related.size(), 1U);
-        const nex::RelatedLocation& first = diagnostic.related.front();
-        EXPECT_EQ(first.message, "the first `main` is here");
-        EXPECT_EQ(first.span.file, made.typed.checked.package.modules.front().tree.file());
-        EXPECT_EQ(source_of(made, first.span), "main");
+        expect_names_the_first(made, diagnostic);
     }
     EXPECT_EQ(entry_of(made), "none");
 }

@@ -44,6 +44,7 @@ constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max();
 // A struct with a field of each type.
 [[nodiscard]] TypeId struct_of(Builder& b, const std::vector<TypeId>& types) {
     std::vector<Field> fields;
+    fields.reserve(types.size());
     for (const TypeId type : types) {
         fields.push_back({.name = std::format("f{}", fields.size()), .type = type});
     }
@@ -53,6 +54,7 @@ constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max();
 // An enum with a case for each list of payloads.
 [[nodiscard]] TypeId enum_of(Builder& b, const std::vector<std::vector<TypeId>>& cases) {
     std::vector<Case> made;
+    made.reserve(cases.size());
     for (const std::vector<TypeId>& payloads : cases) {
         made.push_back({.name = std::format("c{}", made.size()), .payloads = payloads});
     }
@@ -71,6 +73,7 @@ constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max();
                                                        TypeId type) {
     const StructId id = struct_id(b, type);
     std::vector<std::uint64_t> offsets;
+    offsets.reserve(b.module().structs[id.index].fields.size());
     for (std::uint32_t at = 0; at < b.module().structs[id.index].fields.size(); ++at) {
         offsets.push_back(layouts.field_offset(id, at));
     }
@@ -82,6 +85,7 @@ constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max();
     const EnumId id = enum_id(b, type);
     const std::vector<Case>& cases = b.module().enums[id.index].cases;
     std::vector<std::uint64_t> offsets;
+    offsets.reserve(cases[of_case].payloads.size());
     for (std::uint32_t at = 0; at < cases[of_case].payloads.size(); ++at) {
         offsets.push_back(layouts.payload_offset(id, of_case, at));
     }

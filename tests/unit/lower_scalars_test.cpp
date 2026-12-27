@@ -472,6 +472,36 @@ TEST(LowerScalars, ARangeOfAStr) {
 constexpr std::string_view kWide{"aé€𝄞b"};
 constexpr std::array<std::size_t, 6> kWideBoundaries{0, 1, 3, 6, 10, 11};
 
+// Calls a function of the module with kWide and the bounds, and says how the call ended.
+[[nodiscard]] std::string end_of_wide(const Made& made, std::string_view function,
+                                      std::vector<Value> bounds) {
+    bounds.insert(bounds.begin(), text(std::string{kWide}));
+    return end_of(made, run(made, function, std::move(bounds)));
+}
+
+[[nodiscard]] std::string cut_of_wide(std::size_t from, std::size_t to) {
+    return std::format("\"{}\"", kWide.substr(from, to - from));
+}
+
+// Each form with one bound, cut at the offset `at` of kWide.
+void expect_one_bound_cuts(const Made& made, std::size_t at) {
+    const bool starts = std::ranges::contains(kWideBoundaries, at);
+    const auto expect = [&](std::string_view function, std::size_t bound, std::size_t from,
+                            std::size_t to, std::string_view trapped) {
+        const std::string expected =
+            starts ? cut_of_wide(from, to) : std::format("trap range at '{}'", trapped);
+        EXPECT_EQ(end_of_wide(made, function, {number(bound)}), expected) << function << ' ' << at;
+    };
+    expect("main.tail", at, at, 11, "s[a..]");
+    expect("main.to", at, 0, at, "s[..b]");
+    expect("main.less", 11 - at, 0, at, "s[..^n]");
+    expect("main.last", 11 - at, at, 11, "s[^n..]");
+    // The offset counts from the start of the slice, not of the text that it was cut from.
+    if (at >= 1) {
+        expect("main.inner", at - 1, at, 11, "s[1..][n..]");
+    }
+}
+
 // The reference, Strings: a str slice starts and ends on character boundaries.
 TEST(LowerScalars, ARangeOfAStrThatCutsACharacterTraps) {
     const Made made = made_one("fn f(s: str, a: usize, b: usize) -> str { return s[a..b] }\n"
@@ -481,43 +511,20 @@ TEST(LowerScalars, ARangeOfAStrThatCutsACharacterTraps) {
                                "fn last(s: str, n: usize) -> str { return s[^n..] }\n"
                                "fn inner(s: str, n: usize) -> str { return s[1..][n..] }\n");
     ASSERT_EQ(reports(made), Strings{});
-    const Value wide = text(std::string{kWide});
-    const auto end = [&](std::string_view function, std::vector<Value> bounds) {
-        bounds.insert(bounds.begin(), wide);
-        return end_of(made, run(made, function, std::move(bounds)));
-    };
-    const auto cut = [](std::size_t from, std::size_t to) {
-        return std::format("\"{}\"", kWide.substr(from, to - from));
-    };
     for (std::size_t at = 0; at <= 11; ++at) {
-        const bool starts = std::ranges::contains(kWideBoundaries, at);
-        EXPECT_EQ(end("main.tail", {number(at)}), starts ? cut(at, 11) : "trap range at 's[a..]'")
-            << at;
-        EXPECT_EQ(end("main.to", {number(at)}), starts ? cut(0, at) : "trap range at 's[..b]'")
-            << at;
-        EXPECT_EQ(end("main.less", {number(11 - at)}),
-                  starts ? cut(0, at) : "trap range at 's[..^n]'")
-            << at;
-        EXPECT_EQ(end("main.last", {number(11 - at)}),
-                  starts ? cut(at, 11) : "trap range at 's[^n..]'")
-            << at;
+        expect_one_bound_cuts(made, at);
         // An empty slice inside a character is off a boundary too.
-        EXPECT_EQ(end("main.f", {number(at), number(at)}),
+        const bool starts = std::ranges::contains(kWideBoundaries, at);
+        EXPECT_EQ(end_of_wide(made, "main.f", {number(at), number(at)}),
                   starts ? "\"\"" : "trap range at 's[a..b]'")
             << at;
-        // The offset counts from the start of the slice, not of the text that it was cut from.
-        if (at >= 1) {
-            EXPECT_EQ(end("main.inner", {number(at - 1)}),
-                      starts ? cut(at, 11) : "trap range at 's[1..][n..]'")
-                << at;
-        }
     }
-    EXPECT_EQ(end("main.f", {number(1), number(10)}), "\"é€𝄞\"");
-    EXPECT_EQ(end("main.f", {number(2), number(3)}), "trap range at 's[a..b]'");
-    EXPECT_EQ(end("main.f", {number(3), number(5)}), "trap range at 's[a..b]'");
+    EXPECT_EQ(end_of_wide(made, "main.f", {number(1), number(10)}), "\"é€𝄞\"");
+    EXPECT_EQ(end_of_wide(made, "main.f", {number(2), number(3)}), "trap range at 's[a..b]'");
+    EXPECT_EQ(end_of_wide(made, "main.f", {number(3), number(5)}), "trap range at 's[a..b]'");
     // Past the length, the range check comes first, and nothing is read there.
-    EXPECT_EQ(end("main.f", {number(0), number(12)}), "trap range at 's[a..b]'");
-    EXPECT_EQ(end("main.f", {number(12), number(12)}), "trap range at 's[a..b]'");
+    EXPECT_EQ(end_of_wide(made, "main.f", {number(0), number(12)}), "trap range at 's[a..b]'");
+    EXPECT_EQ(end_of_wide(made, "main.f", {number(12), number(12)}), "trap range at 's[a..b]'");
     EXPECT_EQ(end_of(made, run(made, "main.f", {text(""), number(0), number(0)})), "\"\"");
 }
 
