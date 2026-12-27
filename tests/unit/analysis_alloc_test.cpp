@@ -135,13 +135,13 @@ void expect_at_most(const std::string& source, std::uint64_t limit) {
     EXPECT_LE(first, limit);
 }
 
-TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 15432); }
+TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 14437); }
 
-TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 10563); }
+TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 7687); }
 
-TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 14503); }
+TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 14343); }
 
-TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 4474); }
+TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 4315); }
 
 // How many more allocations analyze makes for the second program than for the first.
 [[nodiscard]] std::uint64_t added_allocations(const std::string& smaller,
@@ -234,6 +234,33 @@ TEST(AnalysisAllocations, APathOfACase) {
     EXPECT_LE(added_allocations(repeated(kBefore, kStatement, kSmaller),
                                 repeated(kBefore, kStatement, 2 * kSmaller)),
               kGrowth);
+}
+
+// Where the type of an operator comes from is found with nothing on the heap: what decides it is
+// kept in storage that the next operator uses again. Typing a literal reads its exact value, which
+// allocates once.
+TEST(AnalysisAllocations, TheSourcesOfOperands) {
+    struct Case {
+        std::string_view statement;
+        std::size_t literals{};
+    };
+
+    constexpr std::string_view kBefore{"struct P { n: u32 }\n"
+                                       "fn g(a: u32) -> u32 { return a }\n"
+                                       "fn f(a: u32, p: P) {\n"};
+    for (const auto& [statement, literals] : {
+             Case{.statement = "    _ = a + a\n", .literals = 0},
+             Case{.statement = "    _ = a * (p.n - (a + a)) + p.n\n", .literals = 0},
+             Case{.statement = "    _ = (a + a) < (a * a)\n", .literals = 0},
+             Case{.statement = "    _ = a + g(a)\n", .literals = 0},
+             Case{.statement = "    _ = a + 1\n", .literals = 1},
+             Case{.statement = "    _ = 2 * (a - (1 + a))\n", .literals = 2},
+         }) {
+        SCOPED_TRACE(statement);
+        EXPECT_LE(added_allocations(repeated(kBefore, statement, kSmaller),
+                                    repeated(kBefore, statement, 2 * kSmaller)),
+                  (literals * kSmaller) + kGrowth);
+    }
 }
 
 // A list of one node is looked up from the stack. That the list is known leaves only what the

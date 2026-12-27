@@ -364,4 +364,27 @@ TEST(AnalysisTypes, TheNumbersOfABodyWithPathsAndNoWrittenType) {
     EXPECT_EQ(typed.analysis.types.lists(), 1U);
 }
 
+// The values of the unknown fields of a literal are typed before what the known ones give is looked
+// for, so the parameters of the function that an unknown one calls are the first of the two lists.
+TEST(AnalysisTypes, TheListsOfALiteralWithAnUnknownField) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "struct Box<T> { item: T }\n"
+                                             "fn f() {\n"
+                                             "    _ = Box { item: one(1, 2), other: two(1, 2) }\n"
+                                             "}\n"
+                                             "fn one<A, B>(a: A, b: B) -> A { return a }\n"
+                                             "fn two<C, D>(a: C, b: D) -> C { return a }\n"}});
+    const TypeTable& types = typed.analysis.types;
+    ASSERT_GT(types.lists(), 5U);
+    const auto spelled = [&typed, &types](std::uint32_t list) {
+        std::vector<std::string> all;
+        for (const TypeRef type : analysis_fixture::elements(types, ListRef{.index = list})) {
+            all.push_back(types.spell(type, typed.checked.resolution));
+        }
+        return all;
+    };
+    EXPECT_EQ(spelled(2), (std::vector<std::string>{"C", "D"}));
+    EXPECT_EQ(spelled(5), (std::vector<std::string>{"A", "B"}));
+}
+
 }  // namespace

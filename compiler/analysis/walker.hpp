@@ -169,25 +169,51 @@ struct Operation {
     Span at;  // of the expression or the statement
 };
 
-// The source of an expression that has no parts, and the parts that decide it otherwise.
-struct Shape {
-    Source base{Source::itself};
+// What a shape says beside its parts.
+struct ShapeRules {
+    Source base{Source::itself};  // the source where there are no parts
+    bool negated{};               // then a wide part does not make the whole wide
+    bool array{};                 // an array literal with elements
+    bool passes_array{};          // a match or parentheses: an array where a part is one
+    // Of a use of a constant that has a value: whether that has an integer over i64.
+    std::optional<bool> constant_wide;
+    bool constant_use{};  // the parts are the initializer of a constant that it names
+    bool wraps{};         // it puts what its parts give into a type of its own, as Option.some does
+    bool unwraps{};       // it takes that out again, as ? and catch do
+};
+
+// The parts that decide the source of an expression, and how they do.
+struct Shape : ShapeRules {
     std::vector<ExprRef> parts;
     // Of a generic call, the end of each group of parts. A group holds the arguments that fix one
     // type parameter of the result: the source of the whole is that of the weakest group, or base
     // when that is weaker, and of one group that of its strongest part.
     std::vector<std::size_t> groups;
-    bool wide{};                  // a literal that is an integer beyond i64
-    bool negated{};               // then a wide part does not make the whole wide
-    bool array{};                 // an array literal with elements
-    bool passes_array{};          // a match or parentheses: an array where a part is one
     std::optional<ExprId> waits;  // what must be typed before the parts are known
-    // Of a use of a constant that has a value: whether that has an integer over i64.
-    std::optional<bool> constant_wide;
     std::optional<ExprId> binds;  // a match whose patterns are bound before the parts are
-    bool constant_use{};          // the parts are the initializer of a constant that it names
-    bool wraps{};    // it puts what its parts give into a type of its own, as Option.some does
-    bool unwraps{};  // it takes that out again, as ? and catch do
+};
+
+// A shape that took lookups, kept while the sources of its parts are found: where its parts and
+// groups begin in KeptShapes, whose last ones are those of the last shape.
+struct KeptShape {
+    ShapeRules rules;
+    std::size_t depth{};  // of the stack, with the expression on top
+    std::size_t parts{};
+    std::size_t groups{};
+};
+
+struct KeptShapes {
+    std::vector<KeptShape> shapes;  // the innermost last
+    std::vector<ExprRef> parts;
+    std::vector<std::size_t> groups;  // as in Shape: counted from the first part of the shape
+};
+
+// The storage of the searches for sources, which each one leaves as it found it. A search that
+// begins inside another adds to it.
+struct SourceSearch {
+    std::vector<ExprRef> stack;  // what is left to look at
+    KeptShapes kept;
+    Shape shape;  // of the expression that is looked at, for its vectors
 };
 
 // What synthesizes has found of one expression.
@@ -789,22 +815,30 @@ private:
     // needs an annotation.
     [[nodiscard]] bool literals_give(ExprId expr);
     [[nodiscard]] Source source_of(ExprRef root);
-    // Looks at the stack until every source in it is found. With wait, stops at the first that
-    // something must be typed for, and gives that.
-    [[nodiscard]] std::optional<ExprId> find_sources(std::vector<ExprRef>& stack, bool wait);
-    // Pushes the work of finding the sources of these, and false where all are found.
-    bool push_sources(std::span<const ExprId> roots);
-    // As push_sources, with `work` to be done again after it.
+    // Whether the source is known. That of an expression that no part decides is found here.
+    [[nodiscard]] bool source_found(ExprRef at);
+    // Looks at what the stack has past that size until every source in it is found. With wait,
+    // stops at the first that something must be typed for, and gives that.
+    [[nodiscard]] std::optional<ExprId> find_sources(std::vector<ExprRef>& stack, std::size_t from,
+                                                     bool wait);
+    // Types what a search waits for, before the work that is left of it.
+    void push_awaited(ExprId wait);
+    // Pushes the work of finding the sources of these, for those that have parts.
+    void push_sources(std::span<const ExprId> roots);
+    // Finds the sources of these at once. Where something must be typed first, pushes `work`, to be
+    // done again, and then what is left of the search.
     [[nodiscard]] bool awaits_sources(const Work& work, std::span<const ExprId> roots);
-    // The function or method that a call names: what name resolution says, else the method that the
-    // type of the receiver has. Sets shape.waits where that type is not known yet.
+    // The function or method that a call names, where name resolution does not name that of a path:
+    // the method that the type of the receiver has. Sets shape.waits where that type is not known
+    // yet.
     [[nodiscard]] std::optional<names::SymbolId> called_function(names::ModuleId module,
                                                                  ExprId callee, Shape& shape);
     [[nodiscard]] std::optional<names::SymbolId> method_named(TypeRef receiver,
                                                               std::string_view name);
     // The static method that the constraints of the type parameter written there give by the name.
     [[nodiscard]] std::optional<names::SymbolId> constraint_static(Span parameter, Span name);
-    [[nodiscard]] Shape shape_of(ExprRef at);
+    // Writes the shape of an expression whose source source_found does not find into an empty one.
+    void shape_of(Shape& shape, ExprRef at);
     // The shape of a match, of a call and of a path.
     void match_shape(Shape& shape, ExprRef at, const Match& match);
     void call_shape(Shape& shape, names::ModuleId module, const Call& call);
@@ -1414,6 +1448,7 @@ private:
     std::vector<Work> work_;                        // what is left, the next one last
     std::vector<Callee> calls_;                     // of the calls under way, the innermost last
     std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
+    SourceSearch search_;
     Evaluator evaluator_;
     Needs needs_;
     std::set<NeedNode> typed_;

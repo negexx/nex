@@ -161,14 +161,15 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T03:02:34.749Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "07cb5206-8eda-468d-a07f-ac88f54e5512",
+      "evidence": "89d2c8e: gate exit 0; compare 32251 runs 0 different; allocations mixed -5.6%, functions -16.9%; mixed time -3.5% over 30 pairs but 16 noisy, so timing provisional until s13; opus reviewer pass"
     },
     {
       "id": "s5",
@@ -190,11 +191,14 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T06:32:38.798Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s6",
@@ -629,6 +633,29 @@
       "action": "check",
       "at": "2026-12-27T06:32:28.341Z",
       "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T06:32:38.137Z",
+      "action": "done",
+      "key": "s4",
+      "note": "89d2c8e: gate exit 0; compare 32251 runs 0 different; allocations mixed -5.6%, functions -16.9%; mixed time -3.5% over 30 pairs but 16 noisy, so timing provisional until s13; opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T06:32:38.800Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T08:09:27.774Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T08:36:09.890Z",
+      "key": "s5",
       "note": "passed (exit 0)"
     }
   ],
