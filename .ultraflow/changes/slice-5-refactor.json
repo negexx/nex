@@ -128,14 +128,15 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T00:42:06.188Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "337c767c-32a3-4a77-aa26-d942bac82b3d",
+      "evidence": "72e850f: gate exit 0; harness compare with numeric dump 32251 runs 0 different; mixed -4.5% vs previous commit (judged quiet); opus reviewer pass"
     },
     {
       "id": "s4",
@@ -160,11 +161,14 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T03:02:34.749Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s5",
@@ -608,6 +612,23 @@
       "action": "check",
       "at": "2026-12-27T03:01:13.805Z",
       "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T03:02:34.167Z",
+      "action": "done",
+      "key": "s3",
+      "note": "72e850f: gate exit 0; harness compare with numeric dump 32251 runs 0 different; mixed -4.5% vs previous commit (judged quiet); opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T03:02:34.750Z",
+      "action": "start",
+      "key": "s4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T06:32:28.341Z",
+      "key": "s4",
       "note": "passed (exit 0)"
     }
   ],

@@ -102,16 +102,17 @@ void Walker::begin_call(const ExprWork& work, const Call& call) {
 void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path) {
     const Context& context = context_;
     const SegmentList segments = syntax().list(path.path.segments);
-    if (names_no_value(segments.back())) {
+    const FoundName last = look_up(segments.back());
+    if (last.deferred == names::DeferReason::wrong_kind) {
         set_callee_type(call.callee, of(TypeKind::error));
         not_a_function(work, call);
         return;
     }
-    if (const std::optional<std::size_t> head = value_head(segments)) {
+    if (const std::optional<ValueHead> head = find_value(segments, last)) {
         begin_value_path_call(work, call, segments, *head);
         return;
     }
-    const std::optional<names::SymbolId> symbol = resolved(segments.back());
+    const std::optional<names::SymbolId> symbol = last.symbol;
     if (!symbol) {
         if (segments.size() == 2 &&
             deferred_reason(segments.front()) == names::DeferReason::generic_type) {
@@ -176,7 +177,7 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
 }
 
 void Walker::begin_value_path_call(const ExprWork& work, const Call& call,
-                                   const SegmentList& segments, std::size_t head) {
+                                   const SegmentList& segments, ValueHead head) {
     const ExprId named = without_parentheses(call.callee);
     const std::expected<FoundMember, TypeRef> found =
         value_path(named, segments, head, std::nullopt);

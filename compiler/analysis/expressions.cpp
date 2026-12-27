@@ -19,7 +19,6 @@
 #include <span>
 #include <string_view>
 #include <variant>
-#include <vector>
 
 namespace nex::analysis::detail {
 
@@ -144,15 +143,16 @@ void Walker::expression(const ExprWork& work, const PathExpr& path) {
     const Context& context = context_;
     const SegmentList segments = syntax().list(path.path.segments);
     const Span last = segments.back();
-    if (names_no_value(last)) {
+    const FoundName found_last = look_up(last);
+    if (found_last.deferred == names::DeferReason::wrong_kind) {
         report(kTypeMismatch, span_of(work.expr),
                std::format("`{}` is not a value", spelling(context, last)));
         set_type(work.expr, of(TypeKind::error));
         return;
     }
-    const std::optional<std::size_t> head = value_head(segments);
+    const std::optional<ValueHead> head = find_value(segments, found_last);
     if (!head) {
-        type_path(work, segments);
+        type_path(work, segments, found_last.symbol);
         return;
     }
     const std::expected<FoundMember, TypeRef> found =
@@ -167,27 +167,22 @@ void Walker::expression(const ExprWork& work, const PathExpr& path) {
     }
 }
 
-void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
+void Walker::type_path(const ExprWork& work, const SegmentList& segments,
+                       std::optional<names::SymbolId> symbol) {
     const Context& context = context_;
-    const Span last = segments.back();
-    const std::optional<names::SymbolId> symbol = resolved(last);
     if (!symbol) {
         set_type(work.expr, unresolved_path(segments));
         return;
     }
-    const std::string_view text = spelling(context, last);
+    const std::string_view text = spelling(context, segments.back());
     switch (names::symbol(context.resolution, *symbol).kind) {
         case SymbolKind::enum_case: {
             const std::expected<CaseUse, TypeRef> use =
                 path_case(work.expected, segments, *symbol, 0);
             case_value(work, use);
             if (use) {
-                std::vector<SegmentInfo> infos(
-                    segments.size(),
-                    SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
-                infos.back() = SegmentInfo{.target = tables().targets[work.expr.index],
-                                           .type = type_of(work.expr)};
-                keep_path(work.expr, infos);
+                fresh_path(work.expr, segments.size()).back() = SegmentInfo{
+                    .target = tables().targets[work.expr.index], .type = type_of(work.expr)};
             }
             return;
         }
@@ -207,11 +202,13 @@ void Walker::type_path(const ExprWork& work, const SegmentList& segments) {
 
 // A case of an enum with no type parameters is a value too, where a member follows it. The types
 // and modules before a value are passed over.
-std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const {
+std::optional<ValueHead> Walker::find_value(const SegmentList& segments,
+                                            std::optional<FoundName> last) const {
     const Context& context = context_;
     std::size_t index = 0;
     for (const Span segment : segments) {
-        const std::optional<names::SymbolId> symbol = resolved(segment);
+        const std::optional<names::SymbolId> symbol =
+            last && index + 1 == segments.size() ? last->symbol : resolved(segment);
         if (!symbol) {
             break;
         }
@@ -229,12 +226,12 @@ std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const
             case SymbolKind::self_value:
             case SymbolKind::field:
             case SymbolKind::constant:
-                return index;
+                return ValueHead{.index = index, .symbol = *symbol};
             case SymbolKind::enum_case:
                 if (index + 1 < segments.size() && named.module && named.parent) {
                     const auto own = declared_type(context, *named.parent);
                     if (own && type_table().arity(*own) == 0) {
-                        return index;
+                        return ValueHead{.index = index, .symbol = *symbol};
                     }
                 }
                 return std::nullopt;
@@ -243,6 +240,10 @@ std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const
         }
     }
     return std::nullopt;
+}
+
+std::optional<std::size_t> Walker::value_head(const SegmentList& segments) const {
+    return find_value(segments).transform([](const ValueHead& head) { return head.index; });
 }
 
 // A constant made of literals takes what is asked of it: of the value itself only, since a member
@@ -263,31 +264,28 @@ TypeRef Walker::typed_constant(names::SymbolId constant, TypeRef type,
 }
 
 std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const SegmentList& segments,
-                                                       std::size_t head,
+                                                       ValueHead head,
                                                        std::optional<TypeRef> expected) {
     const Context& context = context_;
-    const std::optional<names::SymbolId> value = resolved(segment_at(segments, head));
-    if (!value) {
-        return std::unexpected{of(TypeKind::error)};
-    }
-    const names::Symbol& named = names::symbol(context.resolution, *value);
-    std::optional<TypeRef> declared = declared_type(context, *value);
+    const auto [index, value] = head;
+    const names::Symbol& named = names::symbol(context.resolution, value);
+    std::optional<TypeRef> declared = declared_type(context, value);
     if (named.kind == SymbolKind::enum_case && named.parent) {
         declared = declared_type(context, *named.parent);
     }
     TypeRef type = declared.value_or(of(TypeKind::error));
     // A bare field has the type that the instance of its method or impl gives it.
     if (named.kind == SymbolKind::field && body_.self_type) {
-        type = member_type(*body_.self_type, *value);
+        type = member_type(*body_.self_type, value);
     }
     if (context.result.types.is_untyped(type)) {
-        const std::optional<TypeRef> wanted = head + 1 == segments.size() ? expected : std::nullopt;
-        type = typed_constant(*value, type, wanted, segment_at(segments, head));
+        const std::optional<TypeRef> wanted =
+            index + 1 == segments.size() ? expected : std::nullopt;
+        type = typed_constant(value, type, wanted, segment_at(segments, index));
     }
 
     // A module before the value has no target and no type.
-    std::vector<SegmentInfo> infos(
-        segments.size(), SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
+    const std::span<SegmentInfo> infos = fresh_path(expr, segments.size());
     std::expected<FoundMember, TypeRef> found{
         FoundMember{.target = Target{.kind = value_target(named.kind),
                                      .symbol = value,
@@ -295,13 +293,13 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
                                      .type = {}},
                     .type = type,
                     .method = false}};
-    infos[head] = SegmentInfo{.target = found->target, .type = type};
-    if (named.kind == SymbolKind::enum_case && !payload_types(context_, *value).empty()) {
-        report(kTypeMismatch, segment_at(segments, head),
+    infos[index] = SegmentInfo{.target = found->target, .type = type};
+    if (named.kind == SymbolKind::enum_case && !payload_types(context_, value).empty()) {
+        report(kTypeMismatch, segment_at(segments, index),
                std::format("`{}` takes arguments", named.name));
         found = std::unexpected{of(TypeKind::error)};
     }
-    for (std::size_t at = head + 1; found && at < segments.size(); ++at) {
+    for (std::size_t at = index + 1; found && at < segments.size(); ++at) {
         if (found->method) {
             report(kTypeMismatch, segment_at(segments, at - 1), "a method can only be called");
             found = std::unexpected{of(TypeKind::error)};
@@ -313,15 +311,14 @@ std::expected<FoundMember, TypeRef> Walker::value_path(ExprId expr, const Segmen
                                     .type = found->method ? of(TypeKind::error) : found->type};
         }
     }
-    keep_path(expr, infos);
     return found;
 }
 
-void Walker::keep_path(ExprId expr, std::span<const SegmentInfo> segments) {
-    const std::span<SegmentInfo> kept =
-        tables().paths.claim(expr.index, segments.size(),
-                             SegmentInfo{.target = std::nullopt, .type = of(TypeKind::error)});
-    std::ranges::copy(segments, kept.begin());
+std::span<SegmentInfo> Walker::fresh_path(ExprId expr, std::size_t segments) {
+    const SegmentInfo nothing{.target = std::nullopt, .type = of(TypeKind::error)};
+    const std::span<SegmentInfo> kept = tables().paths.claim(expr.index, segments, nothing);
+    std::ranges::fill(kept, nothing);  // a run that exists keeps what it held
+    return kept;
 }
 
 // A type parameter is a type, so it is no value by itself, and what follows it is looked up with
@@ -353,9 +350,9 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
     std::optional<names::SymbolId> before;
     Span before_at{};
     for (const Span segment : segments) {
-        const std::optional<names::SymbolId> symbol = resolved(segment);
-        if (symbol) {
-            before = symbol;
+        const FoundName found = look_up(segment);
+        if (found.symbol) {
+            before = found.symbol;
             before_at = segment;
             continue;
         }
@@ -367,11 +364,11 @@ TypeRef Walker::unresolved_path(const SegmentList& segments) {
             // A case that has no type arguments to take is no value to have a member.
             report(kCannotInfer, before_at,
                    std::format("nothing here gives the type arguments of `{}`", named.name));
-        } else if (deferred_reason(segment) == names::DeferReason::generic_type) {
+        } else if (found.deferred == names::DeferReason::generic_type) {
             report(kUnresolvedName, segment,
                    std::format("`{}` has no static fn or case `{}`", named.name,
                                spelling(context, segment)));
-        } else if (deferred_reason(segment) == names::DeferReason::library_member) {
+        } else if (found.deferred == names::DeferReason::library_member) {
             missing_library_member(*before, segment);
         } else if (named.kind == SymbolKind::function || named.kind == SymbolKind::method) {
             // The names pass leaves a member of these to a later check, as they have no type.

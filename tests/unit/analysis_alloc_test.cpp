@@ -14,12 +14,10 @@
 
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <optional>
 #include <print>
 #include <ranges>
 #include <span>
@@ -137,13 +135,13 @@ void expect_at_most(const std::string& source, std::uint64_t limit) {
     EXPECT_LE(first, limit);
 }
 
-TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 16192); }
+TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 15432); }
 
-TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 12644); }
+TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 10563); }
 
-TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 14823); }
+TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 14503); }
 
-TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 4954); }
+TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 4474); }
 
 // How many more allocations analyze makes for the second program than for the first.
 [[nodiscard]] std::uint64_t added_allocations(const std::string& smaller,
@@ -205,6 +203,37 @@ TEST(AnalysisAllocations, AParameterOfASignature) {
     };
     EXPECT_LE(added_allocations(function(kSmaller), function(2 * kSmaller)),
               (kSmaller * (1 + kForViews)) + kGrowth);
+}
+
+// A program whose function has the statement count times.
+[[nodiscard]] std::string repeated(std::string_view before, std::string_view statement,
+                                   std::size_t count) {
+    std::string text{before};
+    for (std::size_t k = 0; k < count; ++k) {
+        text += statement;
+    }
+    return text + "}\n";
+}
+
+// The segments of a path are written where they are kept, however many it has.
+TEST(AnalysisAllocations, APathOfAValue) {
+    constexpr std::string_view kBefore{"struct Inner { x: u32 }\nstruct Outer { inner: Inner }\n"
+                                       "fn f(a: u32, outer: Outer) {\n"};
+    for (const std::string_view statement : {"    _ = a\n", "    _ = outer.inner.x\n"}) {
+        SCOPED_TRACE(statement);
+        EXPECT_LE(added_allocations(repeated(kBefore, statement, kSmaller),
+                                    repeated(kBefore, statement, 2 * kSmaller)),
+                  kGrowth);
+    }
+}
+
+// Those of a path to a case are too.
+TEST(AnalysisAllocations, APathOfACase) {
+    constexpr std::string_view kBefore{"enum E { a, b }\nfn f() {\n"};
+    constexpr std::string_view kStatement{"    _ = E.b\n"};
+    EXPECT_LE(added_allocations(repeated(kBefore, kStatement, kSmaller),
+                                repeated(kBefore, kStatement, 2 * kSmaller)),
+              kGrowth);
 }
 
 // A list of one node is looked up from the stack. That the list is known leaves only what the

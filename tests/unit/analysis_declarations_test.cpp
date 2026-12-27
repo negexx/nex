@@ -550,6 +550,7 @@ struct Bound {
 
 [[nodiscard]] std::vector<std::string> types_of(const Typed& typed) {
     std::vector<std::string> all;
+    all.reserve(typed.analysis.types.size());
     for (std::uint32_t at = 0; at < typed.analysis.types.size(); ++at) {
         all.push_back(typed.analysis.types.spell(TypeRef{.index = at}, typed.checked.resolution));
     }

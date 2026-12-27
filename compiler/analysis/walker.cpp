@@ -573,15 +573,32 @@ TypeRef Walker::result_type(TypeRef success, TypeRef failure) {
                  .symbol = {}});
 }
 
-std::optional<names::DeferReason> Walker::deferred_reason(Span name) const noexcept {
+FoundName Walker::look_up(Span name) const noexcept {
     const Context& context = context_;
     const auto use =
         names::use_at(context.resolution.get().modules[body_.module.index], name.begin);
     if (!use) {
-        return std::nullopt;
+        return {};
+    }
+    if (const auto* found = std::get_if<names::Resolved>(&use->outcome)) {
+        return FoundName{.symbol = found->symbol, .deferred = std::nullopt};
     }
     const auto* deferred = std::get_if<names::Deferred>(&use->outcome);
-    return deferred != nullptr ? std::optional{deferred->reason} : std::nullopt;
+    return FoundName{.symbol = std::nullopt,
+                     .deferred =
+                         deferred != nullptr ? std::optional{deferred->reason} : std::nullopt};
+}
+
+std::optional<names::SymbolId> Walker::resolved(Span name) const noexcept {
+    return look_up(name).symbol;
+}
+
+std::optional<names::DeferReason> Walker::deferred_reason(Span name) const noexcept {
+    return look_up(name).deferred;
+}
+
+bool Walker::names_no_value(Span name) const noexcept {
+    return deferred_reason(name) == names::DeferReason::wrong_kind;
 }
 
 TypeKind Walker::kind_of(TypeRef type) const noexcept {
@@ -603,21 +620,6 @@ void Walker::set_type(ExprId expr, TypeRef type) {
     tables().expressions[expr.index] = ExprInfo{.type = type, .converted = std::nullopt};
     Context& context = context_;
     context.written.expressions.emplace_back(body_.module, expr);
-}
-
-std::optional<names::SymbolId> Walker::resolved(Span name) const noexcept {
-    const Context& context = context_;
-    const auto use =
-        names::use_at(context.resolution.get().modules[body_.module.index], name.begin);
-    if (!use) {
-        return std::nullopt;
-    }
-    const auto* found = std::get_if<names::Resolved>(&use->outcome);
-    return found != nullptr ? std::optional{found->symbol} : std::nullopt;
-}
-
-bool Walker::names_no_value(Span name) const noexcept {
-    return deferred_reason(name) == names::DeferReason::wrong_kind;
 }
 
 }  // namespace nex::analysis::detail

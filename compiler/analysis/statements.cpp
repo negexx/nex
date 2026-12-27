@@ -82,8 +82,8 @@ void Walker::bind(const StmtWork& work, std::optional<TypeId> written, ExprId in
         require_at(init, *annotated, site, span_of(init), kTypeMismatch);
     }
     const TypeRef type = annotated.value_or(type_of(init));
-    set_binding(work.stmt, type);
-    const auto local = context.queries.declared(body_.module, names::SymbolKind::local, work.stmt);
+    const std::optional<names::SymbolId> local = local_of(work.stmt);
+    set_binding(work.stmt, local, type);
     if (constant && local) {
         // One with a mistake has no value, so that the mistake is reported once.
         const bool sound = work.reports == context.reports.size();
@@ -105,10 +105,15 @@ void Walker::statement(const StmtWork& work, const ComptimeAssert& asserted) {
     }
 }
 
-void Walker::set_binding(StmtId stmt, TypeRef type) {
+std::optional<names::SymbolId> Walker::local_of(StmtId stmt) const {
+    const Context& context = context_;
+    return context.queries.declared(body_.module, names::SymbolKind::local, stmt);
+}
+
+void Walker::set_binding(StmtId stmt, std::optional<names::SymbolId> local, TypeRef type) {
     Context& context = context_;
     tables().bindings.insert_or_assign(stmt, type);
-    if (const auto local = context.queries.declared(body_.module, names::SymbolKind::local, stmt)) {
+    if (local) {
         context.declared.symbols[local->index] = type;
     }
 }
@@ -159,16 +164,12 @@ std::optional<AssignedLocal> Walker::assigned_local(ExprId place) const {
         return std::nullopt;
     }
     const SegmentList segments = syntax().list(path->path.segments);
-    const std::optional<std::size_t> head = value_head(segments);
+    const std::optional<ValueHead> head = find_value(segments);
     // A field has the type that its struct declares, and a generic one is not solved yet.
-    if (!head || *head + 1 != segments.size()) {
+    if (!head || head->index + 1 != segments.size()) {
         return std::nullopt;
     }
-    const std::optional<names::SymbolId> named = resolved(segments.back());
-    if (!named) {
-        return std::nullopt;
-    }
-    const names::Symbol& symbol = names::symbol(context.resolution, *named);
+    const names::Symbol& symbol = names::symbol(context.resolution, head->symbol);
     const auto* stmt = std::get_if<StmtId>(&symbol.site);
     if (symbol.kind != names::SymbolKind::local || stmt == nullptr) {
         return std::nullopt;
@@ -177,7 +178,7 @@ std::optional<AssignedLocal> Walker::assigned_local(ExprId place) const {
     if (binding == nullptr || binding->type) {
         return std::nullopt;
     }
-    return AssignedLocal{.stmt = *stmt, .symbol = *named, .depth = depth};
+    return AssignedLocal{.stmt = *stmt, .symbol = head->symbol, .depth = depth};
 }
 
 // The type of the variable is read here and not from the place, which was typed before the value:
@@ -220,7 +221,7 @@ void Walker::assign(const Assignment& assignment) {
             data.arguments = type_table().list(std::array{known});
             known = type_table().intern(data);
         }
-        set_binding(local->stmt, known);
+        set_binding(local->stmt, local->symbol, known);
     }
     if (type_table().has_handed_off(part)) {
         agree_assigned(*local, part, assignment.value);
@@ -294,7 +295,7 @@ void Walker::statement(const StmtWork& work, const For& loop) {
         resume(work);
         push(to_first ? loop.from : loop.to, type_of(first));
     } else {
-        set_binding(work.stmt, counter_type(loop));
+        set_binding(work.stmt, local_of(work.stmt), counter_type(loop));
         push(loop.body);
     }
 }

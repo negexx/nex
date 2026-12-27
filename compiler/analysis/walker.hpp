@@ -270,6 +270,18 @@ enum class CallForm : std::uint8_t {
     return segments[static_cast<std::ptrdiff_t>(index)];
 }
 
+// What name resolution says of one name.
+struct FoundName {
+    std::optional<names::SymbolId> symbol;       // what it resolved to
+    std::optional<names::DeferReason> deferred;  // why it was left to the checker
+};
+
+// The segment of a path that names a value, with only types and modules before it.
+struct ValueHead {
+    std::size_t index{};
+    names::SymbolId symbol;
+};
+
 // What the signature of a generic function or method says of the type parameters that a use of it
 // binds, what a struct or enum says of its own, and what a struct literal or an enum case says of
 // those of its struct or enum. Found once for each.
@@ -728,7 +740,10 @@ private:
     void set_type(ExprId expr, TypeRef type);
     // Result<success, failure>, or error when either of them is.
     [[nodiscard]] TypeRef result_type(TypeRef success, TypeRef failure);
-    // What name resolution found for the name at that span of the body's module.
+    // What name resolution says of the name at that span of the body's module. This and each of the
+    // three below is one lookup, so what needs two answers looks up once and keeps this.
+    [[nodiscard]] FoundName look_up(Span name) const noexcept;
+    // The symbol that the name resolved to.
     [[nodiscard]] std::optional<names::SymbolId> resolved(Span name) const noexcept;
     // Why name resolution left the name to the checker; nullopt for one that it resolved.
     [[nodiscard]] std::optional<names::DeferReason> deferred_reason(Span name) const noexcept;
@@ -808,9 +823,14 @@ private:
     void expression(const ExprWork& work, const Paren& paren);
     void expression(const ExprWork& work, const SelfExpr& self);
     void expression(const ExprWork& work, const PathExpr& path);
-    // A path that no value heads: a case, or what is no value.
-    void type_path(const ExprWork& work, const SegmentList& segments);
-    // The position of the first segment that names a value, when only modules are before it.
+    // A path that no value heads: a case, or what is no value. symbol: what its last segment names.
+    void type_path(const ExprWork& work, const SegmentList& segments,
+                   std::optional<names::SymbolId> symbol);
+    // The first segment that names a value, when only types and modules are before it. last: what
+    // the last segment was found to be, where the caller has looked it up.
+    [[nodiscard]] std::optional<ValueHead>
+    find_value(const SegmentList& segments, std::optional<FoundName> last = std::nullopt) const;
+    // The position of that segment.
     [[nodiscard]] std::optional<std::size_t> value_head(const SegmentList& segments) const;
     // The type that a use of a constant made of literals takes; wanted is what is asked of it.
     [[nodiscard]] TypeRef typed_constant(names::SymbolId constant, TypeRef type,
@@ -819,10 +839,11 @@ private:
     // error is the type of a path that failed.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_path(ExprId expr,
                                                                  const SegmentList& segments,
-                                                                 std::size_t head,
+                                                                 ValueHead head,
                                                                  std::optional<TypeRef> expected);
-    // Records the segments of a path in ModuleTypes::paths. A path has as many at every record.
-    void keep_path(ExprId expr, std::span<const SegmentInfo> segments);
+    // The record of a path in ModuleTypes::paths, with every segment set to no target and no type,
+    // whatever an earlier record says. A path has as many segments at every record.
+    [[nodiscard]] std::span<SegmentInfo> fresh_path(ExprId expr, std::size_t segments);
     // What a path that did not resolve gives: NX0301 for a member of a built-in type name that the
     // appendix does not describe (R13).
     [[nodiscard]] TypeRef unresolved_path(const SegmentList& segments);
@@ -909,7 +930,7 @@ private:
     void begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path);
     // A call of a path that begins at a value: a method, or something that is no function.
     void begin_value_path_call(const ExprWork& work, const Call& call, const SegmentList& segments,
-                               std::size_t head);
+                               ValueHead head);
     // After the base of a member callee is typed.
     void begin_member_call(const ExprWork& work, const Call& call, const Member& access);
     void begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
@@ -1381,8 +1402,10 @@ private:
     void statement(const StmtWork& work, const ComptimeAssert& asserted);
     // A let, var or const: the annotation, the initializer and the type of the binding.
     void bind(const StmtWork& work, std::optional<TypeId> written, ExprId init, bool constant);
-    // Records the type of the binding of a let, var, const or for.
-    void set_binding(StmtId stmt, TypeRef type);
+    // The variable that a let, var, const or for declares.
+    [[nodiscard]] std::optional<names::SymbolId> local_of(StmtId stmt) const;
+    // Records the type of the binding of one, whose variable is local.
+    void set_binding(StmtId stmt, std::optional<names::SymbolId> local, TypeRef type);
     // The type of the counter of a for, whose bounds are typed.
     [[nodiscard]] TypeRef counter_type(const For& loop);
 
