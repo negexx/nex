@@ -360,12 +360,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "high",
-      "startedAt": "2026-12-27T10:22:03.785Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b330ad2b-2caf-4ae3-b331-9e582e90a2e6",
+      "evidence": "33587f9 plus a test-only cleanup; official check t9 exit 0 (38/38); reviewer pass, no blockers or majors"
     },
     {
       "id": "t10",
@@ -1166,6 +1169,24 @@
       "at": "2026-12-27T10:22:03.798Z",
       "action": "start",
       "key": "t9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:03:37.277Z",
+      "key": "t9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:05:21.622Z",
+      "key": "t9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:05:25.464Z",
+      "action": "done",
+      "key": "t9",
+      "note": "33587f9 plus a test-only cleanup; official check t9 exit 0 (38/38); reviewer pass, no blockers or majors"
     }
   ],
   "challengeRequired": true,
