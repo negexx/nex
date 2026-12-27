@@ -7,8 +7,9 @@
 
 extern "C" {
 
-// Where a trap happened. The path is UTF-8 without a final NUL. Lines and columns count from 1,
-// and the end is just past the range.
+// Where a trap happened. The path has no final NUL. It is UTF-8 for a module of a package; for a
+// file on its own it is as the argument names it, which on Windows is in the code page. Lines and
+// columns count from 1, and the end is just past the range.
 struct RtSite {
     const char* path;
     std::uint64_t path_length;

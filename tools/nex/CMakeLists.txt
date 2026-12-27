@@ -35,6 +35,8 @@ add_library(nex_cli STATIC build.cpp check.cpp package_load.cpp package_root.cpp
     source_input.cpp ${nex_backend} ${nex_native_path})
 if(NEX_ENABLE_LLVM)
     target_link_libraries(nex_cli PRIVATE nex_llvm)
+    # A program that nex builds needs nex_rt, so that building nex alone is enough.
+    add_dependencies(nex_cli nex_rt)
 endif()
 target_include_directories(nex_cli PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_cli PUBLIC nex_support nex_options)

@@ -6,6 +6,7 @@
 
 #include <gtest/gtest.h>
 #include <processenv.h>
+#include <winnls.h>
 
 #include <array>
 #include <cstddef>
@@ -261,6 +262,23 @@ TEST_F(NativeBuild, AnArgumentMayHaveSpacesAndLetters) {
     fs::create_directory(work() / name);
     expect_built({L"-o", name + L"/" + name, name + L".nex"});
     EXPECT_EQ(names_in(work() / name), Names{name});
+}
+
+// Windows gives nex its arguments in the code page, and would put a like letter for one that the
+// page lacks: the Latin A with a line above arrives as a plain A, the name of another file.
+TEST_F(NativeBuild, ALetterThatTheCodePageLacksIsRefused) {
+    if (GetACP() != 1252) {
+        GTEST_SKIP() << "the letter is chosen for code page 1252";
+    }
+    write_text(work() / "a.nex", kProgram);
+    write_text(work() / "A.exe", "another file");
+    const Names before = names_in(work());
+    const Ended ended = build({L"-o", L"\u0100.exe", L"a.nex"});
+    EXPECT_EQ(ended.status, 2U);
+    EXPECT_TRUE(ended.output.starts_with("nex: an argument has a character that the code page"))
+        << ended.output;
+    EXPECT_EQ(read_text(work() / "A.exe"), "another file");
+    EXPECT_EQ(names_in(work()), before);
 }
 
 // The name of the output is as it is given, whatever it looks like.

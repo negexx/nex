@@ -17,6 +17,7 @@
 #include <handleapi.h>
 #include <minwinbase.h>
 #include <minwindef.h>
+#include <processenv.h>
 #include <stringapiset.h>
 #include <winbase.h>
 #include <winerror.h>
@@ -95,6 +96,27 @@ std::expected<std::filesystem::path, std::error_code> native_path(std::string_vi
         return std::unexpected(last_windows_error());
     }
     return std::filesystem::path{std::move(wide)};
+}
+
+bool arguments_are_exact() noexcept {
+    // Every character is in this one.
+    if (GetACP() == CP_UTF8) {
+        return true;
+    }
+    std::wstring_view line{GetCommandLineW()};
+    // The name of the program is passed over: it names no file that nex reads or writes.
+    const bool is_quoted = line.starts_with(L'"');
+    const std::size_t end = line.find(is_quoted ? L'"' : L' ', is_quoted ? 1 : 0);
+    line.remove_prefix(end == std::wstring_view::npos ? line.size() : end + 1);
+    if (line.empty()) {
+        return true;
+    }
+    // A command line is at most 32,767 units, so the int that the API takes holds its length.
+    BOOL used_default = FALSE;
+    const int size =
+        WideCharToMultiByte(CP_ACP, WC_NO_BEST_FIT_CHARS, line.data(),
+                            static_cast<int>(line.size()), nullptr, 0, nullptr, &used_default);
+    return size != 0 && used_default == FALSE;
 }
 
 // The letter of a drive is ASCII, and no lead byte of a double-byte code page is.
