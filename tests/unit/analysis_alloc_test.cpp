@@ -297,6 +297,42 @@ TEST(AnalysisAllocations, TheHandlingOfABodyLikeTheOneBefore) {
     }
 }
 
+// The most bytes that are live at once inside one analyze of the program, over those before it.
+[[nodiscard]] std::int64_t peak_of(const std::string& source) {
+    const names_fixture::Checked checked = names_fixture::check({{.path = "main", .text = source}});
+    EXPECT_EQ(names_fixture::reported(checked), std::vector<names_fixture::Reported>{});
+    static_cast<void>(allocations_of(checked));
+    nex_test::reset_peak();
+    const std::int64_t before = nex_test::alloc_stats().live_bytes;
+    static_cast<void>(allocations_of(checked));
+    return nex_test::alloc_stats().peak_live_bytes - before;
+}
+
+// What is kept for an expression while bodies are typed is its record and two bytes of marks: the
+// log of typed expressions holds those of one body. Parentheses record nothing but their type.
+TEST(AnalysisAllocations, TheStateOfAnExpression) {
+    constexpr std::size_t kDepth = 60;
+    constexpr std::size_t kStatements = 4;
+    const auto functions = [](std::size_t count) {
+        const std::string statement =
+            "    _ = " + std::string(kDepth, '(') + "a" + std::string(kDepth, ')') + "\n";
+        std::string text;
+        for (std::size_t k = 0; k < count; ++k) {
+            text += repeated(std::format("fn f{}(a: u32) {{\n", k), statement, kStatements);
+        }
+        return text;
+    };
+    constexpr std::size_t kFunctions = 200;
+    constexpr std::size_t kAdded = kFunctions * kStatements * (kDepth + 1);
+    const std::int64_t added = peak_of(functions(2 * kFunctions)) - peak_of(functions(kFunctions));
+    const double each = static_cast<double>(added) / static_cast<double>(kAdded);
+    std::println("{:.2f} bytes of peak for each added expression", each);
+    if (!kRecordedCompiler) {
+        GTEST_SKIP() << "no limit is recorded for this build";
+    }
+    EXPECT_LE(each, 30.0);
+}
+
 // A list of one node is looked up from the stack. That the list is known leaves only what the
 // lookup itself would allocate.
 TEST(AnalysisAllocations, AKnownListOfOneNode) {

@@ -217,22 +217,36 @@ struct SourceSearch {
     Shape shape;  // of the expression that is looked at, for its vectors
 };
 
-// What synthesizes has found of one expression.
+// What synthesizes has found of one expression. There is one for each expression of the package,
+// so its fields are bit-fields.
 struct SourceMark {
-    std::optional<Source> source;
-    bool open{};            // its parts are being found
-    bool waited{};          // a source waited for it: with no type yet, it is being typed
-    bool wide{};            // an integer literal in it is beyond i64: literals that nothing types
-                            // are u64
-    bool array{};           // an array literal with elements, or a match of one
-    bool patterns_bound{};  // of a match
+    Source source : 2 {};  // once found is set
+    bool found : 1 {};
+    bool open : 1 {};            // its parts are being found
+    bool waited : 1 {};          // a source waited for it: with no type yet, it is being typed
+    bool wide : 1 {};            // an integer literal in it is beyond i64: literals that nothing
+                                 // types are u64
+    bool array : 1 {};           // an array literal with elements, or a match of one
+    bool patterns_bound : 1 {};  // of a match
     // Literals give a type here: the source is theirs, or it is the context and literals fix a
     // part that is put together with what needs one.
-    bool literals{};
+    bool literals : 1 {};
     // Literals in it are inside a type of their own, such as Option: no scalar is its type, so it
     // can lead, and cannot be asked for the default of a literal.
-    bool wraps{};
+    bool wraps : 1 {};
 };
+
+static_assert(sizeof(SourceMark) <= 2);
+
+// The source that the mark has, or that of a value with a type of its own where it is not found.
+[[nodiscard]] constexpr Source source_in(const SourceMark& mark) noexcept {
+    return mark.found ? mark.source : Source::itself;
+}
+
+constexpr void set_source(SourceMark& mark, Source source) noexcept {
+    mark.source = source;
+    mark.found = true;
+}
 
 // What the values that have to be of one type say of it, where it is not solved or a part of it
 // is not.
@@ -696,6 +710,9 @@ private:
     void check_test(names::ModuleId module, StmtId body);
 
     // The stack (walker.cpp).
+    // Empties Context::written of the expressions and written types that were typed before. Only
+    // where no use is under way, as a use holds places in the log of expressions.
+    void empty_logs() noexcept;
     void run();
     void step(const ExprWork& work);
     void step(const StmtWork& work);

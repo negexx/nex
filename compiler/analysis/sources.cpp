@@ -72,7 +72,7 @@ struct Combined {
     Combined all;
     for (const ExprRef part : parts) {
         const SourceMark& mark = mark_in(marks, part);
-        all.source = std::max(all.source, mark.source.value_or(Source::itself));
+        all.source = std::max(all.source, source_in(mark));
         all.literals = all.literals || mark.literals;
         all.wide = all.wide || mark.wide;
         all.array = all.array || mark.array;
@@ -109,7 +109,7 @@ void decide(const ShapeRules& rules, std::span<const ExprRef> parts,
     if (rules.constant_use && all.source == Source::context) {
         all.source = Source::itself;
     }
-    mark.source = all.source;
+    set_source(mark, all.source);
     mark.literals = of_literals(all.source) || (all.source == Source::context && all.literals);
     mark.wide = rules.constant_wide.value_or(all.wide) && !rules.negated;
     mark.array = rules.array || (rules.passes_array && all.array);
@@ -191,7 +191,7 @@ void mark_literal(SourceMark& mark, const Context& context, ExprRef at, const Li
         mark.wide = is_wide(spelling(context, syntax_tree.span(syntax_tree.expr(at.expr).span)));
     }
     mark.literals = of_literals(source);
-    mark.source = source;
+    set_source(mark, source);
 }
 
 // Whether parts can decide the source of an expression of that kind. A path is not asked about:
@@ -223,7 +223,7 @@ void mark_literal(SourceMark& mark, const Context& context, ExprRef at, const Li
 // makes types, so it is left to its shape, which is looked at in its turn.
 bool Walker::source_found(ExprRef at) {
     SourceMark& mark = sources_[at.module.index][at.expr.index];
-    if (mark.source) {
+    if (mark.found) {
         return true;
     }
     const Context& context = context_;
@@ -231,18 +231,18 @@ bool Walker::source_found(ExprRef at) {
     if (const auto* literal = std::get_if<Literal>(&data)) {
         mark_literal(mark, context, at, *literal);
     } else if (std::holds_alternative<ContextCase>(data)) {
-        mark.source = Source::context;
+        set_source(mark, Source::context);
     } else if (const auto* path = std::get_if<PathExpr>(&data)) {
         const names::Symbol* named = named_by(context, at.module, *path);
         if (named != nullptr &&
             (named->kind == SymbolKind::enum_case || unannotated_initializer(*named))) {
             return false;
         }
-        mark.source = Source::itself;
+        set_source(mark, Source::itself);
     } else if (has_parts(data)) {
         return false;
     } else {
-        mark.source = Source::itself;
+        set_source(mark, Source::itself);
     }
     return true;
 }
@@ -326,7 +326,7 @@ Source Walker::source_of(ExprRef root) {
         // With no wait, nothing is given back.
         static_cast<void>(find_sources(search_.stack, from, false));
     }
-    return sources_[root.module.index][root.expr.index].source.value_or(Source::itself);
+    return source_in(sources_[root.module.index][root.expr.index]);
 }
 
 // An expression with parts that are not found is looked at twice, and a shape that took lookups is

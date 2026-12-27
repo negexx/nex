@@ -272,14 +272,15 @@
         "tests/unit/analysis_results_test.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "high",
-      "startedAt": "2026-12-27T09:19:05.937Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "e63a9318-e2cf-4917-9ce0-31f47ea74bb0",
+      "evidence": "commit 93e737a; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 9a7750d mixed -5.45%, functions -14.70%, types -5.39%, modules -5.05%; binding bytes -58% to -74%, signature bytes -25%; reviewer pass, 4 minors fixed (compare and timing ran before those fixes)"
     },
     {
       "id": "s8",
@@ -301,11 +302,14 @@
         "compiler/analysis/sources.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T11:12:24.936Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s9",
@@ -704,6 +708,23 @@
       "action": "check",
       "at": "2026-12-27T11:12:16.211Z",
       "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:12:24.195Z",
+      "action": "done",
+      "key": "s7",
+      "note": "commit 93e737a; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 9a7750d mixed -5.45%, functions -14.70%, types -5.39%, modules -5.05%; binding bytes -58% to -74%, signature bytes -25%; reviewer pass, 4 minors fixed (compare and timing ran before those fixes)"
+    },
+    {
+      "at": "2026-12-27T11:12:24.938Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:12:51.594Z",
+      "key": "s8",
       "note": "passed (exit 0)"
     }
   ],

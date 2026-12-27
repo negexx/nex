@@ -52,6 +52,12 @@ Walker::Walker(Context& context, Learned& learned)
 }
 
 void Walker::check_bodies() {
+    // The declarations and constants have grown the logs to their own sizes. Their storage is
+    // freed here, once; from here on each log keeps that of the largest body. A braced empty list
+    // would keep the storage, so each is given an empty vector.
+    Context& logged = context_;
+    logged.written.expressions = decltype(Written::expressions){};
+    logged.written.types = decltype(Written::types){};
     const Context& context = context_;
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
@@ -87,6 +93,7 @@ void Walker::check_item(ModuleId module, DeclId id) {
         }
     };
     if (const auto* asserted = std::get_if<ComptimeAssert>(&data)) {
+        empty_logs();
         check_assert(module, id, *asserted);
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         check_function(module, *fn);
@@ -100,6 +107,7 @@ void Walker::check_item(ModuleId module, DeclId id) {
 }
 
 void Walker::check_function(ModuleId module, FnId fn) {
+    empty_logs();
     const Context& context = context_;
     const std::optional<names::Signature> signature = context.queries.function(module, fn);
     if (!signature) {
@@ -194,6 +202,7 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
 }
 
 void Walker::check_test(ModuleId module, StmtId body) {
+    empty_logs();
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
@@ -201,6 +210,16 @@ void Walker::check_test(ModuleId module, StmtId body) {
     push(body);
     run();
     handling_.check(module, FnBody{body});
+}
+
+// The logs are read by forget, in a component of needs, which empties them itself, and from the
+// place where a use began, by the net of that use. A function, test or assertion starts from
+// check_bodies alone, after the run of the one before has left no work: no use is under way, and
+// every place that is held later is taken after this.
+void Walker::empty_logs() noexcept {
+    Context& context = context_;
+    context.written.expressions.clear();
+    context.written.types.clear();
 }
 
 void Walker::run() {
