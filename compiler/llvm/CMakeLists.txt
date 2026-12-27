@@ -2,7 +2,8 @@
 # NEX_ENABLE_LLVM=ON. LLVM's headers and libraries are private to this library and its tests. Headers
 # are included as "llvm/<name>.hpp" from the include root compiler/.
 add_library(nex_llvm STATIC
-    target.cpp symbols.cpp function.cpp values.cpp aggregates.cpp constants.cpp traps.cpp emit.cpp)
+    target.cpp symbols.cpp function.cpp values.cpp aggregates.cpp builtins.cpp
+    cleanup.cpp constants.cpp traps.cpp emit.cpp)
 target_include_directories(nex_llvm PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 # The runtime's contract is included as "runtime/nex_rt.hpp".
 target_include_directories(nex_llvm PRIVATE "${PROJECT_SOURCE_DIR}")

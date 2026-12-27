@@ -1,0 +1,204 @@
+#include "ir/ir.hpp"
+#include "llvm/function.hpp"
+
+#include <llvm/ADT/ArrayRef.h>
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constants.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/Function.h>
+#include <llvm/IR/GlobalValue.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Instructions.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Value.h>
+#include <llvm/Support/Alignment.h>
+#include <llvm/Support/CodeGen.h>
+
+#include <algorithm>
+#include <cstdint>
+#include <expected>
+#include <format>
+#include <vector>
+
+namespace nex::native {
+namespace {
+
+// The function that cleans up a value of the type, which is not a File, at the address it takes.
+// The first use of one declares it, and define_drops gives it its body.
+[[nodiscard]] llvm::Function* drop_function(Program& program, ir::TypeId type) {
+    llvm::Function*& known = program.drops[type];
+    if (known == nullptr) {
+        llvm::LLVMContext& context = program.out->getContext();
+        known = llvm::Function::Create(
+            llvm::FunctionType::get(llvm::Type::getVoidTy(context),
+                                    {llvm::PointerType::getUnqual(context)}, false),
+            llvm::GlobalValue::InternalLinkage, std::format("drop${}", type.index), *program.out);
+        known->setUWTableKind(llvm::UWTableKind::Default);
+        program.undefined_drops.push_back(type);
+    }
+    return known;
+}
+
+// Builds the body of one of those functions.
+class DropEmitter {
+public:
+    DropEmitter(Program& program, ir::TypeId type)
+        : program_{&program}, type_{type}, into_{drop_function(program, type)},
+          builder_{program.out->getContext()} {}
+
+    [[nodiscard]] Done run() {
+        builder_.SetInsertPoint(new_block("entry"));
+        Done done = drop_parts();
+        builder_.CreateRetVoid();
+        return done;
+    }
+
+private:
+    [[nodiscard]] llvm::BasicBlock* new_block(const char* name) {
+        return llvm::BasicBlock::Create(builder_.getContext(), name, into_);
+    }
+
+    [[nodiscard]] Done drop_part(std::uint64_t offset, ir::TypeId type) {
+        return drop_value(*program_, builder_, offset_by(builder_, into_->getArg(0), offset), type);
+    }
+
+    [[nodiscard]] Done drop_parts() {
+        const ir::Type& type = program_->module->types.get(type_);
+        switch (type.kind) {
+            case ir::TypeKind::structure:
+                return drop_fields(type.structure);
+            case ir::TypeKind::enumeration:
+                return drop_active_case(type.enumeration);
+            case ir::TypeKind::array:
+                return drop_elements(type);
+            default:
+                return std::unexpected("a value to clean up has no parts");
+        }
+    }
+
+    [[nodiscard]] Done drop_fields(ir::StructId id) {
+        const std::vector<ir::Field>& fields = program_->module->structs[id.index].fields;
+        for (auto at = static_cast<std::uint32_t>(fields.size()); at > 0; --at) {
+            if (Done done =
+                    drop_part(program_->layouts.field_offset(id, at - 1), fields[at - 1].type);
+                !done) {
+                return done;
+            }
+        }
+        return {};
+    }
+
+    // Only a case that owns something has a block of its own.
+    [[nodiscard]] Done drop_active_case(ir::EnumId id) {
+        const std::vector<ir::Case>& cases = program_->module->enums[id.index].cases;
+        llvm::IntegerType* const tag_type = builder_.getIntNTy(program_->layouts.tag_bytes(id) * 8);
+        llvm::Value* const tag = builder_.CreateAlignedLoad(
+            tag_type, into_->getArg(0), llvm::Align{program_->layouts.of(type_).align}, "tag");
+        llvm::BasicBlock* const done_block = new_block("done");
+        llvm::SwitchInst* const choice = builder_.CreateSwitch(tag, done_block);
+        for (std::uint32_t at = 0; at < cases.size(); ++at) {
+            const std::vector<ir::TypeId>& payloads = cases[at].payloads;
+            if (std::ranges::none_of(
+                    payloads, [this](ir::TypeId type) { return program_->cleanup.needs(type); })) {
+                continue;
+            }
+            llvm::BasicBlock* const chosen = new_block("case");
+            choice->addCase(llvm::ConstantInt::get(tag_type, at), chosen);
+            builder_.SetInsertPoint(chosen);
+            if (Done done = drop_payloads(id, at, payloads); !done) {
+                return done;
+            }
+            builder_.CreateBr(done_block);
+        }
+        builder_.SetInsertPoint(done_block);
+        return {};
+    }
+
+    [[nodiscard]] Done drop_payloads(ir::EnumId id, std::uint32_t of_case,
+                                     const std::vector<ir::TypeId>& payloads) {
+        for (auto at = static_cast<std::uint32_t>(payloads.size()); at > 0; --at) {
+            if (Done done = drop_part(program_->layouts.payload_offset(id, of_case, at - 1),
+                                      payloads[at - 1]);
+                !done) {
+                return done;
+            }
+        }
+        return {};
+    }
+
+    // A loop from the last element to the first, as an array may be long.
+    [[nodiscard]] Done drop_elements(const ir::Type& array) {
+        llvm::BasicBlock* const check = new_block("check");
+        llvm::BasicBlock* const element = new_block("element");
+        llvm::BasicBlock* const done_block = new_block("done");
+        llvm::Type* const count = builder_.getInt64Ty();
+        llvm::Value* const left = builder_.CreateAlloca(count, nullptr, "left");
+        builder_.CreateStore(builder_.getInt64(array.length), left);
+        builder_.CreateBr(check);
+
+        builder_.SetInsertPoint(check);
+        llvm::Value* const is_done =
+            builder_.CreateICmpEQ(builder_.CreateLoad(count, left), builder_.getInt64(0));
+        builder_.CreateCondBr(is_done, done_block, element);
+
+        builder_.SetInsertPoint(element);
+        llvm::Value* const index =
+            builder_.CreateSub(builder_.CreateLoad(count, left), builder_.getInt64(1), "index");
+        builder_.CreateStore(index, left);
+        const std::uint64_t stride = program_->layouts.of(array.element).size;
+        llvm::Value* const address =
+            builder_.CreateGEP(builder_.getInt8Ty(), into_->getArg(0),
+                               builder_.CreateMul(index, builder_.getInt64(stride)));
+        Done done = drop_value(*program_, builder_, address, array.element);
+        builder_.CreateBr(check);
+
+        builder_.SetInsertPoint(done_block);
+        return done;
+    }
+
+    Program* program_;
+    ir::TypeId type_;
+    llvm::Function* into_;
+    llvm::IRBuilder<> builder_;
+};
+
+}  // namespace
+
+Done drop_value(Program& program, llvm::IRBuilder<>& builder, llvm::Value* address,
+                ir::TypeId type) {
+    if (!program.cleanup.needs(type)) {
+        return {};
+    }
+    const ir::TypeKind kind = program.module->types.get(type).kind;
+    if (kind == ir::TypeKind::buffer || kind == ir::TypeKind::string) {
+        return not_lowered("the cleanup of a Buffer or String");
+    }
+    if (kind != ir::TypeKind::file) {
+        builder.CreateCall(drop_function(program, type), {address});
+        return {};
+    }
+    const llvm::FunctionCallee drop = program.out->getOrInsertFunction(
+        "nex_rt_file_drop", builder.getVoidTy(), builder.getPtrTy());
+    builder.CreateCall(drop, {builder.CreateAlignedLoad(builder.getPtrTy(), address,
+                                                        llvm::Align{kWordBytes}, "file")});
+    return {};
+}
+
+Done define_drops(Program& program) {
+    while (!program.undefined_drops.empty()) {
+        const ir::TypeId type = program.undefined_drops.back();
+        program.undefined_drops.pop_back();
+        if (Done done = DropEmitter(program, type).run(); !done) {
+            return done;
+        }
+    }
+    return {};
+}
+
+Done FunctionEmitter::lower(const ir::Drop& drop) {
+    return locate(drop.place).and_then([&](const Located& at) {
+        return drop_value(*program_, builder_, at.address, at.type);
+    });
+}
+
+}  // namespace nex::native

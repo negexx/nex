@@ -88,4 +88,7 @@ private:
 // each disagreement. Neighbours with one source share a program.
 void expect_agreement(std::span<const Case> cases);
 
+// The same for cases of one program that the test lowered by itself.
+void expect_agreement(const Made& made, std::span<const Case> cases);
+
 }  // namespace nex::native

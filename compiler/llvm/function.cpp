@@ -106,6 +106,7 @@ std::expected<llvm::SmallVector<llvm::Type*, 2>, std::string> scalars_of(llvm::L
         case boolean:
             return Types{llvm::Type::getInt8Ty(context)};
         case reference:
+        case file:
             return Types{llvm::PointerType::getUnqual(context)};
         case view:
         case view_mut:
@@ -115,8 +116,6 @@ std::expected<llvm::SmallVector<llvm::Type*, 2>, std::string> scalars_of(llvm::L
             return not_lowered("a Buffer");
         case ir::TypeKind::string:
             return not_lowered("a String");
-        case file:
-            return not_lowered("a File");
         default:
             return Types{};  // void, and what is in memory
     }
@@ -486,13 +485,6 @@ Done FunctionEmitter::lower(const ir::Call& call) {
         store_to(dst.address, dst.type, given);
     }
     return {};
-}
-
-Done FunctionEmitter::lower(const ir::CallBuiltin& call) {
-    if (call.builtin == ir::Builtin::get) {
-        return lower_get(call);
-    }
-    return not_lowered(ir::to_string(call.builtin));
 }
 
 }  // namespace nex::native

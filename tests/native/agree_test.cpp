@@ -1,11 +1,13 @@
 // Native code against the interpreter. NativeImage has the memory that a call is given and leaves,
 // with no native code: the test stands in for the function. Every expected byte, offset and text is
 // written by hand.
+#include "analysis_fixture.hpp"
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"
 #include "ir/ir.hpp"
 #include "ir_fixture.hpp"
 #include "llvm/native.hpp"
+#include "lower/lower.hpp"
 #include "lower_fixture.hpp"
 #include "native/agree_cases.hpp"
 #include "native/harness.hpp"
@@ -447,6 +449,56 @@ TEST(NativeAgree, ATagOfTwoBytes) {
     const std::string source = cases::many_source();
     expect_agreement(cases::many_cases(source));
 }
+
+// ----- NativeAgree: File -----
+
+void expect_file_agreement(std::span<const cases::FileProgram> programs) {
+    for (const cases::FileProgram& of : programs) {
+        SCOPED_TRACE(of.program);
+        const std::string source = cases::source_of(of);
+        expect_agreement(cases::file_cases(source, of.runs));
+    }
+}
+
+TEST(NativeAgree, CleanupOfBindingsAndParameters) {
+    expect_file_agreement(cases::binding_programs());
+}
+
+TEST(NativeAgree, CleanupOfWhatIsMovedOnSomePaths) {
+    expect_file_agreement(cases::move_programs());
+}
+
+TEST(NativeAgree, CleanupOfTemporaries) { expect_file_agreement(cases::temporary_programs()); }
+
+TEST(NativeAgree, CleanupOfTheErrorOfAHandler) { expect_file_agreement(cases::handler_programs()); }
+
+TEST(NativeAgree, CleanupAtAStore) { expect_file_agreement(cases::store_programs()); }
+
+TEST(NativeAgree, CleanupAtAStoreToAPart) { expect_file_agreement(cases::part_store_programs()); }
+
+TEST(NativeAgree, CleanupAtAStoreToATemporary) {
+    const cases::FileProgram of = cases::temporary_store_program();
+    const std::string source = cases::source_of(of);
+    Made made{.typed = analysis_fixture::type_check({{.path = "main", .text = source}},
+                                                    {.keep_constants = true}),
+              .lowered = {}};
+    const auto& [checked, analysis] = made.typed;
+    auto lowering = lower::lower(checked.map, checked.package, checked.resolution, analysis);
+    ASSERT_TRUE(lowering.has_value()) << lowering.error();
+    made.lowered = *std::move(lowering);
+    expect_agreement(made, cases::file_cases(source, of.runs));
+}
+
+TEST(NativeAgree, CleanupOfErrorsAndResults) { expect_file_agreement(cases::error_programs()); }
+
+TEST(NativeAgree, CleanupOfThePartsOfAValue) { expect_file_agreement(cases::part_programs()); }
+
+TEST(NativeAgree, CleanupByATagOfTwoBytes) {
+    const cases::FileProgram of = cases::wide_tag_program();
+    expect_file_agreement({&of, 1});
+}
+
+TEST(NativeAgree, ATrapCleansNothing) { expect_file_agreement(cases::held_programs()); }
 
 // ----- NativeAgree: the comparison finds what is wrong -----
 

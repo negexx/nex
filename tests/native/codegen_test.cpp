@@ -580,11 +580,30 @@ TEST(NativeCodegen, AConstantIsReadOnlyAndATextIsThereOnce) {
     EXPECT_FALSE(ir.substr(ir.find(text) + 1).contains(text));
 }
 
+// ----- Cleanup -----
+
+// However many functions drop a value of a type. Another object may have one of the same name.
+TEST(NativeCodegen, EachTypeIsCleanedByOneInternalFunction) {
+    const std::string ir = llvm_ir_of("import std.fs.{File}\n"
+                                      "struct Two { x: File, y: File }\n"
+                                      "fn a(take v: Two) { }\n"
+                                      "fn b(take v: Two, take w: [Two; 2]) { }\n");
+    const std::regex drop{R"re(define ([^\n]*)void @"?drop\$)re"};
+    Strings linkages;
+    for (std::sregex_iterator next(ir.begin(), ir.end(), drop); next != std::sregex_iterator();
+         ++next) {
+        linkages.push_back((*next)[1].str());
+    }
+    EXPECT_EQ(linkages, (Strings{"internal ", "internal "})) << ir;
+}
+
 // ----- The whole module -----
 
 // Each of these would let LLVM assume what Nex does not promise, and so drop a check.
 TEST(NativeCodegen, NothingIsAssumed) {
-    const std::string ir = llvm_ir_of(std::string(kProgram) +
+    const std::string ir = llvm_ir_of("import std.fs.{File, IoError}\n" + std::string(kProgram) +
+                                      "fn open(s: str, take old: [Option<File>; 2])"
+                                      " throws(IoError) { File.open(s)?.close()? }\n"
                                       "struct P { a: [u16; 3], b: u8 }\n"
                                       "fn part(take p: P, edit q: P, i: usize) -> Option<u16> {\n"
                                       "    let one = p.a[1]\n"

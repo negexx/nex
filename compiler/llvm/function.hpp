@@ -1,7 +1,8 @@
 // The LLVM IR of the functions of a module: function.cpp has their signatures, slots, blocks and
 // calls, values.cpp the instructions that compute, aggregates.cpp places, structs, arrays, enums
-// and views, constants.cpp the read-only data, and traps.cpp the checks and the calls of the
-// runtime's trap. Internal to nex_llvm and its tests.
+// and views, builtins.cpp the calls of built-ins, cleanup.cpp drops, constants.cpp the read-only
+// data, and traps.cpp the checks and the calls of the runtime's trap. Internal to nex_llvm and its
+// tests.
 //
 // Where a part of a value is comes from ir::Layouts alone. LLVM sees a value of more than two
 // scalars as bytes, so no offset or size is ever that of an LLVM struct.
@@ -55,6 +56,9 @@ struct Program {
     std::vector<llvm::Function*> functions;  // by FunctionId, once they are declared
     std::vector<llvm::Constant*> globals;    // by GlobalId, once they are defined
     llvm::StringMap<llvm::Constant*> texts;  // the bytes of the str constants, each once
+    ir::CleanupMemo cleanup;
+    std::map<ir::TypeId, llvm::Function*> drops;  // those that something calls
+    std::vector<ir::TypeId> undefined_drops;      // those of them that have no body yet
 };
 
 // The most bytes of one value and of one constant. Each part of a constant counts where it is
@@ -68,8 +72,8 @@ inline constexpr std::uint64_t kMostConstantBytes = std::uint64_t{64} << 20U;
 inline constexpr std::uint64_t kWordBytes = 8;
 
 // A value outside of memory, as it is computed with and passed: nothing for void; one scalar for an
-// integer, a bool and a reference; and a pointer and an i64 for a view and a str. An array, a
-// struct and an enum are only ever in memory, and are passed by its address.
+// integer, a bool, a reference and a File; and a pointer and an i64 for a view and a str. An array,
+// a struct and an enum are only ever in memory, and are passed by its address.
 using Scalars = llvm::SmallVector<llvm::Value*, 2>;
 
 [[nodiscard]] constexpr bool is_in_memory(ir::TypeKind kind) noexcept {
@@ -111,6 +115,19 @@ void store_scalars(llvm::IRBuilder<>& builder, llvm::ArrayRef<llvm::Value*> scal
 // The bytes of a str constant, which every use of the same text shares.
 [[nodiscard]] llvm::Constant* text_data(Program& program, std::string_view text);
 
+// ----- Cleanup: cleanup.cpp -----
+
+// Cleans up a value of the type at the address, its parts from the last to the first and of an enum
+// those of its active case. Nothing where the type owns nothing. What is there is never read again.
+[[nodiscard]] Done drop_value(Program& program, llvm::IRBuilder<>& builder, llvm::Value* address,
+                              ir::TypeId type);
+
+// Each type but File is cleaned up by an internal function of its own. This defines those that
+// drop_value called, so it comes after the last code that drops.
+[[nodiscard]] Done define_drops(Program& program);
+
+// ----- Functions -----
+
 // Declares every function, so that one can call another before that is defined.
 [[nodiscard]] Done declare_functions(Program& program);
 
@@ -142,7 +159,6 @@ private:
     [[nodiscard]] Done lower(const ir::Copy& copy);
     [[nodiscard]] Done lower(const ir::Move& move);
     [[nodiscard]] Done lower(const ir::Call& call);
-    [[nodiscard]] Done lower(const ir::CallBuiltin& call);
     [[nodiscard]] Done finish(const ir::Terminator& terminator);
     [[nodiscard]] Done finish(const ir::CaseTest& test);
     [[nodiscard]] Done give_back();
@@ -197,6 +213,27 @@ private:
     [[nodiscard]] Done lower(const ir::Subview& cut);
     [[nodiscard]] Done lower(const ir::Len& len);
     [[nodiscard]] Done lower_get(const ir::CallBuiltin& call);
+
+    // ----- Built-ins: builtins.cpp -----
+
+    [[nodiscard]] Done lower(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_open(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_close(const ir::CallBuiltin& call);
+
+    // The Result of a built-in, until it is copied from its temporary to its destination.
+    struct Building {
+        Located dst;
+        llvm::Value* made{};
+        ir::EnumId of{};
+    };
+
+    [[nodiscard]] std::expected<Building, std::string> start_building(const ir::CallBuiltin& call);
+    // ok where the status that the runtime gave is 1, with the payload that is there; else err.
+    [[nodiscard]] Done finish_result(const Building& result, llvm::Value* status);
+
+    // ----- Cleanup: cleanup.cpp -----
+
+    [[nodiscard]] Done lower(const ir::Drop& drop);
 
     // ----- Instructions that compute: values.cpp -----
 

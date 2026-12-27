@@ -505,11 +505,16 @@ void expect_agreement(std::span<const Case> cases) {
     for (const auto neighbours : cases | std::views::chunk_by([](const Case& a, const Case& b) {
                                      return a.source == b.source;
                                  })) {
-        const Made made = lower_fixture::made_one(std::string{neighbours.front().source});
-        EXPECT_EQ(lower_fixture::reports(made), Strings{});
-        for (const Profile profile : kProfiles) {
-            expect_agreement(made, neighbours, profile);
-        }
+        expect_agreement(lower_fixture::made_one(std::string{neighbours.front().source}),
+                         neighbours);
+    }
+}
+
+void expect_agreement(const Made& made, std::span<const Case> cases) {
+    EXPECT_FALSE(cases.empty());
+    EXPECT_EQ(lower_fixture::reports(made), Strings{});
+    for (const Profile profile : kProfiles) {
+        expect_agreement(made, cases, profile);
     }
 }
 

@@ -92,7 +92,7 @@ private:
             return done;
         }
     }
-    return {};
+    return define_drops(program);
 }
 
 // ----- For the tests -----
@@ -214,7 +214,10 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
                     .layouts = ir::Layouts{module},
                     .functions = {},
                     .globals = {},
-                    .texts = {}};
+                    .texts = {},
+                    .cleanup = ir::CleanupMemo{module},
+                    .drops = {},
+                    .undefined_drops = {}};
     if (const Done built = build(program); !built) {
         return std::unexpected(built.error());
     }
