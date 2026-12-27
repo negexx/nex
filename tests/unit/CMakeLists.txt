@@ -25,7 +25,7 @@ target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohma
 # writes that into a header for the test.
 if(NEX_ENABLE_LLVM)
     set(nex_built_with_llvm true)
-    set(nex_build_refusal "nex: build is not available yet")
+    set(nex_build_refusal "nex: missing file")
 else()
     set(nex_built_with_llvm false)
     set(nex_build_refusal "nex: build needs the native backend")

@@ -552,11 +552,15 @@
         "CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0b49b839-3a9e-475a-a4ef-988875eb742a",
+      "evidence": "1d67604+0bbe4e0: official check 24/24 with native build and format-check; tidy of new files clean; reviewer pass, minors only"
     },
     {
       "id": "t16",
@@ -577,11 +581,15 @@
         "tools/nex/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ca96f853-3778-4401-9802-08049d07e216",
+      "evidence": "4c65680: official check 302/302 with LLVM-free build and format-check; tidy clean; reviewer pass"
     },
     {
       "id": "t17",
@@ -605,11 +613,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0e444825-0f93-4e51-a752-3feed57c7d92",
+      "evidence": "ede67ff+dd28280+f1915b1: official check 25/25 with native build and format-check; tidy clean; reviewer pass after one major fixed"
     },
     {
       "id": "t18",
@@ -632,11 +644,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3f2360e3-e292-4255-b71a-0fb8fe286560",
+      "evidence": "474ec57 plus the test commit after it: official check 17/17 with native build and format-check; tidy clean; reviewer pass, two minors closed by tests"
     },
     {
       "id": "t19",
@@ -666,11 +682,15 @@
         "tests/unit/build_command_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ffb2a67f-0244-4cb1-9520-0b292bb6157c",
+      "evidence": "2698d2d+76fdd72: official check passed, native NativeBuild|BuildCommand and LLVM-free BuildCommand|PackageCommand, build and format-check of both; tidy clean; reviewer pass after one major fixed"
     },
     {
       "id": "t20",
@@ -690,11 +710,15 @@
         "docs/language/reference.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6976eb0e-6904-40e0-ad2b-389b30072969",
+      "evidence": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
     },
     {
       "id": "t21",
@@ -1322,6 +1346,114 @@
       "action": "done",
       "key": "t14",
       "note": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
+    },
+    {
+      "at": "2026-12-27T16:38:37.805Z",
+      "action": "start",
+      "key": "t16"
+    },
+    {
+      "at": "2026-12-27T16:38:37.919Z",
+      "action": "start",
+      "key": "t15"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:21:06.669Z",
+      "key": "t15",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:21:40.895Z",
+      "key": "t16",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T17:21:49.749Z",
+      "action": "done",
+      "key": "t15",
+      "note": "1d67604+0bbe4e0: official check 24/24 with native build and format-check; tidy of new files clean; reviewer pass, minors only"
+    },
+    {
+      "at": "2026-12-27T17:21:49.940Z",
+      "action": "done",
+      "key": "t16",
+      "note": "4c65680: official check 302/302 with LLVM-free build and format-check; tidy clean; reviewer pass"
+    },
+    {
+      "at": "2026-12-27T17:21:50.550Z",
+      "action": "start",
+      "key": "t17"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:02:39.953Z",
+      "key": "t17",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T18:05:51.757Z",
+      "action": "done",
+      "key": "t17",
+      "note": "ede67ff+dd28280+f1915b1: official check 25/25 with native build and format-check; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "at": "2026-12-27T18:05:52.511Z",
+      "action": "start",
+      "key": "t18"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:46:15.619Z",
+      "key": "t18",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:49:29.030Z",
+      "key": "t18",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T18:49:34.296Z",
+      "action": "done",
+      "key": "t18",
+      "note": "474ec57 plus the test commit after it: official check 17/17 with native build and format-check; tidy clean; reviewer pass, two minors closed by tests"
+    },
+    {
+      "at": "2026-12-27T18:49:35.431Z",
+      "action": "start",
+      "key": "t19"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T19:57:29.058Z",
+      "key": "t19",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T19:57:35.955Z",
+      "action": "done",
+      "key": "t19",
+      "note": "2698d2d+76fdd72: official check passed, native NativeBuild|BuildCommand and LLVM-free BuildCommand|PackageCommand, build and format-check of both; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "at": "2026-12-27T19:57:36.854Z",
+      "action": "start",
+      "key": "t20"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T22:40:16.296Z",
+      "key": "t20",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T22:40:29.454Z",
+      "action": "done",
+      "key": "t20",
+      "note": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
     }
   ],
   "challengeRequired": true,

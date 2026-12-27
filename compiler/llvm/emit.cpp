@@ -79,14 +79,19 @@ private:
     std::string* errors_;
 };
 
-// Builds the LLVM module of an IR module.
-[[nodiscard]] Done build(Program& program) {
+// Builds the LLVM module of an IR module, with the C main where that is a program.
+[[nodiscard]] Done build(Program& program, bool entry) {
     if (Done done = declare_functions(program); !done) {
         return done;
     }
     define_globals(program);
     for (std::uint32_t at = 0; at < program.functions.size(); ++at) {
         if (Done done = FunctionEmitter(program, {at}).run(); !done) {
+            return done;
+        }
+    }
+    if (entry) {
+        if (Done done = define_main(program); !done) {
             return done;
         }
     }
@@ -192,9 +197,6 @@ void collect_errors(llvm::LLVMContext& context, std::string& errors) {
 std::expected<std::vector<std::byte>, std::string>
 emit(const ir::Module& module, const SourceMap& sources, const Options& options) {
     install_fatal_handler();
-    if (options.entry) {
-        return std::unexpected("the native backend has no entry point yet");
-    }
     const auto machine = make_target_machine(options.profile);
     if (!machine) {
         return std::unexpected(machine.error());
@@ -216,7 +218,7 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
                     .cleanup = ir::CleanupMemo{module},
                     .drops = {},
                     .undefined_drops = {}};
-    if (const Done built = build(program); !built) {
+    if (const Done built = build(program, options.entry); !built) {
         return std::unexpected(built.error());
     }
     if (const Done added = add_test_code(program, options); !added) {

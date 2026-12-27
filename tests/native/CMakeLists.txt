@@ -147,3 +147,99 @@ set_tests_properties(nex_native_add_llvm_ir PROPERTIES
 add_test(NAME nex_native_add_assembly COMMAND emit_add assembly)
 set_tests_properties(nex_native_add_assembly PROPERTIES
     PASS_REGULAR_EXPRESSION "callq[ \t]+nex_rt_trap")
+
+# The runtime library on real files.
+add_executable(native_runtime_test runtime_test.cpp)
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_runtime_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_runtime_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_link_libraries(native_runtime_test PRIVATE nex_rt nex_options GTest::gtest_main)
+gtest_discover_tests(native_runtime_test)
+
+# How it ends a process: the exit status and all of the output, in a process of its own.
+add_executable(runtime_trap runtime_trap.cpp)
+target_link_libraries(runtime_trap PRIVATE nex_rt nex_options)
+file(CONFIGURE OUTPUT expect_end.cmake @ONLY CONTENT [[
+separate_arguments(arguments UNIX_COMMAND "${ARGUMENTS}")
+execute_process(COMMAND "${PROGRAM}" ${arguments} TIMEOUT 30
+    RESULT_VARIABLE status OUTPUT_VARIABLE output ERROR_VARIABLE errors)
+if(NOT LINE STREQUAL "")
+    string(APPEND LINE "\n")
+endif()
+# CMake gives the status of a trap as a text with the number in it.
+string(STRIP "${status}" status)
+if(NOT status STREQUAL STATUS OR NOT output STREQUAL "" OR NOT errors STREQUAL LINE)
+    message(FATAL_ERROR "expected status '${STATUS}' and '${LINE}'\n"
+        "but got status '${status}', output '${output}' and '${errors}'")
+endif()
+]])
+function(nex_native_rt_test name arguments status line)
+    add_test(NAME nex_native_rt_${name} COMMAND ${CMAKE_COMMAND}
+        "-DPROGRAM=$<TARGET_FILE:runtime_trap>" "-DARGUMENTS=${arguments}" "-DSTATUS=${status}"
+        "-DLINE=${line}" -P "${CMAKE_CURRENT_BINARY_DIR}/expect_end.cmake")
+endfunction()
+
+set(nex_trap_status "Exit code 0xc0000409")
+set(nex_trap_place "at demo/add.nex:1:10-205:4294967295")
+set(kind 0)
+foreach(name IN ITEMS "overflow" "zero divisor" "index" "range" "assertion" "no capacity")
+    nex_native_rt_test(trap_${kind} ${kind} "${nex_trap_status}"
+        "nex: trap: ${name} ${nex_trap_place}")
+    math(EXPR kind "${kind} + 1")
+endforeach()
+nex_native_rt_test(trap_closed "0 closed" "${nex_trap_status}" "")
+nex_native_rt_test(error "error" 1 "nex: error: OpenError.missing")
+nex_native_rt_test(error_closed "error closed" 1 "")
+
+# The library names no C runtime to link and does not fix which one its user has. What it calls is
+# not checked here.
+unset(NEX_READOBJ_PROGRAM CACHE)
+find_program(NEX_READOBJ_PROGRAM NAMES llvm-readobj PATHS "${LLVM_TOOLS_BINARY_DIR}"
+    NO_DEFAULT_PATH REQUIRED)
+add_test(NAME nex_native_rt_directives
+    COMMAND "${NEX_READOBJ_PROGRAM}" --coff-directives $<TARGET_FILE:nex_rt>)
+set_tests_properties(nex_native_rt_directives PROPERTIES
+    PASS_REGULAR_EXPRESSION "Format: COFF-x86-64"
+    FAIL_REGULAR_EXPRESSION "[Dd][Ee][Ff][Aa][Uu][Ll][Tt][Ll][Ii][Bb];FAILIFMISMATCH")
+
+# The linker step of nex build, with the pinned linker and the real nex_rt.
+add_executable(native_link_test link_test.cpp)
+target_include_directories(native_link_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_link_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_link_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_RUNTIME=\"$<TARGET_FILE:nex_rt>\"")
+target_link_libraries(native_link_test PRIVATE nex_cli nex_llvm nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+add_dependencies(native_link_test nex_rt)
+gtest_discover_tests(native_link_test)
+
+# The C main of a hosted program, in programs linked with the real nex_rt or the scripted runtime.
+add_executable(native_main_test main_test.cpp)
+target_include_directories(native_main_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_main_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_main_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_RUNTIME=\"$<TARGET_FILE:nex_rt>\""
+    "NEX_NATIVE_SCRIPTED=\"$<TARGET_OBJECTS:nex_scripted_rt>\"")
+target_link_libraries(native_main_test PRIVATE nex_native_image nex_cli nex_llvm nex_lower
+    nex_options GTest::gtest_main)
+add_dependencies(native_main_test nex_rt nex_scripted_rt)
+gtest_discover_tests(native_main_test PROPERTIES TIMEOUT 300)
+
+# nex build as a process, and a C program that is linked with a library that it makes.
+add_library(nex_lib_host OBJECT lib_host.c)
+target_compile_options(nex_lib_host PRIVATE /W4 /WX)
+add_executable(native_build_test build_test.cpp)
+target_include_directories(native_build_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_build_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_build_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\""
+    "NEX_NATIVE_LIB_HOST=\"$<TARGET_OBJECTS:nex_lib_host>\"")
+target_link_libraries(native_build_test PRIVATE nex_cli nex_options GTest::gtest_main)
+add_dependencies(native_build_test nex nex_rt nex_lib_host)
+gtest_discover_tests(native_build_test PROPERTIES TIMEOUT 300)

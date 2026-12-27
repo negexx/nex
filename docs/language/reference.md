@@ -478,6 +478,8 @@ fn main() throws(IoError) {
 | `fn main() -> i32` | Return the explicit process status |
 | `fn main() throws(E)` | Fall through for success and status 0. Propagated failure gives status 1 |
 
+**Implemented (Windows x86-64).** `nex build` makes a program that follows the table above; [ADR 0029](../decisions/0029-native-runtime.md) (proposed) says what it writes on an error or a trap.
+
 **Draft adapter.** Complete ordinary cleanup first. On error, attempt to write a short static error name to standard error. Reporting failure must not mask status 1. Neither a heap allocation nor exception unwinding is required by this convention. Traps stay fatal. A library requires no entry point, and a package with neither `main` nor `lib.nex` is accepted as a library (see [libraries and executables](#libraries-and-executables)). Freestanding startup is target-specific.
 
 **Decided, not implemented (ADR 0021).** A freestanding mode waits. Every program is hosted for now, and adding the mode later breaks nothing.

@@ -22,6 +22,7 @@ add_subdirectory(compiler/analysis)
 add_subdirectory(compiler/lower)
 if(NEX_ENABLE_LLVM)
     add_subdirectory(compiler/llvm)
+    add_subdirectory(runtime)
 endif()
 add_subdirectory(tools/nex)
 # Measurement programs: never built by default (bench/CMakeLists.txt).

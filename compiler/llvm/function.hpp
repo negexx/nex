@@ -1,8 +1,8 @@
 // The LLVM IR of the functions of a module: function.cpp has their signatures, slots, blocks and
 // calls, values.cpp the instructions that compute, aggregates.cpp places, structs, arrays, enums
 // and views, builtins.cpp the calls of built-ins, cleanup.cpp drops, constants.cpp the read-only
-// data, and traps.cpp the checks and the calls of the runtime's trap. Internal to nex_llvm and its
-// tests.
+// data, traps.cpp the checks and the calls of the runtime's trap, and entry.cpp the C main of a
+// program. Internal to nex_llvm and its tests.
 //
 // Where a part of a value is comes from ir::Layouts alone. LLVM sees a value of more than two
 // scalars as bytes, so no offset or size is ever that of an LLVM struct.
@@ -127,6 +127,13 @@ void define_globals(Program& program);
 // Each type but File is cleaned up by an internal function of its own. This defines those that
 // drop_value called, so it comes after the last code that drops.
 [[nodiscard]] Done define_drops(Program& program);
+
+// ----- The entry: entry.cpp -----
+
+// Defines the C main of a hosted program, which runs the entry of the module, and makes every other
+// function internal. An error that the entry gives is cleaned up and then reported by its name, and
+// the status is 1. It drops, so it comes before define_drops.
+[[nodiscard]] Done define_main(Program& program);
 
 // ----- Functions -----
 

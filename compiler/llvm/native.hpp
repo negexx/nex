@@ -29,7 +29,7 @@ struct Probe {
 struct Options {
     Profile profile{};
     Form form{};
-    bool entry{};             // the C main adapter; other functions become internal
+    bool entry{};             // the C main that runs Module::entry; other functions become internal
     std::string path_prefix;  // cut from source paths in traps
     std::vector<Probe> probes;
     bool trace_calls{};  // report each function that is entered, for tests only
@@ -47,8 +47,9 @@ inline constexpr DiagnosticCode kNotSupported = DiagnosticCode::code<1002>();
 [[nodiscard]] std::vector<Diagnostic> unsupported(const ir::Module& module);
 
 // The code of a module that ir::verify accepts, whose spans are of the source map. The error is a
-// fault of the compiler, not of the program: a construct that is not lowered yet, or LLVM IR that
-// LLVM's verifier refuses. A fatal error inside LLVM ends the process with status 70.
+// fault of the compiler, not of the program: a construct that is not lowered yet, an entry that is
+// asked for and not there, or LLVM IR that LLVM's verifier refuses. A fatal error inside LLVM ends
+// the process with status 70.
 [[nodiscard]] std::expected<std::vector<std::byte>, std::string>
 emit(const ir::Module& module, const SourceMap& sources, const Options& options);
 
