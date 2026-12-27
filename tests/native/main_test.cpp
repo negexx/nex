@@ -119,13 +119,15 @@ protected:
 
     // Runs a program with the scripted runtime, which ends with the status after these events.
     void expect_events(std::string_view program, const std::optional<std::wstring>& failing_closes,
-                       std::uint32_t status, std::string_view events) const {
+                       std::uint32_t status, std::string_view events,
+                       const std::optional<std::wstring>& failing_opens = std::nullopt) const {
         const fs::path built = build(one(program), Runtime::scripted);
         const auto set = [](std::string_view name, const wchar_t* value) {
             SetEnvironmentVariableW(std::wstring{name.begin(), name.end()}.c_str(), value);
         };
         set(kEventsVariable, L"events.txt");
         set(kClosesVariable, failing_closes ? failing_closes->c_str() : nullptr);
+        set(kOpensVariable, failing_opens ? failing_opens->c_str() : nullptr);
         const auto ended = run_process(built, {}, folder());
         ASSERT_TRUE(ended.has_value()) << ended.error();
         EXPECT_EQ(ended->status, status);
@@ -185,18 +187,41 @@ TEST_F(NativeMain, AFailedCloseIsReported) {
                   "error IoError.failed\n");
 }
 
+constexpr std::string_view kOwner{"import std.fs.{File, IoError}\n"
+                                  "enum Fault { other, lost(u8, File) }\n"
+                                  "fn main() throws(Fault) {\n"
+                                  "    let file = File.open(\"a.bin\") catch |e| { throw .other }\n"
+                                  "    throw .lost(7, file)\n"
+                                  "}\n"};
+
 TEST_F(NativeMain, AnErrorThatOwnsAFileIsCleanedBeforeTheReport) {
-    expect_events("import std.fs.{File, IoError}\n"
-                  "enum Fault { other, lost(u8, File) }\n"
-                  "fn main() throws(Fault) {\n"
-                  "    let file = File.open(\"a.bin\") catch |e| { throw .other }\n"
-                  "    throw .lost(7, file)\n"
-                  "}\n",
-                  std::nullopt, 1,
+    expect_events(kOwner, std::nullopt, 1,
                   "called main.main\n"
                   "opened 0 a.bin\n"
                   "cleaned 0 a.bin\n"
                   "error Fault.lost\n");
+}
+
+// Only the payload of the case that the error has is cleaned.
+TEST_F(NativeMain, ACaseThatOwnsNothingCleansNothing) {
+    expect_events(kOwner, std::nullopt, 1,
+                  "called main.main\n"
+                  "error Fault.other\n",
+                  L"0");
+}
+
+// Nothing that runs can tell this order, so the code is read.
+TEST_F(NativeMain, TheCaseIsReadBeforeTheCleanup) {
+    const Made made = lower_fixture::made(one(kOwner), {.for_build = true});
+    const auto text = emitted(made, Form::llvm_ir, Runtime::real);
+    ASSERT_TRUE(text.has_value()) << text.error();
+    const std::size_t start = text->find("define i32 @main()");
+    ASSERT_NE(start, std::string::npos) << *text;
+    const std::size_t read = text->find("@error_names", start);
+    const std::size_t cleaned = text->find("call void @\"drop$", start);
+    ASSERT_NE(read, std::string::npos) << *text;
+    ASSERT_NE(cleaned, std::string::npos) << *text;
+    EXPECT_LT(read, cleaned) << *text;
 }
 
 // The name of the enum is as declared, without its module, and each case has its own.
