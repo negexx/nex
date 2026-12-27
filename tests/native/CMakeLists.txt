@@ -20,6 +20,13 @@ target_link_libraries(native_codegen_test PRIVATE nex_llvm nex_lower nex_ir_eval
     GTest::gtest_main)
 gtest_discover_tests(native_codegen_test)
 
+# What the backend reports as not supported.
+add_executable(native_unsupported_test unsupported_test.cpp)
+target_include_directories(native_unsupported_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+target_link_libraries(native_unsupported_test PRIVATE nex_llvm nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(native_unsupported_test)
+
 # Native code against the interpreter: each function is emitted, linked as a DLL with the pinned
 # linker and a scripted runtime, and called by the runner in a process of its own.
 add_library(nex_native_image STATIC image.cpp)
