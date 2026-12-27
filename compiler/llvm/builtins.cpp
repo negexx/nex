@@ -72,8 +72,9 @@ Done FunctionEmitter::finish_result(const Building& result, llvm::Value* status)
     const ir::Module& module = *program_->module;
     const ir::TypeId error = module.enums[result.of.index].cases[ir::kResultErr].payloads[0];
     // No program names a case of IoError, so the error is its first.
-    if (kind_of(error) != ir::TypeKind::enumeration) {
-        return std::unexpected("the error of a built-in is no enum");
+    if (kind_of(error) != ir::TypeKind::enumeration ||
+        !module.enums[module.types.get(error).enumeration.index].cases.front().payloads.empty()) {
+        return std::unexpected("the error of a built-in is no enum whose first case is bare");
     }
     llvm::BasicBlock* const succeeded = new_block("succeeded");
     llvm::BasicBlock* const failed = new_block("failed");

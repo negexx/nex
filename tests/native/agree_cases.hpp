@@ -1,6 +1,7 @@
 // The calls that native code and the interpreter must agree on. Each expected end, event and place
 // is worked out by hand from docs/language/reference.md. Columns count from 1, and the end of a
-// range is just past it.
+// range is just past it. The File cases are copied from the expectations of the lowering unit
+// tests, which were written by hand too, so they are no second derivation.
 #pragma once
 
 #include "ir/eval.hpp"
