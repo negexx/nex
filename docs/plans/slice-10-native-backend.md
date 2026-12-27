@@ -159,6 +159,7 @@ struct Case { std::string_view name, source, function; Arguments arguments;
 - Cases: the decoder's table rows and all 256 first bytes with view identity; `x = f(x)`; swapped fields; spreads; `get`; `str` cuts; a view of a global; nested `Result`.
 - `NativeLayout.*`: `Layouts` against LLVM's data layout and `layout_host.c`.
 - Check: NATIVE, TN(`^Native(Layout|Agree)\.`). NAT-LAYOUT, NAT-STR (native).
+- From the review of T10: the probe thunk loads each argument by its LLVM parameter type; an aggregate passed by pointer needs the argument's address instead, and so does a result through a pointer. `check_index`, `check_range` and `check_bound` have no agreement case yet.
 
 **T12. Drops, `File`, events.** hard / high. After T11.
 - Create: `compiler/llvm/{cleanup.cpp,builtins.cpp}`. Modify: `compiler/llvm/{function.hpp,CMakeLists.txt}`, `tests/native/{scripted_rt.cpp,agree_cases.hpp}`
@@ -225,6 +226,7 @@ struct LinkJob { std::filesystem::path object, runtime, output; bool executable{
 - Create: `compiler/llvm/{optimize.hpp,optimize.cpp}`. Modify: `compiler/llvm/{emit.cpp,CMakeLists.txt}`, `tools/nex/build.cpp`, `tests/unit/build_command_test.cpp`, `tests/native/{agree_test.cpp,main_test.cpp}`
 - O0 or O2 pipeline, verified before and after. Every agreement and `main` case runs in both.
 - Check: NATIVE, TN(`^(Native(Agree|Main|Codegen)|BuildCommand)\.`). NAT-MODE.
+- From the review of T9: after O2, LLVM is expected to delete the `llvm.trap` that follows the `noreturn` call to `nex_rt_trap`, so the release half of the `ud2` test would fail. Decide between the runtime's `noreturn` contract and `TargetOptions::TrapUnreachable`.
 
 **T22. Emit forms.** easy / low. After T21.
 - Create: `tests/native/emit_forms_test.cpp`. Modify: `tools/nex/build.cpp`, `tests/unit/build_command_test.cpp`, `tests/native/CMakeLists.txt`

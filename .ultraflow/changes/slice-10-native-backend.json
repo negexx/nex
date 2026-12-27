@@ -360,11 +360,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b330ad2b-2caf-4ae3-b331-9e582e90a2e6",
+      "evidence": "33587f9 plus a test-only cleanup; official check t9 exit 0 (38/38); reviewer pass, no blockers or majors"
     },
     {
       "id": "t10",
@@ -391,11 +395,15 @@
         "compiler/llvm/emit.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "458efb0f-3327-49c4-bef8-4837a655c5eb",
+      "evidence": "c47d60b plus harness fixes; official check t10 exit 0 (24/24), tidy clean on the fixed files; reviewer pass, no blockers or majors"
     },
     {
       "id": "t11",
@@ -423,11 +431,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0d371a81-7089-41f2-bb50-7a3700fd5f2c",
+      "evidence": "0040390 plus the reserved-name fix; official check t11 exit 0 (30/30), codegen 62 tests with layout and agree pass, tidy clean; reviewer pass, no blockers or majors"
     },
     {
       "id": "t12",
@@ -450,11 +462,15 @@
         "tests/native/agree_cases.hpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "111a28be-6f85-4196-b3bf-1486dce49402",
+      "evidence": "8e39c6c plus cff5fec; official check t12 exit 0 (38/38), tidy clean on builtins.cpp; reviewer pass, no blockers or majors, minors applied"
     },
     {
       "id": "t13",
@@ -478,11 +494,15 @@
         "docs/contracts/diagnostic-codes.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "77e017cd-b912-4255-bfa1-4d3acd17e3ee",
+      "evidence": "5bfe69d plus the unread-constant fix; official check t13 exit 0 (11/11), codegen/layout/agree 75 tests pass, tidy clean on the fixed files; reviewer found one major, fixed with a test"
     },
     {
       "id": "t14",
@@ -501,11 +521,15 @@
         "docs/architecture.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3b8dc640-85a5-4659-afa8-4c1d8d147672",
+      "evidence": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
     },
     {
       "id": "t15",
@@ -1160,6 +1184,144 @@
       "action": "done",
       "key": "t4",
       "note": "8507588; official check t4 exit 0 (both presets build and format-check, ctest 3099 and 3114 tests with 0 failed, tidy of both); reviewer pass, minor notes applied"
+    },
+    {
+      "at": "2026-12-27T10:22:03.798Z",
+      "action": "start",
+      "key": "t9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:03:37.277Z",
+      "key": "t9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:05:21.622Z",
+      "key": "t9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:05:25.464Z",
+      "action": "done",
+      "key": "t9",
+      "note": "33587f9 plus a test-only cleanup; official check t9 exit 0 (38/38); reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T11:05:26.101Z",
+      "action": "start",
+      "key": "t10"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:43:15.089Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:46:57.636Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:48:29.636Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:48:35.660Z",
+      "action": "done",
+      "key": "t10",
+      "note": "c47d60b plus harness fixes; official check t10 exit 0 (24/24), tidy clean on the fixed files; reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T11:48:36.494Z",
+      "action": "start",
+      "key": "t11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:33:19.873Z",
+      "key": "t11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:39:17.909Z",
+      "key": "t11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T12:39:22.409Z",
+      "action": "done",
+      "key": "t11",
+      "note": "0040390 plus the reserved-name fix; official check t11 exit 0 (30/30), codegen 62 tests with layout and agree pass, tidy clean; reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T12:39:23.054Z",
+      "action": "start",
+      "key": "t12"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:18:31.561Z",
+      "key": "t12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:20:38.683Z",
+      "key": "t12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T13:20:43.109Z",
+      "action": "done",
+      "key": "t12",
+      "note": "8e39c6c plus cff5fec; official check t12 exit 0 (38/38), tidy clean on builtins.cpp; reviewer pass, no blockers or majors, minors applied"
+    },
+    {
+      "at": "2026-12-27T13:20:44.035Z",
+      "action": "start",
+      "key": "t13"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:56:27.368Z",
+      "key": "t13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T14:06:02.890Z",
+      "key": "t13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T14:06:03.102Z",
+      "action": "done",
+      "key": "t13",
+      "note": "5bfe69d plus the unread-constant fix; official check t13 exit 0 (11/11), codegen/layout/agree 75 tests pass, tidy clean on the fixed files; reviewer found one major, fixed with a test"
+    },
+    {
+      "at": "2026-12-27T14:06:03.699Z",
+      "action": "start",
+      "key": "t14"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:23:51.899Z",
+      "key": "t14",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T16:24:04.323Z",
+      "action": "done",
+      "key": "t14",
+      "note": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
     }
   ],
   "challengeRequired": true,

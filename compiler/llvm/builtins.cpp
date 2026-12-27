@@ -1,0 +1,99 @@
+#include "ir/ir.hpp"
+#include "llvm/function.hpp"
+
+#include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/DerivedTypes.h>
+#include <llvm/IR/IRBuilder.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IR/Value.h>
+
+#include <expected>
+#include <string>
+#include <vector>
+
+namespace nex::native {
+
+Done FunctionEmitter::lower(const ir::CallBuiltin& call) {
+    switch (call.builtin) {
+        case ir::Builtin::file_open:
+            return lower_open(call);
+        case ir::Builtin::file_close:
+            return lower_close(call);
+        case ir::Builtin::get:
+            return lower_get(call);
+        default:
+            return not_lowered(ir::to_string(call.builtin));
+    }
+}
+
+std::expected<FunctionEmitter::Building, std::string>
+FunctionEmitter::start_building(const ir::CallBuiltin& call) {
+    if (!call.dst) {
+        return std::unexpected("a built-in has no destination");
+    }
+    const auto dst = locate(*call.dst);
+    if (!dst) {
+        return std::unexpected(dst.error());
+    }
+    return temporary(dst->type).transform([&](llvm::Value* made) {
+        return Building{
+            .dst = *dst, .made = made, .of = program_->module->types.get(dst->type).enumeration};
+    });
+}
+
+// nex_rt_file_open of runtime/nex_rt.hpp, which writes the File where the payload of ok is.
+Done FunctionEmitter::lower_open(const ir::CallBuiltin& call) {
+    const auto result = start_building(call);
+    if (!result) {
+        return std::unexpected(result.error());
+    }
+    const llvm::FunctionCallee open = program_->out->getOrInsertFunction(
+        "nex_rt_file_open", builder_.getInt32Ty(), builder_.getPtrTy(), builder_.getInt64Ty(),
+        builder_.getPtrTy());
+    llvm::Value* const path = slots_[call.arguments[0].index];
+    llvm::Value* const file = offset_by(
+        builder_, result->made, program_->layouts.payload_offset(result->of, ir::kResultOk, 0));
+    return finish_result(*result,
+                         builder_.CreateCall(open, {load_pointer(path), load_length(path), file}));
+}
+
+// nex_rt_file_close. The File is gone also where that fails, so nothing is dropped here.
+Done FunctionEmitter::lower_close(const ir::CallBuiltin& call) {
+    const auto result = start_building(call);
+    if (!result) {
+        return std::unexpected(result.error());
+    }
+    const llvm::FunctionCallee close = program_->out->getOrInsertFunction(
+        "nex_rt_file_close", builder_.getInt32Ty(), builder_.getPtrTy());
+    return finish_result(*result, builder_.CreateCall(close, {load(call.arguments[0])}));
+}
+
+Done FunctionEmitter::finish_result(const Building& result, llvm::Value* status) {
+    const ir::Module& module = *program_->module;
+    const ir::TypeId error = module.enums[result.of.index].cases[ir::kResultErr].payloads[0];
+    // No program names a case of IoError, so the error is its first.
+    if (kind_of(error) != ir::TypeKind::enumeration ||
+        !module.enums[module.types.get(error).enumeration.index].cases.front().payloads.empty()) {
+        return std::unexpected("the error of a built-in is no enum whose first case is bare");
+    }
+    llvm::BasicBlock* const succeeded = new_block("succeeded");
+    llvm::BasicBlock* const failed = new_block("failed");
+    llvm::BasicBlock* const finished = new_block("finished");
+    builder_.CreateCondBr(builder_.CreateICmpEQ(status, builder_.getInt32(1)), succeeded, failed);
+
+    builder_.SetInsertPoint(succeeded);
+    store_tag(result.made, result.of, ir::kResultOk);
+    builder_.CreateBr(finished);
+
+    builder_.SetInsertPoint(failed);
+    store_tag(offset_by(builder_, result.made,
+                        program_->layouts.payload_offset(result.of, ir::kResultErr, 0)),
+              module.types.get(error).enumeration, 0);
+    store_tag(result.made, result.of, ir::kResultErr);
+    builder_.CreateBr(finished);
+
+    builder_.SetInsertPoint(finished);
+    return copy_value(result.dst.address, result.made, result.dst.type);
+}
+
+}  // namespace nex::native

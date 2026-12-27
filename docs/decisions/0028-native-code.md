@@ -1,4 +1,4 @@
-# 0028. Native code: type layout and the `str` boundary check
+# 0028. Native code: layout, calls, traps and cleanup
 
 - Status: proposed
 - Date: 2026-12-26
@@ -7,7 +7,7 @@
 
 The native backend, the C headers of slice 11 and the tests must agree on where the parts of a value are, and tests must be able to say so without LLVM. The owner ruled on 26 December 2026 that a `str` slice bound off a character boundary traps as `range` ([change record](../changes/slice-10-native-backend.md#spec)), which the IR of [ADR 0025](0025-ir-form-and-interpreter.md) did not check.
 
-This record covers layout and the check only. The rest of slice 10's code generation, calls and traps is added later.
+This record covers code generation by `nex_llvm`. The runtime, linking and the program contract are a later record (0029).
 
 ## Decision
 
@@ -34,8 +34,25 @@ This record covers layout and the check only. The rest of slice 10's code genera
 
 Lowering emits two, for the lower and then the upper bound, just before each `Subview` of a `str`, after the `check_range` of the slice. So the offset is never past the length when the byte is read; the interpreter reports a fault if it is. `verify` checks the types of the operands, not that a `check_range` comes first. A backend must emit the trap.
 
+### Code and calls
+
+- Every slot is an `alloca` of the entry block; LLVM's passes promote what they can. Nothing built carries `nsw`, `nuw`, `inbounds`, `noalias`, `nonnull` or another flag by which LLVM may assume more than Nex promises. Checked arithmetic uses the overflow intrinsics. A division tests for zero, then for the signed minimum by `-1`; `%` replaces a divisor of `-1` with `1`.
+- An integer has the LLVM type of its width, and a `bool` is an `i8` of which only the lowest bit is read. A reference and a `File` are one pointer. A view and a `str` are two scalars, pointer and length. `void` is nothing.
+- An array, a struct and an enum are only ever in memory, and are passed by address. The callee copies such an argument and does not write to it. A result in memory is written through a pointer that comes before the parameters. An instruction finds its destination first, builds a value in memory in a temporary and then copies it, so the destination may be part of an operand.
+- Functions use the C calling convention. A symbol is `nex$` and the qualified name, with `.` written `$` and any other byte that no identifier takes written `$$xx`; a repeated name gets a numbered suffix in module order. The names and the convention are internal and may change.
+- Constants are private read-only bytes, and equal texts are shared. A constant that nothing reads is left out if it is too large to define.
+
+### Traps and cleanup
+
+- A failed check calls `nex_rt_trap(kind, site)` in a cold block; the site is the source path and range. `llvm.trap` and `unreachable` follow. A trap runs no cleanup.
+- Each struct, enum and array type that owns a `File` and is dropped has one internal function that cleans it up: fields, payloads and elements from the last to the first, and of an enum those of its active case ([ADR 0026](0026-cleanup-and-division-rulings.md)). A `File` is dropped or closed through the runtime; a failed close still consumes it.
+
+### What is not supported
+
+`nex::native::unsupported` reports, as NX1002 and once for each function, what `emit` cannot build from a lowered module: `Buffer`, `String`, the test built-ins and a failing test, a value over 2^31-1 bytes and a constant over 64 MiB. It is stricter than `emit`: it also reports a type that holds or leads to one of these, even where `emit` never has to build that part (behind a reference or a view, in a case that is not used, in an empty array), and a function with more than 512 MiB of slots. It does not expand a constant to measure it.
+
 ## Consequences
 
-Layout has one source that tests can read without LLVM. It is compared with values written by hand; the comparisons with LLVM's data layout and with a C compiler are not written yet. A mistake in `Layouts` that the backend and its test runner share is found only by those comparisons. The layout is internal to the compiler and is not a stable ABI.
+Layout has one source that tests can read without LLVM. It is compared with values written by hand, with LLVM's data layout and with a C compiler (`tests/native/layout_test.cpp`). The layout is internal to the compiler and is not a stable ABI. Tests run native code against the slice 9 interpreter; no LLVM IR optimization pass runs yet (the release profile raises only the code generator's level), so agreement says nothing about optimized IR. A frame larger than the stack is a crash and not a Nex trap.
 
 Each bound of a `str` slice costs one more check in the IR. No cost has been measured.
