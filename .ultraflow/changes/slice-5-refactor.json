@@ -372,14 +372,15 @@
         "docs/contracts/cpp-style.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "high",
-      "startedAt": "2026-12-27T12:49:38.641Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "e50dad89-d73a-4e18-bfcf-4ee72aa9e772",
+      "evidence": "commit 286fa76; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bde6a62 mixed -0.79%, functions +0.61% pass; types (-1.7%, -2.2%) and modules (-0.4%, +0.1%) UNDECIDED on a busy machine, every upper bound under 2%, to be confirmed in s13; tidy clean for this step; msvc-release does not build, in files this step does not change; reviewer: no code defect, major was missing evidence, given here"
     },
     {
       "id": "s11",
@@ -774,6 +775,12 @@
       "at": "2026-12-27T15:01:25.740Z",
       "key": "s10",
       "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T15:03:11.461Z",
+      "action": "done",
+      "key": "s10",
+      "note": "commit 286fa76; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bde6a62 mixed -0.79%, functions +0.61% pass; types (-1.7%, -2.2%) and modules (-0.4%, +0.1%) UNDECIDED on a busy machine, every upper bound under 2%, to be confirmed in s13; tidy clean for this step; msvc-release does not build, in files this step does not change; reviewer: no code defect, major was missing evidence, given here"
     }
   ],
   "challengeRequired": true,

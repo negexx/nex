@@ -145,7 +145,7 @@ TEST(AnalysisTypes, TheArgumentsOfAListOfAnyLengthAreReadBack) {
 TEST(AnalysisTypes, AReferenceOutlivesLaterInterning) {
     TypeTable types;
     const TypeRef byte = types.of(TypeKind::u8);
-    const TypeRef three = types.intern(array_of(types, byte, 3));
+    const TypeRef three = types.intern(array_of(types, byte, 3U));
     const TypeData& of_byte = types.get(byte);
     const TypeData& of_three = types.get(three);
     const ListRef element = of_three.arguments;
@@ -162,7 +162,7 @@ TEST(AnalysisTypes, AReferenceOutlivesLaterInterning) {
     EXPECT_EQ(&types.get(three), &of_three);
     EXPECT_EQ(of_byte.kind, TypeKind::u8);
     EXPECT_EQ(of_three.kind, TypeKind::array);
-    EXPECT_EQ(of_three.length, std::optional<std::uint64_t>{3});
+    EXPECT_EQ(of_three.length, std::optional<std::uint64_t>{3U});
     EXPECT_EQ(of_three.arguments, element);
 }
 
@@ -246,7 +246,7 @@ TEST(AnalysisTypes, AFlagIsPassedUpThroughAListOfAnyLength) {
 // The flags of the literals of the kind, an array of them, an Option of that and a view of them.
 [[nodiscard]] std::vector<std::string> flags_of_literals(TypeTable& types, TypeKind kind) {
     const TypeRef leaf = types.of(kind);
-    const TypeRef array = types.intern(array_of(types, leaf, 2));
+    const TypeRef array = types.intern(array_of(types, leaf, 2U));
     const TypeRef option = types.intern(of_list(TypeKind::option, types.list(std::vector{array})));
     const TypeRef view = types.intern(of_list(TypeKind::view, types.list(std::vector{leaf})));
     return {flags(types, leaf), flags(types, array), flags(types, option), flags(types, view)};
@@ -272,12 +272,12 @@ TEST(AnalysisTypes, AnArrayOrAnOptionOfLiteralsIsUntyped) {
 TEST(AnalysisTypes, AnArrayOfAnyLengthIsOpenToAnExpectedType) {
     TypeTable types;
     const TypeRef byte = types.of(TypeKind::u8);
-    const TypeRef sized = types.intern(array_of(types, byte, 4));
+    const TypeRef sized = types.intern(array_of(types, byte, 4U));
     const TypeRef any = types.intern(array_of(types, byte, std::nullopt));
     const TypeRef view = types.intern(of_list(TypeKind::view, types.list(std::vector{any})));
-    const TypeRef array = types.intern(array_of(types, view, 2));
+    const TypeRef array = types.intern(array_of(types, view, 2U));
     const TypeRef option = types.intern(of_list(TypeKind::option, types.list(std::vector{any})));
-    const TypeRef above = types.intern(array_of(types, option, 2));
+    const TypeRef above = types.intern(array_of(types, option, 2U));
 
     EXPECT_EQ(types.openness(byte), Openness::closed);
     EXPECT_EQ(types.openness(sized), Openness::closed);
@@ -309,7 +309,7 @@ TEST(AnalysisTypes, TypesAreSpelledAsTheyAreWritten) {
     TypeTable types;
     const TypeRef byte = types.of(TypeKind::u8);
     const TypeRef flag = types.of(TypeKind::boolean);
-    const TypeRef three = types.intern(array_of(types, byte, 3));
+    const TypeRef three = types.intern(array_of(types, byte, 3U));
     const auto spell = [&](TypeKind kind, const std::vector<TypeRef>& arguments,
                            std::optional<SymbolId> symbol = std::nullopt) {
         const TypeRef made = types.intern(of_list(kind, types.list(arguments), symbol));

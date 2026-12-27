@@ -67,7 +67,7 @@ using nex::names::SymbolKind;
     const auto function = context.queries.function({.index = 0}, {.index = fn});
     if (function) {
         if (const auto types = fn_types(context, function->symbol)) {
-            return *types;
+            return types->get();
         }
     }
     ADD_FAILURE() << "no signature for function " << fn;
@@ -576,6 +576,11 @@ TEST(FnTable, ASignatureIsFoundOnceItIsSet) {
     const auto first = table.find({.index = 2});
     ASSERT_TRUE(first.has_value());
     EXPECT_EQ(first->get().result, TypeRef{.index = 20});
+}
+
+TEST(FnTable, NothingIsFoundForASymbolWithoutASignature) {
+    FnTable table{{{.index = 2}, {.index = 5}}};
+    table.set({.index = 2}, giving(20));
     // One that is not set yet, and symbols that are not functions.
     for (const std::uint32_t symbol : {0U, 5U, 7U, 100U}) {
         EXPECT_FALSE(table.find({.index = symbol}).has_value()) << symbol;

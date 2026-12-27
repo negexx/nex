@@ -53,9 +53,13 @@ public:
     [[nodiscard]] auto find(this auto&& self, names::SymbolId function) noexcept {
         using Types = std::remove_reference_t<decltype(*self.types_.front())>;
         const std::size_t place = self.place_of(function);
-        return place < self.types_.size() && self.types_[place]
-                   ? std::optional{std::reference_wrapper<Types>{*self.types_[place]}}
-                   : std::nullopt;
+        std::optional<std::reference_wrapper<Types>> found;
+        if (place < self.types_.size()) {
+            if (auto& held = self.types_[place]) {
+                found.emplace(*held);
+            }
+        }
+        return found;
     }
 
     // Gives the function its signature, in place of one that it had. Throws std::out_of_range for a
