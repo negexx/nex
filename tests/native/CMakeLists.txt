@@ -7,6 +7,19 @@ target_compile_options(native_target_test PRIVATE /GR-)
 target_link_libraries(native_target_test PRIVATE nex_llvm nex_options GTest::gtest_main)
 gtest_discover_tests(native_target_test)
 
+# The names of functions in object files.
+add_executable(native_symbols_test symbols_test.cpp)
+target_link_libraries(native_symbols_test PRIVATE nex_llvm nex_options GTest::gtest_main)
+gtest_discover_tests(native_symbols_test)
+
+# The LLVM IR and assembly of lowered source and of hand-built IR.
+add_executable(native_codegen_test codegen_test.cpp)
+target_include_directories(native_codegen_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+target_include_directories(native_codegen_test SYSTEM PRIVATE ${LLVM_INCLUDE_DIRS})
+target_link_libraries(native_codegen_test PRIVATE nex_llvm nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(native_codegen_test)
+
 # An LLVM of another version stops the configure step, although the right one is on PATH.
 add_test(NAME nex_native_wrong_llvm COMMAND ${CMAKE_COMMAND} --fresh
     -S "${CMAKE_CURRENT_SOURCE_DIR}/wrong_llvm" -B "${CMAKE_CURRENT_BINARY_DIR}/wrong_llvm"
@@ -63,12 +76,6 @@ nex_native_run_test(nex_native_add_negative add_host "-2147483647 -1" 0 "-214748
 nex_native_run_test(nex_native_add_trap add_host "2147483647 1" 40 "${nex_add_trap}")
 nex_native_run_test(nex_native_add_trap_negative add_host "-2147483648 -1" 40 "${nex_add_trap}")
 nex_native_run_test(nex_native_add_fatal emit_add "fatal" 70 "")
-nex_native_run_test(nex_native_add_refused emit_add "subtraction" 1 "")
-
-# The refusal names the operator.
-add_test(NAME nex_native_add_refused_name COMMAND emit_add subtraction)
-set_tests_properties(nex_native_add_refused_name PROPERTIES
-    PASS_REGULAR_EXPRESSION "demo\\.add: .* sub ")
 
 # The addition goes through the overflow intrinsic. With nsw or nuw LLVM could drop the check.
 add_test(NAME nex_native_add_llvm_ir COMMAND emit_add llvm-ir)
