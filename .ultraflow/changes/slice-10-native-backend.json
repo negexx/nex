@@ -395,11 +395,15 @@
         "compiler/llvm/emit.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "458efb0f-3327-49c4-bef8-4837a655c5eb",
+      "evidence": "c47d60b plus harness fixes; official check t10 exit 0 (24/24), tidy clean on the fixed files; reviewer pass, no blockers or majors"
     },
     {
       "id": "t11",
@@ -1187,6 +1191,35 @@
       "action": "done",
       "key": "t9",
       "note": "33587f9 plus a test-only cleanup; official check t9 exit 0 (38/38); reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T11:05:26.101Z",
+      "action": "start",
+      "key": "t10"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:43:15.089Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:46:57.636Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:48:29.636Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:48:35.660Z",
+      "action": "done",
+      "key": "t10",
+      "note": "c47d60b plus harness fixes; official check t10 exit 0 (24/24), tidy clean on the fixed files; reviewer pass, no blockers or majors"
     }
   ],
   "challengeRequired": true,
