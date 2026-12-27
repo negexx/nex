@@ -49,6 +49,7 @@ Walker::Walker(Context& context, Learned& learned)
         completes_.emplace_back(parsed.tree.stmt_count());
     }
     await_constants();
+    context.walker = *this;
 }
 
 void Walker::check_bodies() {
@@ -242,8 +243,7 @@ void Walker::step(const ExprWork& work) {
 }
 
 void Walker::step(const StmtWork& work) {
-    std::visit([this, &work](const auto& node) { statement(work, node); },
-               syntax().stmt(work.stmt).data);
+    std::visit([&](const auto& node) { statement(work, node); }, syntax().stmt(work.stmt).data);
 }
 
 void Walker::resume(const ExprWork& work) {

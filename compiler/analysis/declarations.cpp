@@ -161,10 +161,10 @@ array_length(Context& context, ModuleId module, ExprId length, Placement placeme
     }
     const auto* literal = std::get_if<Literal>(&node->data);
     if (literal == nullptr || literal->kind != LiteralKind::integer) {
-        if (!context.computed_length) {
+        if (!context.walker) {
             return std::unexpected{TypeKind::error};
         }
-        return context.computed_length(module, length, placement);
+        return context.walker->get().array_length(module, length, placement);
     }
     const Span at = syntax.span(node->span);
     const std::optional<ExactInteger> value = ExactInteger::parse(spelling(context, at));
@@ -1093,8 +1093,8 @@ void declare_types(Context& context) {
         }
         Nominals early;
         declare_all(early, false);
-        if (context.resolve_units) {
-            context.resolve_units();
+        if (context.walker) {
+            context.walker->get().resolve_lengths();
         }
         context.pending.clear();
     }

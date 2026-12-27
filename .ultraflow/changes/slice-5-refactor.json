@@ -331,14 +331,15 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-27T12:14:15.978Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "c458c21e-f34a-4f3e-8c7f-7b90bf2f9b42",
+      "evidence": "commit bde6a62; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 1b64e7b mixed -4.78% [-4.94,-4.14], types -12.67% [-12.93,-12.24], functions -4.63%, modules -5.50%; allocations -11% to -30%, peak unchanged or lower; reviewer pass, 2 minors (by-value reads, comment on found flag; compare and timing ran before them)"
     },
     {
       "id": "s10",
@@ -371,11 +372,14 @@
         "docs/contracts/cpp-style.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T12:49:38.641Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s11",
@@ -752,6 +756,23 @@
       "action": "check",
       "at": "2026-12-27T12:49:31.734Z",
       "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T12:49:38.192Z",
+      "action": "done",
+      "key": "s9",
+      "note": "commit bde6a62; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 1b64e7b mixed -4.78% [-4.94,-4.14], types -12.67% [-12.93,-12.24], functions -4.63%, modules -5.50%; allocations -11% to -30%, peak unchanged or lower; reviewer pass, 2 minors (by-value reads, comment on found flag; compare and timing ran before them)"
+    },
+    {
+      "at": "2026-12-27T12:49:38.642Z",
+      "action": "start",
+      "key": "s10"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T15:01:25.740Z",
+      "key": "s10",
       "note": "passed (exit 0)"
     }
   ],

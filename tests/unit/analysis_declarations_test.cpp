@@ -540,6 +540,22 @@ TEST(AnalysisDeclarations, ATypeThatSharesItsPartsIsAskedOnce) {
     EXPECT_FALSE(facts.holds_parameter(type));
 }
 
+// A context that no walker has registered with evaluates no length: the array is an error, nothing
+// is reported and the rest is typed.
+TEST(AnalysisDeclarations, WithoutAWalkerAComputedLengthIsAnError) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("fn f(a: [u8; 1 + 2], b: [u8; 3], c: u16) {}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    std::vector<TypeKind> kinds;
+    for (const TypeRef type : signature_of(context, 0).params) {
+        kinds.push_back(context.result.types.get(type).kind);
+    }
+    EXPECT_EQ(kinds, (std::vector{TypeKind::error, TypeKind::array, TypeKind::u16}));
+    EXPECT_TRUE(context.reports.empty());
+}
+
 // ----- The table of signatures -----
 
 [[nodiscard]] FnTypes giving(std::uint32_t type) {

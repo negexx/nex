@@ -37,6 +37,30 @@ namespace nex::analysis::detail {
 // D6), or anywhere else.
 enum class Placement : std::uint8_t { other, signature };
 
+// What the declarations and the rules without a walk ask of the walker: only it can type and
+// evaluate a length, and it keeps which types are Copy. Whoever implements it registers itself in
+// Context::walker.
+class LengthsAndCopies {
+public:
+    LengthsAndCopies(const LengthsAndCopies&) = delete;
+    LengthsAndCopies(LengthsAndCopies&&) = delete;
+    LengthsAndCopies& operator=(const LengthsAndCopies&) = delete;
+    LengthsAndCopies& operator=(LengthsAndCopies&&) = delete;
+
+    // The value of an array length that is not a literal. Where there is none, the kind of the type
+    // that the array then is: error or handed_off.
+    [[nodiscard]] virtual std::expected<std::uint64_t, TypeKind>
+    array_length(names::ModuleId module, ExprId length, Placement placement) = 0;
+    // Types the lengths of Context::units, in the order of what they need.
+    virtual void resolve_lengths() = 0;
+    // Whether the type is Copy (reference, Copy types).
+    [[nodiscard]] virtual bool copyable(TypeRef type) = 0;
+
+protected:
+    LengthsAndCopies() = default;
+    ~LengthsAndCopies() = default;
+};
+
 // A built-in type that a type position may name, and the number of type arguments it takes.
 struct BuiltinShape {
     TypeKind kind{};
@@ -137,15 +161,13 @@ struct Context {
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
     std::map<TypeRef, std::string> unfixed;   // "nothing fixes `T`" by the parameter, likewise
     std::map<TypeRef, std::string> uncopied;  // "a spread needs `Copy` elements", likewise
-    // Evaluates an array length that is not a literal, which needs the walk of the bodies. Where
-    // there is none, the kind of the type that the array then is: error or handed_off.
-    std::function<std::expected<std::uint64_t, TypeKind>(names::ModuleId, ExprId, Placement)>
-        computed_length;
-    // The written types of the declarations that need such lengths, those of them that are not
-    // typed yet, by module and TypeId, and what types them in the order of what they need.
+    // The walker of this analysis, once it is made. Without one, as in a unit test, a length that
+    // is not a literal is an error, and no type is Copy.
+    std::optional<std::reference_wrapper<LengthsAndCopies>> walker;
+    // The written types of the declarations that need such lengths, and those of them that are not
+    // typed yet, by module and TypeId.
     std::vector<LengthUnit> units;
     std::set<std::pair<std::uint32_t, std::uint32_t>> pending;
-    std::function<void()> resolve_units;
     // The arms of a match that no value reaches, by module and the ExprId of their body: they are
     // on no path (results.cpp, handling.cpp). An arm of a match that is not judged is none of them.
     // finish moves them to Analysis.
@@ -164,8 +186,6 @@ struct Context {
     Conformances conformances;
     // What the checks of the uses of generic declarations keep (constraints.hpp).
     UseChecks uses;
-    // Whether a type is Copy, as the walker knows it (reference, Copy types); set by analyze.
-    std::function<bool(TypeRef)> copyable;
     // What the bodies of generic declarations drop, in the order found (conditions.hpp).
     std::vector<Drop> drops;
     // Of type_of_written, kept so that a type does not allocate its own: the steps that are left,
