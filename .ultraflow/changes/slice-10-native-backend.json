@@ -710,11 +710,15 @@
         "docs/language/reference.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6976eb0e-6904-40e0-ad2b-389b30072969",
+      "evidence": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
     },
     {
       "id": "t21",
@@ -1433,6 +1437,23 @@
       "action": "done",
       "key": "t19",
       "note": "2698d2d+76fdd72: official check passed, native NativeBuild|BuildCommand and LLVM-free BuildCommand|PackageCommand, build and format-check of both; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "at": "2026-12-27T19:57:36.854Z",
+      "action": "start",
+      "key": "t20"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T22:40:16.296Z",
+      "key": "t20",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T22:40:29.454Z",
+      "action": "done",
+      "key": "t20",
+      "note": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
     }
   ],
   "challengeRequired": true,
