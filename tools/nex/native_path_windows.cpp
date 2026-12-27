@@ -106,7 +106,7 @@ bool arguments_are_exact() noexcept {
     std::wstring_view line{GetCommandLineW()};
     // The name of the program is passed over: it names no file that nex reads or writes.
     const bool is_quoted = line.starts_with(L'"');
-    const std::size_t end = line.find(is_quoted ? L'"' : L' ', is_quoted ? 1 : 0);
+    const std::size_t end = is_quoted ? line.find(L'"', 1) : line.find_first_of(L" \t");
     line.remove_prefix(end == std::wstring_view::npos ? line.size() : end + 1);
     if (line.empty()) {
         return true;
