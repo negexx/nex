@@ -302,14 +302,15 @@
         "compiler/analysis/sources.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
       "failureCost": "high",
-      "startedAt": "2026-12-27T11:12:24.936Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "cba97319-26e0-4e78-9077-2506a6e9601d",
+      "evidence": "commit 1b64e7b; gate ctest -LE slow passed; contract B 32285 runs 0 different; peak -9% to -16%, 90-93% of what marks and logs took (target 70%); test reads 53.03 bytes/expression before, 25.49 after, limit 30; time no worse; reviewer pass, 2 record-only minors (test file outside Writes list)"
     },
     {
       "id": "s9",
@@ -330,11 +331,14 @@
         "tests/unit/analysis_alloc_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-27T12:14:15.978Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "s10",
@@ -725,6 +729,29 @@
       "action": "check",
       "at": "2026-12-27T12:12:51.594Z",
       "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T12:14:15.655Z",
+      "action": "done",
+      "key": "s8",
+      "note": "commit 1b64e7b; gate ctest -LE slow passed; contract B 32285 runs 0 different; peak -9% to -16%, 90-93% of what marks and logs took (target 70%); test reads 53.03 bytes/expression before, 25.49 after, limit 30; time no worse; reviewer pass, 2 record-only minors (test file outside Writes list)"
+    },
+    {
+      "at": "2026-12-27T12:14:15.980Z",
+      "action": "start",
+      "key": "s9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:45:56.290Z",
+      "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:49:31.734Z",
+      "key": "s9",
       "note": "passed (exit 0)"
     }
   ],

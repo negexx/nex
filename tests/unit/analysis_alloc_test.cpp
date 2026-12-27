@@ -135,13 +135,13 @@ void expect_at_most(const std::string& source, std::uint64_t limit) {
     EXPECT_LE(first, limit);
 }
 
-TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 12962); }
+TEST(AnalysisAllocations, OrdinaryCode) { expect_at_most(mixed(), 10792); }
 
-TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 6245); }
+TEST(AnalysisAllocations, ManyFunctions) { expect_at_most(functions(), 3669); }
 
-TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 13226); }
+TEST(AnalysisAllocations, ManyTypes) { expect_at_most(types(), 9768); }
 
-TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 1378); }
+TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 887); }
 
 // How many more allocations analyze makes for the second program than for the first.
 [[nodiscard]] std::uint64_t added_allocations(const std::string& smaller,
@@ -162,11 +162,10 @@ TEST(AnalysisAllocations, ManyResults) { expect_at_most(results(), 1378); }
 // whole package may add from it to the second, twice as large.
 constexpr std::size_t kSmaller = 1000;
 constexpr std::uint64_t kGrowth = 64;
-// What the rules on views (view_headers.cpp) allocate for each written type that they ask about.
-constexpr std::uint64_t kForViews = 2;
 
-// A type with no parts, such as a scalar or a struct, is typed with nothing on the heap. There are
-// two fields for each of the count.
+// A type with no parts, such as a scalar or a struct, is typed with nothing on the heap, and the
+// rules on views ask about it again with nothing on it either. There are two fields for each of the
+// count.
 TEST(AnalysisAllocations, AFieldOfATypeWithNoParts) {
     const auto fields = [](std::size_t count) {
         std::string text{"struct T { x: u8 }\nstruct S {\n"};
@@ -175,8 +174,7 @@ TEST(AnalysisAllocations, AFieldOfATypeWithNoParts) {
         }
         return text + "}\n";
     };
-    EXPECT_LE(added_allocations(fields(kSmaller), fields(2 * kSmaller)),
-              (2 * kSmaller * kForViews) + kGrowth);
+    EXPECT_LE(added_allocations(fields(kSmaller), fields(2 * kSmaller)), kGrowth);
 }
 
 // Nor does one with parts allocate once its parts and the type are known.
@@ -188,8 +186,7 @@ TEST(AnalysisAllocations, AFieldOfAKnownTypeWithParts) {
         }
         return text + "}\n";
     };
-    EXPECT_LE(added_allocations(fields(kSmaller), fields(2 * kSmaller)),
-              (2 * kSmaller * kForViews) + kGrowth);
+    EXPECT_LE(added_allocations(fields(kSmaller), fields(2 * kSmaller)), kGrowth);
 }
 
 // The lists of a signature are made at their size: what each parameter adds is its binding.
@@ -201,8 +198,7 @@ TEST(AnalysisAllocations, AParameterOfASignature) {
         }
         return text + ") {}\n";
     };
-    EXPECT_LE(added_allocations(function(kSmaller), function(2 * kSmaller)),
-              (kSmaller * (1 + kForViews)) + kGrowth);
+    EXPECT_LE(added_allocations(function(kSmaller), function(2 * kSmaller)), kSmaller + kGrowth);
 }
 
 // A program whose function has the statement count times.
