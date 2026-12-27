@@ -531,12 +531,25 @@ TEST(LowerScalars, ARangeOfAStrWithTwoBoundsChecksBoth) {
     for (std::size_t at = 0; at <= 11; ++at) {
         expect_empty_cut(made, at);
     }
-    EXPECT_EQ(end_of_wide(made, "main.f", {number(1), number(10)}), "\"é€𝄞\"");
-    EXPECT_EQ(end_of_wide(made, "main.f", {number(2), number(3)}), "trap range at 's[a..b]'");
-    EXPECT_EQ(end_of_wide(made, "main.f", {number(3), number(5)}), "trap range at 's[a..b]'");
+
+    struct Row {
+        std::size_t from{};
+        std::size_t to{};
+        std::string_view expected;
+    };
+
     // Past the length, the range check comes first, and nothing is read there.
-    EXPECT_EQ(end_of_wide(made, "main.f", {number(0), number(12)}), "trap range at 's[a..b]'");
-    EXPECT_EQ(end_of_wide(made, "main.f", {number(12), number(12)}), "trap range at 's[a..b]'");
+    constexpr std::array<Row, 5> kRows{{
+        {.from = 1, .to = 10, .expected = "\"é€𝄞\""},
+        {.from = 2, .to = 3, .expected = "trap range at 's[a..b]'"},
+        {.from = 3, .to = 5, .expected = "trap range at 's[a..b]'"},
+        {.from = 0, .to = 12, .expected = "trap range at 's[a..b]'"},
+        {.from = 12, .to = 12, .expected = "trap range at 's[a..b]'"},
+    }};
+    for (const Row& row : kRows) {
+        EXPECT_EQ(end_of_wide(made, "main.f", {number(row.from), number(row.to)}), row.expected)
+            << row.from << ".." << row.to;
+    }
     EXPECT_EQ(end_of(made, run(made, "main.f", {text(""), number(0), number(0)})), "\"\"");
 }
 
