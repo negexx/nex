@@ -502,6 +502,14 @@ void expect_one_bound_cuts(const Made& made, std::size_t at) {
     }
 }
 
+// The empty slice at the offset `at` of kWide.
+void expect_empty_cut(const Made& made, std::size_t at) {
+    const bool starts = std::ranges::contains(kWideBoundaries, at);
+    EXPECT_EQ(end_of_wide(made, "main.f", {number(at), number(at)}),
+              starts ? "\"\"" : "trap range at 's[a..b]'")
+        << at;
+}
+
 // The reference, Strings: a str slice starts and ends on character boundaries.
 TEST(LowerScalars, ARangeOfAStrThatCutsACharacterTraps) {
     const Made made = made_one("fn f(s: str, a: usize, b: usize) -> str { return s[a..b] }\n"
@@ -513,11 +521,15 @@ TEST(LowerScalars, ARangeOfAStrThatCutsACharacterTraps) {
     ASSERT_EQ(reports(made), Strings{});
     for (std::size_t at = 0; at <= 11; ++at) {
         expect_one_bound_cuts(made, at);
-        // An empty slice inside a character is off a boundary too.
-        const bool starts = std::ranges::contains(kWideBoundaries, at);
-        EXPECT_EQ(end_of_wide(made, "main.f", {number(at), number(at)}),
-                  starts ? "\"\"" : "trap range at 's[a..b]'")
-            << at;
+    }
+}
+
+TEST(LowerScalars, ARangeOfAStrWithTwoBoundsChecksBoth) {
+    const Made made = made_one("fn f(s: str, a: usize, b: usize) -> str { return s[a..b] }\n");
+    ASSERT_EQ(reports(made), Strings{});
+    // An empty slice inside a character is off a boundary too.
+    for (std::size_t at = 0; at <= 11; ++at) {
+        expect_empty_cut(made, at);
     }
     EXPECT_EQ(end_of_wide(made, "main.f", {number(1), number(10)}), "\"é€𝄞\"");
     EXPECT_EQ(end_of_wide(made, "main.f", {number(2), number(3)}), "trap range at 's[a..b]'");

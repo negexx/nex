@@ -194,7 +194,9 @@
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-26T22:15:12.269Z"
+      "startedAt": "2026-12-26T22:15:12.269Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "t4",
@@ -320,7 +322,9 @@
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-26T22:15:12.385Z"
+      "startedAt": "2026-12-26T22:15:12.385Z",
+      "lastCheck": "failed",
+      "failures": 1
     },
     {
       "id": "t9",
@@ -1097,6 +1101,18 @@
       "at": "2026-12-26T22:15:12.385Z",
       "action": "start",
       "key": "t8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T00:51:51.122Z",
+      "key": "t3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T01:49:51.196Z",
+      "key": "t8",
+      "note": "failed (exit 1)"
     }
   ],
   "challengeRequired": true,
