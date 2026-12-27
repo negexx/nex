@@ -26,8 +26,8 @@ else()
     set(nex_backend backend_none.cpp)
 endif()
 
-add_library(nex_cli STATIC build.cpp check.cpp package_load.cpp package_root.cpp source_input.cpp
-    ${nex_backend} ${nex_native_path})
+add_library(nex_cli STATIC build.cpp check.cpp package_load.cpp package_root.cpp pipeline.cpp
+    source_input.cpp ${nex_backend} ${nex_native_path})
 if(NEX_ENABLE_LLVM)
     target_link_libraries(nex_cli PRIVATE nex_llvm)
 endif()
