@@ -49,7 +49,7 @@ Lowering emits two, for the lower and then the upper bound, just before each `Su
 
 ### What is not supported
 
-`nex::native::unsupported` reports, as NX1002 and once for each function, what `emit` cannot build from a lowered module: `Buffer`, `String`, the test built-ins and a failing test, a value over 2^31-1 bytes and a constant over 64 MiB. It is stricter than `emit` in two ways: it also reports such a type where only a reference or a view leads to it, and a function with more than 512 MiB of slots. It does not expand a constant to measure it.
+`nex::native::unsupported` reports, as NX1002 and once for each function, what `emit` cannot build from a lowered module: `Buffer`, `String`, the test built-ins and a failing test, a value over 2^31-1 bytes and a constant over 64 MiB. It is stricter than `emit`: it also reports a type that holds or leads to one of these, even where `emit` never has to build that part (behind a reference or a view, in a case that is not used, in an empty array), and a function with more than 512 MiB of slots. It does not expand a constant to measure it.
 
 ## Consequences
 

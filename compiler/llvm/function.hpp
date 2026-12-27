@@ -108,9 +108,9 @@ void store_scalars(llvm::IRBuilder<>& builder, llvm::ArrayRef<llvm::Value*> scal
 
 // ----- Constants: constants.cpp -----
 
-// Defines every global as read-only bytes. The error is a constant that is too large, which is
-// found before any of it is made.
-[[nodiscard]] Done define_globals(Program& program);
+// Defines every global as read-only bytes. One that is too large is left out with a null in its
+// place, and is an error only where something reads it.
+void define_globals(Program& program);
 // The message for a constant that is too large to define.
 [[nodiscard]] std::string too_large_constant(std::string_view name);
 

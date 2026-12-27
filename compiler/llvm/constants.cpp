@@ -199,7 +199,7 @@ llvm::Constant* text_data(Program& program, std::string_view text) {
     return found->second;
 }
 
-Done define_globals(Program& program) {
+void define_globals(Program& program) {
     ConstantWriter writer{program};
     for (const ir::Global& global : program.module->globals) {
         const ir::TypeLayout layout = program.layouts.of(global.type);
@@ -211,7 +211,6 @@ Done define_globals(Program& program) {
         program.globals.push_back(
             add_data(program, writer.write(global), "const$" + global.name, layout.align));
     }
-    return {};
 }
 
 std::string too_large_constant(std::string_view name) {

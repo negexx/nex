@@ -84,9 +84,7 @@ private:
     if (Done done = declare_functions(program); !done) {
         return done;
     }
-    if (Done done = define_globals(program); !done) {
-        return done;
-    }
+    define_globals(program);
     for (std::uint32_t at = 0; at < program.functions.size(); ++at) {
         if (Done done = FunctionEmitter(program, {at}).run(); !done) {
             return done;

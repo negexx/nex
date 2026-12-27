@@ -101,3 +101,5 @@ None.
 ## Results
 
 Pull request 1 (not opened): the native preset builds and links with MSVC toolset 14.50.35717, `nex_llvm` emits a checked addition that a C host runs, and `nex build` refuses. Nothing else is compiled to native code.
+
+Tasks 9 to 14 (not published): `nex_llvm` emits the lowered subset without `Buffer`, `String` and the test built-ins, reports the rest as NX1002, and tests compare the result with the interpreter in both profiles. No command calls it yet, and no IR optimization pass runs. Two test gaps remain: memory written before a trap is not compared, and no run passes a `bool` byte other than 0 or 1.
