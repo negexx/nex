@@ -521,11 +521,15 @@
         "docs/architecture.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3b8dc640-85a5-4659-afa8-4c1d8d147672",
+      "evidence": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
     },
     {
       "id": "t15",
@@ -1301,6 +1305,23 @@
       "action": "done",
       "key": "t13",
       "note": "5bfe69d plus the unread-constant fix; official check t13 exit 0 (11/11), codegen/layout/agree 75 tests pass, tidy clean on the fixed files; reviewer found one major, fixed with a test"
+    },
+    {
+      "at": "2026-12-27T14:06:03.699Z",
+      "action": "start",
+      "key": "t14"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:23:51.899Z",
+      "key": "t14",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T16:24:04.323Z",
+      "action": "done",
+      "key": "t14",
+      "note": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
     }
   ],
   "challengeRequired": true,
