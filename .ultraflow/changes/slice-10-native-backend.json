@@ -189,14 +189,15 @@
         "tests/unit/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-26T22:15:12.269Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "776d993e-770e-46d3-999a-9f3adf4e9b7f",
+      "evidence": "ff19387; official check t3 exit 0 (3/3 tests passed, log .ultraflow/local/logs/slice-10-native-backend.t3.log); reviewer pass, no findings"
     },
     {
       "id": "t4",
@@ -317,14 +318,15 @@
         "docs/backlog.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-26T22:15:12.385Z",
-      "lastCheck": "failed",
-      "failures": 1
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "fb4a0693-1e58-468a-a458-1ddebee0272a",
+      "evidence": "11afeb4; official check t8 exit 0 (build, format-check, ctest 3099 tests with 0 failed, tidy clean); reviewer pass on the docs, no blockers or majors"
     },
     {
       "id": "t9",
@@ -1113,6 +1115,30 @@
       "at": "2026-12-27T01:49:51.196Z",
       "key": "t8",
       "note": "failed (exit 1)"
+    },
+    {
+      "at": "2026-12-27T01:50:46.099Z",
+      "action": "done",
+      "key": "t3",
+      "note": "ff19387; official check t3 exit 0 (3/3 tests passed, log .ultraflow/local/logs/slice-10-native-backend.t3.log); reviewer pass, no findings"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T02:50:19.652Z",
+      "key": "t8",
+      "note": "failed (exit 1)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T04:06:52.059Z",
+      "key": "t8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T04:06:58.616Z",
+      "action": "done",
+      "key": "t8",
+      "note": "11afeb4; official check t8 exit 0 (build, format-check, ctest 3099 tests with 0 failed, tidy clean); reviewer pass on the docs, no blockers or majors"
     }
   ],
   "challengeRequired": true,
