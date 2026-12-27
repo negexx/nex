@@ -1,41 +1,77 @@
-// The nex build command. So far it only refuses: without the native backend it names the switch
-// that enables it, and with the backend it says that the command is not available yet. Which of the
-// two this build is comes from CMake (native_build_config.hpp), not from the code under test.
+// The nex build command up to where the native backend starts: its arguments, the refusal of a nex
+// that was built without the backend, and the name of the package. Which of the two this build is
+// comes from CMake (native_build_config.hpp), not from the code under test. What it builds is
+// tested in tests/native/build_test.cpp.
 #include "native_build_config.hpp"
 #include "nex/backend.hpp"
 #include "nex/build.hpp"
 #include "nex/check.hpp"
+#include "nex/package_load.hpp"
+#include "nex/source_input.hpp"
+#include "temp_directory.hpp"
 
 #include <gtest/gtest.h>
 
+#include <array>
+#include <filesystem>
+#include <format>
+#include <string>
 #include <string_view>
 #include <vector>
 
 namespace {
 
+namespace fs = std::filesystem;
+
 constexpr std::string_view kRefusal{
-    nex_test::kBuiltWithLlvm
-        ? "nex: build is not available yet\n"
-        : "nex: build needs the native backend: configure with NEX_ENABLE_LLVM=ON\n"};
+    "nex: build needs the native backend: configure nex with the CMake preset clang-cl-native\n"};
+constexpr std::string_view kUsageLine{"usage: nex build [-o <path>] <path>\n"};
 
 TEST(BuildCommand, TheBackendIsAvailableExactlyWhenLlvmIsBuiltIn) {
     EXPECT_EQ(nex::backend_available(), nex_test::kBuiltWithLlvm);
 }
 
-// Every form, the IR one too, and a path that does not exist: nothing is read before the refusal.
-TEST(BuildCommand, EveryFormIsRefusedWithStatusTwo) {
-    const std::vector<std::vector<std::string_view>> forms{
-        {"build"},
-        {"build", "missing.nex"},
-        {"build", "--emit=ir", "missing.nex"},
-        {"build", "--release", "-o", "out.exe", "missing"},
+// Without the backend every form is refused, the IR one too, and nothing is read before.
+TEST(BuildCommand, AWrongFormHasStatusTwoAndTheReason) {
+    struct Form {
+        std::vector<std::string_view> arguments;
+        std::string_view reason;
     };
-    for (const std::vector<std::string_view>& form : forms) {
-        const nex::CheckRun run = nex::run_build(form);
-        EXPECT_EQ(run.status, 2);
-        EXPECT_EQ(run.out, "");
-        EXPECT_EQ(run.err, kRefusal);
+
+    const auto forms = std::to_array<Form>({
+        {.arguments = {"build"}, .reason = "missing file"},
+        {.arguments = {"build", "-o"}, .reason = "missing value for -o"},
+        {.arguments = {"build", "-o", "", "a.nex"}, .reason = "missing value for -o"},
+        {.arguments = {"build", "-o", "a.exe"}, .reason = "missing file"},
+        {.arguments = {"build", "-o", "a.exe", "-o", "b.exe", "a.nex"},
+         .reason = "-o given more than once"},
+        {.arguments = {"build", "a.nex", "-o", "a.exe"}, .reason = "-o must come before the file"},
+        {.arguments = {"build", "a.nex", "b.nex"}, .reason = "more than one file given"},
+        {.arguments = {"build", "-oa.exe", "a.nex"}, .reason = "unknown option '-oa.exe'"},
+        {.arguments = {"build", "--json", "a.nex"}, .reason = "unknown option '--json'"},
+        // Not there yet.
+        {.arguments = {"build", "--release", "a.nex"}, .reason = "unknown option '--release'"},
+        {.arguments = {"build", "--emit=ir", "a.nex"}, .reason = "unknown option '--emit=ir'"},
+    });
+    for (const auto& [arguments, reason] : forms) {
+        const nex::CheckRun run = nex::run_build(arguments);
+        EXPECT_EQ(run.status, 2) << reason;
+        EXPECT_EQ(run.out, "") << reason;
+        EXPECT_EQ(run.err, nex_test::kBuiltWithLlvm ? std::format("nex: {}\n{}", reason, kUsageLine)
+                                                    : std::string{kRefusal});
     }
+}
+
+// A package has the name that its manifest gives, and only a manifest gives one.
+TEST(BuildCommand, TheManifestNamesThePackage) {
+    const nex_test::TempDirectory directory;
+    const std::string root = directory.file("folder");
+    fs::create_directories(fs::path{root} / "src");
+    nex_test::write_bytes(root + "/src/main.nex", "fn main() {}\n");
+    EXPECT_EQ(nex::load_directory(root, root, nex::kSourceSizeLimit).name, "");
+    nex_test::write_bytes(root + "/nex.toml", "[package]\nname = \"records\"\n");
+    EXPECT_EQ(nex::load_directory(root, root, nex::kSourceSizeLimit).name, "records");
+    EXPECT_EQ(nex::load_file(root + "/src/main.nex", nex::kSourceSizeLimit).name, "");
 }
 
 }  // namespace

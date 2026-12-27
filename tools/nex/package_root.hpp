@@ -13,10 +13,12 @@
 
 namespace nex {
 
-// The source root of a package: the directory, and its path as a diagnostic shows it.
+// The source root of a package: the directory, and its path as a diagnostic shows it. With them the
+// name of the package that nex.toml says, or an empty one without nex.toml.
 struct SourceRoot {
     std::filesystem::path path;
     std::string shown;
+    std::string name;
 };
 
 // The source root of the package in directory, which the argument names: what nex.toml says, which

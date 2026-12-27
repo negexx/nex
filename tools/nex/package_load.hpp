@@ -36,6 +36,7 @@ struct LoadedPackage {
     SourceMap map;
     std::vector<LoadedModule> modules;  // sorted by module path
     bool standalone{};
+    std::string name;  // what nex.toml says, and empty for a package without one
     std::vector<Diagnostic> diagnostics;
 };
 

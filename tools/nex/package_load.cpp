@@ -332,12 +332,13 @@ std::vector<LoadedModule> in_module_order(std::vector<LoadedModule> modules) {
 LoadedPackage load_directory(std::string_view argument, const fs::path& directory,
                              std::uintmax_t limit, const LoadPolicy& policy) {
     LoadedPackage package;
-    const std::expected<SourceRoot, Diagnostic> root =
+    std::expected<SourceRoot, Diagnostic> root =
         find_source_root(argument, directory, limit, package.map);
     if (!root) {
         package.diagnostics.push_back(root.error());
         return package;
     }
+    package.name = std::move(root->name);
     load_sources(package, root->shown, root->path, limit, policy);
     return package;
 }

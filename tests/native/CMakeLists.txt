@@ -228,3 +228,18 @@ target_link_libraries(native_main_test PRIVATE nex_native_image nex_cli nex_llvm
     nex_options GTest::gtest_main)
 add_dependencies(native_main_test nex_rt nex_scripted_rt)
 gtest_discover_tests(native_main_test PROPERTIES TIMEOUT 300)
+
+# nex build as a process, and a C program that is linked with a library that it makes.
+add_library(nex_lib_host OBJECT lib_host.c)
+target_compile_options(nex_lib_host PRIVATE /W4 /WX)
+add_executable(native_build_test build_test.cpp)
+target_include_directories(native_build_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_build_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_build_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\""
+    "NEX_NATIVE_LIB_HOST=\"$<TARGET_OBJECTS:nex_lib_host>\"")
+target_link_libraries(native_build_test PRIVATE nex_cli nex_options GTest::gtest_main)
+add_dependencies(native_build_test nex nex_rt nex_lib_host)
+gtest_discover_tests(native_build_test PROPERTIES TIMEOUT 300)
