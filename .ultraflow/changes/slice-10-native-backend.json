@@ -552,11 +552,12 @@
         "CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T16:38:37.919Z"
     },
     {
       "id": "t16",
@@ -577,11 +578,12 @@
         "tools/nex/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T16:38:37.804Z"
     },
     {
       "id": "t17",
@@ -1322,6 +1324,16 @@
       "action": "done",
       "key": "t14",
       "note": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
+    },
+    {
+      "at": "2026-12-27T16:38:37.805Z",
+      "action": "start",
+      "key": "t16"
+    },
+    {
+      "at": "2026-12-27T16:38:37.919Z",
+      "action": "start",
+      "key": "t15"
     }
   ],
   "challengeRequired": true,

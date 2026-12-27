@@ -191,7 +191,8 @@ nex_native_rt_test(trap_closed "0 closed" "${nex_trap_status}" "")
 nex_native_rt_test(error "error" 1 "nex: error: OpenError.missing")
 nex_native_rt_test(error_closed "error closed" 1 "")
 
-# The library asks for no C runtime and does not fix which one its user has.
+# The library names no C runtime to link and does not fix which one its user has. What it calls is
+# not checked here.
 unset(NEX_READOBJ_PROGRAM CACHE)
 find_program(NEX_READOBJ_PROGRAM NAMES llvm-readobj PATHS "${LLVM_TOOLS_BINARY_DIR}"
     NO_DEFAULT_PATH REQUIRED)

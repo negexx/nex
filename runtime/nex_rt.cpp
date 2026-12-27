@@ -49,7 +49,7 @@ void write_place(std::uint32_t line, std::uint32_t column) noexcept {
     write(column);
 }
 
-[[nodiscard]] const char* name_of(RtTrap kind) noexcept {
+[[nodiscard]] constexpr const char* name_of(RtTrap kind) noexcept {
     switch (kind) {
         case RtTrap::overflow:
             return "overflow";
