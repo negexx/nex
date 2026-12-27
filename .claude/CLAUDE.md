@@ -34,7 +34,7 @@ cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0
 - Use the Release presets: a Debug preset takes far longer. Ask before Debug, GCC or a run across every preset (about an hour).
 - Builds, tidy and tests use at most half the CPU, counting every session and subagent together: 6 jobs on this 12-thread machine. The presets and Ninja default to more, so always pass `-j`.
 - `ctest -R nex_corpus` runs the corpus alone. A narrower `nex_corpus_*` filter fails `nex_corpus_executed` on purpose.
-- Without vcpkg, `-DNEX_BUILD_TESTS=OFF` builds the libraries and driver only. The native backend has its own preset, `clang-cl-native` (`NEX_ENABLE_LLVM=ON`, pinned LLVM from `NEX_LLVM_DIR` or beside `clang-cl`).
+- Without vcpkg, `-DNEX_BUILD_TESTS=OFF` builds the libraries and driver only. The native backend has its own preset, `clang-cl-native` (`NEX_ENABLE_LLVM=ON`, pinned LLVM from the `LLVMConfig.cmake` folder in `NEX_LLVM_DIR`, or beside `clang-cl`).
 
 ## Testing and scope
 

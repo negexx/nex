@@ -223,7 +223,9 @@
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-27T04:06:59.161Z"
+      "startedAt": "2026-12-27T04:06:59.161Z",
+      "lastCheck": "pending",
+      "checkId": "371a00f4-a558-4cee-921c-c1b832ddab66"
     },
     {
       "id": "t5",

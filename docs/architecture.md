@@ -81,7 +81,7 @@ Each library exposes a small C++ interface. Directory names below are proposed s
 | `nex_ir` in `compiler/ir/` | `nex_support` | Define typed instructions, blocks and source spans. Verify and print the representation (slice 9). Give the size, alignment and offsets of types for a 64-bit target (`Layouts`, slice 10). Planned: target facts |
 | `nex_lower` in `compiler/lower/` | `nex_analysis`, `nex_ir`, `nex_names`, `nex_frontend`, `nex_support` | Convert checked bodies into Nex IR with cleanup, traps and concrete operations, and report what has no IR yet (slice 9, a subset). For a build (`Options::for_build`, which no command sets yet), leave out `test` blocks and find `main` (NX1003, slice 10). Later emit reachable generic instances |
 | `nex_ir_eval` in `tests/ir/` | `nex_ir` | Interpret the IR in tests, with fake `File`, `Buffer` and `String`, recording results, traps, faults and cleanup events (slice 9) |
-| `nex_llvm` in `compiler/llvm/` | `nex_ir` and private LLVM libraries | Translate verified Nex IR with LLVM's C++ API, generate debug locations, verify LLVM IR, optimize and emit target objects or assembly |
+| `nex_llvm` in `compiler/llvm/` | `nex_ir`, `nex_support` and private LLVM libraries | Translate verified Nex IR with LLVM's C++ API, generate debug locations, verify LLVM IR, optimize and emit target objects or assembly |
 | `nex` in `tools/nex/` | Available compiler stages, optionally `nex_llvm` | Select commands, read target settings, coordinate diagnostics and caches, invoke the platform link driver and report exit status |
 
 Keep LLVM headers, compile definitions, handles and library version checks in `nex_llvm`. Pass Nex types, target descriptions, byte buffers and diagnostics across its boundary. The checker uses explicit target facts for integer widths and alignment. Never infer a Nex target layout from the host's `sizeof`. Test the target description against LLVM's data layout and a C compiler once the native backend is enabled.
@@ -175,7 +175,7 @@ cmake --build --preset clang-cl-debug
 ctest --preset clang-cl-debug
 ```
 
-The presets use vcpkg for the test libraries (`VCPKG_ROOT` must be set) and set `NEX_ENABLE_LLVM=OFF`. Without vcpkg, `cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_BUILD_TESTS=OFF` builds only `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis`, `nex_ir`, `nex_lower` and the `nex` driver, with no test libraries. The full set of presets, `format-check` and `tidy` is in [the project instructions](../.claude/CLAUDE.md#commands).
+The checker presets use vcpkg for the test libraries (`VCPKG_ROOT` must be set) and set `NEX_ENABLE_LLVM=OFF`. Without vcpkg, `cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Debug -DNEX_BUILD_TESTS=OFF` builds only `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis`, `nex_ir`, `nex_lower` and the `nex` driver, with no test libraries. The full set of presets, `format-check` and `tidy` is in [the project instructions](../.claude/CLAUDE.md#commands).
 
 On Windows, verify that the active compiler, standard library headers and x64 libraries come from the same MSVC toolset version. If the debug database service fails with C1902, try `-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded` in a fresh configuration using CMake 3.25 or newer with policy CMP0141 set to NEW.
 
@@ -208,7 +208,7 @@ Keep machine-specific paths out of tracked files. Express the setup as a vcpkg m
 
 ### Native build
 
-From slice 10, the preset `clang-cl-native` has a separate build tree. [LLVM's CMake package](https://llvm.org/docs/CMake.html) is looked for only when native support is on, at exactly 23.1.7: in the directory that the environment variable `NEX_LLVM_DIR` names, or else beside the `clang-cl` on `PATH`.
+From slice 10, the preset `clang-cl-native` has a separate build tree. [LLVM's CMake package](https://llvm.org/docs/CMake.html) is looked for only when native support is on, at exactly 23.1.7: in the directory holding `LLVMConfig.cmake` that the environment variable `NEX_LLVM_DIR` names, or else beside the `clang-cl` on `PATH`.
 
 ```sh
 cmake --preset clang-cl-native
