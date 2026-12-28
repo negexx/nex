@@ -772,11 +772,14 @@
         "tests/unit/build_command_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "low"
+      "failureCost": "low",
+      "startedAt": "2026-12-28T06:28:39.233Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "t23",
@@ -1475,6 +1478,17 @@
       "action": "done",
       "key": "t21",
       "note": "9e8b262 plus review fixes; ctest Native(Agree|Main|Codegen)|BuildCommand 99/99, format-check clean; worker: LLVM-free build and 78/78, tidy clean; ultraflow:reviewer PASS, minors 1,2,3,5 fixed, 4 (untraced release trap cases) open for T24"
+    },
+    {
+      "at": "2026-12-28T06:28:39.235Z",
+      "action": "start",
+      "key": "t22"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T07:09:22.699Z",
+      "key": "t22",
+      "note": "passed (exit 0)"
     }
   ],
   "challengeRequired": true,

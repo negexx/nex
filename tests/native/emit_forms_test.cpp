@@ -237,6 +237,28 @@ TEST_F(NativeForms, APackageWithAnErrorPrintsNoForm) {
     EXPECT_EQ(names(), Names{"t.nex"});
 }
 
+// An error that only lowering finds stops every form in the same way.
+TEST_F(NativeForms, ALoweringErrorPrintsNoForm) {
+    write_text(work() / "t.nex", "fn main(x: i32) {}\n");
+    for (const std::string_view form : kForms) {
+        const Ended ended = build({wide(form), L"t.nex"});
+        EXPECT_EQ(ended.status, 1U) << form;
+        EXPECT_TRUE(ended.output.starts_with("error[NX1003]: ")) << form << "\n" << ended.output;
+    }
+}
+
+// A trap of a package names its file inside the package, so two copies of it give the same text.
+TEST_F(NativeForms, TheTextDoesNotDependOnTheNameOfThePackage) {
+    write_text(work() / "one" / "src" / "main.nex", kTrap);
+    write_text(work() / "other" / "src" / "main.nex", kTrap);
+    for (const std::string_view form : kForms) {
+        const Ended from_one = build({wide(form), L"one"});
+        const Ended from_other = build({wide(form), L"other"});
+        EXPECT_EQ(from_one.status, 0U) << form;
+        EXPECT_EQ(from_one.output, from_other.output) << form;
+    }
+}
+
 // The backend's limit stops the two native forms, which print nothing, and not the IR.
 TEST_F(NativeForms, ABufferStopsTheNativeFormsOnly) {
     write_text(work() / "t.nex", kBuffer);
