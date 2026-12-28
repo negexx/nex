@@ -1,0 +1,21 @@
+// NX0701 in generic code: lengths and constants that are no compile-time value or need each other.
+const first_length: usize = second_length + 1
+const second_length: usize = first_length + 1
+
+fn runtime() -> usize {
+    return 3
+}
+
+const called: usize = runtime()
+
+struct Ring<T> {
+    items: [T; first_length],
+    more: [T; called],
+}
+
+fn lengths<T: Copy>(xs: [T; called], n: usize) -> usize {
+    let copy: [T; n] = xs
+    return xs.len
+}
+
+comptime assert(called > 0)

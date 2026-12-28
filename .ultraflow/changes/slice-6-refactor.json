@@ -1,0 +1,144 @@
+{
+  "schema": 1,
+  "id": "slice-6-refactor",
+  "title": "Slice 6 refactor: generics with constraints",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "harness",
+      "text": "The compare tool passes the reference against itself and detects the flipped byte",
+      "check": "node bench/compiler/compare.mjs build/slice6-reference/nex.exe build/slice6-reference/nex.exe small --control"
+    },
+    {
+      "id": "worst",
+      "text": "The largest scaling test passes with its bounds unchanged",
+      "check": "ctest --preset clang-cl-release -j 2 -R ManyCallsThatUseInstancesWithManyArguments"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Step 1: harness and frozen reference",
+      "check": "node bench/compiler/compare.mjs build/slice6-reference/nex.exe build/slice6-reference/nex.exe small --control",
+      "after": [],
+      "covers": [
+        "harness"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "bench/compiler/generics.mjs",
+        "bench/compiler/compare.mjs",
+        "bench/compiler/bench.py",
+        "bench/compiler/count.cpp",
+        "bench/compiler/dump.cpp",
+        "bench/CMakeLists.txt",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3fafe9cf-083e-47e6-8a06-d166f58664ba",
+      "evidence": "uncommitted on b1741e0; compare.mjs small --control exit 0, 3486/3486 runs; ultraflow:reviewer pass after fixes (noise floor owed)"
+    },
+    {
+      "id": "t2",
+      "title": "Step 2: attribute the three costs",
+      "check": "ctest --preset clang-cl-release -j 2 -R ManyCallsThatUseInstancesWithManyArguments",
+      "after": [
+        "t1"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "active",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "startedAt": "2026-12-26T23:29:04.140Z"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-26T20:18:12.059Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-26T20:18:12.075Z",
+      "action": "criterion",
+      "key": "harness"
+    },
+    {
+      "at": "2026-12-26T20:18:12.076Z",
+      "action": "criterion",
+      "key": "worst"
+    },
+    {
+      "at": "2026-12-26T20:18:12.082Z",
+      "action": "task",
+      "key": "t1"
+    },
+    {
+      "at": "2026-12-26T20:18:12.084Z",
+      "action": "task",
+      "key": "t2"
+    },
+    {
+      "at": "2026-12-26T20:18:12.691Z",
+      "action": "approve",
+      "note": "Project owner, in chat: 'Approve the plan' (spec, plan, listed choices), then 'yes, commit the docs and start steps 1 and 2'. ADRs 0032-0033 not accepted."
+    },
+    {
+      "at": "2026-12-26T20:18:33.199Z",
+      "action": "start",
+      "key": "t1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T22:58:58.094Z",
+      "key": "t1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T23:28:07.930Z",
+      "key": "t1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T23:29:03.612Z",
+      "action": "decision",
+      "note": "Step 1 accepted on its controls; the quiet-machine noise floor (second pass of 12 programs, two of the worst cases) is owed before the first optimization is judged."
+    },
+    {
+      "at": "2026-12-26T23:29:03.832Z",
+      "action": "done",
+      "key": "t1",
+      "note": "uncommitted on b1741e0; compare.mjs small --control exit 0, 3486/3486 runs; ultraflow:reviewer pass after fixes (noise floor owed)"
+    },
+    {
+      "at": "2026-12-26T23:29:04.141Z",
+      "action": "start",
+      "key": "t2"
+    },
+    {
+      "at": "2026-12-27T00:37:57.480Z",
+      "action": "decision",
+      "note": "Owner 27 Dec 2026: accepted new targets for steps 6, 7, 9 (commit peak for 6/7; step 9 narrowed, measured after 8)."
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Project owner, in chat: 'Approve the plan' (spec, plan, listed choices), then 'yes, commit the docs and start steps 1 and 2'. ADRs 0032-0033 not accepted."
+}

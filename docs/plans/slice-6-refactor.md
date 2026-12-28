@@ -100,7 +100,7 @@ Steps 3, 4, 5, 6 and 9 touch different files and may be written in parallel, but
 - **Interface:** `template <class T, std::size_t PerChunk> class Chunks` with `push_back`, `operator[]`, `size`; `PerChunk` a power of two. `node()` keeps its signature and its reference now stays valid. Shape, numbering and public functions do not change.
 - **Measure:** 256, 1,024 and 4,096 nodes per chunk; keep the smallest within 1% of the best.
 - **Check:** C, then each of the two large instance scaling tests alone.
-- **Accept:** peak of `receivers` lower by 10% or more and of `uses` by 5% or more.
+- **Accept:** peak committed memory (`PeakPagefileUsage`) of `receivers` lower by 10% or more and of `uses` by 3% or more. Guard G still applies to the working set. (Changed after step 2, accepted by the owner on 27 December 2026: a prototype gave -5.6% and 0% of working set.)
 
 ### 7. `PersistentArrays`: the hash in the slot (cost S)
 
@@ -108,7 +108,7 @@ Steps 3, 4, 5, 6 and 9 touch different files and may be written in parallel, but
 - **Files:** `persistent_arrays.{hpp,cpp}`.
 - **Change:** a slot holds the node number and 32 bits of its hash; growth reads no node; a probe compares nodes only on equal hashes. It costs 8 to 16 bytes per node, and about 16 more for a moment while the old table lives beside the new one.
 - **Depends on step 6:** its memory condition is measured against the peak before step 6.
-- **Accept:** `receivers` faster by 5% or more **and** the peak of `uses` still 5% or more below the value before step 6. Otherwise reject.
+- **Accept:** `receivers` faster by 5% or more **and** peak committed memory of `uses` not above the value before step 6. Otherwise reject. (Changed after step 2, accepted by the owner on 27 December 2026: a slot of 8 bytes leaves about 1% of the gain of step 6.)
 
 ### 8. `PersistentArrays`: paths of a fixed size (cost S)
 
@@ -117,12 +117,12 @@ Steps 3, 4, 5, 6 and 9 touch different files and may be written in parallel, but
 - **Change:** a path has at most 8 nodes (32-bit size, 4 bits a level), so `set`, `resized`, `restrict` keep it in a `std::array`. `merge` of a span takes at most `kFanout` arrays, asserts it (it has no limit today; the callers read pass no more), and keeps them in an array.
 - **Accept:** allocations of `receivers` lower by 12% or more.
 
-### 9. Substitution: look first, no growth from one (cost S)
+### 9. Substitution: look before building (cost S)
 
-- **Motive:** `substitute_list` makes 42.2% of allocation calls of `receivers`, 14.9% of `uses`. That the cause is the `waiting` stack growing from capacity 1 is a hypothesis for step 2.
+- **Motive:** a walk whose root is already known still makes a stack. Step 2 refuted the first motive: growth of `waiting` is 1.4 to 2.3% of allocation calls; the 42% of `receivers` is the frame stack of `restrict`, which step 8 removes.
 - **Files:** `substitution.cpp`, `generics.cpp`.
-- **Change:** `substitute_part`, `fragment`, `state_of`, `tally` look up the root before they make a stack; stacks reserve `2 * kFanout`; `mentioned` returns a shared empty list where no parameter is mentioned.
-- **Accept:** allocations of `receivers` lower by 25% or more and of `gresults_4000` or `gtypes_1600` by 2% or more. If step 2 shows another cause, rewrite this step before any code.
+- **Change:** `substitute_part`, `fragment`, `state_of`, `tally` look up the root before they make a stack; stacks reserve `2 * kFanout`.
+- **Accept:** allocations of `uses` lower by 8% or more and of `gtypes_1600` by 2% or more, measured after step 8. (Changed after step 2, accepted by the owner on 27 December 2026.)
 
 ### 10. `Signatures` out of `Walker` (cost M, ADR 0032)
 

@@ -69,3 +69,17 @@ spread is noise. It stops with an error, and prints no comparison, when a run la
 phase of a workload, when the two builds list different workloads, or when the `check` rows (the
 tokens and nodes of one parse of each workload) differ between runs or builds. Add `-LogDir <dir>`
 to keep each run's output. Keep result logs out of the repository.
+
+## Comparing two builds of nex
+
+The tools of the slice 6 refactor ([spec](../docs/specs/2026-12-26-slice-6-refactor.md), [results](../docs/reviews/slice-6-refactor-results.md)). They write their programs to a temporary folder or to the one they are given.
+
+```sh
+node bench/compiler/compare.mjs <reference nex.exe> <candidate nex.exe> small|full [--control]
+node bench/compiler/compare.mjs <reference nex_dump.exe> <candidate nex_dump.exe> small|full --dump
+node bench/compiler/generics.mjs <folder> [shape:n ...]     # the programs that bench.py times
+python bench/compiler/bench.py <reference nex.exe> <candidate nex.exe> "<folder>/w/*.nex"
+cmake --build --preset clang-cl-release -j 2 --target nex_count nex_dump
+```
+
+`compare.mjs` compares every output byte for byte. `nex_dump` prints the library's tables with their raw numbers, which the driver does not show. `nex_count` is the driver with an allocator that counts.
