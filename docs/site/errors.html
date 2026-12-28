@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark"><title>Errors and results · Nex</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="brand" href="index.html">Nex <span>library reference</span></a>
+<div class="search"><input id="q" type="search" placeholder="Search types and methods" aria-label="Search types and methods" autocomplete="off"><kbd>/</kbd>
+<ul id="hits" hidden></ul></div>
+<button type="button" id="menu" aria-expanded="false" aria-controls="side">Menu</button>
+</header>
+<div class="layout">
+<nav id="side" class="side" aria-label="Library"><details open><summary>Language</summary><ul><li><a href="access-modes.html">Access modes</a></li><li><a href="views-and-origins.html">Views and origins</a></li><li><a href="errors.html" aria-current="page">Errors and results</a></li><li><a href="types.html">Structs, enums and match</a></li><li><a href="generics.html">Generics and interfaces</a></li><li><a href="modules.html">Modules</a></li><li><a href="cleanup.html">Cleanup</a></li><li><a href="closures.html">Closures</a></li></ul></details><details><summary>Primitive types</summary><ul><li><a href="integers.html">Integers</a></li><li><a href="floats.html">Floats</a></li><li><a href="str.html">str</a></li><li><a href="array.html">[T; n]</a></li><li><a href="bool.html">bool</a></li></ul></details><details><summary>Core</summary><ul><li><a href="option.html">Option&lt;T&gt;</a></li><li><a href="result.html">Result&lt;T, E&gt;</a></li><li><a href="functions.html">Built-in functions</a></li><li><a href="constraints.html">Copy and Ordered</a></li></ul></details><details><summary>Views</summary><ul><li><a href="view.html">View&lt;T&gt;</a></li><li><a href="view-mut.html">ViewMut&lt;T&gt;</a></li></ul></details><details><summary>Collections</summary><ul><li><a href="buffer.html">Buffer&lt;T&gt;</a></li><li><a href="vec.html">Vec&lt;T&gt;</a></li><li><a href="map.html">Map&lt;K, V&gt;</a></li><li><a href="set.html">Set&lt;K&gt;</a></li><li><a href="sorted-map.html">SortedMap&lt;K, V&gt;</a></li><li><a href="sorted-set.html">SortedSet&lt;K&gt;</a></li><li><a href="deque.html">Deque&lt;T&gt;</a></li><li><a href="priority-queue.html">PriorityQueue&lt;P, V&gt;</a></li></ul></details><details><summary>Allocation</summary><ul><li><a href="allocator.html">Allocator and AllocError</a></li><li><a href="box.html">Box&lt;T&gt;</a></li><li><a href="pool.html">Pool&lt;T&gt; and Id&lt;T&gt;</a></li><li><a href="arenas.html">Arenas</a></li></ul></details><details><summary>Text</summary><ul><li><a href="string.html">String</a></li><li><a href="formatting.html">Formatting</a></li><li><a href="parsing.html">Parsing</a></li></ul></details><details><summary>Numbers and time</summary><ul><li><a href="operators.html">Operators and evaluation order</a></li><li><a href="numbers-helpers.html">Number helpers</a></li><li><a href="duration.html">Duration</a></li><li><a href="instant.html">Instant</a></li></ul></details><details><summary>Files and threads</summary><ul><li><a href="file.html">File and IoError</a></li><li><a href="fs.html">fs, buffers, Reader and Writer</a></li><li><a href="thread.html">Threads and synchronization</a></li></ul></details></nav>
+<main id="main" tabindex="-1"><h1><code>Errors and results</code></h1><p class="facts"><span class="st partly">Partly checks today</span><span>Language</span></p><div class="summary"><p>Typed failure with <code>throws</code>, <code>?</code>, <code>throw</code>, <code>catch</code> and <code>match</code>, and the rule that a <code>Result</code> must be handled.</p></div><p><code>throws(E)</code> gives a function one recoverable error type. It changes how the body spells successful and failing exits, and the caller receives an ordinary <code>Result&lt;T, E&gt;</code>. There is no exception unwinding, and an error is an ordinary value. The entries for the built-in enum are on <a href="result.html">Result</a>.</p><p>A failure that is a broken invariant is not an error value. It is a <a href="#s-failure-classes">trap</a>.</p><section><h2 id="s-writing-a-fallible-function">Writing a fallible function</h2><div class="scroll"><table><thead><tr><th>Written inside a fallible function</th><th>Meaning to the caller</th></tr></thead><tbody><tr><td><code>fn load() -&gt; T throws(E)</code></td><td><code>fn load() -&gt; Result&lt;T, E&gt;</code></td></tr><tr><td><code>fn save() throws(IoError)</code></td><td><code>fn save() -&gt; Result&lt;void, IoError&gt;</code></td></tr><tr><td><code>return value</code></td><td><code>.ok(value)</code></td></tr><tr><td>Fall through or bare <code>return</code> when the result is <code>void</code></td><td><code>.ok()</code></td></tr><tr><td><code>throw .truncated</code></td><td><code>.err(DecodeError.truncated)</code></td></tr><tr><td><code>let x = load()?</code></td><td>Bind the success value, or clean up and return the error</td></tr></tbody></table></div><p>A function may also write <code>-&gt; Result&lt;T, E&gt;</code> explicitly and build values with <code>.ok(v)</code> and <code>.err(e)</code>. A returned result is never wrapped twice. <a href="https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md">ADR 0021</a>, ruling 5, decides that only <code>throws</code> will declare a failing function. Error types must be identical where <code>?</code> crosses a function, and there is no library mapping function: convert with <code>match</code> and <code>throw</code>.</p></section><section><h2 id="s-failure-classes">Failure classes</h2><div class="scroll"><table><thead><tr><th>Situation</th><th>Class</th></tr></thead><tbody><tr><td>Ordinary <code>+ - *</code> or unary <code>-</code> overflow, division by zero, a dynamic index out of bounds, a false <code>assert</code></td><td>Trap. No cleanup is promised</td></tr><tr><td><code>get(i)</code> past the end</td><td>Not a failure. The result is <code>.none</code></td></tr><tr><td>Allocation failure in <code>try_reserve</code> or <code>try_push</code>, a failed <code>File.open</code> or <code>close</code>, malformed input</td><td>Recoverable typed error</td></tr><tr><td>A failed <code>expect</code> in a test</td><td>Recorded, and the test fails</td></tr><tr><td>An error that reaches hosted <code>main</code></td><td>Status 1 after normal cleanup</td></tr></tbody></table></div></section><section><h2 id="s-diagnostics-on-this-page">Diagnostics on this page</h2><div class="scroll"><table><thead><tr><th>Code</th><th>Raised when</th></tr></thead><tbody><tr><td><code>NX0501</code></td><td>A <code>Result</code> is not handled</td></tr><tr><td><code>NX0502</code></td><td><code>?</code> is used where it cannot propagate</td></tr><tr><td><code>NX0503</code></td><td><code>throw</code> is wrong</td></tr><tr><td><code>NX0504</code></td><td>A <code>return</code> form or value is wrong, or a path has no value</td></tr></tbody></table></div></section><section><h2 id="members">All members</h2><div class="scroll"><table class="members"><thead><tr><th>Name</th><th>Receiver</th><th>What it does</th></tr></thead><tbody><tr class="group"><th colspan="3">Declaring</th></tr><tr><td><a href="#throws-clause"><code>throws clause</code></a></td><td class="mode reads">reads</td><td>Declares that the function can fail with an error of type <code>E</code>. <span class="st checks">Checks today</span></td></tr><tr class="group"><th colspan="3">Leaving</th></tr><tr><td><a href="#throw"><code>throw</code></a></td><td class="mode "></td><td>Leaves a <code>throws</code> function with <code>.err(expression)</code> after cleaning up live bindings. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#return"><code>return</code></a></td><td class="mode "></td><td>Leaves the function, and in a <code>throws</code> function wraps the value as <code>.ok</code>. <span class="st checks">Checks today</span></td></tr><tr class="group"><th colspan="3">Handling</th></tr><tr><td><a href="#the-operator"><code>The ? operator</code></a></td><td class="mode "></td><td>Yields the success value of a <code>Result</code>, or returns its error from the enclosing function. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#catch-with-a-fallback"><code>catch with a fallback</code></a></td><td class="mode "></td><td>Yields the success value, or evaluates the fallback when the result is an error. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#catch-with-a-block"><code>catch with a block</code></a></td><td class="mode "></td><td>Runs a block on error, with <code>err</code> naming the error. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#match-on-a-result"><code>match on a Result</code></a></td><td class="mode "></td><td>A <code>match</code> on a <code>Result</code> handles it, and must cover <code>.ok</code> and <code>.err</code> or use <code>_</code>. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#discarding-with-_"><code>Discarding with _</code></a></td><td class="mode "></td><td>Evaluates once and drops the result on purpose, including an owned payload. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#unhandled-results"><code>Unhandled results</code></a></td><td class="mode "></td><td>A value of type <code>Result</code> must be handled on every path that leaves its scope normally or by <code>return</code>. <span class="st checks">Checks today</span></td></tr><tr class="group"><th colspan="3">Program boundary</th></tr><tr><td><a href="#errors-from-main"><code>Errors from main</code></a></td><td class="mode reads">reads</td><td>An error that leaves <code>main</code> gives process status 1 after normal cleanup.</td></tr><tr><td><a href="#errors-from-other-modules"><code>Errors from other modules</code></a></td><td class="mode "></td><td>A type of another module is written with its module path and is the same type however it is spelled.</td></tr></tbody></table></div></section><h2 id="g-declaring">Declaring</h2><section class="member"><div class="name"><h3 id="throws-clause"><a href="#throws-clause"><code>throws clause</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="kw">fn</span> <span class="fun">name</span>(params) -&gt; <span class="ty">T</span> <span class="kw">throws</span>(<span class="ty">E</span>)
+<span class="kw">fn</span> <span class="fun">name</span>(params) <span class="kw">throws</span>(<span class="ty">E</span>)</code></pre><p>Declares that the function can fail with an error of type <code>E</code>.</p><p><code>E</code> is one type, usually an enum, and it holds no view (<code>NX0208</code>). <code>throws</code> comes after the result and its <code>from</code> clause, and the header may break before it. A call of such a function yields <code>Result&lt;T, E&gt;</code>.</p><h4>Errors</h4><ul><li><code>NX0208</code>: <code>E</code> holds a view.</li><li><code>NX0102</code>: <code>throws E</code> without parentheses.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { missing_length, truncated }
+
+<span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">if</span> input.len == <span class="num">0</span> {
+        <span class="kw">throw</span> .missing_length
+    }
+    <span class="kw">let</span> n = <span class="ty">usize</span>(input[<span class="num">0</span>])
+    <span class="kw">let</span> body = input[<span class="num">1</span>..]
+    <span class="kw">if</span> n &gt; body.len {
+        <span class="kw">throw</span> .truncated
+    }
+    <span class="kw">return</span> body[..n]
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">rest_of</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">usize</span> <span class="kw">throws</span>(<span class="ty">str</span>) {
+    <span class="kw">return</span> input.len
+}</code></pre><pre class="diag"><code><b>error[NX0208]</b>: the error type of `throws` holds a view
+ --&gt; main.nex:1:45
+  |
+1 | fn rest_of(input: View&lt;u8&gt;) -&gt; usize throws(str) {
+  |                                             ^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>fn f() -&gt; Result&lt;T, E&gt;</code></td><td><code>std::expected&lt;T, E&gt;</code></td><td>Nex writes the error beside the success type</td></tr></tbody></table></div></section><h2 id="g-leaving">Leaving</h2><section class="member"><div class="name"><h3 id="throw"><a href="#throw"><code>throw</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="kw">throw</span> expression</code></pre><p>Leaves a <code>throws</code> function with <code>.err(expression)</code> after cleaning up live bindings.</p><p><code>throw</code> is accepted only in a function declared with <code>throws(E)</code>. The operand has type <code>E</code>, usually a contextual case such as <code>.bad(5)</code> that names a case of <code>E</code> and matches its payload. An explicit <code>-&gt; Result</code> function, a function without <code>throws</code> and a <code>test</code> block reject it. A <code>throw</code> on a line followed by a line starting with <code>.</code> takes that line as its operand.</p><h4>Errors</h4><ul><li><code>NX0503</code>: no <code>throws</code>, an unknown case, a case of another enum, or a wrong payload.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">ParseError</span> { <span class="fun">bad</span>(<span class="ty">u8</span>), eof }
+
+<span class="kw">fn</span> <span class="fun">first</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">u8</span> <span class="kw">throws</span>(<span class="ty">ParseError</span>) {
+    <span class="kw">if</span> input.len == <span class="num">0</span> {
+        <span class="kw">throw</span> .eof
+    }
+    <span class="kw">if</span> input[<span class="num">0</span>] == <span class="num">0</span> {
+        <span class="kw">throw</span> .<span class="fun">bad</span>(<span class="num">0</span>)
+    }
+    <span class="kw">return</span> input[<span class="num">0</span>]
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">first_byte</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">u8</span> {
+    <span class="kw">throw</span> .missing_length
+}</code></pre><pre class="diag"><code><b>error[NX0503]</b>: `throw` needs a function with `throws(E)`
+ --&gt; main.nex:2:5
+  |
+2 |     throw .missing_length
+  |     ^^^^^^^^^^^^^^^^^^^^^</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">ParseError</span> { <span class="fun">bad</span>(<span class="ty">u8</span>), eof }
+
+<span class="kw">fn</span> <span class="fun">f</span>() -&gt; <span class="ty">u8</span> <span class="kw">throws</span>(<span class="ty">ParseError</span>) {
+    <span class="kw">throw</span> .<span class="fun">bad</span>(<span class="kw">true</span>)
+}</code></pre><pre class="diag"><code><b>error[NX0503]</b>: expected `u8`, found `bool`
+ --&gt; main.nex:4:5
+  |
+4 |     throw .bad(true)
+  |     ^^^^^^^^^^^^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>return Err(e)</code></td><td><code>return std::unexpected(e)</code></td><td></td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="return"><a href="#return"><code>return</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="kw">return</span>
+<span class="kw">return</span> expression</code></pre><p>Leaves the function, and in a <code>throws</code> function wraps the value as <code>.ok</code>.</p><div class="scroll"><table><thead><tr><th>Function</th><th><code>return value</code></th><th>Bare <code>return</code> or closing <code>}</code></th></tr></thead><tbody><tr><td><code>-&gt; T throws(E)</code>, <code>T</code> not <code>void</code></td><td>A <code>T</code>, wrapped</td><td>Rejected on a path with no value</td></tr><tr><td><code>throws(E)</code> with no result</td><td>Rejected</td><td>Gives <code>.ok()</code></td></tr><tr><td><code>-&gt; T</code>, no <code>throws</code></td><td>A <code>T</code></td><td>Rejected on a path with no value</td></tr><tr><td>No result, no <code>throws</code></td><td>Rejected</td><td>Allowed</td></tr><tr><td><code>-&gt; Result&lt;T, E&gt;</code></td><td>A <code>Result</code>, <code>.ok(v)</code>, <code>.err(e)</code> or forwarded</td><td>Rejected, unless <code>T</code> is <code>void</code> and the code returns <code>.ok()</code></td></tr></tbody></table></div><p>In a <code>throws</code> function, returning a <code>Result</code> value would wrap twice and is rejected. Write <code>return f(x)?</code>.</p><h4>Errors</h4><ul><li><code>NX0504</code>: wrong form or value type. A path reaching <code>}</code> without a value is reported at the <code>}</code>.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { missing_length }
+
+<span class="kw">fn</span> <span class="fun">first_byte</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">u8</span> <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">if</span> input.len == <span class="num">0</span> {
+        <span class="kw">throw</span> .missing_length
+    }
+    <span class="kw">return</span> input[<span class="num">0</span>]
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { missing_length }
+
+<span class="kw">fn</span> <span class="fun">falls_off</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">u8</span> <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">if</span> input.len &gt; <span class="num">0</span> {
+        <span class="kw">return</span> input[<span class="num">0</span>]
+    }
+}</code></pre><pre class="diag"><code><b>error[NX0504]</b>: a path reaches this `}` with no value of `u8`
+ --&gt; main.nex:7:1
+  |
+7 | }
+  | ^</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { missing_length }
+
+<span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">return</span> input
+}
+
+<span class="kw">fn</span> <span class="fun">wrap</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">return</span> <span class="fun">payload</span>(input)
+}</code></pre><pre class="diag"><code><b>error[NX0504]</b>: expected `View&lt;u8&gt;`, found `Result&lt;View&lt;u8&gt;, DecodeError&gt;`
+ --&gt; main.nex:8:5
+  |
+8 |     return payload(input)
+  |     ^^^^^^^^^^^^^^^^^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>return Ok(v)</code></td><td><code>return v;</code> into <code>std::expected</code></td><td>Nex writes <code>return v</code></td></tr></tbody></table></div></section><h2 id="g-handling">Handling</h2><section class="member"><div class="name"><h3 id="the-operator"><a href="#the-operator"><code>The ? operator</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>expression?</code></pre><p>Yields the success value of a <code>Result</code>, or returns its error from the enclosing function.</p><p>On <code>.ok</code> it yields the payload, which is <code>void</code> for <code>Result&lt;void, E&gt;</code>. On <code>.err</code> it cleans up live bindings and returns the error. A bare binding operand moves the whole <code>Result</code>, unless it is <code>Copy</code>, so a second <code>r?</code> is a use after move. <code>?</code> applies to one call or value, so chaining is <code>fetch()?.decode()?</code>. A <code>test</code> block also accepts <code>?</code> with any error type, and a propagated error fails the test.</p><h4>Errors</h4><ul><li><code>NX0502</code>: the operand is not a <code>Result</code> (an <code>Option</code>, a scalar and a view are refused), the function is not fallible, or the error types differ.</li><li><code>NX0203</code>, <code>NX0211</code>: a bare operand that was moved or is lent.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { missing_length }
+
+<span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">if</span> input.len == <span class="num">0</span> {
+        <span class="kw">throw</span> .missing_length
+    }
+    <span class="kw">return</span> input[<span class="num">1</span>..]
+}
+
+<span class="kw">fn</span> <span class="fun">size_of</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">usize</span> <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">let</span> data = <span class="fun">payload</span>(input)?
+    <span class="kw">return</span> data.len
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">f</span>(o: <span class="ty">Option</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">u8</span> {
+    <span class="kw">return</span> o?
+}</code></pre><pre class="diag"><code><b>error[NX0502]</b>: `?` takes a `Result`, not `Option&lt;u8&gt;`
+ --&gt; main.nex:2:13
+  |
+2 |     return o?
+  |             ^</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">import</span> std.fs.{<span class="ty">File</span>, <span class="ty">IoError</span>}
+
+<span class="kw">enum</span> <span class="ty">DecodeError</span> { short }
+
+<span class="kw">fn</span> <span class="fun">f</span>() <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">let</span> file = <span class="ty">File</span>.<span class="fun">open</span>(<span class="str">&quot;a&quot;</span>)?
+}</code></pre><pre class="diag"><code><b>error[NX0502]</b>: the error is `IoError`, and the function returns `DecodeError`
+ --&gt; main.nex:6:30
+  |
+6 |     let file = File.open(&quot;a&quot;)?
+  |                              ^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>expr?</code>, converts with <code>From</code></td><td>No operator; test and return</td><td>Nex never converts error types</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="catch-with-a-fallback"><a href="#catch-with-a-fallback"><code>catch with a fallback</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>expression <span class="kw">catch</span> fallback</code></pre><p>Yields the success value, or evaluates the fallback when the result is an error.</p><p>The fallback is evaluated only on <code>.err</code>, the error value is dropped, and the fallback must have the success type. <code>catch</code> handles the result in any function. It binds looser than <code>+</code> and tighter than comparisons, so <code>a + b catch c</code> is <code>(a + b) catch c</code> today, which <a href="https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md">ADR 0021</a> ruling 6 will reject. A view result borrows from both sides.</p><h4>Errors</h4><ul><li><code>NX0401</code>: the fallback type differs, or the operand is not a <code>Result</code>.</li><li><code>NX0202</code>: the fallback is a view of a local and the result escapes.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { short }
+
+<span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">return</span> input
+}
+
+<span class="kw">fn</span> <span class="fun">size_or_zero</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">usize</span> {
+    <span class="kw">let</span> data = <span class="fun">payload</span>(input) <span class="kw">catch</span> []
+    <span class="kw">return</span> data.len
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { short }
+
+<span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">return</span> input
+}
+
+<span class="kw">fn</span> <span class="fun">size_or_zero</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">usize</span> {
+    <span class="kw">let</span> data = <span class="fun">payload</span>(input) <span class="kw">catch</span> <span class="num">0</span>
+    <span class="kw">return</span> data.len
+}</code></pre><pre class="diag"><code><b>error[NX0401]</b>: expected `View&lt;u8&gt;`, found `i64`
+ --&gt; main.nex:8:37
+  |
+8 |     let data = payload(input) catch 0
+  |                                     ^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>unwrap_or_else(|_| fallback)</code></td><td><code>e.value_or(fallback)</code></td><td>Nex evaluates the fallback lazily, as <code>unwrap_or_else</code> does</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="catch-with-a-block"><a href="#catch-with-a-block"><code>catch with a block</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>expression <span class="kw">catch</span> { ... }
+expression <span class="kw">catch</span> |err| { ... }</code></pre><p>Runs a block on error, with <code>err</code> naming the error.</p><p>A block has no value, so it is accepted when it returns or throws on every path, or when the success type is <code>void</code>. It is how a result is mapped to another error type.</p><h4>Errors</h4><ul><li><code>NX0401</code>: the block can complete normally and the success type is not <code>void</code>.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">import</span> std.fs.{<span class="ty">File</span>, <span class="ty">IoError</span>}
+
+<span class="kw">enum</span> <span class="ty">AppError</span> { open_failed }
+
+<span class="kw">fn</span> <span class="fun">run</span>(path: <span class="ty">str</span>) <span class="kw">throws</span>(<span class="ty">AppError</span>) {
+    <span class="kw">let</span> file = <span class="ty">File</span>.<span class="fun">open</span>(path) <span class="kw">catch</span> |err| {
+        <span class="kw">throw</span> .open_failed
+    }
+    _ = file.<span class="fun">close</span>()
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">E</span> { bad }
+
+<span class="kw">fn</span> <span class="fun">load</span>() -&gt; <span class="ty">u8</span> <span class="kw">throws</span>(<span class="ty">E</span>) {
+    <span class="kw">return</span> <span class="num">1</span>
+}
+
+<span class="kw">fn</span> <span class="fun">f</span>() -&gt; <span class="ty">u8</span> {
+    <span class="kw">let</span> x = <span class="fun">load</span>() <span class="kw">catch</span> |e| {
+        <span class="fun">print</span>(e)
+    }
+    <span class="kw">return</span> x
+}</code></pre><pre class="diag"><code><b>error[NX0401]</b>: the block has no value of `u8`: it must `return` or `throw`
+ --&gt; main.nex:8:30
+  |
+8 |     let x = load() catch |e| {
+  |                              ^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>let Ok(x) = r else { return }</code></td><td><code>if (!r) { return; }</code></td><td>The block can name the error</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="match-on-a-result"><a href="#match-on-a-result"><code>match on a Result</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="kw">match</span> result { .<span class="fun">ok</span>(value) =&gt; ...  .<span class="fun">err</span>(error) =&gt; ... }</code></pre><p>A <code>match</code> on a <code>Result</code> handles it, and must cover <code>.ok</code> and <code>.err</code> or use <code>_</code>.</p><p>For <code>Result&lt;void, E&gt;</code> the success pattern is <code>.ok()</code>. A pattern that binds a payload that is not <code>Copy</code> is rejected (<code>NX0210</code>), so use <code>?</code> for a <code>File</code>. All arms have one type, and a block arm is <code>void</code>.</p><h4>Errors</h4><ul><li><code>NX0402</code>: a case is not covered.</li><li><code>NX0210</code>: a non-<code>Copy</code> payload is bound.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { short }
+
+<span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">return</span> input
+}
+
+<span class="kw">fn</span> <span class="fun">describe</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">usize</span> {
+    <span class="kw">let</span> r = <span class="fun">payload</span>(input)
+    <span class="kw">return</span> <span class="kw">match</span> r {
+        .<span class="fun">ok</span>(data) =&gt; data.len,
+        .<span class="fun">err</span>(_) =&gt; <span class="num">0</span>,
+    }
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">DecodeError</span> { short }
+
+<span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">return</span> input
+}
+
+<span class="kw">fn</span> <span class="fun">describe</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">usize</span> {
+    <span class="kw">let</span> r = <span class="fun">payload</span>(input)
+    <span class="kw">return</span> <span class="kw">match</span> r {
+        .<span class="fun">ok</span>(data) =&gt; data.len,
+    }
+}</code></pre><pre class="diag"><code><b>error[NX0402]</b>: the `match` does not cover every case of `Result&lt;View&lt;u8&gt;, DecodeError&gt;`
+ --&gt; main.nex:9:12
+  |
+9 |     return match r {
+  |            ^^^^^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>match r { Ok(d) =&gt; ..., Err(e) =&gt; ... }</code></td><td><code>if (r) ... else ...</code></td><td></td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="discarding-with-_"><a href="#discarding-with-_"><code>Discarding with _</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>_ = expression</code></pre><p>Evaluates once and drops the result on purpose, including an owned payload.</p><p>With a bare non-<code>Copy</code> binding it moves the binding. <code>_ = save()?</code> propagates failure and ignores only success. <code>_ = expr</code> is accepted when <code>expr</code> is not a <code>Result</code>.</p><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">import</span> std.fs.{<span class="ty">File</span>, <span class="ty">IoError</span>}
+
+<span class="kw">fn</span> <span class="fun">finish</span>(<span class="take">take</span> file: <span class="ty">File</span>) {
+    _ = file.<span class="fun">close</span>()
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">import</span> std.fs.{<span class="ty">File</span>, <span class="ty">IoError</span>}
+
+<span class="kw">fn</span> <span class="fun">close_it</span>(<span class="take">take</span> file: <span class="ty">File</span>) <span class="kw">throws</span>(<span class="ty">IoError</span>) {
+    file.<span class="fun">close</span>()
+}</code></pre><pre class="diag"><code><b>error[NX0501]</b>: this `Result` is not handled: write `_ =` to discard it
+ --&gt; main.nex:4:5
+  |
+4 |     file.close()
+  |     ^^^^^^^^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>let _ = f();</code></td><td><code>static_cast&lt;void&gt;(f());</code></td><td>Rust only warns on an unused <code>Result</code></td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="unhandled-results"><a href="#unhandled-results"><code>Unhandled results</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="kw">let</span> r = <span class="fun">save</span>()      <span class="com">// NX0501 if r is never handled</span></code></pre><p>A value of type <code>Result</code> must be handled on every path that leaves its scope normally or by <code>return</code>.</p><p>A result is handled by <code>?</code>, <code>match</code>, <code>catch</code>, <code>_ =</code>, returning it, passing it as an argument, or storing it in a field, element or payload. Moving it to another binding passes the duty on. Paths that leave by <code>?</code> or <code>throw</code> are not counted. A bare call whose result is a <code>Result</code> is reported at the statement, a binding at its <code>let</code>, a parameter at the <code>return</code> or <code>}</code> that drops it, and a <code>var</code> assigned over while unhandled at the assignment. A member access on a <code>Result</code> is <code>NX0501</code> too.</p><h4>Errors</h4><ul><li><code>NX0501</code>.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">import</span> std.fs.{<span class="ty">File</span>, <span class="ty">IoError</span>}
+
+<span class="kw">fn</span> <span class="fun">keep</span>(<span class="take">take</span> file: <span class="ty">File</span>) <span class="kw">throws</span>(<span class="ty">IoError</span>) {
+    <span class="kw">let</span> r = file.<span class="fun">close</span>()
+    _ = r?
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">import</span> std.fs.{<span class="ty">File</span>, <span class="ty">IoError</span>}
+
+<span class="kw">fn</span> <span class="fun">keep</span>(<span class="take">take</span> file: <span class="ty">File</span>) {
+    <span class="kw">let</span> r = file.<span class="fun">close</span>()
+}</code></pre><pre class="diag"><code><b>error[NX0501]</b>: the `Result` in `r` is never handled
+ --&gt; main.nex:4:5
+  |
+4 |     let r = file.close()
+  |     ^^^^^^^^^^^^^^^^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>#[must_use]</code> lint</td><td><code>[[nodiscard]]</code> warning</td><td>An error in Nex</td></tr></tbody></table></div></section><h2 id="g-program-boundary">Program boundary</h2><section class="member"><div class="name"><h3 id="errors-from-main"><a href="#errors-from-main"><code>Errors from main</code></a></h3><span class="st partly">Partly checks today</span></div><pre class="sig"><code><span class="kw">fn</span> <span class="fun">main</span>() <span class="kw">throws</span>(<span class="ty">E</span>)</code></pre><p>An error that leaves <code>main</code> gives process status 1 after normal cleanup.</p><p>A hosted <code>main</code> may be <code>fn main()</code> (status 0), <code>fn main() -&gt; i32</code> (explicit status) or <code>fn main() throws(E)</code>. The runtime adapter attempts to write a short static error name to standard error, and a failure to report does not change the status. No native code exists yet, so only the checking of these forms is real.</p><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">import</span> std.fs.{<span class="ty">File</span>, <span class="ty">IoError</span>}
+
+<span class="kw">fn</span> <span class="fun">main</span>() <span class="kw">throws</span>(<span class="ty">IoError</span>) {
+    <span class="kw">let</span> file = <span class="ty">File</span>.<span class="fun">open</span>(<span class="str">&quot;records.bin&quot;</span>)?
+    file.<span class="fun">close</span>()?
+}</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>fn main() -&gt; Result&lt;(), E&gt;</code></td><td>Return a status from <code>main</code></td><td></td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="errors-from-other-modules"><a href="#errors-from-other-modules"><code>Errors from other modules</code></a></h3><span class="st partly">Partly checks today</span></div><pre class="sig"><code><span class="kw">throws</span>(records.<span class="ty">DecodeError</span>)</code></pre><p>A type of another module is written with its module path and is the same type however it is spelled.</p><p><code>records.DecodeError</code>, <code>DecodeError</code> after <code>import records.{DecodeError}</code>, and <code>DecodeError</code> inside <code>records</code> are one type, so <code>?</code> works across them. A <code>throw .truncated</code> then names a case of it. A single-file check cannot show two modules.</p><h4>Errors</h4><ul><li><code>NX0502</code>: the error types differ.</li></ul><h4>Example</h4><figure class="ex unchecked"><figcaption><span>Not checked: <code>nex check</code> may reject this today</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="com">// src/records.nex</span>
+<span class="kw">pub</span> <span class="kw">enum</span> <span class="ty">DecodeError</span> { missing_length, truncated }
+
+<span class="kw">pub</span> <span class="kw">fn</span> <span class="fun">payload</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt; <span class="kw">throws</span>(<span class="ty">DecodeError</span>) {
+    <span class="kw">if</span> input.len == <span class="num">0</span> {
+        <span class="kw">throw</span> .missing_length
+    }
+    <span class="kw">return</span> input[<span class="num">1</span>..]
+}
+
+<span class="com">// src/decode.nex</span>
+<span class="kw">import</span> records
+
+<span class="kw">fn</span> <span class="fun">first_len</span>(input: <span class="ty">View</span>&lt;<span class="ty">u8</span>&gt;) -&gt; <span class="ty">usize</span> <span class="kw">throws</span>(records.<span class="ty">DecodeError</span>) {
+    <span class="kw">let</span> data = records.<span class="fun">payload</span>(input)?
+    <span class="kw">return</span> data.len
+}</code></pre></figure></section>
+<footer>Nex is a draft language. Only <code>nex check</code> exists: nothing compiles to native code. Examples marked accepted or rejected were run through it when this page was built.</footer></main>
+<nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#s-writing-a-fallible-function">Writing a fallible function</a></li><li><a href="#s-failure-classes">Failure classes</a></li><li><a href="#s-diagnostics-on-this-page">Diagnostics on this page</a></li><li><a href="#members">All members</a></li><li><a href="#g-declaring">Declaring</a><ul><li><a href="#throws-clause"><code>throws clause</code></a></li></ul></li><li><a href="#g-leaving">Leaving</a><ul><li><a href="#throw"><code>throw</code></a></li><li><a href="#return"><code>return</code></a></li></ul></li><li><a href="#g-handling">Handling</a><ul><li><a href="#the-operator"><code>The ? operator</code></a></li><li><a href="#catch-with-a-fallback"><code>catch with a fallback</code></a></li><li><a href="#catch-with-a-block"><code>catch with a block</code></a></li><li><a href="#match-on-a-result"><code>match on a Result</code></a></li><li><a href="#discarding-with-_"><code>Discarding with _</code></a></li><li><a href="#unhandled-results"><code>Unhandled results</code></a></li></ul></li><li><a href="#g-program-boundary">Program boundary</a><ul><li><a href="#errors-from-main"><code>Errors from main</code></a></li><li><a href="#errors-from-other-modules"><code>Errors from other modules</code></a></li></ul></li></ul></nav>
+</div>
+<script src="search.js"></script><script src="site.js"></script>
+</body></html>
