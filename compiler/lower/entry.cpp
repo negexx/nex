@@ -78,11 +78,11 @@ void Lowerer::find_entry() {
     const auto invalid = [this](Span at, std::string message,
                                 std::vector<RelatedLocation> related) {
         build_reports_.push_back({.code = kInvalidMain,
-                                 .severity = Severity::error,
-                                 .message = std::move(message),
-                                 .primary = at,
-                                 .related = std::move(related),
-                                 .help = std::nullopt});
+                                  .severity = Severity::error,
+                                  .message = std::move(message),
+                                  .primary = at,
+                                  .related = std::move(related),
+                                  .help = std::nullopt});
     };
     const MainFunction& first = found.front();
     for (std::size_t at = 1; at < found.size(); ++at) {
