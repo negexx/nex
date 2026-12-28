@@ -18,6 +18,7 @@ namespace nex {
 struct NativeJob {
     std::string path_prefix;       // cut from the paths of the sources in traps
     std::filesystem::path output;  // replaced only when all went well
+    bool release{};                // optimized
 };
 
 // Builds a program of a module that has an entry, and a library of any other. The module is one

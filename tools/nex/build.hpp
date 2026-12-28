@@ -18,6 +18,7 @@ namespace nex {
 // A package with a main becomes an .exe, and any other a .lib. -o <path> says where. Without it
 // that is the current directory, under the name in nex.toml, else that of the directory, or of the
 // file without its extension. An earlier file there is replaced, but only when all went well.
+// --release has the code optimized, which does the same with the same checks.
 //
 // Returns 0 with nothing to write; 1 where a diagnostic is an error, or where the output cannot be
 // made, such as without a linker; 2 for a usage error, an output that is a file of the package, and

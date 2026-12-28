@@ -2,6 +2,7 @@
 #include "ir/layout.hpp"
 #include "llvm/function.hpp"
 #include "llvm/native.hpp"
+#include "llvm/optimize.hpp"
 #include "llvm/target.hpp"
 #include "support/source_map.hpp"
 
@@ -201,6 +202,9 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
     if (!machine) {
         return std::unexpected(machine.error());
     }
+    // The optimizer drops the llvm.trap behind a call that does not return. This ends the block
+    // with a ud2 all the same, so a trap whose runtime did return never runs on into other code.
+    (*machine)->Options.TrapUnreachable = true;
     std::string errors;
     llvm::LLVMContext context;
     collect_errors(context, errors);
@@ -226,6 +230,13 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
     }
     if (const Done verified = verify(out); !verified) {
         return std::unexpected(verified.error());
+    }
+    optimize(out, **machine, options.profile);
+    if (const Done verified = verify(out); !verified) {
+        return std::unexpected("after LLVM's passes, " + verified.error());
+    }
+    if (!errors.empty()) {
+        return std::unexpected("LLVM reports: " + errors);
     }
 
     llvm::SmallVector<char, 0> code;

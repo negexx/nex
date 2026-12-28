@@ -502,14 +502,19 @@ TEST(NativeAgree, ATrapCleansNothing) { expect_file_agreement(cases::held_progra
 
 // ----- NativeAgree: the comparison finds what is wrong -----
 
+constexpr std::array kProfiles{Profile::debug, Profile::release};
+
 // main.f(9) as native code of one source and in the interpreter from another, against what the
-// second one does: the result 3, after the calls of a and b.
+// second one does: the result 3, after the calls of a and b. Both profiles find the same.
 [[nodiscard]] Strings found_between(std::string_view native, std::string_view interpreted) {
     const Case of = cases::scalar_case("control", interpreted, "main.f", {number(9)}, "3",
                                        {"called main.f", "called main.a", "called main.b"});
     const Made one = lower_fixture::made_one(std::string{native});
     const Made other = lower_fixture::made_one(std::string{interpreted});
-    return disagreements(of, run_native(one, of, Profile::debug), run_interpreted(other, of));
+    const NativeOutcome expected = run_interpreted(other, of);
+    Strings found = disagreements(of, run_native(one, of, Profile::debug), expected);
+    EXPECT_EQ(disagreements(of, run_native(one, of, Profile::release), expected), found);
+    return found;
 }
 
 constexpr std::string_view kControl{"fn a(n: u8) -> u8 { return n }\n"
@@ -550,6 +555,7 @@ TEST(NativeAgree, FindsAWrongTrap) {
     const Made made = lower_fixture::made_one(std::string{source});
     const std::string_view right{"trap overflow at main.nex:2:28-2:35"};
     const NativeOutcome native = run_native(made, expecting(right), Profile::debug);
+    EXPECT_EQ(run_native(made, expecting(right), Profile::release).end, right);
     const NativeOutcome interpreted = run_interpreted(made, expecting(right));
     EXPECT_EQ(disagreements(expecting(right), native, interpreted), Strings{});
     for (const std::string_view wrong :
@@ -575,7 +581,8 @@ TEST(NativeAgree, FindsAWrongStorage) {
 
 // ----- NativeAgree: runs that do not end well -----
 
-// The files of a program that still runs cannot be removed.
+// The files of a program that still runs cannot be removed. Release code finds the result without
+// the loop, so only debug code runs on.
 TEST(NativeAgree, ARunPastItsLimitLeavesNoProcess) {
     const std::string_view source{"fn f(n: u64) -> u64 {\n"
                                   "    var all: u64 = 0\n"
@@ -599,9 +606,10 @@ TEST(NativeAgree, ARunPastItsLimitLeavesNoProcess) {
 TEST(NativeAgree, ACrashIsNotATrap) {
     const std::string_view source{"fn f(n: u64) -> u64 { return f(n) + 1 }\n"};
     const Case of = cases::leaf_case("deep", source, "main.f", {number(1)}, "");
-    const NativeOutcome outcome =
-        run_native(lower_fixture::made_one(std::string{source}), of, Profile::debug);
-    EXPECT_EQ(outcome.end, "crashed with 0xC00000FD");
+    const Made made = lower_fixture::made_one(std::string{source});
+    for (const Profile profile : kProfiles) {
+        EXPECT_EQ(run_native(made, of, profile).end, "crashed with 0xC00000FD");
+    }
 }
 
 // A probe that is wrong is a fault that emit names, not a symbol that is quietly renamed.

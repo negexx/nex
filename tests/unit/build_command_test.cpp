@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 constexpr std::string_view kRefusal{
     "nex: build needs the native backend: configure nex with the CMake preset clang-cl-native, "
     "which sets NEX_ENABLE_LLVM=ON\n"};
-constexpr std::string_view kUsageLine{"usage: nex build [-o <path>] <path>\n"};
+constexpr std::string_view kUsageLine{"usage: nex build [--release] [-o <path>] <path>\n"};
 
 TEST(BuildCommand, TheBackendIsAvailableExactlyWhenLlvmIsBuiltIn) {
     EXPECT_EQ(nex::backend_available(), nex_test::kBuiltWithLlvm);
@@ -50,8 +50,14 @@ TEST(BuildCommand, AWrongFormHasStatusTwoAndTheReason) {
         {.arguments = {"build", "a.nex", "b.nex"}, .reason = "more than one file given"},
         {.arguments = {"build", "-oa.exe", "a.nex"}, .reason = "unknown option '-oa.exe'"},
         {.arguments = {"build", "--json", "a.nex"}, .reason = "unknown option '--json'"},
+        {.arguments = {"build", "--release"}, .reason = "missing file"},
+        {.arguments = {"build", "--release", "-o", "a.exe", "--release", "a.nex"},
+         .reason = "--release given more than once"},
+        {.arguments = {"build", "a.nex", "--release"},
+         .reason = "--release must come before the file"},
+        {.arguments = {"build", "--release=yes", "a.nex"},
+         .reason = "unknown option '--release=yes'"},
         // Not there yet.
-        {.arguments = {"build", "--release", "a.nex"}, .reason = "unknown option '--release'"},
         {.arguments = {"build", "--emit=ir", "a.nex"}, .reason = "unknown option '--emit=ir'"},
     });
     for (const auto& [arguments, reason] : forms) {
@@ -60,6 +66,28 @@ TEST(BuildCommand, AWrongFormHasStatusTwoAndTheReason) {
         EXPECT_EQ(run.out, "") << reason;
         EXPECT_EQ(run.err, nex_test::kBuiltWithLlvm ? std::format("nex: {}\n{}", reason, kUsageLine)
                                                     : std::string{kRefusal});
+    }
+}
+
+void expect_same(const nex::CheckRun& run, const nex::CheckRun& other) {
+    EXPECT_EQ(run.status, other.status);
+    EXPECT_EQ(run.out, other.out);
+    EXPECT_EQ(run.err, other.err);
+}
+
+// On either side of -o, the option lets the build go on to the file, which is not there.
+TEST(BuildCommand, AReleaseReadsTheSameFile) {
+    const nex_test::TempDirectory directory;
+    const std::string missing = directory.file("missing.nex");
+    const std::string output = directory.file("a.exe");
+    const nex::CheckRun debug =
+        nex::run_build(std::to_array<std::string_view>({"build", "-o", output, missing}));
+    EXPECT_NE(debug.status, 0);
+    EXPECT_FALSE(debug.err.contains(kUsageLine)) << debug.err;
+    for (const auto& arguments :
+         {std::to_array<std::string_view>({"build", "--release", "-o", output, missing}),
+          std::to_array<std::string_view>({"build", "-o", output, "--release", missing})}) {
+        expect_same(nex::run_build(arguments), debug);
     }
 }
 

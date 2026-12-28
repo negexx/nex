@@ -144,12 +144,13 @@ CheckRun build_native(const ir::Module& module, const SourceMap& map, const Nati
         return finish(map, limited(std::move(found)), false);
     }
     const bool executable = module.entry.has_value();
-    const auto object = native::emit(module, map,
-                                     {.profile = native::Profile::debug,
-                                      .form = native::Form::object,
-                                      .entry = executable,
-                                      .path_prefix = job.path_prefix,
-                                      .probes = {}});
+    const auto object =
+        native::emit(module, map,
+                     {.profile = job.release ? native::Profile::release : native::Profile::debug,
+                      .form = native::Form::object,
+                      .entry = executable,
+                      .path_prefix = job.path_prefix,
+                      .probes = {}});
     if (!object) {
         return internal_error(object.error());
     }

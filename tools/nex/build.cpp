@@ -31,17 +31,19 @@ namespace fs = std::filesystem;
 // The exit status for what is about the command and not about the source.
 constexpr int kUsageStatus = 2;
 
-constexpr std::string_view kUsageLine{"usage: nex build [-o <path>] <path>\n"};
+constexpr std::string_view kUsageLine{"usage: nex build [--release] [-o <path>] <path>\n"};
 constexpr std::string_view kOutputOption{"-o"};
+constexpr std::string_view kReleaseOption{"--release"};
 
 // The arguments of one build. The paths are views of the arguments that they were parsed from.
 struct Request {
     std::string_view path;
     std::optional<std::string_view> output;
+    bool release{};
 };
 
-// Parses the arguments after build: at most one -o with its path, then the file. Any other
-// arrangement fails with the reason, as one sentence.
+// Parses the arguments after build: at most one --release and one -o with its path, in any order,
+// then the file. Any other arrangement fails with the reason, as one sentence.
 [[nodiscard]] std::expected<Request, std::string>
 parse_request(std::span<const std::string_view> args) {
     Request request;
@@ -60,6 +62,14 @@ parse_request(std::span<const std::string_view> args) {
                 return std::unexpected("missing value for -o");
             }
             request.output = args[at];
+        } else if (argument == kReleaseOption) {
+            if (request.release) {
+                return std::unexpected("--release given more than once");
+            }
+            if (path) {
+                return std::unexpected("--release must come before the file");
+            }
+            request.release = true;
         } else if (argument.starts_with('-')) {
             return std::unexpected(std::format("unknown option '{}'", argument));
         } else if (path) {
@@ -160,7 +170,8 @@ parse_request(std::span<const std::string_view> args) {
     }
     return build_native(lowered->module, map,
                         {.path_prefix = path_prefix(request.path, checked.loaded.standalone),
-                         .output = std::move(*output)});
+                         .output = std::move(*output),
+                         .release = request.release});
 }
 
 }  // namespace
