@@ -1,6 +1,6 @@
 # Slice 5 refactor: plan
 
-**Status** · Approved by the owner, 26 December 2026, with every recommended answer under Questions for the owner, one local commit for each accepted step and no push. An independent design review asked for revisions, which are applied; the revised text has not been reviewed again. Spec: [2026-12-26-slice-5-refactor](../specs/2026-12-26-slice-5-refactor.md).
+**Status** · Approved by the owner, 26 December 2026, with every recommended answer under Questions for the owner, one local commit for each accepted step and no push. An independent design review asked for revisions, which are applied; the revised text has not been reviewed again. Steps 0 to 13 are done on the branch, except the review of the whole branch; it is not merged. See [Results](#results). Spec: [2026-12-26-slice-5-refactor](../specs/2026-12-26-slice-5-refactor.md).
 
 ## Approach
 
@@ -186,6 +186,83 @@ Costs are relative: S, M or L. Percentages are inclusive shares of checking time
 - **Exclusive:** the machine.
 - **Change:** record the results with every rejected step and missed goal. Tell slice 6 the list below, and slice 10 what changed in `analysis.hpp`.
 - **Check:** the full suite once on `clang-cl-release` and once on `msvc-release`, `format-check`, `tidy -- -k 0`, B over everything, then M for checking and for whole runs on every shape, with scaling exponents. The goals are judged on this final measurement, not on the sum of the steps. A review of the whole branch in critical mode.
+
+## Results
+
+Measured on 27 and 28 December 2026: 765a180 against the compiler code of 8723c28, by contract M, 30 pairs for the four main programs and 15 for each other shape. No pair was taken on a busy machine. Changes are the less favourable of the two deciding metrics. MB is 2^20 bytes, as in the spec.
+
+### Goals
+
+| Measure | Baseline | Now | Goal | |
+|---|---:|---:|---:|---|
+| Checking time, `mixed:808` | 166.5 ms | 113.8 ms, -31.7% | -12% | met |
+| Checking time, `functions:16000` | 294.0 ms | 155.0 ms, -47.2% | -8% | met |
+| Checking time, `types:8000` | 258.8 ms | 142.0 ms, -45.1% | -8% | met |
+| Checking time, `modules:800` | 182.4 ms | 129.2 ms, -29.5% | -8% | met |
+| Checking allocations for each line, `mixed` | 10.45 | 5.70 | 7.5 | met |
+| Peak live bytes that checking adds, `mixed` | 18.93 MB | 15.56 MB | 15.5 MB | **missed**, by 0.06 MB |
+| Retained bytes after checking, `mixed` | 10.23 MB | 9.03 MB | 8.5 MB | **missed**, by 0.53 MB |
+| Peak working set, `mixed` | 49.9 MB | 45.7 MB | lower | met |
+| Peak working set, no shape higher | | 3 of 45 higher | none | **missed**, by at most 0.1 MB |
+| Any other shape, checking time | | 41 shapes, -3% to -59% | at most 5% worse | met |
+
+- The three shapes with a higher peak working set are `big_struct` (+0.66%), `err_move_branch` (+0.47%) and `view_rebound` (+0.17%). Checking adds less at its peak on every shape.
+- Retained bytes are higher on three shapes: `hub` (+2.8%), `view_rebound` (+2.6%) and `big_struct` (+1.5%). A likely cause, not confirmed, is the arrays of `BindingTable`, which have a place for each statement of a module.
+- The baseline times differ from the spec's (221, 335, 298 and 198 ms), which came from an instrumented build on a busy machine.
+
+### Whole runs of `nex check`
+
+| Program | Time | Change | Peak working set |
+|---|---:|---:|---:|
+| `mixed:808` | 576, 512 ms | -11.1% | 49.9, 45.7 MB |
+| `functions:16000` | 1,066, 898 ms | -15.8% | 109.9, 98.9 MB |
+| `types:8000` | 754, 629 ms | -16.6% | 80.8, 74.6 MB |
+| `modules:800` | 726, 670 ms | -7.9% | 69.1, 64.8 MB |
+
+Each of the 41 other shapes that are typed is faster too, by 1.8% (`big_match`) to 18.6% (`struct_chain`).
+
+### Scaling
+
+Exponents for doubled sizes, baseline and now:
+
+| Program | Checking | Whole run |
+|---|---:|---:|
+| `mixed`, 404 to 1,616 | 1.05, 1.05 | 1.00, 1.00 |
+| `functions`, 8,000 to 32,000 | 1.02, 1.01 | 1.00, 1.00 |
+| `types`, 4,000 to 16,000 | 1.06, 1.03 | 1.03, 1.01 |
+| `modules`, 400 to 1,600 | 1.04, 1.05 | 1.00, 0.99 |
+
+No shape has a whole-run exponent over 1.02, so the 1.10 of the spec holds. For checking alone, two shapes are over 1.10, as they were before: `struct_chain` (1.10, now 1.12 from 750 to 6,000) and `hub` (1.12, now 1.15 from 400 to 1,600).
+
+### Steps
+
+No step was rejected. Each time is against the state before the step.
+
+| Step | `mixed` | Threshold | Note |
+|---|---:|---|---|
+| 2, interner | -8.0% | 3% | |
+| 3, written types | -4.5% | 2.5% | 63% to 89% of its allocations gone (half was asked) |
+| 4, paths | -3.3% | 3% | Accepted provisionally on a busy machine. Confirmed in step 13: 30 quiet pairs, -3.17% at the least favourable end |
+| 5, sources | -4.2% | 2.5% | The review found interning in another order, which was fixed |
+| 6, handling | -5.4% | 2.5% | |
+| 7, bindings and signatures | -5.4% | no worse | Bindings 58% to 74% smaller, signatures 25% |
+| 8, marks and logs | -1.0% | no worse | 90% to 93% of their bytes gone (70% was asked) |
+| 9, view facts | -4.8% | 1.5% | |
+| 10, work items and hook | -0.8% | at most +2% | `types` and `modules` were undecided. Measured in step 13 with the fix that followed it (bcf4372): `types` -0.3%, `modules` +0.3%, upper end +0.68% |
+| 11, classes with no walk | +0.3% | at most +2% | |
+| 12, split of declarations | +0.1% | at most +2% | The other three +0.8% to +1.0%, within the rule but not zero |
+
+`SparseRuns` for the signatures (step 7) was dropped after step 0, as it would have saved nothing.
+
+### Checks at the close
+
+- **B:** every group ran, 32,285 runs, 0 different.
+- **`clang-cl-release`, full suite:** 3,119 of 3,120 pass. `NexFrontendMeasure.WrapperPassesAPathWithSpaces` fails, as at the baseline: CMake finds the 32-bit PowerShell, whose policy forbids scripts. The same command passes under the 64-bit one, whose policy allows local scripts.
+- **`msvc-release` does not build, and did not before.** 21 objects fail at 765a180. The same 20 fail now, and `declarations.cpp` builds. They are six of `nex_analysis` (`persistent_arrays.cpp` and five in `ownership/`), two of `nex_lower`, two of `tests/ir` and ten unit tests. So neither `nex` nor any test of the type checker links there: of 1,670 registered tests, 1,405 pass and 265 have nothing to run or fail for that reason, among them the PowerShell test.
+- **MSVC, with warnings that are not errors** (`/WX-`, a copy outside the repository): 2,884 of 2,891 tests pass, among them all of the type checker and the corpus. Six test programs cannot be built, because `tests/ir/eval.cpp` has an error that is no warning, also at 765a180. The seventh is the PowerShell test.
+- **Format:** clean over the 380 files of `format-check`. The target itself cannot start in this worktree, as its command line is too long, so `clang-format` ran on its list.
+- **`tidy`:** one finding in 236 files, in `binding_table_test.cpp`, which this refactor added. It is fixed, and the file is clean.
+- **Not done here:** the review of the whole branch.
 
 ## Order and parallel work
 

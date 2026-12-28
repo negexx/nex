@@ -14,7 +14,8 @@ One class, `Walker`, holds the walk of the bodies and most rules of slices 5 and
 - **One interface leads back to the walker.** `LengthsAndCopies`, in `context.hpp`, evaluates a length, types the lengths that wait, and says whether a type is `Copy`. `Walker` is `final`, implements it, and registers itself in `Context::walker` in its constructor. It is neither copied nor moved, and it lives for as long as the context is used.
 - **A `Context` without a walker is valid.** Unit tests make one. A length that is not a literal is then an error, and no type is `Copy`.
 - **Every node kind of an expression and a statement is named by an overload.** `ErrorExpr` gets the error type and `ErrorStmt` does nothing. A new kind does not compile until it has an overload.
-- **Rules that need no walk own their memos.** They become classes whose headers do not include `walker.hpp`: whether a block completes, whether a type is `Copy`, and the members that a type or its constraints give. The declarations are split into written types, declarations and containment. Both are steps of their own in the [plan](../plans/2026-12-26-slice-5-refactor.md) and are not done yet.
+- **Rules that need no walk own their memos.** Each is a class whose header does not include `walker.hpp`: `BlockEndings` (whether a block completes), `CopyTypes` (whether a type is `Copy`, and whether an enum has no payload) and `MemberTables` (the members that a built-in type and the constraints of a type parameter give). The walker owns one of each, and keeps functions of the old names where the generic files call them.
+- **The declarations are three files:** `written_types.cpp`, `declarations.cpp` and `containment.cpp`. `declarations.hpp` still declares what others call, and `containment.hpp` the one check that `declarations.cpp` asks for.
 - **`walker.hpp` keeps the generic, inference and requirement types** under their names until slice 6 moves them.
 
 ## Alternatives

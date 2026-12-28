@@ -24,5 +24,6 @@ The checker kept its types, bindings and signatures in `std::map`s. Each entry c
 ## Consequences
 
 - A binding costs no allocation of its own. A module pays 8 bytes for each function, 4 for each statement once one of them binds, and 4 for each pattern once one of them does.
+- Measured on the four main programs ([results](../plans/2026-12-26-slice-5-refactor.md#results)), bindings take 58% to 74% less memory than in the map and signatures 25%. On three other shapes checking keeps up to 2.8% more after it returns, probably for the array by statement.
 - Code that lists the bindings calls `entries`, which makes a copy. Only tests and dumps do so.
 - `interface_methods` and `payloads` stay maps. They are candidates if a measurement names them.

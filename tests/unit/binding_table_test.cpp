@@ -39,9 +39,19 @@ using Entries = std::vector<std::pair<BindingSite, TypeRef>>;
     return BindingTable{{.statements = 4, .patterns = 3, .functions = 3}};
 }
 
+// Whether at fails for the site. An exception of another type leaves it, and fails the test.
+[[nodiscard]] bool at_fails(const BindingTable& table, const BindingSite& site) {
+    try {
+        static_cast<void>(table.at(site));
+    } catch (const std::out_of_range&) {
+        return true;
+    }
+    return false;
+}
+
 void expect_missing(const BindingTable& table, const BindingSite& site) {
     EXPECT_EQ(table.find(site), std::nullopt);
-    EXPECT_THROW(static_cast<void>(table.at(site)), std::out_of_range);
+    EXPECT_TRUE(at_fails(table, site));
 }
 
 void expect_held(const BindingTable& table, const BindingSite& site, TypeRef expected) {
