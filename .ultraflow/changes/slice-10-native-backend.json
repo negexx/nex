@@ -869,14 +869,15 @@
         ".claude/CLAUDE.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-28T12:01:37.285Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "42cc8b3e-ce74-4568-827a-8a0d0fb27afc",
+      "evidence": "d21f3e3 plus docs-only 98f13b3 and a follow-up; recorded check exit 0 (3161/3161 LLVM-free, 3432/3432 native, format-check, tidy, library-only build), run before the docs-only commits; doc review FAIL then PASS by ultraflow:reviewer"
     }
   ],
   "events": [
@@ -1552,6 +1553,12 @@
       "at": "2026-12-28T14:48:39.388Z",
       "key": "t25",
       "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T14:50:16.021Z",
+      "action": "done",
+      "key": "t25",
+      "note": "d21f3e3 plus docs-only 98f13b3 and a follow-up; recorded check exit 0 (3161/3161 LLVM-free, 3432/3432 native, format-check, tidy, library-only build), run before the docs-only commits; doc review FAIL then PASS by ultraflow:reviewer"
     }
   ],
   "challengeRequired": true,
