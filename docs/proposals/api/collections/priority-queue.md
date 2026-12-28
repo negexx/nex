@@ -1,17 +1,101 @@
-# PriorityQueue: API, ownership and borrowing rules
+# PriorityQueue
 
-**Proposal for discussion. Nothing here is accepted or implemented.** It follows [buffers](buffers.md), [maps](maps.md) and [deques](deques.md). Stand-ins have been [measured](#benchmarks).
+**Status:** proposed, not implemented · **Rating:** not rated. Nothing here binds the project unless an accepted decision record says so.
+
+## What it is
+
+It follows [Vec](vec.md), [maps](map.md) and [deques](deque.md). Stand-ins have been [measured](#benchmarks).
 
 **Recommendation.** One type, `PriorityQueue<P: Ordered, V>`: a 4-ary heap with priorities apart from values, smallest priority first. It hands out positions, never a borrow of the front. The name cannot be `Heap`, which is the default allocator.
 
-## What exists today
+## Nex
+
+```nex
+// Edges of n are edges[starts[n]..starts[n + 1]]
+struct Edge { to: usize, weight: u32 }
+const unreached: u64 = 18_446_744_073_709_551_615
+
+fn shortest(starts: View<usize>, edges: View<Edge>, source: usize,
+            edit dist: ViewMut<u64>) throws(AllocError) {
+    dist.fill(unreached)
+    dist[source] = 0
+    var queue: PriorityQueue<u64, usize> = PriorityQueue.new()
+    queue.push(0, source)?
+    for queue.len > 0 {                      // ADR 0021: not implemented
+        let d = queue.priorities[0]
+        match queue.pop() {
+            .none => return,
+            .some(node) => {
+                if d == dist[node] {                 // otherwise a stale entry
+                    for edge in edges[starts[node]..starts[node + 1]] {
+                        let next = d + u64(edge.weight)
+                        if next < dist[edge.to] {
+                            dist[edge.to] = next
+                            queue.push(next, edge.to)?
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+```
+
+## Rust
+
+```rust
+fn shortest(starts: &[usize], edges: &[Edge], source: usize, dist: &mut [u64]) {
+    dist.fill(u64::MAX);
+    dist[source] = 0;
+    let mut queue = BinaryHeap::from([Reverse((0u64, source))]);
+    while let Some(Reverse((d, node))) = queue.pop() {
+        if d != dist[node] { continue; }   // a stale entry
+        for edge in &edges[starts[node]..starts[node + 1]] {
+            let next = d + u64::from(edge.weight);
+            if next < dist[edge.to] {
+                dist[edge.to] = next;
+                queue.push(Reverse((next, edge.to)));
+            }
+        }
+    }
+}
+```
+
+## C++23
+
+```cpp
+void shortest(std::span<const std::size_t> starts, std::span<const Edge> edges,
+              std::size_t source, std::span<std::uint64_t> dist) {
+    std::ranges::fill(dist, std::numeric_limits<std::uint64_t>::max());
+    dist[source] = 0;
+    using Item = std::pair<std::uint64_t, std::size_t>;
+    std::priority_queue<Item, std::vector<Item>, std::greater<>> queue;
+    queue.push({0, source});
+    while (!queue.empty()) {
+        auto [d, node] = queue.top();
+        queue.pop();
+        if (d != dist[node]) continue;     // a stale entry
+        for (auto i = starts[node]; i < starts[node + 1]; ++i) {
+            auto next = d + edges[i].weight;
+            if (next < dist[edges[i].to]) {
+                dist[edges[i].to] = next;
+                queue.push({next, edges[i].to});
+            }
+        }
+    }
+}
+```
+
+## Design
+
+### What exists today
 
 - `Ordered` covers integers only, and a type cannot declare it.
 - There are no closures or tuples. A condition loop, `for condition {}`, is decided (ADR 0021) and not implemented.
 
 A separate integer priority works within all of these.
 
-## API
+### API
 
 ```text
 PriorityQueue<P: Ordered, V>                      not Copy, has cleanup
@@ -51,7 +135,7 @@ Position 0 is the front; the order of the rest is unspecified. `for p, v in q` v
 | Replace the front | `replace(q.values[0], v)`, then `q.set_priority(0, p)`: one reordering, neither can fail |
 | Into a sorted `Buffer` | Reserve, then `push_reserved(q.remove_at(0))` in a loop |
 
-## Decisions
+### Decisions
 
 - **A type, not heap functions on views.** Priorities change only through `set_priority`, so safe code cannot break the order.
 - **Smallest first.** For largest first, one wrapper: `Reverse<T: Ordered>`.
@@ -60,7 +144,7 @@ Position 0 is the front; the order of the rest is unspecified. `for p, v in q` v
 - **No stable handles,** [as measured](#benchmarks). Scan `values` for a rare cancellation. For frequent changes, push again and skip the stale entry. Where most entries are cancelled long before they are due, such as timeouts, also remove the stale ones with `remove_at` once they outnumber the live ones.
 - **No comparison function or comparator type.** Compound priorities wait for `@derive(Ordered)`.
 
-## Borrowing
+### Borrowing
 
 ```text
 let due = q.priorities[0]        // accepted: an integer borrows nothing
@@ -80,45 +164,12 @@ for p, v in q { q.pop() }        // rejected: the loop borrows q
 
 Any edit call may move any entry. Only position 0 has a lasting meaning.
 
-## Layout and growth
+### Layout and growth
 
-- 32-byte header with the plain allocator handle that [ADR 0034](../decisions/0034-vec-and-stored-allocator.md) prototypes. One block, so growth succeeds or changes nothing. Factor 2, first capacity 8.
+- 32-byte header with the plain allocator handle that [ADR 0034](../../../decisions/0034-vec-and-stored-allocator.md) prototypes. One block, so growth succeeds or changes nothing. Factor 2, first capacity 8.
 - Priorities apart from values, and 4 children per node, as [measured](#benchmarks). Both are invisible to programs, because `priorities` and `values` can only be indexed.
 
-## Example: shortest paths
-
-```text
-// Nex (proposed). Edges of n are edges[starts[n]..starts[n + 1]]
-struct Edge { to: usize, weight: u32 }
-const unreached: u64 = 18_446_744_073_709_551_615
-
-fn shortest(starts: View<usize>, edges: View<Edge>, source: usize,
-            edit dist: ViewMut<u64>) throws(AllocError) {
-    dist.fill(unreached)
-    dist[source] = 0
-    var queue: PriorityQueue<u64, usize> = PriorityQueue.new()
-    queue.push(0, source)?
-    for queue.len > 0 {                      // ADR 0021: not implemented
-        let d = queue.priorities[0]
-        match queue.pop() {
-            .none => return,
-            .some(node) => {
-                if d == dist[node] {                 // otherwise a stale entry
-                    for edge in edges[starts[node]..starts[node + 1]] {
-                        let next = d + u64(edge.weight)
-                        if next < dist[edge.to] {
-                            dist[edge.to] = next
-                            queue.push(next, edge.to)?
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-```
-
-## Compared with other languages
+### Compared with other languages
 
 From memory, not checked against current documentation.
 
@@ -129,21 +180,21 @@ From memory, not checked against current documentation.
 | Change any entry | By position | No | No | `Fix(i)` |
 | Growth failure | Must be handled | Aborts, unless `try_reserve` first | Exception | Fatal |
 
-## Prerequisites
+### Prerequisites
 
 Loans; default type parameters; index-only places; `for x in c`. Popping owning values also needs a `match` on a temporary to own its payload; `remove_at` does not.
 
-## Open decisions
+### Open decisions
 
 1. Smallest first, against the Rust and C++ habit. Recommended.
 2. `Reverse<T>` as the only way to get largest first. Recommended.
 3. Index-only `priorities` and `values`, unlike `Map`. Recommended: it leaves the layout free to change.
 
-## Benchmarks
+### Benchmarks
 
-Source is in [bench/priority-queue](../../bench/priority-queue). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `std::priority_queue` and Go were not measured. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. **Timings are noisy:** in 107 of 431 timing rows the launches differed by more than 30%.
+Source is in [bench/priority-queue](../../../../bench/priority-queue). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `std::priority_queue` and Go were not measured. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. **Timings are noisy:** in 107 of 431 timing rows the launches differed by more than 30%.
 
-### Layout
+#### Layout
 
 Nanoseconds per operation, push one and pop one at a steady size, 8-byte values:
 
@@ -155,7 +206,7 @@ Nanoseconds per operation, push one and pop one at a steady size, 8-byte values:
 
 Over all 16 layout rows (two operations, four sizes, two value sizes), the geometric mean is 48.5 for 4 children apart, 53.5 for 4 children in pairs, 46.0 for 8 apart, 69.2 for 2 apart and 88.0 for `BinaryHeap`. Arity 4 and 8 are 5% apart, which is inside the noise.
 
-### Handles
+#### Handles
 
 The rule was fixed before timing: add handles only if, over 18 cancel-heavy workloads, they are at least 1.5 times faster or peak at no more than 0.6 times the memory, against both plain lazy deletion (mark, skip when popped) and lazy deletion that also purges with `remove_at`.
 

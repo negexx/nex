@@ -1,4 +1,5 @@
-// Measures three of the "further speed" ideas in docs/language/buffers.md with the C++ prototype.
+// Measures three of the "further speed" ideas in
+// docs/proposals/api/collections/vec.md with the C++ prototype.
 // No Nex compiler takes part. Prints CSV rows: impl,case,n,median_ns_per_unit,samples
 
 #include "bench.hpp"

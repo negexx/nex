@@ -9,7 +9,7 @@ The [feature audit](https://github.com/negexx/nex/blob/765a180/docs/reviews/feat
 
 ## Decision
 
-Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../language/operator-reference.md), [resource management and destructors](../language/resource-management-and-destructors.md), [text](../language/text.md) and [maps](../language/maps.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
+Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../language/operator-reference.md), [resource management and destructors](../language/resource-management-and-destructors.md), [text](../language/text.md) and [maps](../proposals/api/collections/map.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
 
 ### Calls, names and control flow
 
@@ -93,7 +93,7 @@ Numbers in the first column are those of the audit. The supporting designs are t
 | 41 | Floats convert to integers by name. `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN. `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows `f64` | Ruling 14's "Float to integer stays rejected", and the same line of the operator reference |
 | 42 | A trap ends the process, inside a C host too, after a hook that the host may set for logging. Nothing unwinds across the C boundary | Nothing |
 | 43 | C callbacks are added now, as a C function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` can be passed without a marker; extra data goes through `PtrMut<u8>`; `Option<CFn(..)>` is the nullable form; calling a received `CFn` needs `unsafe` | The audit's deferral of callbacks |
-| 44 | `Map` is the still-split design: dense `keys` and `values` with insertion order, a position index, a 64-bit AES-based keyed hash with SipHash where AES is missing, no stored hash for integer keys, and growth in place for large maps. Where `String` keys keep a hash it has 64 bits | The earlier layout and the SipHash-1-3 default of the [map proposal](../language/maps.md) |
+| 44 | `Map` is the still-split design: dense `keys` and `values` with insertion order, a position index, a 64-bit AES-based keyed hash with SipHash where AES is missing, no stored hash for integer keys, and growth in place for large maps. Where `String` keys keep a hash it has 64 bits | The earlier layout and the SipHash-1-3 default of the [map proposal](../proposals/api/collections/map.md) |
 
 ### Readings taken here
 

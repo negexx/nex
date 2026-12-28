@@ -1,8 +1,47 @@
-# Set: API, ownership and borrowing rules
+# Set
 
-**Proposal for discussion. Nothing here is accepted or implemented; the layout was measured with Rust stand-ins.** `Set<K>` is the hash set. It is [`Map`](maps.md) without values: the same `Key` constraint, hash, dense storage, order and removal rule.
+**Status:** proposed, not implemented · **Rating:** not rated. Nothing here binds the project unless an accepted decision record says so. The layout was measured with Rust stand-ins.
 
-## API
+## What it is
+
+`Set<K>` is the hash set. It is [`Map`](map.md) without values: the same `Key` constraint, hash, dense storage, order and removal rule.
+
+## Nex
+
+```nex
+var seen: Set<u64> = Set.new()
+for id in ids {
+    if !seen.add(id)? {
+        print(f"duplicate {id}")
+    }
+}
+```
+
+## Rust
+
+```rust
+let mut seen = std::collections::HashSet::new();
+for &id in ids {
+    if !seen.insert(id) {
+        println!("duplicate {id}");
+    }
+}
+```
+
+## C++23
+
+```cpp
+std::unordered_set<std::uint64_t> seen;
+for (auto id : ids) {
+    if (!seen.insert(id).second) {
+        std::println("duplicate {}", id);
+    }
+}
+```
+
+## Design
+
+### API
 
 ```text
 Set<K: Key>                                    not Copy, has cleanup
@@ -41,27 +80,9 @@ Set<K: Key>                                    not Copy, has cleanup
 
 `String` items take a `str` in `contains`, `find` and `remove`, as `Map` keys do.
 
-## Examples
+### Examples
 
-```text
-// Nex (proposed)
-var seen: Set<u64> = Set.new()
-for id in ids {
-    if !seen.add(id)? {
-        print(f"duplicate {id}")
-    }
-}
-```
 
-```rust
-// Rust
-let mut seen = std::collections::HashSet::new();
-for &id in ids {
-    if !seen.insert(id) {
-        println!("duplicate {id}");
-    }
-}
-```
 
 ```text
 var active = load_active()?
@@ -79,7 +100,7 @@ let id = names.find_or_add(word)?
 let again: str = names.items[id]
 ```
 
-## Ownership and borrowing
+### Ownership and borrowing
 
 ```text
 let first: str = names.items[0]
@@ -93,7 +114,7 @@ a.remove_all(a)                  // rejected for the same reason: use clear()
 
 A failed `add` or `reserve` leaves the set unchanged and consumes the item.
 
-## Compared with other languages
+### Compared with other languages
 
 | | Membership | Set operations | Order |
 |---|---|---|---|
@@ -104,15 +125,15 @@ A failed `add` or `reserve` leaves the set unchanged and consumes the item.
 
 This table is from memory and not checked against current documentation.
 
-## Left out
+### Left out
 
-Lazy `union` and `difference` wait for iterators. A set of small integers is better served by a bit set, which is a separate collection. Ordered sets are [`SortedSet`](sorted-maps.md).
+Lazy `union` and `difference` wait for iterators. A set of small integers is better served by a bit set, which is a separate collection. Ordered sets are [`SortedSet`](sorted-map.md).
 
-## Benchmarks
+### Benchmarks
 
 **Decided by the owner:** `Set` keeps `items`, positions and insertion order, using the `Map` layout with no values. The flat table is not adopted.
 
-Rust stand-ins only, on one Ryzen 5 5600; no Nex compiler took part. Sources and the decision rules written before timing are in [bench/set](../../bench/set). The raw rows are not committed; the programs write them again. Scores cover `u64` and `u32` over hit, miss, mixed, dedup, build, churn and drain, relative to the `Map` index without values. Lower is better.
+Rust stand-ins only, on one Ryzen 5 5600; no Nex compiler took part. Sources and the decision rules written before timing are in [bench/set](../../../../bench/set). The raw rows are not committed; the programs write them again. Scores cover `u64` and `u32` over hit, miss, mixed, dedup, build, churn and drain, relative to the `Map` index without values. Lower is better.
 
 | Layout | Time | Live memory |
 |---|---:|---:|

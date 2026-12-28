@@ -1,10 +1,59 @@
-# Deque: API, ownership and borrowing rules
+# Deque
 
-**Proposal for discussion. Nothing here is accepted or implemented.** `Deque<T>` is the double-ended queue. It follows [buffers](buffers.md), [views](views.md) and [maps](maps.md). Stand-ins have been [measured](#benchmarks).
+**Status:** proposed, not implemented · **Rating:** not rated. Nothing here binds the project unless an accepted decision record says so.
+
+## What it is
+
+`Deque<T>` is the double-ended queue. It follows [Vec](vec.md), [views](views.md) and [maps](map.md). Stand-ins have been [measured](#benchmarks).
 
 **Recommendation.** One growable ring buffer, `Deque<T>`. Storage is lent one contiguous run at a time, so no function returns two views.
 
-## API
+## Nex
+
+```nex
+// Requires out.len <= limit
+fn enqueue(edit out: Deque<u8>, data: View<u8>, limit: usize) -> bool throws(AllocError) {
+    if data.len > limit - out.len { return false }
+    out.append(data)?                 // all or nothing
+    return true
+}
+
+fn flush_some(edit out: Deque<u8>) throws(IoError) {
+    let n = send(out.run(0))?         // may send only part
+    out.remove_front(n)
+}
+```
+
+## Rust
+
+```rust
+fn enqueue(out: &mut VecDeque<u8>, data: &[u8], limit: usize) -> bool {
+    if data.len() > limit - out.len() { return false; }
+    out.extend(data);                  // aborts when memory runs out
+    true
+}
+
+fn flush_some(out: &mut VecDeque<u8>) -> std::io::Result<()> {
+    let n = send(out.as_slices().0)?;  // may send only part
+    out.drain(..n);
+    Ok(())
+}
+```
+
+## C++23
+
+```cpp
+bool enqueue(std::deque<std::uint8_t>& out, std::span<const std::uint8_t> data, std::size_t limit) {
+    if (data.size() > limit - out.size()) return false;
+    out.insert(out.end(), data.begin(), data.end());
+    return true;
+}
+// std::deque exposes no contiguous run, so sending needs a copy or one call per byte.
+```
+
+## Design
+
+### API
 
 ```text
 Deque<T>                                     not Copy, has cleanup
@@ -51,11 +100,11 @@ There is no plain `push` or `pop`: on a queue the end would be a guess.
 | `insert`, `remove` in the middle | `Buffer`, until a use appears |
 | A fixed-capacity type | Test `d.len == limit` |
 
-## Why a ring
+### Why a ring
 
 A ring is one allocation with constant-time indexing and at most two runs. C++ `std::deque` uses many blocks so that elements stay put while the ends grow. Nex rejects every edit under a live view, so a program could not use that. The price of a ring is that one push may relocate everything; `reserve` avoids it.
 
-## Runs, borrowing and positions
+### Runs, borrowing and positions
 
 ```text
 let a = d.run(0)
@@ -72,30 +121,14 @@ for x in edit d { ... }     // each element writable
 
 A run's length depends on layout: rely only on it being non-empty. `push_front` adds one to every position, `pop_front` and `remove_front(n)` subtract, and the other operations keep them.
 
-## Layout and growth
+### Layout and growth
 
-- Pointer, head, length, capacity and the allocator's provider: 40 bytes on 64-bit with the plain handle that [ADR 0034](../decisions/0034-vec-and-stored-allocator.md) prototypes.
+- Pointer, head, length, capacity and the allocator's provider: 40 bytes on 64-bit with the plain handle that [ADR 0034](../../../decisions/0034-vec-and-stored-allocator.md) prototypes.
 - Slot of `i` is `head + i`, less `capacity` when past the end. Any capacity works.
 - Growth is `max(len + additional, 2 * capacity)`. A deque that is not wrapped grows its block. A wrapped one takes a new block and copies its two pieces in order.
 - Emptying resets `head`, so the next run is as long as possible.
 
-## Example: a bounded output queue
-
-```text
-// Nex (proposed). Requires out.len <= limit
-fn enqueue(edit out: Deque<u8>, data: View<u8>, limit: usize) -> bool throws(AllocError) {
-    if data.len > limit - out.len { return false }
-    out.append(data)?                 // all or nothing
-    return true
-}
-
-fn flush_some(edit out: Deque<u8>) throws(IoError) {
-    let n = send(out.run(0))?         // may send only part
-    out.remove_front(n)
-}
-```
-
-## Compared with other languages
+### Compared with other languages
 
 From memory, not checked against current documentation.
 
@@ -107,15 +140,15 @@ From memory, not checked against current documentation.
 | Contiguous access | `run`, `make_contiguous` | `as_slices`, `make_contiguous` | None |
 | Middle insert and remove | No | Yes | Yes |
 
-## Gaps and prerequisites
+### Gaps and prerequisites
 
 - "Until the queue is empty" is `for out.len > 0 { }` ([decision 3](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)), which the checker does not accept yet.
 - No two writable runs at once.
 - Needs loans, default type parameters and `for x in c`. Popping owning elements relies on the rule that matching a temporary gives the values themselves (decision 12).
 
-## Benchmarks
+### Benchmarks
 
-Source is in [bench/deque](../../bench/deque). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** the ring is a C++ stand-in. Medians of three launches, nanoseconds per element, lower is better. AMD Ryzen 5 5600, Windows, clang 23.1.7 with the MSVC STL, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Source is in [bench/deque](../../../../bench/deque). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** the ring is a C++ stand-in. Medians of three launches, nanoseconds per element, lower is better. AMD Ryzen 5 5600, Windows, clang 23.1.7 with the MSVC STL, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case, 4-byte elements | Entries | Ring | Ring with mask | Rust `VecDeque` | MSVC `std::deque` |
 |---|---:|---:|---:|---:|---:|

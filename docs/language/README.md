@@ -4,9 +4,9 @@
 - [Feature catalogue](features.md) lists design options, their costs and the tests needed to evaluate them.
 - [Motorwatch proposal](motorwatch-proposal.md) explores array inference from later uses, direct element loops and optional library helpers.
 - [Library design priorities](library-priorities.md) outlines the API contracts for decoding, ownership, file replay and future workloads.
-- [Slice 12 Vec API](../specs/2026-12-27-slice-12-vec.md) compares growable arrays in five languages and proposes the successor to today's `Buffer<T>`.
-- [Slice 12 View and ViewMut API](../specs/2026-12-27-slice-12-views.md) covers shared reads, exclusive writes, checked ranges and overlapping copies.
-- API and design proposals: [views](views.md), [buffers](buffers.md), [deques](deques.md), [maps](maps.md), [sorted maps](sorted-maps.md), [priority queues](priority-queues.md), [pools](pools.md) and [text](text.md).
+- [Vec](../proposals/api/collections/vec.md) compares growable arrays in five languages and proposes the successor to today's `Buffer<T>`.
+- [Views](../proposals/api/collections/views.md) covers shared reads, exclusive writes, checked ranges and overlapping copies.
+- API proposals: [deques](../proposals/api/collections/deque.md), [maps](../proposals/api/collections/map.md), [sets](../proposals/api/collections/set.md), [sorted maps](../proposals/api/collections/sorted-map.md), [priority queues](../proposals/api/collections/priority-queue.md), [allocators](../proposals/api/allocation/allocator.md), [pools](../proposals/api/allocation/pool.md), [Box](../proposals/api/allocation/box.md), [arenas](../proposals/api/allocation/arenas.md) and [text](text.md).
 - System and language proposals: [files and byte streams](file-io.md), [threads](threads.md), [operators and conversions](operator-reference.md) and [resource management](resource-management-and-destructors.md).
 - [Feature audit](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions) records the 47 owner decisions of 23 December 2026, and [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records them as rulings.
 - [Overview](../../Nex.md) explains the goals of Nex.

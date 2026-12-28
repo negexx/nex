@@ -1416,7 +1416,7 @@ std::optional<std::uint64_t> find(const Slot* slots, Id id) {
 }
 ```
 
-Spelling from pools.md.
+Spelling from the [pool proposal](../proposals/api/allocation/pool.md).
 
 ## #31 Bounded compile-time calls (P2)
 

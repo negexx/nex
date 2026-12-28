@@ -1,12 +1,67 @@
-# Pool: API, ownership and borrowing rules
+# Pool
 
-**Proposal for discussion. Nothing here is accepted or implemented**, and it is not approved until speed and memory have been measured and optimized. Stand-ins have been [measured](#benchmarks), with [one loss still to explain](#benchmarks). It follows [buffers](buffers.md) and [maps](maps.md).
+**Status:** proposed, not implemented · **Rating:** not rated ([#29, generational handles](../../../language/feature-review.md#29-generational-handles-p2), is P2). It is not approved until speed and memory have been measured and optimized; stand-ins have been [measured](#benchmarks), with one loss still to explain. Nothing here binds the project unless an accepted decision record says so.
 
-**Recommendation.** One type, `Pool<T>`: values in slots that never change number, each with a generation. `insert` returns an 8-byte `Id<T>`. A stale ID never reaches a newer entry of the same pool. Two entries are lent to one call by a small language rule.
+## What it is
 
-A pool is needed when objects are removed while others still refer to them: connections, entities, graphs. Where nothing is removed, a `Buffer` and an index are enough.
+`Pool<T>` keeps values in slots that never change number, each with a generation. `insert` returns an 8-byte `Id<T>`. A stale ID never reaches a newer entry of the same pool. It follows [Vec](../collections/vec.md) and [maps](../collections/map.md).
 
-## API
+A pool is needed when objects are removed while others still refer to them: connections, entities, graphs. Where nothing is removed, a `Vec` and an index are enough.
+
+## Nex
+
+```nex
+struct Node { value: u64 }
+
+fn demo() -> u64 throws(AllocError) {
+    var pool: Pool<Node> = Pool.new()
+    let id = pool.insert(Node { value: 7 })?
+    pool.remove(id)
+    return match pool.find(id) {
+        .some(node) => node.value,
+        .none       => 0,
+    }
+}
+```
+
+## Rust
+
+```rust
+// Third-party crate: slotmap
+use slotmap::{DefaultKey, SlotMap};
+
+struct Node { value: u64 }
+
+fn demo() -> u64 {
+    let mut pool: SlotMap<DefaultKey, Node> = SlotMap::new();
+    let id = pool.insert(Node { value: 7 });
+    pool.remove(id);
+    pool.get(id).map_or(0, |node| node.value)
+}
+```
+
+## C++23
+
+```cpp
+// The standard library has no generational pool: this keeps the generation by hand.
+#include <cstdint>
+#include <vector>
+
+struct Slot { std::uint32_t generation = 0; std::uint64_t value = 0; };
+struct Id { std::uint32_t slot, generation; };
+
+std::uint64_t demo() {
+    std::vector<Slot> pool{{1, 7}};
+    const Id id{0, 1};
+    ++pool[id.slot].generation;  // remove
+    const Slot& s = pool[id.slot];
+    return s.generation == id.generation ? s.value : 0;
+}
+```
+
+## Design
+
+### API
 
 ```text
 Id<T>                                          Copy for every T, 8 bytes, has == and is a Key
@@ -41,7 +96,7 @@ Pool<T>                                      not Copy, has cleanup
 | `retain` | `for id in p.ids` with `remove` |
 | Shrinking | Never: old generations would be lost |
 
-## IDs
+### IDs
 
 - Typed by element: an `Id<Conn>` cannot index a `Pool<File>`.
 - A 32-bit slot and a 32-bit generation, odd when live. Never zero, so `Option<Id<T>>` can also be 8 bytes.
@@ -49,7 +104,7 @@ Pool<T>                                      not Copy, has cleanup
 - An ID from another pool of the same type is not detected. It is memory-safe but may trap or name a wrong entry.
 - An `Id<T>` stores no `T`, so a type can hold IDs of itself.
 
-## Two entries at once
+### Two entries at once
 
 Most linking needs only consecutive statements:
 
@@ -73,9 +128,9 @@ transfer(edit arr[0], edit arr[1], 10)    // accepted: different constants
 
 The compiler knows two indexes or IDs differ only when they are different constants, or a `!=` (or an early exit on `==`) holds on every path and neither variable changed since. It does no arithmetic, so what is accepted stays predictable. Two different IDs that are both live always name different slots; a stale one traps as any `p[id]` does.
 
-The rule should cover arrays, `Buffer` and `ViewMut` elements too. It changes the argument table in the reference, so it needs a decision. Nex cannot return two borrowed results and has no closures, which rules out the other shapes.
+The rule should cover arrays, `Vec` and `ViewMut` elements too. It changes the argument table in the reference, so it needs a decision. Nex cannot return two borrowed results and has no closures, which rules out the other shapes.
 
-## Borrowing
+### Borrowing
 
 ```text
 p[a].total += p[b].total        // accepted: a Copy value is read out
@@ -86,7 +141,7 @@ let n = p[a]                    // for non-Copy T: borrows the entry. The pool c
 let edit m = p[b]               // the same, for changes
 ```
 
-## Naming one entry
+### Naming one entry
 
 ```text
 match edit conns.find(id) {
@@ -100,9 +155,9 @@ match edit conns.find(id) {
 
 `match conns.find(id)` lends the entry to read; `match edit` lends it for changes, as for any `match` ([decision 12](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). The pool is borrowed until the last use of `conn`, as for a view. One check replaces one per `p[id]`, and the code must say what a stale ID does instead of trapping.
 
-`let conn = p[id]` and `let edit conn = p[id]` also borrow one entry ([decision 21](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)), and trap when the ID is stale. Neither is implemented yet ([ADR 0021](../decisions/0021-feature-audit-rulings.md), accepted). `find` remains a **language addition**: it is a call that lends one entry only inside a `match`, and an `Option` cannot hold a borrow. It should also serve `Map` and `Buffer`.
+`let conn = p[id]` and `let edit conn = p[id]` also borrow one entry ([decision 21](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)), and trap when the ID is stale. Neither is implemented yet ([ADR 0021](../../../decisions/0021-feature-audit-rulings.md), accepted). `find` remains a **language addition**: it is a call that lends one entry only inside a `match`, and an `Option` cannot hold a borrow. It should also serve `Map` and `Vec`.
 
-## Iteration
+### Iteration
 
 ```text
 for id, node in p { ... }          // live entries, read
@@ -115,13 +170,13 @@ for id in p.ids {                  // borrows nothing: the pool may be edited
 
 `for id in p.ids` walks the slots and hands out each live ID. Removing is safe because entries never change slot. An entry inserted during the loop may or may not be visited, and no ID is visited twice.
 
-## Layout and growth
+### Layout and growth
 
 A slot is the value (at least 4 bytes) and a 4-byte generation, rounded to alignment. Freed slots are reused, last first. Growth factor 2; entries may move in memory while IDs stay valid. No API exposes the arrangement.
 
-Stable slots rather than dense storage: following IDs is the reason to use a pool. Where iteration dominates and nothing refers to entries, use `Buffer`.
+Stable slots rather than dense storage: following IDs is the reason to use a pool. Where iteration dominates and nothing refers to entries, use `Vec`.
 
-## Compared with other languages
+## Compared
 
 From memory except `slotmap`'s API.
 
@@ -132,21 +187,11 @@ From memory except `slotmap`'s API.
 | Rust `slab` | `usize` | May name a new entry | `get2_mut` |
 | C++26 `std::hive` | Pointer or iterator | Undefined behavior | Unchecked |
 
-## Prerequisites
+## Measurements
 
-Loans; default type parameters; built-in `Id<T>`; indexing by it; two-name `for` and `for id in p.ids`; the two-element rule; `edit` at the call site; borrowing one entry by `let` and in a `match`; owning a matched temporary, to keep a removed value.
+### Benchmarks
 
-## Open decisions
-
-1. The two-element rule, checked at compile time. Recommended, and the most important, since it changes the language.
-2. `p[id]` traps when stale. Recommended.
-3. Leave other pools' IDs undetected. Recommended.
-4. Stable slots. Recommended until measured.
-5. The name `Pool`.
-
-## Benchmarks
-
-Source is in [bench/pool](../../bench/pool). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `slotmap_like` and `slab_like` are imitations written from the designs, not the crates. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. The decision rules are at the top of `pool_bench.rs` and were written before timing; their output is in `decisions.txt`.
+Source is in [bench/pool](../../../../bench/pool). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `slotmap_like` and `slab_like` are imitations written from the designs, not the crates. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. The decision rules are at the top of `pool_bench.rs` and were written before timing; their output is in `decisions.txt`.
 
 Nanoseconds per live entry or per operation, 1,024 slots, 16-byte values:
 
@@ -179,9 +224,9 @@ The rules say a loss against the baseline blocks approval until it is explained 
 - **Slowest insert** at 2 million slots was 3.8 ms, against 8.0 ms for `slotmap_like`.
 - **Not measured:** elements that need cleanup, hole patterns other than random, raw pointers, and a second machine.
 
-## The churn gap, investigated
+### The churn gap, investigated
 
-Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's code generation, not in the layout: the insert loop reloaded the free-list head from the pool on every insert, because the cold growth path never assigned it. Setting the head to "none" on that path, which changes no behaviour, gave these medians of 3 launches for one remove and insert, in ns. Sources are in [bench/pool/churn](../../bench/pool/churn).
+Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's code generation, not in the layout: the insert loop reloaded the free-list head from the pool on every insert, because the cold growth path never assigned it. Setting the head to "none" on that path, which changes no behaviour, gave these medians of 3 launches for one remove and insert, in ns. Sources are in [bench/pool/churn](../../../../bench/pool/churn).
 
 | Value bytes, entries, % holes | As before | Fixed | `slotmap` imitation |
 |---|---:|---:|---:|
@@ -191,3 +236,17 @@ Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's co
 | 4, 32,768, 0 | 2.22 | 2.21 | 2.10 |
 
 With the fix no cell counts as a loss under the churn rule. The remaining 5 to 14% at 4 bytes matches the cost of retiring generations, which the imitation does not do; that is an inference from a variant that adds retirement to it. The full suite and the decision program were not run again, so the tables above are from before the fix. A real Nex `Pool` should make the free head known on the growth path and check the emitted code.
+
+## Open
+
+### Prerequisites
+
+Loans; default type parameters; built-in `Id<T>`; indexing by it; two-name `for` and `for id in p.ids`; the two-element rule; `edit` at the call site; borrowing one entry by `let` and in a `match`; owning a matched temporary, to keep a removed value.
+
+### Open decisions
+
+1. The two-element rule, checked at compile time. Recommended, and the most important, since it changes the language.
+2. `p[id]` traps when stale. Recommended.
+3. Leave other pools' IDs undetected. Recommended.
+4. Stable slots. Recommended until measured.
+5. The name `Pool`.

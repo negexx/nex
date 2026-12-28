@@ -2,7 +2,7 @@
 
 One row for every proposal. **Nothing here is binding** unless an [accepted decision record](../decisions) says so; what the language does today is in the [reference](../language/reference.md).
 
-> **Sample.** Only [closures](language/closures.md) is in the new layout. The other links point to where each entry is now.
+> **In progress.** [Closures](language/closures.md), the [collection designs](api/collections/) and [allocation](api/allocation/) are in the new layout. The other links point to where each entry is now.
 
 **Keep** means the review found the language already has it, **P1** foundation work and **P2** follow-on work. **Core**, **Prototype**, **Later**, **Defer** and **Cut** are the feature catalogue's labels.
 
@@ -133,15 +133,15 @@ A `#` number marks one of the 42 rated features.
 
 | Proposal | Rating | State |
 |---|---|---|
-| [Vec](../specs/2026-12-27-slice-12-vec.md) | P1 (decision in ADR 0034) | accepted name, not built |
-| [Views](../specs/2026-12-27-slice-12-views.md) | not rated | proposed |
+| [Vec](api/collections/vec.md) | P1 (decision in ADR 0034) | accepted name, not built |
+| [Views](api/collections/views.md) | not rated | proposed |
 | [FixedBuffer and growable Vec](../language/features.md) | Prototype | proposed |
-| [Map](../language/maps.md) | not rated | proposed |
-| [Set](../language/sets.md) | not rated | proposed |
-| [Sorted map and set](../language/sorted-maps.md) | not rated | proposed |
-| [Priority queue](../language/priority-queues.md) | not rated | proposed |
-| [Deque](../language/deques.md) | not rated | proposed |
-| [Pool](../language/pools.md) | not rated | proposed |
+| [Map](api/collections/map.md) | not rated | proposed |
+| [Set](api/collections/set.md) | not rated | proposed |
+| [Sorted map and set](api/collections/sorted-map.md) | not rated | proposed |
+| [Priority queue](api/collections/priority-queue.md) | not rated | proposed |
+| [Deque](api/collections/deque.md) | not rated | proposed |
+| [Pool](api/allocation/pool.md) | not rated | proposed |
 | #29 [Generational handles](../language/feature-review.md#29-generational-handles-p2) | P2 | not built |
 | #132 [Zero-copy decoding of borrowed slices](../language/feature-review.md#132-zero-copy-decoding-of-borrowed-slices-p1) | P1 | exists |
 | #10 [From-end indexing](../language/feature-review.md#10-from-end-indexing-keep) | Keep | exists |
@@ -181,9 +181,9 @@ A `#` number marks one of the 42 rated features.
 | Proposal | Rating | State |
 |---|---|---|
 | #124 [Explicit allocator parameters](../language/feature-review.md#124-explicit-allocator-parameters-p1) | P1 | not built |
-| [Box unique heap ownership](../language/features.md) | Prototype | proposed |
-| [Pluggable allocators with stable handles](../language/features.md) | Prototype | proposed |
-| [Arenas and scoped allocators](../language/features.md) | Later | proposed |
+| [Box unique heap ownership](api/allocation/box.md) | Prototype | proposed |
+| [Pluggable allocators with stable handles](api/allocation/allocator.md) | Prototype | proposed |
+| [Arenas and scoped allocators](api/allocation/arenas.md) | Later | proposed |
 | [Rc, Arc and Weak sharing](../language/features.md) | Later | proposed |
 | #43 [replace](../language/feature-review.md#43-replace-p1) | P1 | not built |
 

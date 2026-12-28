@@ -1,10 +1,51 @@
-# Map: API, ownership and borrowing rules
+# Map
 
-**Proposal for discussion. Nothing here is accepted or implemented.** `Map<K, V>` is the hash map. It follows [buffers](buffers.md) and [views](views.md).
+**Status:** proposed, not implemented · **Rating:** not rated. Nothing here binds the project unless an accepted decision record says so.
 
-**Recommendation.** A *dense* map: keys in one array, values in another, and a hash index of positions. It hands out positions and views, never a borrow of one entry, so it needs no entry type and no new borrowing rule. It iterates far faster than Rust's `HashMap`, and [looks up more slowly](#benchmarks) once it is large than Rust does with the same hash. Two [redesigns of the layout](#two-redesigns) were measured since, and the owner chose the still-split one ([ADR 0021](../decisions/0021-feature-audit-rulings.md), proposed, ruling 44). [Layout](#layout-order-and-growth) describes it.
+## What it is
 
-## What exists today
+`Map<K, V>` is the hash map. It follows [Vec](vec.md) and [views](views.md).
+
+**Recommendation.** A *dense* map: keys in one array, values in another, and a hash index of positions. It hands out positions and views, never a borrow of one entry, so it needs no entry type and no new borrowing rule. It iterates far faster than Rust's `HashMap`, and [looks up more slowly](#benchmarks) once it is large than Rust does with the same hash. Two [redesigns of the layout](#two-redesigns) were measured since, and the owner chose the still-split one ([ADR 0021](../../../decisions/0021-feature-audit-rulings.md), proposed, ruling 44). [Layout](#layout-order-and-growth) describes it.
+
+## Nex
+
+```nex
+fn count(words: Buffer<String>, edit counts: Map<String, u32>) throws(AllocError) {
+    for w in 0..words.len {
+        let word: str = words[w]
+        let i = counts.find_or_add(word, 0)?   // copies only a new word
+        counts.values[i] += 1
+    }
+}
+```
+
+## Rust
+
+```rust
+fn count(words: &[String], counts: &mut HashMap<String, u32>) {
+    for word in words {
+        if let Some(n) = counts.get_mut(word.as_str()) {
+            *n += 1;
+        } else {
+            counts.insert(word.clone(), 1);    // aborts when memory runs out
+        }
+    }
+}
+```
+
+## C++23
+
+```cpp
+void count(std::span<const std::string> words,
+           std::unordered_map<std::string, std::uint32_t>& counts) {
+    for (const auto& word : words) ++counts[word];
+}
+```
+
+## Design
+
+### What exists today
 
 | Status | Fact |
 |---|---|
@@ -13,7 +54,7 @@
 | Blocks `String` keys | `String` has no members yet and does not lend itself as `str` |
 | Checked | Loans through the results of calls, which a view into a `Map` needs. There is no `Map` to check them on |
 
-## API
+### API
 
 ```text
 Map<K: Key, V>                               not Copy, has cleanup
@@ -47,7 +88,7 @@ Map<K: Key, V>                               not Copy, has cleanup
 | `remove_at(i)` | The same by position, and destroys the key. Traps when `i >= len`, before any change |
 | `reserve(n)` | Room for `n` more entries, in one request |
 
-### Left out
+#### Left out
 
 | Not included | Write |
 |---|---|
@@ -59,7 +100,7 @@ Map<K: Key, V>                               not Copy, has cleanup
 | Order-keeping removal, `capacity`, choosing a hasher | Wait for a use |
 | `Set<K>` | The next collection. `Map<K, bool>` until then |
 
-### Looping over entries
+#### Looping over entries
 
 ```text
 for path, stats in routes { ... }         // key and value, both read
@@ -68,7 +109,7 @@ for path, stats in edit routes { ... }    // value writable, key never
 
 Two names before `in` bind the key and the value of one entry. It is built into `for`, so it needs no tuple type. The loop borrows the whole map, so nothing can be added or removed inside it. Entries come in position order. When the position itself is needed, loop over `0..m.len`.
 
-## Failure, ownership and borrowing
+### Failure, ownership and borrowing
 
 A failed `set`, `find_or_add` or `reserve` leaves the entries, their order and positions unchanged. An owned key and value are consumed and cleaned up once. To keep them, `reserve(1)` first.
 
@@ -96,16 +137,16 @@ m.values[m.find_or_add(k, 0)?] += 1   // rejected: the index edits its own base
 
 `set`, `find_or_add` and `reserve` keep every position. A removal gives the last entry the removed position. A stale position is memory-safe but can name another entry without any warning.
 
-## Keys and hashing
+### Keys and hashing
 
 - **`Key` means `==` plus hashing**, built in, so the two cannot disagree. First version: integers, `bool`, payload-free enums and `String`. Floats are excluded. Structs come later with `@derive(Key)`.
 - **`String` keys take a `str`.** `find`, `get` and `remove` accept it. `set` and `find_or_add` copy it into a `String` only when they add an entry. In generic code only a `K` is accepted.
 - **The default hash is a seeded, AES-based 64-bit hash**, with SipHash where AES is missing. Three AES rounds have no formal proof against chosen keys, so this is a weaker promise than SipHash alone. The seed is read once per process, which limits `Map` to hosted programs for now.
 - Nex cannot key a map by borrowed text, as `HashMap<&str, _>` can: it allocates one `String` per distinct word.
 
-## Layout, order and growth
+### Layout, order and growth
 
-The chosen design is the "still split" variant in [bench/map/v2](../../bench/map/v2) (`dense.rs`, a Rust stand-in). Nothing is implemented in Nex.
+The chosen design is the "still split" variant in [bench/map/v2](../../../../bench/map/v2) (`dense.rs`, a Rust stand-in). Nothing is implemented in Nex.
 
 - Entries stay dense: `keys` and `values` are separate arrays in insertion order, and a position index finds them.
 - The index is an array of 64-byte groups: 12 one-byte tags, 12 32-bit positions and 4 bytes of overflow counters. One SIMD compare tests a whole group. A group takes 10 entries on average before the index grows, and a map holds fewer than 2^32 entries.
@@ -120,39 +161,7 @@ The chosen design is the "still split" variant in [bench/map/v2](../../bench/map
 
 The layout measured as "as proposed" below is the earlier one: it stored a 32-bit hash per entry, used SipHash and copied one block to grow.
 
-## Example: count words
-
-```text
-// Nex (proposed)
-fn count(words: Buffer<String>, edit counts: Map<String, u32>) throws(AllocError) {
-    for w in 0..words.len {
-        let word: str = words[w]
-        let i = counts.find_or_add(word, 0)?   // copies only a new word
-        counts.values[i] += 1
-    }
-}
-```
-
-```rust
-fn count(words: &[String], counts: &mut HashMap<String, u32>) {
-    for word in words {
-        if let Some(n) = counts.get_mut(word.as_str()) {
-            *n += 1;
-        } else {
-            counts.insert(word.clone(), 1);    // aborts when memory runs out
-        }
-    }
-}
-```
-
-```cpp
-void count(std::span<const std::string> words,
-           std::unordered_map<std::string, std::uint32_t>& counts) {
-    for (const auto& word : words) ++counts[word];
-}
-```
-
-## Compared with other languages
+### Compared with other languages
 
 From memory, not checked against current documentation.
 
@@ -163,9 +172,9 @@ From memory, not checked against current documentation.
 | Growth failure | Must be handled | Aborts, unless `try_reserve` first | Fatal | Exception |
 | Edit a value | `m.values[i]` | `get_mut`, entry | `m[k] += 1` | `m[k]` |
 
-## Benchmarks
+### Benchmarks
 
-Source is in [bench/map](../../bench/map). The raw rows are not committed; the programs write them again. **No Nex compiler takes part.** "Recommended" is a Rust stand-in for the earlier layout; "first design" is safe Rust with a one-slot-at-a-time index. All use `u64` keys and values and SipHash. Medians of three launches, nanoseconds per operation, lower is better. AMD Ryzen 5 5600, Windows, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Source is in [bench/map](../../../../bench/map). The raw rows are not committed; the programs write them again. **No Nex compiler takes part.** "Recommended" is a Rust stand-in for the earlier layout; "first design" is safe Rust with a one-slot-at-a-time index. All use `u64` keys and values and SipHash. Medians of three launches, nanoseconds per operation, lower is better. AMD Ryzen 5 5600, Windows, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case | Entries | Rust `HashMap` | First design | Recommended |
 |---|---:|---:|---:|---:|
@@ -189,9 +198,9 @@ Source is in [bench/map](../../bench/map). The raw rows are not committed; the p
 - **Keys and values in one array** were at most 10% faster to find and 2.4 to 4.5 times slower to iterate, so they stay separate.
 - **Not measured:** `String` keys, hardware cache counters, peak memory during growth, and a second CPU. Above a million entries, differences under 20% are unproven. Small cases repeat the same lookups, which the processor may learn.
 
-### Two redesigns
+#### Two redesigns
 
-Source is in [bench/map/v2](../../bench/map/v2) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Still split is chosen** (ADR 0021, ruling 44). The layout described above is the earlier proposal; the API is unchanged.
+Source is in [bench/map/v2](../../../../bench/map/v2) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Still split is chosen** (ADR 0021, ruling 44). The layout described above is the earlier proposal; the API is unchanged.
 
 | Variant | What it is |
 |---|---|
@@ -236,7 +245,7 @@ Still to settle for the chosen design, and for flat had it been chosen:
 - **In-place growth is Windows-only** in the stand-in (`VirtualAlloc`), and it reserves far more address space than it uses.
 - **Per-map seeding cost is not measured:** the stand-in takes each seed from a counter.
 
-## Adoption
+### Adoption
 
 1. Loans, then `Key` for integers, `bool` and payload-free enums.
 2. `keys` and `values`, and every operation for `Copy` keys and values.
@@ -246,7 +255,7 @@ Still to settle for the chosen design, and for flat had it been chosen:
 
 Test random operations against a model map. Fail each allocation in turn. Check that a hit and a reserved insert make no request. Force every key to collide.
 
-## Open decisions
+### Open decisions
 
 1. Whether a program may choose a faster, unprotected hash.
 2. `==` on `str` and `String` in ordinary code. Recommended.

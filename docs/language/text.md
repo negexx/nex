@@ -1,6 +1,6 @@
 # Text: API, ownership and borrowing rules
 
-**Proposal for discussion. Nothing here is accepted or implemented.** It builds on [views](views.md), [buffers](buffers.md) and [maps](maps.md). Stand-ins have been [measured](#benchmarks).
+**Proposal for discussion. Nothing here is accepted or implemented.** It builds on [views](../proposals/api/collections/views.md), [Vec](../proposals/api/collections/vec.md) and [maps](../proposals/api/collections/map.md). Stand-ins have been [measured](#benchmarks).
 
 **Recommendation.** Two types, `str` (borrowed) and `String` (owned), both always valid UTF-8. Offsets are bytes and there is no `char` type. Splitting is built into `for`, because Nex has no closures or tuples. Formatting is one checked literal, `f"..."`, written straight into its destination.
 
@@ -301,7 +301,7 @@ Peak memory in MiB:
 | 100,000 | 12.7 | 12.2 | 12.2 | 12.8 |
 | 1,000,000 | 49.3 | 42.9 | 42.8 | 47.2 |
 
-- **The plain lowering uses more memory than Rust** at a million paths, by 15%. The map here is its own stand-in, not either [map redesign](maps.md#two-redesigns).
+- **The plain lowering uses more memory than Rust** at a million paths, by 15%. The map here is its own stand-in, not either [map redesign](../proposals/api/collections/map.md#two-redesigns).
 - **The hash matters as much as the text.** With a fast unprotected hash, Nex tuned takes 23, 48 and 79 ns and Rust 44, 80 and 152. That hash is not the default.
 - **`show`:** writing a point into a text took about 12 ns through a window in the destination, 29 to 49 ns through dynamic calls, and 68 ns with Rust's `Display`. The dynamic forms are what to avoid.
 - **Appending a formatted line:** 16 ns with one bounds check for the line, against 75 for Rust's `write!`.
