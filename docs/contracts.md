@@ -9,7 +9,7 @@ The stable interfaces of the compiler and its test corpus.
 
 ## Diagnostic codes
 
-Status: registry for slices 1 to 6. The group 00 rows NX0001 and NX0002 were added in slice 2, NX0003 and NX0306 in slice 4, NX0408 in slice 5, and NX0603 to NX0605 in slice 6, and NX0606 with the view cuts. Slice 9 added group 10 and NX1001. Each rejection rule in the language reference has a row.
+Status: registry for slices 1 to 6. The group 00 rows NX0001 and NX0002 were added in slice 2, NX0003 and NX0306 in slice 4, NX0408 in slice 5, and NX0603 to NX0605 in slice 6, and NX0606 with the view cuts. Slice 9 added group 10 and NX1001, and slice 10 NX1002 and NX1003. Each rejection rule in the language reference has a row.
 
 ### Scheme
 
@@ -89,7 +89,9 @@ A row means the rule is defined. It does not mean that it is implemented: there 
 | NX0701 | 07 constants and compile-time | A `const` initializer, an array length or the condition of a `comptime assert` is not a compile-time expression, or constants or lengths need each other in a cycle | [Objects](reference.md#objects), [Overflow and constants](reference.md#overflow-and-constants), [Compile-time assertions](reference.md#compile-time-assertions) |
 | NX0702 | 07 constants and compile-time | Constant evaluation fails: integer overflow or integer division by zero in a `const` initializer, an array length or a `comptime assert` condition, a computed length that does not fit `usize`, or an integer of over 4,096 bits (a limit of this compiler) | [Overflow and constants](reference.md#overflow-and-constants), [Traps and runtime failure](reference.md#traps-and-runtime-failure) |
 | NX0703 | 07 constants and compile-time | A `comptime assert` whose condition is false | [Compile-time assertions](reference.md#compile-time-assertions), [Traps and runtime failure](reference.md#traps-and-runtime-failure) |
-| NX1001 | 10 lowering | Not lowered yet: a construct that has no typed IR, such as a float, a generic function or a call of one, or a built-in outside the scope of slice 9. It is a limit of this compiler, not a rule of the language. Reported once for each function, at the first such construct, and only where a package is lowered: `nex check` alone does not report it | [Slice 9 scope](https://github.com/negexx/nex/blob/765a180/docs/changes/slice-9-lowering.md#spec) |
+| NX1001 | 10 lowering | Not lowered yet: a construct that has no typed IR, such as a float, a generic function or a call of one or a built-in outside the scope of slice 9. For a build, each `@export` is reported too, at the attribute. It is a limit of this compiler, not a rule of the language. Apart from `@export`, reported once for each function, at the first such construct. Reported only where a package is lowered: `nex check` alone does not report it | [Slice 9 scope](https://github.com/negexx/nex/blob/765a180/docs/changes/slice-9-lowering.md#spec) |
+| NX1002 | 10 lowering | Not supported in native code yet: typed IR that the native backend does not build, which is a `Buffer` or `String`, `expect.equal`, `expect.error`, the failure of a test by an error, a value of more than 2,147,483,647 bytes, a constant of more than 64 MiB, or a function with more than 512 MiB of local values. It is a limit of this compiler, not a rule of the language. A type counts also where a reference or view leads to it. Reported once for each function, at the first such place, and only where a package is built natively: `nex check` does not report it | [Slice 10 scope](changes/slice-10-native-backend.md#spec) |
+| NX1003 | 10 lowering | A `main` that no program can start at: a second top-level `main` in the package, a `main` that is not `fn main()`, `fn main() -> i32` or `fn main() throws(E)`, or a `main` in a package that has `lib.nex`. Reported at the name of the function, and only where a package is lowered for `nex build`: `nex check` does not report it | [The main function](reference.md#the-main-function), [Libraries and executables](reference.md#libraries-and-executables) |
 
 ## Diagnostics and `nex check` output
 
@@ -238,6 +240,12 @@ The check runs in stages, and one run gives one document or one text, whatever t
 
 A check that gives `0` has no syntax, name, type, constraint, conformance or ownership error that this version can find, and nothing more. A loan through the result of a call, and a view that a call may store, are followed from the signature of the callee ([ADR 0020](decisions/0020-loan-checking.md) and [ADR 0023](decisions/0023-call-loans.md), both proposed).
 
+### `nex build`
+
+`nex build [--release] [--emit=ir|asm|llvm-ir] [-o <path>] <path>` writes diagnostics as text on standard error; it has no `--json` and no `--max-errors`. It reports what `nex check` reports and, where the check passes, `NX1001`, `NX1002` and `NX1003`; `--emit=ir` never reports `NX1002`, as it stops before the backend. With `--emit` the printed form goes to standard output, and a package with an error prints none.
+
+The exit status is `0` on success, also with a warning about a file of an earlier build that could not be removed; `1` when a diagnostic is an error or the output cannot be made; `2` for a usage error, for a package with no name and no `-o`, for an output path that cannot be converted or made absolute, for an output or a PDB that is a file of the package, for a program named `.pdb` in a build without `--release`, for `--emit` with `-o`, for an argument with a character that the Windows code page lacks, and for a `nex` built without the native backend; and `70` for an internal failure.
+
 ### Diagnostic limit
 
 A file that is wrong in every byte would otherwise give one diagnostic for each, so the checker keeps a limited number of diagnostics: 1,000 unless `--max-errors=<n>` says otherwise, and `0` means no limit. The limit counts lexical and syntax diagnostics for each file, and name or type diagnostics once for the whole package. It is a limit of this compiler and not a rule of the language. It was added with slice 3, and it changes neither the shape of the document nor `schema_version`.
@@ -298,7 +306,7 @@ comment = "#" { any character }
 ```
 
 - `[package]` appears once, before any key.
-- `name` is required, once. It is an ASCII identifier that is not a keyword or a reserved word, and not `_`. This version checks it and does not use it.
+- `name` is required, once. It is an ASCII identifier that is not a keyword or a reserved word, and not `_`. `nex build` names its output after it. `nex check` checks it and does not use it otherwise.
 - `source` is optional, once. It is the source root, relative to the package directory, with `/`. It is not empty, has no empty, `.` or `..` segment (so it neither starts nor ends with `/`), and holds no `\` or `:`. The default is `src`.
 
 **Decided, not implemented (ADR 0021).** The `source` key is removed, so sources live in `src/`. The rules of this contract that name `source` or `<source>` then mean `src`. Today `nex check` still accepts the key as above.
@@ -361,7 +369,7 @@ A diagnostic in a package file has the path `<path>/<source>/<file>`, with `/`. 
 
 Status: slice 1 contract. The checker is `tests/conformance/tools/corpus_lint.cpp` (the entry point) with `corpus_lint.hpp` (the implementation).
 
-The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No working Nex compiler exists yet. `nex check` parses every program, resolves its names and, since slice 6, checks its types, results, required constants, constraints and conformances, and the corpus runner (below) checks that. Since slice 8 it also checks moves, origins of returned views, loans and view lifetimes, also through calls, and the runner requires the ownership codes that it gives. A case rejected for a later rule is only shown to be free of the errors that are checked, and no program in the corpus has been compiled or run.
+The corpus states, for each program, whether a conforming implementation accepts it or rejects it with a named diagnostic on a named line. The language rules are in `docs/reference.md`. The format checker does not parse Nex and does not decide whether a program is accepted. No complete Nex compiler exists yet. `nex check` parses every program, resolves its names and, since slice 6, checks its types, results, required constants, constraints and conformances, and the corpus runner (below) checks that. Since slice 8 it also checks moves, origins of returned views, loans and view lifetimes, also through calls, and the runner requires the ownership codes that it gives. A case rejected for a later rule is only shown to be free of the errors that are checked. The native corpus test, built only with `NEX_ENABLE_LLVM=ON`, lists every accepted program: it is built and, where it has a function, run and compared with the interpreter, or it is named with the first `NX1001` or `NX1002` that stops it (`tests/native/corpus_list.hpp`).
 
 Nex source accepts LF and CRLF line endings. Every tool that reads the corpus accepts both. A CR counts as a line ending only before an LF, so a lone CR at the end of a line stays in the text. A UTF-8 byte order mark at the start of a case file, of `coverage.txt` or of the registry is ignored.
 

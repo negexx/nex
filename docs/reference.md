@@ -441,7 +441,7 @@ let text = "café"
 let bytes = text.bytes()
 ```
 
-A string literal denotes borrowed static UTF-8 text. The final precomposed character occupies two bytes, giving five bytes total. `str` slices must start and end on character boundaries. Bytes are arbitrary, so validating `str.from_utf8(bytes)?` may scan the input. `String` owns the storage. The draft escape set includes `\n`, `\r`, `\t`, `\0`, `\\` and `\"`. Raw multiline strings are a later convenience.
+A string literal denotes borrowed static UTF-8 text. The final precomposed character occupies two bytes, giving five bytes total. A `str` slice must start and end on character boundaries. A bound inside a character traps when the slice runs, also where the slice would be empty (see [traps](#traps-and-runtime-failure)). Bytes are arbitrary, so validating `str.from_utf8(bytes)?` may scan the input. `String` owns the storage. The draft escape set includes `\n`, `\r`, `\t`, `\0`, `\\` and `\"`. Raw multiline strings are a later convenience.
 
 **Decided, not implemented (ADR 0021).** One-line raw strings `r"..."` and raw multiline strings `"""` are added, as [literals](#literals) says.
 
@@ -477,6 +477,8 @@ fn main() throws(IoError) {
 | `fn main()` | Normal completion returns status 0 |
 | `fn main() -> i32` | Return the explicit process status |
 | `fn main() throws(E)` | Fall through for success and status 0. Propagated failure gives status 1 |
+
+**Implemented (Windows x86-64).** `nex build` makes a program that follows the table above; [ADR 0029](decisions/0029-native-runtime.md) (proposed) says what it writes on an error or a trap.
 
 **Draft adapter.** Complete ordinary cleanup first. On error, attempt to write a short static error name to standard error. Reporting failure must not mask status 1. Neither a heap allocation nor exception unwinding is required by this convention. Traps stay fatal. A library requires no entry point, and a package with neither `main` nor `lib.nex` is accepted as a library (see [libraries and executables](#libraries-and-executables)). Freestanding startup is target-specific.
 
@@ -2652,7 +2654,7 @@ fn too_large() -> f32 {
 
 ### Bounds-checked indexing and get
 
-**Core.** `v[i]` on an array, a `Buffer<T>`, a `View<T>` or a `ViewMut<T>` takes a `usize` index. A `u8` index is rejected (NX0406), reported at the index. The result is the element, copied when `T` is `Copy`. A move out of an element, as in `let f = files[0]` with a non-`Copy` element, is rejected (NX0211). A dynamic index outside the length traps. `v.get(i)` never traps. It returns `Option<T>` for a `Copy` element type, `.some(element)` or `.none`. The range forms, which are Prototype, obey the same rule for their bounds: a bound is a `usize`, and `a > b` or `b > len` traps. **Draft.** A `str` cannot be indexed (NX0404). A range of a `str` is a `str`.
+**Core.** `v[i]` on an array, a `Buffer<T>`, a `View<T>` or a `ViewMut<T>` takes a `usize` index. A `u8` index is rejected (NX0406), reported at the index. The result is the element, copied when `T` is `Copy`. A move out of an element, as in `let f = files[0]` with a non-`Copy` element, is rejected (NX0211). A dynamic index outside the length traps. `v.get(i)` never traps. It returns `Option<T>` for a `Copy` element type, `.some(element)` or `.none`. The range forms, which are Prototype, obey the same rule for their bounds: a bound is a `usize`, and `a > b` or `b > len` traps. **Draft.** A `str` cannot be indexed (NX0404). A range of a `str` is a `str`, and a bound inside a character traps.
 
 **Draft.** A *constant index* is an integer literal or a `const` name and nothing else. Arithmetic such as `n - 1` is not folded, so it is not constant. A constant index or constant range bound applied to a fixed array `[T; n]` is checked when the program is checked: an index must be less than `n`, a range bound must not exceed `n`, and constant bounds `a` and `b` need `a <= b`. A violation is rejected (NX0406), reported at the index. Every other out-of-range index traps when the program runs, including a constant index into a `View` or a `Buffer`, whose length is not known.
 
@@ -3070,6 +3072,7 @@ unsafe fn first(p: Ptr<u8>) -> u8 {
 | `/` or `%` with a zero divisor | Trap |
 | The minimum of a signed type divided by `-1` with `/` | Trap. `%` of the same two values is `0` |
 | A dynamic index past the length, or a range with `a > b` or `b > len` | Trap |
+| A range of a `str` with a bound inside a UTF-8 character | Trap, as a range outside the length does |
 | `assert(condition)` with a false condition | Trap |
 | `push_reserved` with no spare capacity, a violated precondition | Trap |
 | `get(i)` with `i` past the length | Not a failure. The result is `.none` |

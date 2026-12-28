@@ -1,0 +1,1886 @@
+{
+  "schema": 1,
+  "id": "slice-10-native-backend",
+  "title": "Slice 10: native backend for Windows x86-64",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "nat-build",
+      "text": "Native preset finds LLVM 23.1.7 and links",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:14:08.211Z",
+        "run": "656be057-66a4-414a-9613-959d28e8b68a",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-free",
+      "text": "LLVM-free presets build and pass without LLVM",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \".\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:33:30.215Z",
+        "run": "6f3c6827-9b9b-43a6-bdd3-e24b1b831460",
+        "commit": "fca80cc00145827f185425610ea243bf1cf2ffd3",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-add",
+      "text": "Checked addition runs from a C host and traps on overflow",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:18:23.461Z",
+        "run": "7eecedf4-ed32-497e-be5b-984999d39549",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-cmd",
+      "text": "nex build links an exe or lib",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Build|Link)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:19:34.694Z",
+        "run": "1be74bda-247c-4085-90f1-9906149a732b",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-tests",
+      "text": "Package with test blocks builds",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeBuild\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:20:34.891Z",
+        "run": "4ddbf8df-9138-4043-a95e-fe68798b9792",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-emit",
+      "text": "Emit forms print deterministically",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeForms\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:21:14.587Z",
+        "run": "0fb91bd1-98d5-432c-a0dc-daea316ea491",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-mode",
+      "text": "Debug and release behave alike",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Agree|Main)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:24:01.107Z",
+        "run": "5f9ee4dd-2d94-4925-bdea-6cc9215915a1",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-layout",
+      "text": "Layout matches LLVM and C",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLayout\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:25:06.375Z",
+        "run": "c54d5367-c430-48cb-a82f-89dc87b7b71c",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-agree",
+      "text": "Native runs agree with the interpreter",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:26:58.965Z",
+        "run": "748dd521-7821-45f6-a367-a0a81105fe9e",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-str",
+      "text": "Bad str boundary traps range",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:28:22.594Z",
+        "run": "08cdf88d-fc17-48ac-b689-b838d72485f5",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-main",
+      "text": "Hosted main statuses and cleanup",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:28:49.233Z",
+        "run": "c441e430-cc4b-45a6-a5f5-db56b0ad6c10",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    },
+    {
+      "id": "nat-scope",
+      "text": "Buffer and String reported as unsupported",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Unsupported|Build)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:29:17.236Z",
+        "run": "297af518-7f2b-4183-b81d-77d9ab06d185",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t1",
+      "title": "Native preset and nex_llvm links",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\"",
+      "after": [],
+      "covers": [
+        "nat-build"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "cmake/NexLlvm.cmake",
+        "compiler/llvm/CMakeLists.txt",
+        "compiler/llvm/native.hpp",
+        "compiler/llvm/target.hpp",
+        "compiler/llvm/target.cpp",
+        "tests/native/CMakeLists.txt",
+        "tests/native/target_test.cpp",
+        "tests/native/wrong_llvm/CMakeLists.txt",
+        "tests/native/wrong_llvm/LLVMConfig.cmake",
+        "tests/native/wrong_llvm/LLVMConfigVersion.cmake",
+        "CMakeLists.txt",
+        "CMakePresets.json",
+        "vcpkg.json",
+        "cmake/NexQuality.cmake",
+        "tests/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6398a50a-1789-4ad3-a8c1-25fb75219499",
+      "evidence": "ed24422: declared check passed (5/5); reviewer pass, no blockers or majors"
+    },
+    {
+      "id": "t2",
+      "title": "Checked addition with a C host",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\"",
+      "after": [
+        "t1"
+      ],
+      "covers": [
+        "nat-add"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/native.hpp",
+        "compiler/llvm/CMakeLists.txt",
+        "runtime/nex_rt.hpp",
+        "tests/native/emit_add.cpp",
+        "tests/native/add_host.c",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "88f6dd20-0057-4a99-8c99-870e4331b2f7",
+      "evidence": "8921229: declared check passed (10/10); reviewer pass, minors carried into T9"
+    },
+    {
+      "id": "t7",
+      "title": "Type layout in nex_ir",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^IrLayout\\.\"",
+      "after": [],
+      "covers": [
+        "nat-layout"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir/layout.hpp",
+        "compiler/ir/layout.cpp",
+        "compiler/ir/CMakeLists.txt",
+        "tests/unit/ir_layout_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "2b492b75-c5ec-410c-a36b-d2b8d88764f3",
+      "evidence": "ed24422: declared check passed (12/12); reviewer pass, two minors fixed in fbd614d"
+    },
+    {
+      "id": "t3",
+      "title": "nex build driver seam",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(BuildCommand|CheckCommand)\\.|nex_usage\" && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^BuildCommand\\.\"",
+      "after": [
+        "t2",
+        "t7"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/backend.hpp",
+        "tools/nex/backend_llvm.cpp",
+        "tools/nex/backend_none.cpp",
+        "tools/nex/build.hpp",
+        "tools/nex/build.cpp",
+        "tools/nex/main.cpp",
+        "tools/nex/CMakeLists.txt",
+        "tests/unit/build_command_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "776d993e-770e-46d3-999a-9f3adf4e9b7f",
+      "evidence": "ff19387; official check t3 exit 0 (3/3 tests passed, log .ultraflow/local/logs/slice-10-native-backend.t3.log); reviewer pass, no findings"
+    },
+    {
+      "id": "t4",
+      "title": "ADR 0027 and PR 1 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0",
+      "after": [
+        "t3"
+      ],
+      "covers": [
+        "nat-build"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0027-native-toolchain.md",
+        "docs/architecture.md",
+        ".claude/CLAUDE.md",
+        "docs/changes/slice-10-native-backend.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "c8888477-7a24-4dc3-92cb-2a4536694cc5",
+      "evidence": "8507588; official check t4 exit 0 (both presets build and format-check, ctest 3099 and 3114 tests with 0 failed, tidy of both); reviewer pass, minor notes applied"
+    },
+    {
+      "id": "t5",
+      "title": "check_boundary IR instruction",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(Ir(Print|Verify|Eval)|Lower.*)\\.|nex_emit_ir\"",
+      "after": [],
+      "covers": [
+        "nat-str"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir/ir.hpp",
+        "compiler/ir/print.cpp",
+        "compiler/ir/verify.cpp",
+        "compiler/lower/values.cpp",
+        "tests/ir/eval.cpp",
+        "tests/unit/ir_fixture.hpp",
+        "tests/unit/ir_print_test.cpp",
+        "tests/unit/ir_verify_test.cpp",
+        "tests/unit/ir_eval_test.cpp",
+        "tests/unit/lower_scalars_test.cpp",
+        "docs/language/reference.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "e4aae526-534c-473c-9e62-1376d770b58a",
+      "evidence": "ed24422: declared check passed (285/285); reviewer pass, no findings"
+    },
+    {
+      "id": "t6",
+      "title": "Entry point and skipped tests",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^Lower.*\\.|nex_emit_ir|corpus_lint\"",
+      "after": [
+        "t5",
+        "t7"
+      ],
+      "covers": [
+        "nat-tests"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower/entry.cpp",
+        "compiler/lower/lower.hpp",
+        "compiler/lower/lower.cpp",
+        "compiler/lower/lowerer.hpp",
+        "compiler/lower/codes.hpp",
+        "compiler/lower/CMakeLists.txt",
+        "compiler/ir/ir.hpp",
+        "compiler/ir/verify.cpp",
+        "tests/unit/lower_entry_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "docs/contracts/diagnostic-codes.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "c3938afa-ae52-445c-9cf2-7a22be74e096",
+      "evidence": "bd0e894: declared check passed (169/169); reviewer pass, minors fixed in bd0e894"
+    },
+    {
+      "id": "t8",
+      "title": "ADRs and PR 2 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0",
+      "after": [
+        "t5",
+        "t6",
+        "t7"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0028-native-code.md",
+        "docs/decisions/0024-cleanup-plan.md",
+        "docs/decisions/0025-ir-form-and-interpreter.md",
+        "docs/decisions/0026-cleanup-and-division-rulings.md",
+        "docs/architecture.md",
+        "docs/backlog.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "fb4a0693-1e58-468a-a458-1ddebee0272a",
+      "evidence": "11afeb4; official check t8 exit 0 (build, format-check, ctest 3099 tests with 0 failed, tidy clean); reviewer pass on the docs, no blockers or majors"
+    },
+    {
+      "id": "t9",
+      "title": "Codegen: scalars, control flow, checks, calls",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Codegen|Symbols)\\.|nex_native_add\"",
+      "after": [
+        "t4",
+        "t8"
+      ],
+      "covers": [
+        "nat-add",
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/function.cpp",
+        "compiler/llvm/values.cpp",
+        "compiler/llvm/traps.cpp",
+        "compiler/llvm/symbols.hpp",
+        "compiler/llvm/symbols.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/symbols_test.cpp",
+        "tests/native/codegen_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b330ad2b-2caf-4ae3-b331-9e582e90a2e6",
+      "evidence": "33587f9 plus a test-only cleanup; official check t9 exit 0 (38/38); reviewer pass, no blockers or majors"
+    },
+    {
+      "id": "t10",
+      "title": "Differential runner",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Image|Agree)\\.\"",
+      "after": [
+        "t9"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/native/image.hpp",
+        "tests/native/image.cpp",
+        "tests/native/runner.cpp",
+        "tests/native/scripted_rt.cpp",
+        "tests/native/harness.hpp",
+        "tests/native/harness.cpp",
+        "tests/native/agree_cases.hpp",
+        "tests/native/agree_test.cpp",
+        "tests/native/CMakeLists.txt",
+        "compiler/llvm/emit.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "458efb0f-3327-49c4-bef8-4837a655c5eb",
+      "evidence": "c47d60b plus harness fixes; official check t10 exit 0 (24/24), tidy clean on the fixed files; reviewer pass, no blockers or majors"
+    },
+    {
+      "id": "t11",
+      "title": "Aggregates, views, str, constants",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Layout|Agree)\\.\"",
+      "after": [
+        "t10"
+      ],
+      "covers": [
+        "nat-layout",
+        "nat-str"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/aggregates.cpp",
+        "compiler/llvm/constants.cpp",
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/values.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/layout_test.cpp",
+        "tests/native/layout_host.c",
+        "tests/native/agree_cases.hpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0d371a81-7089-41f2-bb50-7a3700fd5f2c",
+      "evidence": "0040390 plus the reserved-name fix; official check t11 exit 0 (30/30), codegen 62 tests with layout and agree pass, tidy clean; reviewer pass, no blockers or majors"
+    },
+    {
+      "id": "t12",
+      "title": "Drops, File and events",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\"",
+      "after": [
+        "t11"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/cleanup.cpp",
+        "compiler/llvm/builtins.cpp",
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/scripted_rt.cpp",
+        "tests/native/agree_cases.hpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "111a28be-6f85-4196-b3bf-1486dce49402",
+      "evidence": "8e39c6c plus cff5fec; official check t12 exit 0 (38/38), tidy clean on builtins.cpp; reviewer pass, no blockers or majors, minors applied"
+    },
+    {
+      "id": "t13",
+      "title": "Report unsupported constructs",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeUnsupported\\.\"",
+      "after": [
+        "t12"
+      ],
+      "covers": [
+        "nat-scope",
+        "nat-layout"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/unsupported.cpp",
+        "compiler/llvm/native.hpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/unsupported_test.cpp",
+        "tests/native/CMakeLists.txt",
+        "docs/contracts/diagnostic-codes.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "77e017cd-b912-4255-bfa1-4d3acd17e3ee",
+      "evidence": "5bfe69d plus the unread-constant fix; official check t13 exit 0 (11/11), codegen/layout/agree 75 tests pass, tidy clean on the fixed files; reviewer found one major, fixed with a test"
+    },
+    {
+      "id": "t14",
+      "title": "ADR 0028 and PR 3 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0",
+      "after": [
+        "t13"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0028-native-code.md",
+        "docs/architecture.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3b8dc640-85a5-4659-afa8-4c1d8d147672",
+      "evidence": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
+    },
+    {
+      "id": "t15",
+      "title": "Runtime library nex_rt",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeRuntime\\.|nex_native_rt\"",
+      "after": [
+        "t14"
+      ],
+      "covers": [
+        "nat-main"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "runtime/CMakeLists.txt",
+        "runtime/nex_rt.cpp",
+        "tests/native/runtime_test.cpp",
+        "tests/native/runtime_trap.cpp",
+        "tests/native/CMakeLists.txt",
+        "CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0b49b839-3a9e-475a-a4ef-988875eb742a",
+      "evidence": "1d67604+0bbe4e0: official check 24/24 with native build and format-check; tidy of new files clean; reviewer pass, minors only"
+    },
+    {
+      "id": "t16",
+      "title": "Extract the check pipeline",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(Check|Package)Command\\.|nex_check|nex_emit|nex_usage|nex_corpus\"",
+      "after": [
+        "t14"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/pipeline.hpp",
+        "tools/nex/pipeline.cpp",
+        "tools/nex/check.cpp",
+        "tools/nex/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ca96f853-3778-4401-9802-08049d07e216",
+      "evidence": "4c65680: official check 302/302 with LLVM-free build and format-check; tidy clean; reviewer pass"
+    },
+    {
+      "id": "t17",
+      "title": "Child process and linker",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLink\\.\"",
+      "after": [
+        "t16"
+      ],
+      "covers": [
+        "nat-cmd"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/process.hpp",
+        "tools/nex/process_windows.cpp",
+        "tools/nex/link.hpp",
+        "tools/nex/link.cpp",
+        "tools/nex/CMakeLists.txt",
+        "tests/native/link_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0e444825-0f93-4e51-a752-3feed57c7d92",
+      "evidence": "ede67ff+dd28280+f1915b1: official check 25/25 with native build and format-check; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "id": "t18",
+      "title": "Hosted main adapter",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\"",
+      "after": [
+        "t15",
+        "t17"
+      ],
+      "covers": [
+        "nat-main"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/entry.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tests/native/main_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3f2360e3-e292-4255-b71a-0fb8fe286560",
+      "evidence": "474ec57 plus the test commit after it: official check 17/17 with native build and format-check; tidy clean; reviewer pass, two minors closed by tests"
+    },
+    {
+      "id": "t19",
+      "title": "nex build command",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^(NativeBuild|BuildCommand)\\.\" && cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \"^(BuildCommand|PackageCommand)\\.\"",
+      "after": [
+        "t18"
+      ],
+      "covers": [
+        "nat-cmd",
+        "nat-tests",
+        "nat-scope"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex/build.hpp",
+        "tools/nex/build.cpp",
+        "tools/nex/backend.hpp",
+        "tools/nex/backend_llvm.cpp",
+        "tools/nex/backend_none.cpp",
+        "tools/nex/package_load.hpp",
+        "tools/nex/package_load.cpp",
+        "tests/native/build_test.cpp",
+        "tests/native/lib_host.c",
+        "tests/native/CMakeLists.txt",
+        "tests/unit/build_command_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ffb2a67f-0244-4cb1-9520-0b292bb6157c",
+      "evidence": "2698d2d+76fdd72: official check passed, native NativeBuild|BuildCommand and LLVM-free BuildCommand|PackageCommand, build and format-check of both; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "id": "t20",
+      "title": "ADR 0029 and PR 4 gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0",
+      "after": [
+        "t19"
+      ],
+      "covers": [
+        "nat-cmd"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0029-native-runtime.md",
+        "docs/architecture.md",
+        "docs/language/reference.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6976eb0e-6904-40e0-ad2b-389b30072969",
+      "evidence": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
+    },
+    {
+      "id": "t21",
+      "title": "Release mode",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^(Native(Agree|Main|Codegen)|BuildCommand)\\.\"",
+      "after": [
+        "t20"
+      ],
+      "covers": [
+        "nat-mode"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/optimize.hpp",
+        "compiler/llvm/optimize.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tools/nex/build.cpp",
+        "tests/unit/build_command_test.cpp",
+        "tests/native/agree_test.cpp",
+        "tests/native/main_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "fdbfa108-8c78-4af0-870a-d9b6d967d228",
+      "evidence": "9e8b262 plus review fixes; ctest Native(Agree|Main|Codegen)|BuildCommand 99/99, format-check clean; worker: LLVM-free build and 78/78, tidy clean; ultraflow:reviewer PASS, minors 1,2,3,5 fixed, 4 (untraced release trap cases) open for T24"
+    },
+    {
+      "id": "t22",
+      "title": "Emit forms",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^(NativeForms|BuildCommand)\\.\"",
+      "after": [
+        "t21"
+      ],
+      "covers": [
+        "nat-emit"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/native/emit_forms_test.cpp",
+        "tests/native/CMakeLists.txt",
+        "tools/nex/build.cpp",
+        "tests/unit/build_command_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4ed4e3c8-4b44-4da0-ad67-1b97f7a7e749",
+      "evidence": "ec1a6da plus review tests; ctest NativeForms|BuildCommand 20/20, format-check clean, tidy clean on the changed test; worker: LLVM-free BuildCommand passed; ultraflow:reviewer PASS, both minor test gaps closed"
+    },
+    {
+      "id": "t23",
+      "title": "Debug line tables",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Lines|Link|Agree)\\.\"",
+      "after": [
+        "t22"
+      ],
+      "covers": [
+        "nat-mode"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm/lines.hpp",
+        "compiler/llvm/lines.cpp",
+        "compiler/llvm/function.hpp",
+        "compiler/llvm/function.cpp",
+        "compiler/llvm/emit.cpp",
+        "compiler/llvm/CMakeLists.txt",
+        "tools/nex/link.hpp",
+        "tools/nex/link.cpp",
+        "tests/native/lines_test.cpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0ca75b2b-d670-4251-be02-cea6d7c11510",
+      "evidence": "ac0958c and 4590ac9; ctest NativeLines|Link|Agree 81/81, format-check clean; worker: Native|BuildCommand 226/226, other non-slow 2808/2808, tidy clean; ultraflow:reviewer FAIL (2 majors) then PASS"
+    },
+    {
+      "id": "t24",
+      "title": "Corpus sweep",
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\"",
+      "after": [
+        "t23"
+      ],
+      "covers": [
+        "nat-agree"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/native/corpus_test.cpp",
+        "tests/native/corpus_list.hpp",
+        "tests/native/agree_cases.hpp",
+        "tests/native/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "54294176-5137-421a-9b2b-4d1e7a100d24",
+      "evidence": "14ce867, e873d09, dabcbd9; ctest ^Native(Corpus|Agree). 72/72 over 1508 cases, format-check clean; 51 accepted programs, 21 built; worker: tidy clean, no native/interpreter divergence; ultraflow:reviewer FAIL (slice 9 half) then PASS, two minors open"
+    },
+    {
+      "id": "t25",
+      "title": "Docs and full gate",
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 && cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 && cmake --build --preset clang-cl-release -j 4 --target tidy -- -k 0 && cmake --build --preset clang-cl-native -j 4 --target tidy -- -k 0 && cmake -S . -B build/lib -G Ninja -DCMAKE_BUILD_TYPE=Release -DNEX_BUILD_TESTS=OFF && cmake --build build/lib -j 4",
+      "after": [
+        "t24"
+      ],
+      "covers": [
+        "nat-free"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "docs/roadmap.md",
+        "docs/backlog.md",
+        "docs/language/features.md",
+        "docs/contracts/cpp-style.md",
+        "docs/contracts/diagnostics-json.md",
+        "docs/changes/slice-10-native-backend.md",
+        ".claude/CLAUDE.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "42cc8b3e-ce74-4568-827a-8a0d0fb27afc",
+      "evidence": "d21f3e3 plus docs-only 98f13b3 and a follow-up; recorded check exit 0 (3161/3161 LLVM-free, 3432/3432 native, format-check, tidy, library-only build), run before the docs-only commits; doc review FAIL then PASS by ultraflow:reviewer"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-26T19:22:13.791Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-26T19:22:13.793Z",
+      "action": "criterion",
+      "key": "nat-build"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-free"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-add"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-cmd"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-tests"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-emit"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-mode"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-layout"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-agree"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-str"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-main"
+    },
+    {
+      "at": "2026-12-26T19:22:13.794Z",
+      "action": "criterion",
+      "key": "nat-scope"
+    },
+    {
+      "at": "2026-12-26T19:22:13.797Z",
+      "action": "task",
+      "key": "t1"
+    },
+    {
+      "at": "2026-12-26T19:22:13.797Z",
+      "action": "task",
+      "key": "t2"
+    },
+    {
+      "at": "2026-12-26T19:22:13.798Z",
+      "action": "task",
+      "key": "t7"
+    },
+    {
+      "at": "2026-12-26T19:22:13.799Z",
+      "action": "task",
+      "key": "t3"
+    },
+    {
+      "at": "2026-12-26T19:22:13.799Z",
+      "action": "task",
+      "key": "t4"
+    },
+    {
+      "at": "2026-12-26T19:22:13.801Z",
+      "action": "task",
+      "key": "t5"
+    },
+    {
+      "at": "2026-12-26T19:22:13.801Z",
+      "action": "task",
+      "key": "t6"
+    },
+    {
+      "at": "2026-12-26T19:22:13.802Z",
+      "action": "task",
+      "key": "t8"
+    },
+    {
+      "at": "2026-12-26T19:22:13.804Z",
+      "action": "task",
+      "key": "t9"
+    },
+    {
+      "at": "2026-12-26T19:22:13.805Z",
+      "action": "task",
+      "key": "t10"
+    },
+    {
+      "at": "2026-12-26T19:22:13.806Z",
+      "action": "task",
+      "key": "t11"
+    },
+    {
+      "at": "2026-12-26T19:22:13.807Z",
+      "action": "task",
+      "key": "t12"
+    },
+    {
+      "at": "2026-12-26T19:22:13.808Z",
+      "action": "task",
+      "key": "t13"
+    },
+    {
+      "at": "2026-12-26T19:22:13.809Z",
+      "action": "task",
+      "key": "t14"
+    },
+    {
+      "at": "2026-12-26T19:22:13.810Z",
+      "action": "task",
+      "key": "t15"
+    },
+    {
+      "at": "2026-12-26T19:22:13.811Z",
+      "action": "task",
+      "key": "t16"
+    },
+    {
+      "at": "2026-12-26T19:22:13.812Z",
+      "action": "task",
+      "key": "t17"
+    },
+    {
+      "at": "2026-12-26T19:22:13.813Z",
+      "action": "task",
+      "key": "t18"
+    },
+    {
+      "at": "2026-12-26T19:22:13.814Z",
+      "action": "task",
+      "key": "t19"
+    },
+    {
+      "at": "2026-12-26T19:22:13.816Z",
+      "action": "task",
+      "key": "t20"
+    },
+    {
+      "at": "2026-12-26T19:22:13.818Z",
+      "action": "task",
+      "key": "t21"
+    },
+    {
+      "at": "2026-12-26T19:22:13.820Z",
+      "action": "task",
+      "key": "t22"
+    },
+    {
+      "at": "2026-12-26T19:22:13.822Z",
+      "action": "task",
+      "key": "t23"
+    },
+    {
+      "at": "2026-12-26T19:22:13.823Z",
+      "action": "task",
+      "key": "t24"
+    },
+    {
+      "at": "2026-12-26T19:22:13.824Z",
+      "action": "task",
+      "key": "t25"
+    },
+    {
+      "at": "2026-12-26T19:31:44.810Z",
+      "action": "approve",
+      "note": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26"
+    },
+    {
+      "at": "2026-12-26T19:31:57.207Z",
+      "action": "start",
+      "key": "t1"
+    },
+    {
+      "at": "2026-12-26T19:31:57.345Z",
+      "action": "start",
+      "key": "t7"
+    },
+    {
+      "at": "2026-12-26T20:54:55.977Z",
+      "action": "start",
+      "key": "t5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T21:37:22.135Z",
+      "key": "t1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T21:38:54.069Z",
+      "key": "t7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T21:39:13.084Z",
+      "key": "t5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T21:39:20.686Z",
+      "action": "done",
+      "key": "t1",
+      "note": "ed24422: declared check passed (5/5); reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-26T21:39:20.944Z",
+      "action": "done",
+      "key": "t7",
+      "note": "ed24422: declared check passed (12/12); reviewer pass, two minors fixed in fbd614d"
+    },
+    {
+      "at": "2026-12-26T21:39:21.200Z",
+      "action": "done",
+      "key": "t5",
+      "note": "ed24422: declared check passed (285/285); reviewer pass, no findings"
+    },
+    {
+      "at": "2026-12-26T21:39:21.712Z",
+      "action": "start",
+      "key": "t2"
+    },
+    {
+      "at": "2026-12-26T21:39:21.867Z",
+      "action": "start",
+      "key": "t6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T22:10:00.513Z",
+      "key": "t2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T22:11:40.344Z",
+      "key": "t6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T22:15:08.740Z",
+      "key": "t6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T22:15:11.756Z",
+      "action": "done",
+      "key": "t2",
+      "note": "8921229: declared check passed (10/10); reviewer pass, minors carried into T9"
+    },
+    {
+      "at": "2026-12-26T22:15:11.929Z",
+      "action": "done",
+      "key": "t6",
+      "note": "bd0e894: declared check passed (169/169); reviewer pass, minors fixed in bd0e894"
+    },
+    {
+      "at": "2026-12-26T22:15:12.271Z",
+      "action": "start",
+      "key": "t3"
+    },
+    {
+      "at": "2026-12-26T22:15:12.385Z",
+      "action": "start",
+      "key": "t8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T00:51:51.122Z",
+      "key": "t3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T01:49:51.196Z",
+      "key": "t8",
+      "note": "failed (exit 1)"
+    },
+    {
+      "at": "2026-12-27T01:50:46.099Z",
+      "action": "done",
+      "key": "t3",
+      "note": "ff19387; official check t3 exit 0 (3/3 tests passed, log .ultraflow/local/logs/slice-10-native-backend.t3.log); reviewer pass, no findings"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T02:50:19.652Z",
+      "key": "t8",
+      "note": "failed (exit 1)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T04:06:52.059Z",
+      "key": "t8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T04:06:58.616Z",
+      "action": "done",
+      "key": "t8",
+      "note": "11afeb4; official check t8 exit 0 (build, format-check, ctest 3099 tests with 0 failed, tidy clean); reviewer pass on the docs, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T04:06:59.163Z",
+      "action": "start",
+      "key": "t4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T08:29:54.061Z",
+      "key": "t4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T08:30:09.349Z",
+      "action": "done",
+      "key": "t4",
+      "note": "8507588; official check t4 exit 0 (both presets build and format-check, ctest 3099 and 3114 tests with 0 failed, tidy of both); reviewer pass, minor notes applied"
+    },
+    {
+      "at": "2026-12-27T10:22:03.798Z",
+      "action": "start",
+      "key": "t9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:03:37.277Z",
+      "key": "t9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:05:21.622Z",
+      "key": "t9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:05:25.464Z",
+      "action": "done",
+      "key": "t9",
+      "note": "33587f9 plus a test-only cleanup; official check t9 exit 0 (38/38); reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T11:05:26.101Z",
+      "action": "start",
+      "key": "t10"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:43:15.089Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:46:57.636Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:48:29.636Z",
+      "key": "t10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:48:35.660Z",
+      "action": "done",
+      "key": "t10",
+      "note": "c47d60b plus harness fixes; official check t10 exit 0 (24/24), tidy clean on the fixed files; reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T11:48:36.494Z",
+      "action": "start",
+      "key": "t11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:33:19.873Z",
+      "key": "t11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:39:17.909Z",
+      "key": "t11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T12:39:22.409Z",
+      "action": "done",
+      "key": "t11",
+      "note": "0040390 plus the reserved-name fix; official check t11 exit 0 (30/30), codegen 62 tests with layout and agree pass, tidy clean; reviewer pass, no blockers or majors"
+    },
+    {
+      "at": "2026-12-27T12:39:23.054Z",
+      "action": "start",
+      "key": "t12"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:18:31.561Z",
+      "key": "t12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:20:38.683Z",
+      "key": "t12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T13:20:43.109Z",
+      "action": "done",
+      "key": "t12",
+      "note": "8e39c6c plus cff5fec; official check t12 exit 0 (38/38), tidy clean on builtins.cpp; reviewer pass, no blockers or majors, minors applied"
+    },
+    {
+      "at": "2026-12-27T13:20:44.035Z",
+      "action": "start",
+      "key": "t13"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T13:56:27.368Z",
+      "key": "t13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T14:06:02.890Z",
+      "key": "t13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T14:06:03.102Z",
+      "action": "done",
+      "key": "t13",
+      "note": "5bfe69d plus the unread-constant fix; official check t13 exit 0 (11/11), codegen/layout/agree 75 tests pass, tidy clean on the fixed files; reviewer found one major, fixed with a test"
+    },
+    {
+      "at": "2026-12-27T14:06:03.699Z",
+      "action": "start",
+      "key": "t14"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:23:51.899Z",
+      "key": "t14",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T16:24:04.323Z",
+      "action": "done",
+      "key": "t14",
+      "note": "e8cea33 plus docs-only f077b0a: both presets build and format-check, ctest 3099/3099 (LLVM-free) and 3213/3213 (native), tidy of both clean; reviewer: one major and four minors, fixed in f077b0a"
+    },
+    {
+      "at": "2026-12-27T16:38:37.805Z",
+      "action": "start",
+      "key": "t16"
+    },
+    {
+      "at": "2026-12-27T16:38:37.919Z",
+      "action": "start",
+      "key": "t15"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:21:06.669Z",
+      "key": "t15",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:21:40.895Z",
+      "key": "t16",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T17:21:49.749Z",
+      "action": "done",
+      "key": "t15",
+      "note": "1d67604+0bbe4e0: official check 24/24 with native build and format-check; tidy of new files clean; reviewer pass, minors only"
+    },
+    {
+      "at": "2026-12-27T17:21:49.940Z",
+      "action": "done",
+      "key": "t16",
+      "note": "4c65680: official check 302/302 with LLVM-free build and format-check; tidy clean; reviewer pass"
+    },
+    {
+      "at": "2026-12-27T17:21:50.550Z",
+      "action": "start",
+      "key": "t17"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:02:39.953Z",
+      "key": "t17",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T18:05:51.757Z",
+      "action": "done",
+      "key": "t17",
+      "note": "ede67ff+dd28280+f1915b1: official check 25/25 with native build and format-check; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "at": "2026-12-27T18:05:52.511Z",
+      "action": "start",
+      "key": "t18"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:46:15.619Z",
+      "key": "t18",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T18:49:29.030Z",
+      "key": "t18",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T18:49:34.296Z",
+      "action": "done",
+      "key": "t18",
+      "note": "474ec57 plus the test commit after it: official check 17/17 with native build and format-check; tidy clean; reviewer pass, two minors closed by tests"
+    },
+    {
+      "at": "2026-12-27T18:49:35.431Z",
+      "action": "start",
+      "key": "t19"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T19:57:29.058Z",
+      "key": "t19",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T19:57:35.955Z",
+      "action": "done",
+      "key": "t19",
+      "note": "2698d2d+76fdd72: official check passed, native NativeBuild|BuildCommand and LLVM-free BuildCommand|PackageCommand, build and format-check of both; tidy clean; reviewer pass after one major fixed"
+    },
+    {
+      "at": "2026-12-27T19:57:36.854Z",
+      "action": "start",
+      "key": "t20"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T22:40:16.296Z",
+      "key": "t20",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T22:40:29.454Z",
+      "action": "done",
+      "key": "t20",
+      "note": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
+    },
+    {
+      "at": "2026-12-27T23:28:55.819Z",
+      "action": "start",
+      "key": "t21"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T00:17:44.266Z",
+      "key": "t21",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T00:19:43.393Z",
+      "action": "done",
+      "key": "t21",
+      "note": "9e8b262 plus review fixes; ctest Native(Agree|Main|Codegen)|BuildCommand 99/99, format-check clean; worker: LLVM-free build and 78/78, tidy clean; ultraflow:reviewer PASS, minors 1,2,3,5 fixed, 4 (untraced release trap cases) open for T24"
+    },
+    {
+      "at": "2026-12-28T06:28:39.235Z",
+      "action": "start",
+      "key": "t22"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T07:09:22.699Z",
+      "key": "t22",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T07:10:31.379Z",
+      "action": "done",
+      "key": "t22",
+      "note": "ec1a6da plus review tests; ctest NativeForms|BuildCommand 20/20, format-check clean, tidy clean on the changed test; worker: LLVM-free BuildCommand passed; ultraflow:reviewer PASS, both minor test gaps closed"
+    },
+    {
+      "at": "2026-12-28T07:21:40.520Z",
+      "action": "start",
+      "key": "t23"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T08:23:08.186Z",
+      "key": "t23",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T08:23:12.221Z",
+      "action": "done",
+      "key": "t23",
+      "note": "ac0958c and 4590ac9; ctest NativeLines|Link|Agree 81/81, format-check clean; worker: Native|BuildCommand 226/226, other non-slow 2808/2808, tidy clean; ultraflow:reviewer FAIL (2 majors) then PASS"
+    },
+    {
+      "at": "2026-12-28T10:33:42.894Z",
+      "action": "start",
+      "key": "t24"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T11:52:47.427Z",
+      "key": "t24",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T11:52:51.648Z",
+      "action": "done",
+      "key": "t24",
+      "note": "14ce867, e873d09, dabcbd9; ctest ^Native(Corpus|Agree). 72/72 over 1508 cases, format-check clean; 51 accepted programs, 21 built; worker: tidy clean, no native/interpreter divergence; ultraflow:reviewer FAIL (slice 9 half) then PASS, two minors open"
+    },
+    {
+      "at": "2026-12-28T12:01:37.286Z",
+      "action": "start",
+      "key": "t25"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T14:48:39.388Z",
+      "key": "t25",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T14:50:16.021Z",
+      "action": "done",
+      "key": "t25",
+      "note": "d21f3e3 plus docs-only 98f13b3 and a follow-up; recorded check exit 0 (3161/3161 LLVM-free, 3432/3432 native, format-check, tidy, library-only build), run before the docs-only commits; doc review FAIL then PASS by ultraflow:reviewer"
+    },
+    {
+      "action": "verify",
+      "key": "nat-build",
+      "at": "2026-12-28T14:51:08.734Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T14:55:01.904Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-add",
+      "at": "2026-12-28T14:55:29.481Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-cmd",
+      "at": "2026-12-28T14:56:04.775Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-tests",
+      "at": "2026-12-28T14:56:34.950Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-emit",
+      "at": "2026-12-28T14:56:55.839Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-mode",
+      "at": "2026-12-28T14:58:28.727Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-layout",
+      "at": "2026-12-28T14:58:48.197Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-agree",
+      "at": "2026-12-28T15:00:07.230Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-str",
+      "at": "2026-12-28T15:01:16.998Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-main",
+      "at": "2026-12-28T15:01:41.291Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-scope",
+      "at": "2026-12-28T15:02:03.684Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-28T15:24:38.579Z",
+      "action": "decision",
+      "note": "Owner, 28 December 2026: after the counterexample review, a program reserves 8 MiB of stack; @export(C) is reported as NX1001 in a build, not ignored. Very large local values can still pass the stack."
+    },
+    {
+      "action": "verify",
+      "key": "nat-build",
+      "at": "2026-12-28T17:58:01.356Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T18:00:26.140Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-add",
+      "at": "2026-12-28T18:00:43.753Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-cmd",
+      "at": "2026-12-28T18:01:06.864Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-tests",
+      "at": "2026-12-28T18:01:28.430Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-emit",
+      "at": "2026-12-28T18:01:45.230Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-mode",
+      "at": "2026-12-28T18:03:01.485Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-layout",
+      "at": "2026-12-28T18:03:19.224Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-agree",
+      "at": "2026-12-28T18:04:34.301Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-str",
+      "at": "2026-12-28T18:05:45.389Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-main",
+      "at": "2026-12-28T18:06:06.081Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-scope",
+      "at": "2026-12-28T18:06:27.567Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-build",
+      "at": "2026-12-28T20:14:08.211Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T20:17:31.962Z",
+      "note": "failed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-add",
+      "at": "2026-12-28T20:18:23.461Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-cmd",
+      "at": "2026-12-28T20:19:34.694Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-tests",
+      "at": "2026-12-28T20:20:34.891Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-emit",
+      "at": "2026-12-28T20:21:14.587Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-mode",
+      "at": "2026-12-28T20:24:01.107Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-layout",
+      "at": "2026-12-28T20:25:06.375Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-agree",
+      "at": "2026-12-28T20:26:58.965Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-str",
+      "at": "2026-12-28T20:28:22.594Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-main",
+      "at": "2026-12-28T20:28:49.233Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-scope",
+      "at": "2026-12-28T20:29:17.236Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T20:33:30.215Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-28T20:33:55.595Z",
+      "action": "review",
+      "note": "branch-reviewer (opus) on full merge-base diff at 2b3e6b6: PASS, 3 minors fixed in 33b488d; reviewer passed that commit (1 minor left: stack test matches a number prefix). Gate at 33b488d under RemoteSigned, excluding NexFrontendMeasure.WrapperPassesAPathWithSpaces: LLVM-free 3161/3161, native 3435/3435 (some skipped), format-check, tidy both builds, library-only build. 11 criteria verified under that policy; nat-free verified with owner approval in the PowerShell tool, whose process has Bypass (fails on that test under RemoteSigned). Risks: ADRs 0027-0029 proposed; kill during replacement can leave mismatched pair and .old; huge local arrays can exceed 8 MiB and are slow under --release; -o can write a .nex-named file into the source root. Rollback: revert the merge; nex check does not use the native backend."
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26",
+  "branchReview": "PASS",
+  "counterexamples": "About 200 programs by an independent reviewer before the final fixes: no miscompilation, wrong trap, wrong cleanup order or source overwrite. Found: about 1 MB of locals crashed a debug build (fixed, 8 MiB reserve) and @export was ignored (fixed, NX1001 in a build), both with tests that failed first. Not re-run after those fixes.",
+  "reviewedCommit": "76371e010aae9e9730be1f478605fd56506c82bd",
+  "review": "branch-reviewer (opus) on full merge-base diff at 2b3e6b6: PASS, 3 minors fixed in 33b488d; reviewer passed that commit (1 minor left: stack test matches a number prefix). Gate at 33b488d under RemoteSigned, excluding NexFrontendMeasure.WrapperPassesAPathWithSpaces: LLVM-free 3161/3161, native 3435/3435 (some skipped), format-check, tidy both builds, library-only build. 11 criteria verified under that policy; nat-free verified with owner approval in the PowerShell tool, whose process has Bypass (fails on that test under RemoteSigned). Risks: ADRs 0027-0029 proposed; kill during replacement can leave mismatched pair and .old; huge local arrays can exceed 8 MiB and are slow under --release; -o can write a .nex-named file into the source root. Rollback: revert the merge; nex check does not use the native backend."
+}

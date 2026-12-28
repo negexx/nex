@@ -91,12 +91,18 @@ linked_component(std::string_view argument, const fs::path& directory, std::stri
     return std::nullopt;
 }
 
-// The source root of the package, relative to its directory: what nex.toml says, which is read into
-// the map, or src for a directory with no nex.toml that has one.
-[[nodiscard]] std::expected<std::string, Diagnostic> source_root_of(std::string_view argument,
-                                                                    const fs::path& directory,
-                                                                    std::uintmax_t limit,
-                                                                    SourceMap& map) {
+// What a manifest says, and its file, or none where the defaults stand in for it.
+struct ReadManifest {
+    names::Manifest says;
+    std::optional<fs::path> file;
+};
+
+// The name of the package and its source root, relative to its directory: what nex.toml says, which
+// is read into the map, or no name and src for a directory with no nex.toml that has one.
+[[nodiscard]] std::expected<ReadManifest, Diagnostic> manifest_of(std::string_view argument,
+                                                                  const fs::path& directory,
+                                                                  std::uintmax_t limit,
+                                                                  SourceMap& map) {
     const fs::path manifest_file = directory / kManifestName;
     const std::string manifest_path = path_inside(argument, kManifestName);
     std::error_code error;
@@ -115,8 +121,8 @@ linked_component(std::string_view argument, const fs::path& directory, std::stri
         if (!file) {
             return std::unexpected(std::move(file.error()));
         }
-        return names::read_manifest(map, *file).transform([](names::Manifest manifest) {
-            return std::move(manifest.source);
+        return names::read_manifest(map, *file).transform([&](names::Manifest manifest) {
+            return ReadManifest{.says = std::move(manifest), .file = manifest_file};
         });
     }
     const std::expected<fs::file_type, std::error_code> source_type =
@@ -132,7 +138,8 @@ linked_component(std::string_view argument, const fs::path& directory, std::stri
             argument,
             std::format("{} is not a package: it has neither nex.toml nor src/", argument)));
     }
-    return std::string(kDefaultSourceRoot);
+    return ReadManifest{.says = {.name = {}, .source = std::string(kDefaultSourceRoot)},
+                        .file = {}};
 }
 
 }  // namespace
@@ -140,16 +147,18 @@ linked_component(std::string_view argument, const fs::path& directory, std::stri
 std::expected<SourceRoot, Diagnostic> find_source_root(std::string_view argument,
                                                        const fs::path& directory,
                                                        std::uintmax_t limit, SourceMap& map) {
-    const std::expected<std::string, Diagnostic> source =
-        source_root_of(argument, directory, limit, map);
-    if (!source) {
-        return std::unexpected(source.error());
+    std::expected<ReadManifest, Diagnostic> manifest = manifest_of(argument, directory, limit, map);
+    if (!manifest) {
+        return std::unexpected(std::move(manifest.error()));
     }
-    if (std::optional<Diagnostic> linked = linked_component(argument, directory, *source)) {
+    const std::string& source = manifest->says.source;
+    if (std::optional<Diagnostic> linked = linked_component(argument, directory, source)) {
         return std::unexpected(std::move(*linked));
     }
-    SourceRoot root{.path = directory / utf8_path(*source),
-                    .shown = path_inside(argument, *source)};
+    SourceRoot root{.path = directory / utf8_path(source),
+                    .shown = path_inside(argument, source),
+                    .name = std::move(manifest->says.name),
+                    .manifest = std::move(manifest->file)};
     const std::expected<fs::file_type, std::error_code> type = type_at(root.path);
     if (!type) {
         return std::unexpected(cannot_read(root.shown, type.error().message()));

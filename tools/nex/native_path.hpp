@@ -20,6 +20,11 @@ namespace nex {
 [[nodiscard]] std::expected<std::filesystem::path, std::error_code>
 native_path(std::string_view path);
 
+// Whether the arguments of this process are the ones that were given to it. Windows converts them
+// to the active code page and puts a like letter or '?' for a character that the page lacks, so
+// that an argument may then name another file. False when it has done so. Always true on POSIX.
+[[nodiscard]] bool arguments_are_exact() noexcept;
+
 // The argument without the drive that a Windows path may start with, as in "C:stem.nex", which is
 // no part of a file name. The bytes after it are unchanged. On POSIX a colon is a character like
 // any other, so the argument is returned as it is.

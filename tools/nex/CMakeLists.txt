@@ -18,7 +18,26 @@ endif()
 # The package loader reads files on threads (ADR 0016).
 find_package(Threads REQUIRED)
 
-add_library(nex_cli STATIC check.cpp package_load.cpp package_root.cpp source_input.cpp ${nex_native_path})
+# The native backend is picked here too: backend_llvm.cpp with NEX_ENABLE_LLVM=ON, which links
+# nex_llvm, else backend_none.cpp (backend.hpp). Only the first has the linker step, link.cpp with
+# the child process that it runs.
+if(NEX_ENABLE_LLVM)
+    set(nex_backend backend_llvm.cpp link.cpp process_windows.cpp)
+    # The Windows headers that the file includes for what it uses do not compile without windows.h,
+    # of which it uses nothing itself.
+    set_source_files_properties(process_windows.cpp PROPERTIES
+        COMPILE_OPTIONS /FIwindows.h COMPILE_DEFINITIONS "NOMINMAX;WIN32_LEAN_AND_MEAN")
+else()
+    set(nex_backend backend_none.cpp)
+endif()
+
+add_library(nex_cli STATIC build.cpp check.cpp package_load.cpp package_root.cpp pipeline.cpp
+    source_input.cpp ${nex_backend} ${nex_native_path})
+if(NEX_ENABLE_LLVM)
+    target_link_libraries(nex_cli PRIVATE nex_llvm)
+    # A program that nex builds needs nex_rt, so that building nex alone is enough.
+    add_dependencies(nex_cli nex_rt)
+endif()
 target_include_directories(nex_cli PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_cli PUBLIC nex_support nex_options)
 target_link_libraries(nex_cli PRIVATE nex_frontend nex_names nex_analysis nex_lower nex_ir

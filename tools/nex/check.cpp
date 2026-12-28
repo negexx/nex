@@ -3,34 +3,24 @@
 #include "analysis/analysis.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
-#include "analysis/ownership/ownership.hpp"
 #include "frontend/detail/syntax_ids.hpp"
 #include "frontend/diagnostic_list.hpp"
-#include "frontend/parser.hpp"
 #include "ir/ir.hpp"
 #include "lower/lower.hpp"
 #include "names/package.hpp"
 #include "names/queries.hpp"
 #include "names/render.hpp"
 #include "names/resolution.hpp"
-#include "names/resolve.hpp"
-#include "nex/native_path.hpp"
 #include "nex/package_load.hpp"
-#include "nex/source_input.hpp"
-#include "support/diagnostic.hpp"
-#include "support/json_render.hpp"
+#include "nex/pipeline.hpp"
 #include "support/source_map.hpp"
-#include "support/text_render.hpp"
 
-#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
-#include <filesystem>
 #include <format>
 #include <iosfwd>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -39,16 +29,12 @@
 #include <system_error>
 #include <utility>
 #include <variant>
-#include <vector>
 
 namespace nex {
 
 namespace {
 
-namespace fs = std::filesystem;
-
-// The exit status for a diagnostic with severity error, and for a usage error.
-constexpr int kDiagnosticStatus = 1;
+// The exit status for a usage error.
 constexpr int kUsageStatus = 2;
 
 // The last line of every usage error.
@@ -194,75 +180,9 @@ parse_request(std::span<const std::string_view> args) {
     return request;
 }
 
-// The package that the path names: a directory is a package, and anything else is one file on its
-// own, so that a path that does not exist is NX0001.
-[[nodiscard]] LoadedPackage load_path(std::string_view path, std::uintmax_t limit) {
-    if (const std::expected<fs::path, std::error_code> native = native_path(path)) {
-        std::error_code error;
-        if (fs::is_directory(*native, error)) {
-            return load_directory(path, *native, limit);
-        }
-    }
-    return load_file(path, limit);
-}
-
-// What parsing every module of a package gave: the trees, and the lexical and syntax diagnostics in
-// module order.
-struct ParsedPackage {
-    std::vector<names::ParsedModule> modules;
-    std::vector<Diagnostic> diagnostics;
-};
-
-// Parses every module: at most max_errors diagnostics of each file and then the parser's note, each
-// file in ascending order of offset.
-[[nodiscard]] ParsedPackage parse_modules(const LoadedPackage& package, std::size_t max_errors) {
-    ParsedPackage all;
-    all.modules.reserve(package.modules.size());
-    for (const LoadedModule& loaded : package.modules) {
-        std::expected<ParseResult, SourceError> parsed =
-            parse(package.map, loaded.file, max_errors);
-        // Cannot happen: parse fails only for a stale or invalid FileId, and the map holds this
-        // one.
-        if (!parsed) {
-            all.diagnostics.push_back(cannot_read(loaded.path, to_string(parsed.error())));
-            continue;
-        }
-        std::ranges::move(parsed->diagnostics, std::back_inserter(all.diagnostics));
-        all.modules.push_back(
-            names::ParsedModule{.path = loaded.path, .tree = std::move(parsed->tree)});
-    }
-    return all;
-}
-
-[[nodiscard]] constexpr bool has_error(std::span<const Diagnostic> diagnostics) noexcept {
-    return std::ranges::any_of(diagnostics, [](const Diagnostic& diagnostic) {
-        return diagnostic.severity == Severity::error;
-    });
-}
-
-// The status and the streams of a finished check: the JSON document on standard output, or the text
-// on standard error.
-[[nodiscard]] CheckRun finish(const SourceMap& map, std::span<const Diagnostic> diagnostics,
-                              bool json) {
-    CheckRun run{.status = has_error(diagnostics) ? kDiagnosticStatus : 0, .out = {}, .err = {}};
-    if (json) {
-        run.out = render_json(map, diagnostics);
-    } else {
-        run.err = render_text(map, diagnostics);
-    }
-    return run;
-}
-
 // A run that printed a form.
 [[nodiscard]] CheckRun printed(std::string text) {
     return CheckRun{.status = 0, .out = std::move(text), .err = {}};
-}
-
-// A run that a fault of this compiler ended, and not one of the package.
-[[nodiscard]] CheckRun internal_error(std::string_view problem) {
-    return CheckRun{.status = kInternalStatus,
-                    .out = {},
-                    .err = std::format("nex: internal error: {}\n", problem)};
 }
 
 // The control-flow graphs of a package with no error. One that does not verify is a fault of this
@@ -339,51 +259,31 @@ struct ParsedPackage {
     std::unreachable();
 }
 
-// The names of a package whose files all parsed, then its types when the names have no error, and
-// then its ownership when the types have none. The limit on diagnostics is one for the package. A
-// printed form replaces the diagnostics only when there is no error.
-[[nodiscard]] CheckRun check_semantics(const LoadedPackage& loaded,
-                                       std::vector<names::ParsedModule> modules,
-                                       const Request& request, std::size_t max_errors) {
-    const names::Package package = names::make_package(std::move(modules), loaded.standalone);
-    const names::Resolution resolution = names::resolve(loaded.map, package, max_errors);
-    if (has_error(resolution.diagnostics)) {
-        return finish(loaded.map, resolution.diagnostics, request.json);
-    }
-    analysis::Options options;
-    options.max_diagnostics = max_errors;
-    options.keep_constants = request.emit == Emit::ir;
-    const analysis::Analysis analysis = analysis::analyze(loaded.map, package, resolution, options);
-    if (has_error(analysis.diagnostics)) {
-        return finish(loaded.map, analysis.diagnostics, request.json);
-    }
-    const std::expected<std::vector<Diagnostic>, std::string> owned =
-        analysis::ownership::check(loaded.map, package, resolution, analysis, max_errors);
-    if (!owned) {
-        return internal_error(owned.error());
-    }
-    if (has_error(*owned)) {
-        return finish(loaded.map, *owned, request.json);
-    }
-    if (request.emit) {
-        return emit_form(*request.emit, loaded.map, package, resolution, analysis, max_errors);
-    }
-    return finish(loaded.map, analysis.diagnostics, request.json);
+// The most diagnostics that the request reports.
+[[nodiscard]] constexpr std::size_t max_errors_of(const Request& request) noexcept {
+    return request.max_errors.value_or(kDefaultMaxDiagnostics);
 }
 
-// Every stage: what reading the package reported, or else what parsing its modules did, or else
-// what resolving its names did, or else what checking its types did, or else what checking its
-// ownership did.
-[[nodiscard]] CheckRun check_package(const LoadedPackage& package, const Request& request) {
-    if (!package.diagnostics.empty()) {
-        return finish(package.map, package.diagnostics, request.json);
+// How the request checks its package. Only the typed IR needs the values of the constants.
+[[nodiscard]] constexpr PipelineOptions pipeline_options(const Request& request) noexcept {
+    return PipelineOptions{.max_errors = max_errors_of(request),
+                           .json = request.json,
+                           .keep_constants = request.emit == Emit::ir};
+}
+
+// The run of a checked package. A printed form replaces the diagnostics only when there is no
+// error.
+[[nodiscard]] CheckRun answer(std::expected<std::unique_ptr<Checked>, CheckRun> result,
+                              const Request& request) {
+    if (!result) {
+        return std::move(result.error());
     }
-    const std::size_t max_errors = request.max_errors.value_or(kDefaultMaxDiagnostics);
-    ParsedPackage parsed = parse_modules(package, max_errors);
-    if (!parsed.diagnostics.empty()) {
-        return finish(package.map, parsed.diagnostics, request.json);
+    const Checked& checked = **result;
+    if (request.emit) {
+        return emit_form(*request.emit, checked.loaded.map, checked.package, checked.resolution,
+                         checked.analysis, max_errors_of(request));
     }
-    return check_semantics(package, std::move(parsed.modules), request, max_errors);
+    return finish(checked.loaded.map, checked.analysis.diagnostics, request.json);
 }
 
 }  // namespace
@@ -395,13 +295,15 @@ CheckRun run_check(std::span<const std::string_view> args, std::uintmax_t limit)
                         .out = {},
                         .err = std::format("nex: {}\n{}", request.error(), kUsageLine)};
     }
-    return check_package(load_path(request->path, limit), *request);
+    return answer(check_path(request->path, pipeline_options(*request), limit), *request);
 }
 
 CheckRun check_stream(std::string_view path, std::istream& input, std::uintmax_t measured_size,
                       std::uintmax_t limit, bool json) {
-    return check_package(load_stream(path, input, measured_size, limit),
-                         Request{.path = path, .json = json, .max_errors = {}, .emit = {}});
+    const Request request{.path = path, .json = json, .max_errors = {}, .emit = {}};
+    return answer(
+        check_loaded(load_stream(path, input, measured_size, limit), pipeline_options(request)),
+        request);
 }
 
 }  // namespace nex

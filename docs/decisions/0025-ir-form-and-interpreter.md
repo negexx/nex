@@ -1,6 +1,6 @@
 # 0025. The typed IR, its traps, NX1001 and the test interpreter
 
-- Status: proposed
+- Status: accepted (by the owner on 26 December 2026)
 - Date: 2026-12-26
 
 ## Context
@@ -46,4 +46,4 @@ Group 10, "lowering", has `NX1001`, "not lowered yet": a limit of this compiler 
 
 ## Consequences
 
-The native backend reads the same IR and can be compared with the interpreter on results, traps and cleanup events. A mistake that lowering and the interpreter share is not found by running them together, so expected values and event orders in tests are written by hand from the reference. The reference says that `str` slices start and end on character boundaries, but its trap table has no row for it and lowering checks only the range; the owner rules on it before slice 10.
+The native backend reads the same IR and can be compared with the interpreter on results, traps and cleanup events. A mistake that lowering and the interpreter share is not found by running them together, so expected values and event orders in tests are written by hand from the reference. The reference says that `str` slices start and end on character boundaries. The owner ruled on 26 December 2026 that a bound off a boundary traps `range`; the instruction that checks it, `check_boundary`, amends the list of checks above ([ADR 0028](0028-native-code.md)).

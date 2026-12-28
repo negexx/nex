@@ -1,0 +1,935 @@
+{
+  "schema": 1,
+  "id": "slice-5-refactor",
+  "title": "Slice 5 refactor: type checking",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "same-output",
+      "text": "Same bytes as the baseline",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py compare",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T01:01:37.631Z",
+        "run": "0b13631e-353a-46a5-a7ae-115d39b478cd",
+        "commit": "53d7112e3b324d0c831c80f2a293e101bbc1ae8f",
+        "exit": 0
+      }
+    },
+    {
+      "id": "gate",
+      "text": "Release build, tests and format-check",
+      "check": "ctest --preset clang-cl-release -j 2",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T01:04:31.941Z",
+        "run": "354a1e21-fcd9-4d75-bce6-7d64e6f98587",
+        "commit": "53d7112e3b324d0c831c80f2a293e101bbc1ae8f",
+        "exit": 0
+      }
+    },
+    {
+      "id": "faster",
+      "text": "Goals measured by contract M",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py measure",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T01:10:13.241Z",
+        "run": "e93d1999-0f6e-475c-bc10-d973ee2909f8",
+        "commit": "53d7112e3b324d0c831c80f2a293e101bbc1ae8f",
+        "exit": 0
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s0",
+      "title": "Freeze baseline, build harness, find causes",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py selfcheck",
+      "after": [],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3a76976d-509a-4486-aa2d-4eea4a1b7dd2",
+      "evidence": "f35a5c0 (compiler 765a180); harness selfcheck exit 0; review by opus reviewer: 6 majors and minors fixed by the implementer; no repo code changed"
+    },
+    {
+      "id": "s1",
+      "title": "Tests first",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s0"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/analysis_types_test.cpp",
+        "tests/unit/analysis_alloc_test.cpp",
+        "tests/unit/analysis_handling_test.cpp",
+        "tests/unit/analysis_declarations_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "82fa1d32-f180-4063-a484-1758e5703b64",
+      "evidence": "8d3a597: ctest clang-cl-release -LE slow exit 0; format of 368 files clean; interning-order change failed 4 tests; reviewer pass"
+    },
+    {
+      "id": "s2",
+      "title": "The interner",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/analysis.hpp",
+        "compiler/analysis/types.cpp",
+        "tests/unit/analysis_alloc_test.cpp",
+        "docs/contracts/cpp-style.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "84c15a8c-ed85-456e-8efd-338aded0e8a4",
+      "evidence": "9e81002: gate exit 0; harness compare 32251 runs 0 different; measure mixed -8.0% (CI -8.35..-7.75); opus reviewer pass"
+    },
+    {
+      "id": "s3",
+      "title": "Written types and declarations",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/context.hpp",
+        "compiler/analysis/context.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "337c767c-32a3-4a77-aa26-d942bac82b3d",
+      "evidence": "72e850f: gate exit 0; harness compare with numeric dump 32251 runs 0 different; mixed -4.5% vs previous commit (judged quiet); opus reviewer pass"
+    },
+    {
+      "id": "s4",
+      "title": "Paths and names",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/expressions.cpp",
+        "compiler/analysis/calls.cpp",
+        "compiler/analysis/statements.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "07cb5206-8eda-468d-a07f-ac88f54e5512",
+      "evidence": "89d2c8e: gate exit 0; compare 32251 runs 0 different; allocations mixed -5.6%, functions -16.9%; mixed time -3.5% over 30 pairs but 16 noisy, so timing provisional until s13; opus reviewer pass"
+    },
+    {
+      "id": "s5",
+      "title": "Sources of expressions",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s4"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/sources.cpp",
+        "compiler/analysis/walker.hpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "56b8596e-9b21-40b2-b147-1ce7d3c1dfef",
+      "evidence": "22426cb: gate exit 0; compare 32285 runs 0 different; mixed -4.2% on a quiet machine (goal 2.5%); allocations mixed -8.75%; opus review found one major (interning order), fixed and re-checked"
+    },
+    {
+      "id": "s6",
+      "title": "Result handling",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s5"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/handling.hpp",
+        "compiler/analysis/handling.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "1f9b990a-f2d5-4f7b-a6d6-0ae5203dd790",
+      "evidence": "9a7750d: gate exit 0; compare 32285 runs 0 different; mixed -5.4..-5.6% on a quiet machine (goal 2.5%); opus reviewer pass"
+    },
+    {
+      "id": "s7",
+      "title": "Bindings and signatures",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s3",
+        "s6"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/binding_table.hpp",
+        "compiler/analysis/analysis.hpp",
+        "compiler/analysis/context.cpp",
+        "compiler/analysis/declarations.hpp",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/statements.cpp",
+        "compiler/analysis/patterns.cpp",
+        "compiler/analysis/results.cpp",
+        "compiler/analysis/handling.cpp",
+        "docs/decisions/0031-type-checking-tables.md",
+        "tests/unit/binding_table_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "tests/unit/analysis_dump.hpp",
+        "tests/unit/analysis_fixture.hpp",
+        "tests/unit/analysis_constraints_test.cpp",
+        "tests/unit/analysis_declarations_test.cpp",
+        "tests/unit/analysis_expressions_test.cpp",
+        "tests/unit/analysis_generics_test.cpp",
+        "tests/unit/analysis_match_test.cpp",
+        "tests/unit/analysis_operators_test.cpp",
+        "tests/unit/analysis_results_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "e63a9318-e2cf-4917-9ce0-31f47ea74bb0",
+      "evidence": "commit 93e737a; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 9a7750d mixed -5.45%, functions -14.70%, types -5.39%, modules -5.05%; binding bytes -58% to -74%, signature bytes -25%; reviewer pass, 4 minors fixed (compare and timing ran before those fixes)"
+    },
+    {
+      "id": "s8",
+      "title": "State of each expression",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/sources.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "cba97319-26e0-4e78-9077-2506a6e9601d",
+      "evidence": "commit 1b64e7b; gate ctest -LE slow passed; contract B 32285 runs 0 different; peak -9% to -16%, 90-93% of what marks and logs took (target 70%); test reads 53.03 bytes/expression before, 25.49 after, limit 30; time no worse; reviewer pass, 2 record-only minors (test file outside Writes list)"
+    },
+    {
+      "id": "s9",
+      "title": "Facts on views",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/view_headers.cpp",
+        "tests/unit/analysis_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "c458c21e-f34a-4f3e-8c7f-7b90bf2f9b42",
+      "evidence": "commit bde6a62; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 1b64e7b mixed -4.78% [-4.94,-4.14], types -12.67% [-12.93,-12.24], functions -4.63%, modules -5.50%; allocations -11% to -30%, peak unchanged or lower; reviewer pass, 2 minors (by-value reads, comment on found flag; compare and timing ran before them)"
+    },
+    {
+      "id": "s10",
+      "title": "Work items, the hook and node kinds",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s2",
+        "s3",
+        "s7",
+        "s8",
+        "s9"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/work.hpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/context.hpp",
+        "compiler/analysis/context.cpp",
+        "compiler/analysis/analyze.cpp",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/conformance.cpp",
+        "compiler/analysis/constraints.cpp",
+        "docs/decisions/0030-type-checker-structure.md",
+        "docs/contracts/cpp-style.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "e50dad89-d73a-4e18-bfcf-4ee72aa9e772",
+      "evidence": "commit 286fa76; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bde6a62 mixed -0.79%, functions +0.61% pass; types (-1.7%, -2.2%) and modules (-0.4%, +0.1%) UNDECIDED on a busy machine, every upper bound under 2%, to be confirmed in s13; tidy clean for this step; msvc-release does not build, in files this step does not change; reviewer: no code defect, major was missing evidence, given here"
+    },
+    {
+      "id": "s11",
+      "title": "Classes for rules that need no walk",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s10"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/block_endings.hpp",
+        "compiler/analysis/block_endings.cpp",
+        "compiler/analysis/copy_types.hpp",
+        "compiler/analysis/copy_types.cpp",
+        "compiler/analysis/member_tables.hpp",
+        "compiler/analysis/member_tables.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/results.cpp",
+        "compiler/analysis/arrays.cpp",
+        "compiler/analysis/calls.cpp",
+        "compiler/analysis/aggregates.cpp",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "14b49226-81b7-4d53-86ee-7cb5798c974d",
+      "evidence": "commit d34ec27; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bcf4372 mixed +0.31%, functions -0.03%, types -0.04%, modules +0.51%, within the 2% rule; tidy and msvc objects clean; reviewer pass, 2 stale comments fixed"
+    },
+    {
+      "id": "s12",
+      "title": "Split of the declarations",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s10"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/written_types.cpp",
+        "compiler/analysis/containment.hpp",
+        "compiler/analysis/containment.cpp",
+        "compiler/analysis/declarations.cpp",
+        "compiler/analysis/declarations.hpp",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "a534b553-198e-43de-a3c0-028712a5857e",
+      "evidence": "commit 8723c28; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs d34ec27 mixed +0.05%, functions +0.86%, types +0.78%, modules +0.84%, within the 2% rule; tidy and msvc objects clean; format: clang-format over changed files (format-check target cannot start on this path); reviewer pass, comment minors and one long comment line in context.hpp fixed"
+    },
+    {
+      "id": "s13",
+      "title": "Close and branch review",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s11",
+        "s12"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "faster"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "docs/contracts/cpp-style.md",
+        "docs/reviews/nex-check-performance.md",
+        "docs/decisions/0030-type-checker-structure.md",
+        "docs/decisions/0031-type-checking-tables.md",
+        "docs/plans/2026-12-26-slice-5-refactor.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "cc91f87a-58ed-4ecc-af5b-6ad7a5350a48",
+      "evidence": "gate passed (ctest -LE slow) after the tidy fix; full clang-cl suite 3119/3120, the one failure is the PowerShell wrapper test (32-bit PowerShell policy); format clean; tidy one finding fixed; same bytes over 32285 runs; time goals met, peak, retained and three working-set goals narrowly missed; branch review still to do"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-26T19:43:32.706Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-26T19:43:32.717Z",
+      "action": "criterion",
+      "key": "same-output"
+    },
+    {
+      "at": "2026-12-26T19:43:32.717Z",
+      "action": "criterion",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-26T19:43:32.717Z",
+      "action": "criterion",
+      "key": "faster"
+    },
+    {
+      "at": "2026-12-26T19:43:32.718Z",
+      "action": "task",
+      "key": "s0"
+    },
+    {
+      "at": "2026-12-26T19:43:32.721Z",
+      "action": "task",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-26T19:43:32.722Z",
+      "action": "task",
+      "key": "s2"
+    },
+    {
+      "at": "2026-12-26T19:43:32.722Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-26T19:43:32.723Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-26T19:43:32.724Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-26T19:43:32.725Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-26T19:43:32.726Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-26T19:43:32.727Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-26T19:43:32.728Z",
+      "action": "task",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-26T19:43:32.730Z",
+      "action": "task",
+      "key": "s10"
+    },
+    {
+      "at": "2026-12-26T19:43:32.731Z",
+      "action": "task",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-26T19:43:32.732Z",
+      "action": "task",
+      "key": "s12"
+    },
+    {
+      "at": "2026-12-26T19:43:32.733Z",
+      "action": "task",
+      "key": "s13"
+    },
+    {
+      "at": "2026-12-26T19:43:33.017Z",
+      "action": "approve",
+      "note": "Owner in chat, 2026-12-26: 'Approve plan', with the recommended answers, including a local commit for each accepted step."
+    },
+    {
+      "at": "2026-12-26T19:43:38.597Z",
+      "action": "start",
+      "key": "s0"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T23:07:13.777Z",
+      "key": "s0",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-26T23:28:35.454Z",
+      "key": "s0",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-26T23:28:35.655Z",
+      "action": "done",
+      "key": "s0",
+      "note": "f35a5c0 (compiler 765a180); harness selfcheck exit 0; review by opus reviewer: 6 majors and minors fixed by the implementer; no repo code changed"
+    },
+    {
+      "at": "2026-12-26T23:28:35.983Z",
+      "action": "start",
+      "key": "s1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T00:05:32.764Z",
+      "key": "s1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T00:06:24.988Z",
+      "action": "done",
+      "key": "s1",
+      "note": "8d3a597: ctest clang-cl-release -LE slow exit 0; format of 368 files clean; interning-order change failed 4 tests; reviewer pass"
+    },
+    {
+      "at": "2026-12-27T00:06:25.422Z",
+      "action": "start",
+      "key": "s2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T00:41:02.242Z",
+      "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T00:42:05.743Z",
+      "action": "done",
+      "key": "s2",
+      "note": "9e81002: gate exit 0; harness compare 32251 runs 0 different; measure mixed -8.0% (CI -8.35..-7.75); opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T00:42:06.189Z",
+      "action": "start",
+      "key": "s3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T03:01:13.805Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T03:02:34.167Z",
+      "action": "done",
+      "key": "s3",
+      "note": "72e850f: gate exit 0; harness compare with numeric dump 32251 runs 0 different; mixed -4.5% vs previous commit (judged quiet); opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T03:02:34.750Z",
+      "action": "start",
+      "key": "s4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T06:32:28.341Z",
+      "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T06:32:38.137Z",
+      "action": "done",
+      "key": "s4",
+      "note": "89d2c8e: gate exit 0; compare 32251 runs 0 different; allocations mixed -5.6%, functions -16.9%; mixed time -3.5% over 30 pairs but 16 noisy, so timing provisional until s13; opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T06:32:38.800Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T08:09:27.774Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T08:36:09.890Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T08:36:38.436Z",
+      "action": "done",
+      "key": "s5",
+      "note": "22426cb: gate exit 0; compare 32285 runs 0 different; mixed -4.2% on a quiet machine (goal 2.5%); allocations mixed -8.75%; opus review found one major (interning order), fixed and re-checked"
+    },
+    {
+      "at": "2026-12-27T08:36:38.798Z",
+      "action": "start",
+      "key": "s6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T09:17:12.385Z",
+      "key": "s6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T09:19:05.619Z",
+      "action": "done",
+      "key": "s6",
+      "note": "9a7750d: gate exit 0; compare 32285 runs 0 different; mixed -5.4..-5.6% on a quiet machine (goal 2.5%); opus reviewer pass"
+    },
+    {
+      "at": "2026-12-27T09:19:05.938Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:00:22.799Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T11:12:16.211Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T11:12:24.195Z",
+      "action": "done",
+      "key": "s7",
+      "note": "commit 93e737a; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 9a7750d mixed -5.45%, functions -14.70%, types -5.39%, modules -5.05%; binding bytes -58% to -74%, signature bytes -25%; reviewer pass, 4 minors fixed (compare and timing ran before those fixes)"
+    },
+    {
+      "at": "2026-12-27T11:12:24.938Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:12:51.594Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T12:14:15.655Z",
+      "action": "done",
+      "key": "s8",
+      "note": "commit 1b64e7b; gate ctest -LE slow passed; contract B 32285 runs 0 different; peak -9% to -16%, 90-93% of what marks and logs took (target 70%); test reads 53.03 bytes/expression before, 25.49 after, limit 30; time no worse; reviewer pass, 2 record-only minors (test file outside Writes list)"
+    },
+    {
+      "at": "2026-12-27T12:14:15.980Z",
+      "action": "start",
+      "key": "s9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:45:56.290Z",
+      "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T12:49:31.734Z",
+      "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T12:49:38.192Z",
+      "action": "done",
+      "key": "s9",
+      "note": "commit bde6a62; gate ctest -LE slow passed; contract B 32285 runs 0 different; time vs 1b64e7b mixed -4.78% [-4.94,-4.14], types -12.67% [-12.93,-12.24], functions -4.63%, modules -5.50%; allocations -11% to -30%, peak unchanged or lower; reviewer pass, 2 minors (by-value reads, comment on found flag; compare and timing ran before them)"
+    },
+    {
+      "at": "2026-12-27T12:49:38.642Z",
+      "action": "start",
+      "key": "s10"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T15:01:25.740Z",
+      "key": "s10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T15:03:11.461Z",
+      "action": "done",
+      "key": "s10",
+      "note": "commit 286fa76; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bde6a62 mixed -0.79%, functions +0.61% pass; types (-1.7%, -2.2%) and modules (-0.4%, +0.1%) UNDECIDED on a busy machine, every upper bound under 2%, to be confirmed in s13; tidy clean for this step; msvc-release does not build, in files this step does not change; reviewer: no code defect, major was missing evidence, given here"
+    },
+    {
+      "at": "2026-12-27T15:19:12.557Z",
+      "action": "start",
+      "key": "s11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:37:02.109Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:47:02.107Z",
+      "key": "s11",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T16:49:20.282Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T16:49:25.815Z",
+      "action": "done",
+      "key": "s11",
+      "note": "commit d34ec27; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs bcf4372 mixed +0.31%, functions -0.03%, types -0.04%, modules +0.51%, within the 2% rule; tidy and msvc objects clean; reviewer pass, 2 stale comments fixed"
+    },
+    {
+      "at": "2026-12-27T16:49:26.509Z",
+      "action": "start",
+      "key": "s12"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:47:09.432Z",
+      "key": "s12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:50:23.983Z",
+      "key": "s12",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-27T17:51:37.581Z",
+      "key": "s12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-27T17:51:42.041Z",
+      "action": "done",
+      "key": "s12",
+      "note": "commit 8723c28; gate ctest -LE slow passed; contract B 32285 runs 0 different; exact counts equal; time vs d34ec27 mixed +0.05%, functions +0.86%, types +0.78%, modules +0.84%, within the 2% rule; tidy and msvc objects clean; format: clang-format over changed files (format-check target cannot start on this path); reviewer pass, comment minors and one long comment line in context.hpp fixed"
+    },
+    {
+      "at": "2026-12-27T17:51:42.460Z",
+      "action": "start",
+      "key": "s13"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T00:53:08.370Z",
+      "key": "s13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T00:53:30.752Z",
+      "action": "done",
+      "key": "s13",
+      "note": "gate passed (ctest -LE slow) after the tidy fix; full clang-cl suite 3119/3120, the one failure is the PowerShell wrapper test (32-bit PowerShell policy); format clean; tidy one finding fixed; same bytes over 32285 runs; time goals met, peak, retained and three working-set goals narrowly missed; branch review still to do"
+    },
+    {
+      "action": "verify",
+      "key": "gate",
+      "at": "2026-12-28T00:56:40.306Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "same-output",
+      "at": "2026-12-28T00:58:23.002Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "same-output",
+      "at": "2026-12-28T01:01:37.631Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "gate",
+      "at": "2026-12-28T01:04:31.941Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "faster",
+      "at": "2026-12-28T01:10:13.241Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-28T01:11:05.301Z",
+      "action": "review",
+      "note": "ultraflow:branch-reviewer (opus) on 765a180..66b1575: PASS, no blocking or major finding; its minor findings fixed in 53d7112 (docs and code comments only). At 53d7112: same-output 32285 runs 0 different; full ctest passed; contract M passed on mixed, functions, types, modules. Time goals met; peak live, retained and three working-set goals narrowly missed. msvc-release does not build, as before at 765a180. No sanitizer run. Rollback: revert the commits, in reverse order for steps 10 to 12."
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Owner in chat, 2026-12-26: 'Approve plan', with the recommended answers, including a local commit for each accepted step.",
+  "branchReview": "PASS",
+  "counterexamples": "Reviewer tried by reading: list sizes, interning order, re-entry through computed lengths, spans across growth, kept shapes, state between bodies, emptied logs, duplicate parameters, containment cycles, duplicate generic names: no difference predicted. Run afterwards on baseline and candidate (nex_dump, check, --json, --emit=ir): duplicate generic parameters, duplicate function parameters, constants with match and generic calls in array lengths: all same.",
+  "reviewedCommit": "53d7112e3b324d0c831c80f2a293e101bbc1ae8f",
+  "review": "ultraflow:branch-reviewer (opus) on 765a180..66b1575: PASS, no blocking or major finding; its minor findings fixed in 53d7112 (docs and code comments only). At 53d7112: same-output 32285 runs 0 different; full ctest passed; contract M passed on mixed, functions, types, modules. Time goals met; peak live, retained and three working-set goals narrowly missed. msvc-release does not build, as before at 765a180. No sanitizer run. Rollback: revert the commits, in reverse order for steps 10 to 12."
+}

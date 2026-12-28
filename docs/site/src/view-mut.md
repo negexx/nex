@@ -78,7 +78,7 @@ fn show(edit out: ViewMut<u8>) {
 
 ## Cost and guarantees
 
-No write on this page allocates or can fail to allocate. The views proposal targets a two-word representation, address and count. Safe reborrows add nothing at run time. Nothing is measured for Nex, because no code generator exists.
+No write on this page allocates or can fail to allocate. The views proposal targets a two-word representation, address and count. Safe reborrows add nothing at run time. Nothing is measured for Nex, because none of these methods is compiled yet.
 
 A `ViewMut` whose elements are views, such as `ViewMut<View<u8>>`, has extra store rules: after a call, each such `edit` argument is taken to hold what the other arguments lend. A view of a local stored that way is rejected (NX0202). A bulk write such as `copy_from` must follow the same rules.
 

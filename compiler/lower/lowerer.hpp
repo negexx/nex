@@ -1,8 +1,9 @@
 // The state of one lowering, internal to nex_lower. lower.cpp has the function table and the frame
-// of a body, scope.cpp says what has no IR yet, types.cpp gives the types, values.cpp lowers the
-// instructions, aggregates.cpp those that make or test a value of parts, builtins.cpp the calls of
-// built-ins, and cleanup.cpp the drops and stores. A body is lowered only when scope.cpp finds
-// nothing in it, so what the others do not know is a fault of the compiler.
+// of a body, entry.cpp finds the entry of a program, scope.cpp says what has no IR yet, types.cpp
+// gives the types, values.cpp lowers the instructions, aggregates.cpp those that make or test a
+// value of parts, builtins.cpp the calls of built-ins, and cleanup.cpp the drops and stores. A body
+// is lowered only when scope.cpp finds nothing in it, so what the others do not know is a fault of
+// the compiler.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -15,6 +16,7 @@
 #include "names/package.hpp"
 #include "names/queries.hpp"
 #include "names/resolution.hpp"
+#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <cstddef>
@@ -66,11 +68,15 @@ using Scalar = std::variant<ir::Integer, bool, std::string>;
 class Lowerer {
 public:
     Lowerer(const SourceMap& map, const names::Package& package,
-            const names::Resolution& resolution, const analysis::Analysis& analysis);
+            const names::Resolution& resolution, const analysis::Analysis& analysis,
+            bool for_build);
 
     // Every function in module and then source order, before any body, so that a call finds its
     // callee.
     void declare_functions();
+    // Makes the main of the package the entry, or reports what is wrong with it. After
+    // declare_functions.
+    void find_entry();
     void lower(const flow::Graph& graph);
     [[nodiscard]] std::expected<Lowered, std::string> finish(std::size_t max_diagnostics) &&;
 
@@ -86,6 +92,8 @@ private:
         bool lowerable{true};  // whether each parameter has a type of the IR
     };
 
+    // Reports each @export of the item and of its members, for a build.
+    void report_exports(names::ModuleId module, DeclId item);
     void declare_item(names::ModuleId module, DeclId id);
     void declare_members(names::ModuleId module, const std::vector<MemberId>& members,
                          bool generic_owner);
@@ -98,6 +106,20 @@ private:
     void add_parameter(Signature& signature, names::SymbolId symbol, AccessMode mode);
     // Such as "main.Point.sum".
     [[nodiscard]] std::string qualified(names::ModuleId module, names::SymbolId symbol) const;
+
+    // ----- The entry (entry.cpp) -----
+
+    // A top-level function named main.
+    struct MainFunction {
+        names::ModuleId module;
+        FnId fn;
+        Span name{};
+    };
+
+    // Those of every module, in module and then source order.
+    [[nodiscard]] std::vector<MainFunction> mains() const;
+    // Whether its signature is one that a program starts with.
+    [[nodiscard]] bool starts_program(const MainFunction& main) const;
 
     // ----- Reports (lower.cpp) -----
 
@@ -155,7 +177,8 @@ private:
     // ----- The frame of a body (lower.cpp) -----
 
     void start_body(const flow::Graph& graph, const ir::Function& declared);
-    void lower_block(const flow::Block& block, std::uint32_t at);
+    // Its code has the span given instead of its own, where one is.
+    void lower_block(const flow::Block& block, std::uint32_t at, std::optional<Span> instead);
     void terminate(const flow::Terminator& terminator, Span span);
     // A slot that no local or temporary of the graph has.
     [[nodiscard]] ir::SlotId new_slot(ir::TypeId type, std::string name = {});
@@ -334,6 +357,7 @@ private:
     std::reference_wrapper<const analysis::Analysis> analysis_;
     names::Queries queries_;
     analysis::ownership::CleanupTypes cleanup_types_;
+    bool for_build_;
 
     ir::Module module_;
     std::map<std::pair<names::ModuleId, flow::GraphSite>, Declared> declared_;
@@ -364,6 +388,7 @@ private:
     std::vector<OmittedCall> omitted_calls_;
     std::size_t visited_{};                     // how many graphs
     std::map<std::size_t, Unlowered> reports_;  // by the number of the graph
+    std::vector<Diagnostic> build_reports_;
     std::optional<std::string> fault_;
 
     // Of the body that is being lowered.

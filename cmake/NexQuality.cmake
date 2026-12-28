@@ -7,6 +7,7 @@ set(NEX_CLANG_TOOLS_VERSION 23.1.7)
 # Every C++ file the project owns, except fixtures (they are test data, not C++).
 file(GLOB_RECURSE NEX_CXX_SOURCES CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/compiler/*.cpp"
+    "${PROJECT_SOURCE_DIR}/runtime/*.cpp"
     "${PROJECT_SOURCE_DIR}/tools/*.cpp"
     "${PROJECT_SOURCE_DIR}/tests/*.cpp")
 # Only the measurement programs that the build knows. The folders under bench/ hold one-off
@@ -15,6 +16,7 @@ file(GLOB NEX_BENCH_SOURCES CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/bench/*.cpp
 list(APPEND NEX_CXX_SOURCES ${NEX_BENCH_SOURCES})
 file(GLOB_RECURSE NEX_CXX_HEADERS CONFIGURE_DEPENDS
     "${PROJECT_SOURCE_DIR}/compiler/*.hpp"
+    "${PROJECT_SOURCE_DIR}/runtime/*.hpp"
     "${PROJECT_SOURCE_DIR}/tools/*.hpp"
     "${PROJECT_SOURCE_DIR}/tests/*.hpp")
 list(FILTER NEX_CXX_SOURCES EXCLUDE REGEX "/fixtures/")
@@ -59,8 +61,14 @@ endfunction()
 
 nex_find_clang_tool(NEX_CLANG_FORMAT clang-format)
 if(NEX_CLANG_FORMAT)
+    # The paths go through a file, one per line: together they pass the 32,767 characters that
+    # Windows allows in a command line. The tidy targets below name one source each.
+    set(nex_format_list "${CMAKE_BINARY_DIR}/format-check-files.txt")
+    list(JOIN NEX_CXX_SOURCES "\n" nex_format_sources)
+    list(JOIN NEX_CXX_HEADERS "\n" nex_format_headers)
+    file(WRITE "${nex_format_list}" "${nex_format_sources}\n${nex_format_headers}\n")
     add_custom_target(format-check
-        COMMAND "${NEX_CLANG_FORMAT}" --dry-run --Werror ${NEX_CXX_SOURCES} ${NEX_CXX_HEADERS}
+        COMMAND "${NEX_CLANG_FORMAT}" --dry-run --Werror "--files=${nex_format_list}"
         WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
         COMMENT "clang-format --dry-run --Werror on every project source"
         USES_TERMINAL VERBATIM)
@@ -82,13 +90,25 @@ if(CMAKE_CXX_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC" OR CMAKE_CXX_COMPILER_ID 
     else()
         list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_windows\\.cpp$")
     endif()
+    # The project path is escaped because a checkout path can contain regex characters such as `.`
+    # and `+`.
+    string(REGEX REPLACE "([][+.*()^$?{}|\\\\])" "\\\\\\1" project_root_pattern
+        "${PROJECT_SOURCE_DIR}")
     # With tests off the test sources are not compiled, so their headers (gtest, json-schema) are
-    # missing and tidy cannot parse them. format-check still covers them. The project path is
-    # escaped because a checkout path can contain regex characters such as `.` and `+`.
+    # missing and tidy cannot parse them. format-check still covers them.
     if(NOT NEX_BUILD_TESTS)
-        string(REGEX REPLACE "([][+.*()^$?{}|\\\\])" "\\\\\\1" tests_root_pattern
-            "${PROJECT_SOURCE_DIR}")
-        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "^${tests_root_pattern}/tests/")
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "^${project_root_pattern}/tests/")
+    endif()
+    # In the same way, each configuration checks only the backend files that it compiles: the
+    # native backend with its linker step, or the driver's *_none.cpp stand-in.
+    if(NEX_ENABLE_LLVM)
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_none\\.cpp$")
+    else()
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX
+            "^${project_root_pattern}/(compiler/llvm|runtime|tests/native)/")
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX "_llvm\\.cpp$")
+        list(FILTER NEX_TIDY_SOURCES EXCLUDE REGEX
+            "^${project_root_pattern}/tools/nex/(process_windows|link)\\.cpp$")
     endif()
     if(NEX_CLANG_TIDY)
         # One target per file, so that the build tool runs the files side by side: clang-tidy

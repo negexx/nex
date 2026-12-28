@@ -1,6 +1,9 @@
-// The nex command-line driver. main is the process boundary: it passes the arguments to run_check,
-// writes its bytes unchanged, and turns an exception into a message and an exit status.
+// The nex command-line driver. main is the process boundary: it passes the arguments to run_build
+// for the build command and else to run_check, writes the bytes unchanged, and turns an exception
+// into a message and an exit status.
+#include "nex/build.hpp"
 #include "nex/check.hpp"
+#include "nex/native_path.hpp"
 #include "nex/stdio_mode.hpp"
 
 #include <cstddef>
@@ -12,6 +15,9 @@
 #include <vector>
 
 namespace {
+
+// The exit status for what is about the command and not about the source.
+constexpr int kUsageStatus = 2;
 
 // Writes the bytes to the stream as they are. C stdio is used, not std::print, because the bytes
 // must reach the stream unchanged: the binary mode is set on the C runtime's descriptors
@@ -39,7 +45,16 @@ int main(int argc, char** argv) {
         const std::span<char*> raw{argv, static_cast<std::size_t>(argc)};
         const auto arguments =
             raw | std::views::drop(1) | std::ranges::to<std::vector<std::string_view>>();
-        const nex::CheckRun run = nex::run_check(arguments);
+        // run_check reports a missing and an unknown command.
+        const bool build = !arguments.empty() && arguments.front() == "build";
+        // build writes a file that an argument names, so it takes no argument that was changed on
+        // the way here.
+        if (build && !nex::arguments_are_exact()) {
+            report("nex: an argument has a character that the code page of Windows cannot hold: "
+                   "rename it, or use a path without it\n");
+            return kUsageStatus;
+        }
+        const nex::CheckRun run = build ? nex::run_build(arguments) : nex::run_check(arguments);
         // Each stream is set to binary mode only when this run writes to it. A text run writes
         // standard error alone, so a closed standard output does not fail it.
         if ((!run.out.empty() && !nex::use_binary_mode(nex::StandardStream::output)) ||

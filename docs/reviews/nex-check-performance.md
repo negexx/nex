@@ -247,3 +247,27 @@ What is left:
 - Mixed memory is mostly the parsed tree, the symbols, the name uses and the type tables. The two changes above give about 5.9 MB per 10k lines together; 5 MB needs the tree and the type tables laid out anew.
 - Allocations are now spread over the whole checker, and the largest single place has about 2%. 20 per line needs the working state of a graph, in lowering, verification and ownership, to come from storage that is kept from graph to graph.
 - Time has no single hot spot. The verifier, about 14% of a sampled profile, stays.
+
+## The slice 5 refactor
+
+27 and 28 December 2026, on 765a180, with slice 9 in. Type checking only: the interner, written types, paths, sources, result handling, the tables of bindings and signatures, and the facts on views ([plan and results](../plans/2026-12-26-slice-5-refactor.md#results), [ADR 0031](../decisions/0031-type-checking-tables.md), proposed). Measured with another tool than the rounds above: the lowest of three runs for each side, 30 pairs in turn, on one CPU of a quiet machine. So compare the two sides of a row, not these times with earlier ones.
+
+| Program | Time, 765a180 | Time, now | Peak memory, 765a180 | Peak memory, now | Type checking alone |
+|---|---:|---:|---:|---:|---:|
+| Mixed, 81,608 lines | 576 ms | 512 ms | 49.9 MB | 45.7 MB | -31.7% |
+| Many functions | 1,066 ms | 898 ms | 109.9 MB | 98.9 MB | -47.2% |
+| Many types | 754 ms | 629 ms | 80.8 MB | 74.6 MB | -45.1% |
+| 800 modules | 726 ms | 670 ms | 69.1 MB | 64.8 MB | -29.5% |
+
+| Target, per 10k lines | Before | After | Goal |
+|---|---:|---:|---:|
+| Mixed code, time | 70.6 ms | 62.7 ms | 50 ms |
+| Mixed code, peak memory | 6.1 MB | 5.6 MB | 5 MB |
+
+Neither is met. Type checking of mixed code allocates 5.7 times per line (was 10.5); allocations of a whole run were not counted. The whole-run exponents of the four programs are 0.99 to 1.01. One large function and the loop of views were not measured at the sizes used above; 41 other shapes were, and all are faster.
+
+Three goals of the refactor are missed, each by little: the peak and the retained memory of type checking on mixed code (15.56 MB for 15.5, 9.03 MB for 8.5), and three small shapes whose peak working set is up to 0.1 MB higher.
+
+Output is byte-identical to 765a180 over 32,285 runs. The state of the tests, `tidy` and MSVC is in the plan.
+
+What is left in type checking: the memory that stays after it is mostly the tables that later stages read. A smaller `ExprInfo` could save 4 bytes for each expression, but it changes readers in `flow/` and `compiler/lower/`. `generic_signature` belongs to the slice 6 refactor.

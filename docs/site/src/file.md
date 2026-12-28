@@ -9,7 +9,7 @@ order: 10
 
 Import both names with `import std.fs.{File, IoError}`. They are not in the prelude.
 
-`nex check` knows two members today: `File.open(path)` and `close`. Everything else on this page, including the `mode` argument, is proposed. Nothing compiles to native code yet, so no behaviour here has run. Acceptance by `nex check` establishes the types, moves and error handling, not what the file system does.
+`nex check` knows two members today: `File.open(path)` and `close`. Everything else on this page, including the `mode` argument, is proposed. `nex build` also compiles code that uses `File` for Windows x86-64. The build of this page only checks its examples and does not run them. Acceptance by `nex check` establishes the types, moves and error handling, not what the file system does.
 
 ## Ownership and closing
 
