@@ -1,6 +1,6 @@
 # slice-10-native-backend
 
-Mode: critical. Status: spec approved by the owner on 26 December 2026; plan approved the same day, with local commits and no push or PR. Roadmap: [slice 10](../roadmap.md). Master plan: [section 10](../specs/2026-12-12-nex-master-plan.md).
+Mode: critical. Status: spec approved by the owner on 26 December 2026; plan approved the same day, with local commits and no push or PR without a new yes. Implemented; the last pull request is not opened. Roadmap: [slice 10](../roadmap.md). Master plan: [section 10](../specs/2026-12-12-nex-master-plan.md).
 
 ## Spec
 
@@ -100,6 +100,8 @@ None.
 
 ## Results
 
-Pull request 1 (not opened): the native preset builds and links with MSVC toolset 14.50.35717, `nex_llvm` emits a checked addition that a C host runs, and `nex build` refuses. Nothing else is compiled to native code.
+Pull requests 1 to 3 merged as PRs #31 to #33: the toolchain, the IR work, the code generator with its agreement tests, `nex_rt`, linking, `nex build` and hosted `main`.
 
-Tasks 9 to 14 (not published): `nex_llvm` emits the lowered subset without `Buffer`, `String` and the test built-ins, reports the rest as NX1002, and tests compare the result with the interpreter in both profiles. No command calls it yet, and no IR optimization pass runs. Two test gaps remain: memory written before a trap is not compared, and no run passes a `bool` byte other than 0 or 1.
+Pull request 4 (not opened): `--release` (LLVM's O2 pipeline), `--emit=ir|asm|llvm-ir`, CodeView line tables and a PDB in debug, and the corpus sweep. Of 51 accepted corpus programs 21 build natively and 30 are listed with their first `NX1001` or `NX1002`. 1508 agreement cases, each in both profiles, give the interpreter's result, trap, cleanup and entry events; 111 of the 167 lowering tests run natively.
+
+Limits that remain: memory written before a trap is not compared; no run passes a `bool` byte other than 0 or 1; a release build can turn a recursion that would overflow the stack into one that does not; a PDB holds the paths of the toolchain and relative source paths, and the line tables are not tried in a debugger; a release build leaves an earlier PDB in place.

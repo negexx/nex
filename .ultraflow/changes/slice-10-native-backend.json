@@ -869,11 +869,12 @@
         ".claude/CLAUDE.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-28T12:01:37.285Z"
     }
   ],
   "events": [
@@ -1538,6 +1539,11 @@
       "action": "done",
       "key": "t24",
       "note": "14ce867, e873d09, dabcbd9; ctest ^Native(Corpus|Agree). 72/72 over 1508 cases, format-check clean; 51 accepted programs, 21 built; worker: tidy clean, no native/interpreter divergence; ultraflow:reviewer FAIL (slice 9 half) then PASS, two minors open"
+    },
+    {
+      "at": "2026-12-28T12:01:37.286Z",
+      "action": "start",
+      "key": "t25"
     }
   ],
   "challengeRequired": true,

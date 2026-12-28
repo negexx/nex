@@ -7,7 +7,7 @@ Workflow: ultraflow. Choose a mode before any change:
 
 ## Project
 
-Nex is a proposed native systems language: ahead-of-time compiled, declared access modes and implicit ownership transfers, no mandatory runtime or GC. Source of truth: `Nex.md` (design overview, Draft 0.2), a design proposal. Of the planned `nex check|build|run|test|fmt|bench` only `nex check` works and `nex build` only refuses: no package compiles to native code yet and there is no benchmark result, so don't claim either.
+Nex is a proposed native systems language: ahead-of-time compiled, declared access modes and implicit ownership transfers, no mandatory runtime or GC. Source of truth: `Nex.md` (design overview, Draft 0.2), a design proposal. Of the planned `nex check|build|run|test|fmt|bench` only `check` and `build` work. `build` needs a `nex` with the native backend, targets Windows x86-64 and does not compile `Buffer` or `String` yet. There is no benchmark result, so don't claim one.
 
 - The language must answer at a glance: who owns the data, what can change, what work a call might perform.
 - Long-term, production-grade, high-performance intent. Schedule is not a constraint, so prefer verified, pinned and reproducible foundations over shortcuts.
