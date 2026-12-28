@@ -38,7 +38,7 @@ Negative controls must include a removed guard, a guard on only one incoming pat
 
 ## Checked guarantees
 
-**Slices 9–11** identify operations that can allocate or trap. **Slice 12** adds opt-in function declarations after the resource and cleanup rules are available. **Slice 13** checks concrete generic instances. The attributes below are proposed spellings. The [current attribute rules](../language/reference.md#attributes) reject both as unknown names.
+**Slices 9–11** identify operations that can allocate or trap. **Slice 12** adds opt-in function declarations after the resource and cleanup rules are available. **Slice 13** checks concrete generic instances. The attributes below are proposed spellings. The [current attribute rules](../reference.md#attributes) reject both as unknown names.
 
 | Promise | Must rule out on every reachable path | Still permitted |
 |---|---|---|

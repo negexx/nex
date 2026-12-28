@@ -16,7 +16,7 @@ The reference did not say in which order the parts of one value are cleaned, whe
 | A signed minimum divided by `-1` | `/` traps; `%` of that pair is `0` | owner (decision 6) |
 | A case with more than one payload | The payloads are cleaned from the last to the first | assumption: decision 4 names no payloads, and the owner has not ruled on it |
 
-A `Buffer` is cleaned after its elements. The [reference](../language/reference.md#cleanup-order) and its [trap table](../language/reference.md#traps-and-runtime-failure) say all four.
+A `Buffer` is cleaned after its elements. The [reference](../reference.md#cleanup-order) and its [trap table](../reference.md#traps-and-runtime-failure) say all four.
 
 ## Consequences
 

@@ -74,18 +74,18 @@ The [Nex example](#nex) illustrates lifetimes only. It assumes an existing desti
 | Closing the destination fails | The close operation consumed the destination. The caller still owns the source. | Release the source and propagate the close error. Never retry through the old binding. |
 | Everything succeeds | The caller owns only the source | Release the source and return success. |
 
-This table describes the [existing file contract](../../language/reference.md#consuming-methods-and-close). If a program must report errors from **both** closes even after processing fails, it must explicitly collect those results before returning. A sequence of `?` expressions stops at the first propagated failure. Automatic cleanup cannot express an application's preferred policy for multiple failures.
+This table describes the [existing file contract](../../reference.md#consuming-methods-and-close). If a program must report errors from **both** closes even after processing fails, it must explicitly collect those results before returning. A sequence of `?` expressions stops at the first propagated failure. Automatic cleanup cannot express an application's preferred policy for multiple failures.
 
 ### What is already settled
 
-The [overview](../../../Nex.md#mutation-cleanup-and-failure), [cleanup rules](../../language/reference.md#cleanup-order) and [ownership reference](../../language/reference.md#ownership-and-access-modes) give the following baseline.
+The [overview](../../../Nex.md#mutation-cleanup-and-failure), [cleanup rules](../../reference.md#cleanup-order) and [ownership reference](../../reference.md#ownership-and-access-modes) give the following baseline.
 
 - A successfully initialized value has one current owner responsible for cleanup. A move transfers that responsibility. A shared read or exclusive edit leaves it with the original owner. Ending a borrow at its last use permits reuse of the owner. Observable destruction stays at its specified point.
 - On normal scope exit, early return, `throw` or a failed `?`, clean the innermost scope first. Clean initialized bindings in reverse initialization order. Consumed parameters that still hold values follow the locals in reverse parameter order. A moved-out binding has nothing left to clean.
 - Clean remaining temporary owners at the end of their statement in reverse creation order. On early exit from the statement, clean completed temporaries before the enclosing bindings. Transfer an outgoing return value or error to the caller without also cleaning it locally.
 - Evaluate arguments and initializers left to right. If a later expression fails, clean completed parts only. A `take` argument has already moved at its evaluation point. If the callee never starts, the caller's argument temporary carries the cleanup duty.
-- A [failing consuming call](../../language/reference.md#take-arguments-of-failing-calls) does not give ownership back. A failed `try_push(file)` consumes the file even when the buffer did not grow. If a caller needs to retry, reserve first or use an API that explicitly returns the owner on failure.
-- A [fatal trap](../../language/reference.md#traps-and-runtime-failure) carries no cleanup guarantee. A destructor cannot be the only mechanism protecting a durable transaction against abrupt termination.
+- A [failing consuming call](../../reference.md#take-arguments-of-failing-calls) does not give ownership back. A failed `try_push(file)` consumes the file even when the buffer did not grow. If a caller needs to retry, reserve first or use an API that explicitly returns the owner on failure.
+- A [fatal trap](../../reference.md#traps-and-runtime-failure) carries no cleanup guarantee. A destructor cannot be the only mechanism protecting a durable transaction against abrupt termination.
 
 #### Evidence in the current compiler
 
@@ -155,7 +155,7 @@ For a struct declaring fields `a, b, c` and initializing them as `b, a, c`, fail
 
 For `slot = File.open(path)?`, compute the replacement while the old value is still held. If opening fails, the assignment makes no change. Propagating the error still cleans up the old value when its scope exits. On success, clean the old value before storing the new one. Reinitializing a moved slot skips old-value cleanup. Prefer preserving the binding's original position in scope cleanup order after reassignment.
 
-Use a nested scope for a temporary resource when the surrounding syntax permits it. The draft also allows [explicit discard](../../language/reference.md#discarded-results). For a non-`Copy` local, `_ = owner` transfers it to a temporary for cleanup at statement end. `_ = file.close()` calls the consuming operation and deliberately ignores its result. `file.close()?` reports failure. Keep these choices distinct in examples and diagnostics.
+Use a nested scope for a temporary resource when the surrounding syntax permits it. The draft also allows [explicit discard](../../reference.md#discarded-results). For a non-`Copy` local, `_ = owner` transfers it to a temporary for cleanup at statement end. `_ = file.close()` calls the consuming operation and deliberately ignores its result. `file.close()?` reports failure. Keep these choices distinct in examples and diagnostics.
 
 ### Should Nex add defer?
 
@@ -181,7 +181,7 @@ The strongest case for an explicit deferred action is a one-off rollback, such a
 
 ## Open
 
-Replacement and argument temporaries on failure are already settled in the [cleanup rules](../../language/reference.md#cleanup-order). What remains before cleanup lowering is to accept the order inside a value, now written there as a draft rule. The custom hook is spelled `drop { }` (decision 17).
+Replacement and argument temporaries on failure are already settled in the [cleanup rules](../../reference.md#cleanup-order). What remains before cleanup lowering is to accept the order inside a value, now written there as a draft rule. The custom hook is spelled `drop { }` (decision 17).
 
 ## Delivery
 

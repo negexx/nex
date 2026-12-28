@@ -130,7 +130,7 @@ interface Writer { edit fn write(src: View<u8>) throws(IoError) }
 
 Later:
 
-- **Contracts.** `@requires(mode != .read)` on `write`, with `@ensures` on `open`, would reject at compile time what the compiler can prove wrong, and accept what it cannot tell. This needs no special logic for `File`, but generic `Writer` code loses the fact. The [catalogue](../../../language/features.md) lists contracts as Later and describes behaviour at run time, so the two must be reconciled.
+- **Contracts.** `@requires(mode != .read)` on `write`, with `@ensures` on `open`, would reject at compile time what the compiler can prove wrong, and accept what it cannot tell. This needs no special logic for `File`, but generic `Writer` code loses the fact. The [catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) lists contracts as Later and describes behaviour at run time, so the two must be reconciled.
 - `Path` for names that are not valid text, directories and metadata, standard streams, line reading, locks, vectored and direct I/O, memory mapping and async.
 
 ## Open

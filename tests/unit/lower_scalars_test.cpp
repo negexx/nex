@@ -1,5 +1,5 @@
 // The lowering of scalars, control flow, views and traps, and what it leaves out. Every expected
-// value is worked out by hand from docs/language/reference.md.
+// value is worked out by hand from docs/reference.md.
 #include "analysis_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "ir/eval.hpp"

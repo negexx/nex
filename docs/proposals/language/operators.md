@@ -49,10 +49,10 @@ The first expression assumes a valid range. When a length comes from untrusted i
 
 ### What already exists
 
-- The [language overview](../../../Nex.md#data-representation-and-arithmetic) specifies trapping ordinary arithmetic in every build. The [feature catalogue](../../language/features.md#text-numbers-and-time) names four alternative policies. Their method spellings and result types below are proposals.
-- The [grammar](../../language/reference.md#expressions) accepts unary `-`, binary `+ - * / %` and the corresponding [compound assignments](../../language/reference.md#statements). The [operand checker](../../../compiler/analysis/operators.cpp) requires matching numeric types. A literal can take its type from context. A typed `u8` plus a typed `u16` needs explicit widening. Negating an unsigned variable is invalid.
-- The [constant evaluator](../../../compiler/analysis/constants.cpp) checks each typed integer operation. In `const n: u8 = 200 + 100 - 100`, the first addition fails with `NX0702`. A single out-of-range literal such as `256` for `u8` is `NX0403`. An untyped `const` is evaluated exactly and checked at each use, so `const c = 300` fails only where `c` is used as a `u8`. Bare literals differ. Where nothing expects a type, as in a comparison, they are `i64`, or `u64` when one does not fit (decision 23 makes the type `i64` whatever the value), so `comptime assert(9223372036854775807 + 1 > 0)` is `NX0702`. See [overflow and constants](../../language/reference.md#overflow-and-constants).
-- The [current punctuation rules](../../language/reference.md#punctuation-tokens) omit bitwise and shift operators. The checker also rejects `a +% b` and `a.wrapping_add(b)`. Acceptance of a runtime expression by `nex check` establishes no native execution behavior. The [roadmap](../../roadmap.md#slice-sequence) separates checking, interpretation and native execution.
+- The [language overview](../../../Nex.md#data-representation-and-arithmetic) specifies trapping ordinary arithmetic in every build. The [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md#text-numbers-and-time) names four alternative policies. Their method spellings and result types below are proposals.
+- The [grammar](../../reference.md#expressions) accepts unary `-`, binary `+ - * / %` and the corresponding [compound assignments](../../reference.md#statements). The [operand checker](../../../compiler/analysis/operators.cpp) requires matching numeric types. A literal can take its type from context. A typed `u8` plus a typed `u16` needs explicit widening. Negating an unsigned variable is invalid.
+- The [constant evaluator](../../../compiler/analysis/constants.cpp) checks each typed integer operation. In `const n: u8 = 200 + 100 - 100`, the first addition fails with `NX0702`. A single out-of-range literal such as `256` for `u8` is `NX0403`. An untyped `const` is evaluated exactly and checked at each use, so `const c = 300` fails only where `c` is used as a `u8`. Bare literals differ. Where nothing expects a type, as in a comparison, they are `i64`, or `u64` when one does not fit (decision 23 makes the type `i64` whatever the value), so `comptime assert(9223372036854775807 + 1 > 0)` is `NX0702`. See [overflow and constants](../../reference.md#overflow-and-constants).
+- The [current punctuation rules](../../reference.md#punctuation-tokens) omit bitwise and shift operators. The checker also rejects `a +% b` and `a.wrapping_add(b)`. Acceptance of a runtime expression by `nex check` establishes no native execution behavior. The [roadmap](../../roadmap.md#slice-sequence) separates checking, interpretation and native execution.
 
 ### Integer arithmetic
 
@@ -69,7 +69,7 @@ The first expression assumes a valid range. When a length comes from untrusted i
 - `wrapping_*` returns the low `W` bits, interpreted as two's complement for signed types. Adding one to the largest `i8` gives `-128`. `saturating_*` clamps the mathematical result to the nearest representable value.
 - Keep unary `-` for signed integers and floats. Negating the minimum signed integer overflows. For signed integers the same policies extend naturally to `checked_neg()`, `wrapping_neg()` and `saturating_neg()`.
 
-Prefer compiler-recognized members in freestanding `core`. Nex [method lookup](../../language/reference.md#name-lookup) does not turn an imported free function into a method. A primitive member can express wrapping without evaluating a trapping addition first. Permit these pure operations in required constants once their operand widths are known.
+Prefer compiler-recognized members in freestanding `core`. Nex [method lookup](../../reference.md#name-lookup) does not turn an imported free function into a method. A primitive member can express wrapping without evaluating a trapping addition first. Permit these pure operations in required constants once their operand widths are known.
 
 #### Why defer extra arithmetic operators?
 
@@ -79,7 +79,7 @@ For Nex, the strongest case for `+%`, `-%` and `*%` is a long expression in whic
 
 ### Conversions
 
-**Current rule.** `T(x)` accepts only a conversion that keeps every value on every target. A [narrowing, sign-changing or integer-to-float conversion](../../language/reference.md#narrowing-and-sign-changing-conversions) is rejected with `NX0403`. Keep that meaning for `T(x)`.
+**Current rule.** `T(x)` accepts only a conversion that keeps every value on every target. A [narrowing, sign-changing or integer-to-float conversion](../../reference.md#narrowing-and-sign-changing-conversions) is rejected with `NX0403`. Keep that meaning for `T(x)`.
 
 **Proposed.** Name the other conversions on the target type. Without them a program can read a big-endian number but cannot write one, because `u8(value >> 24)` narrows.
 
@@ -127,7 +127,7 @@ let mean = f64.nearest(total) / f64.nearest(length)
 
 The [exact integer evaluator](../../../compiler/analysis/integer.cpp) already computes the remainder independently. For `i8`, `-128 / -1` exceeds the range while `-128 % -1` is zero. Preserve that distinction. [LLVM signed remainder](https://llvm.org/docs/LangRef.html#srem-instruction) has undefined behavior for this pair. A native implementation needs to handle it before executing that instruction. Do not copy [Rust's panic on both operations](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow) accidentally.
 
-**Floating point needs a separate rule.** The current [trap table](../../language/reference.md#traps-and-runtime-failure) says zero divisors trap without qualifying the type. The constant tests accept `1.0 / 0.0` as positive infinity and `-7.5 % 2.0` as `-1.5`. Recommend explicitly limiting the integer trap rule to integers. For floats, preserve IEEE 754 division and truncating `fmod`-style remainder, including NaN for `0.0 / 0.0` and remainder by zero. Leave NaN payload guarantees and relaxed floating-point optimizations to a separate decision.
+**Floating point needs a separate rule.** The current [trap table](../../reference.md#traps-and-runtime-failure) says zero divisors trap without qualifying the type. The constant tests accept `1.0 / 0.0` as positive infinity and `-7.5 % 2.0` as `-1.5`. Recommend explicitly limiting the integer trap rule to integers. For floats, preserve IEEE 754 division and truncating `fmod`-style remainder, including NaN for `0.0 / 0.0` and remainder by zero. Leave NaN payload guarantees and relaxed floating-point optimizations to a separate decision.
 
 ### Bitwise operators
 
@@ -215,9 +215,9 @@ read_flags() catch (a | b) // grouping shown; see the open point on operators af
 
 - `data[^1]` still counts from the end. `data[i ^ j]` uses binary XOR. At the start of a bound, `^` introduces the entire bound expression. Use `data[^(i ^ j)]` for clarity.
 - `read() catch |err| fallback(err)` retains its capture. A single bar between operands means OR. Two adjacent bars retain short-circuit disjunction.
-- `Option<View<u8>>` closes two type arguments. In `let x: Option<View<u8>>= value`, the last three characters before the space close two arguments and assign. In `x >>= 1`, they shift and assign. Preserve the existing [contextual angle bracket rule](../../language/reference.md#punctuation-tokens).
+- `Option<View<u8>>` closes two type arguments. In `let x: Option<View<u8>>= value`, the last three characters before the space close two arguments and assign. In `x >>= 1`, they shift and assign. Preserve the existing [contextual angle bracket rule](../../reference.md#punctuation-tokens).
 - Follow [ADR 0005](../../decisions/0005-statement-continuation.md) for line breaks. A completed nested type must still end a line. As a conservative exception, keep a trailing `>>` like a trailing `>` outside parentheses and brackets. Break a long right shift inside parentheses. Keep the closing bar of a capture distinct from an infix continuation. A prefix `~` follows the rule for `!`.
-- Preserve [evaluation order](../../language/reference.md#evaluation-order). In `words[next()] <<= amount()`, evaluate and bounds-check the target once, read its value, evaluate the count, perform the checked operation, then write. A failed bounds check skips `amount()`. An invalid count prevents the write.
+- Preserve [evaluation order](../../reference.md#evaluation-order). In `words[next()] <<= amount()`, evaluate and bounds-check the target once, read its value, evaluate the count, perform the checked operation, then write. A failed bounds check skips `amount()`. An invalid count prevents the write.
 
 ## Open
 

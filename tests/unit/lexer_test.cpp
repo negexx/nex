@@ -1,4 +1,4 @@
-// The lexer, step by step through the lexical grammar of docs/language/reference.md: names,
+// The lexer, step by step through the lexical grammar of docs/reference.md: names,
 // keywords, punctuation with longest match, comments, the byte order mark, numbers, strings,
 // character quotes and the malformed tokens of each. The ill-formed UTF-8 position is checked
 // against first_invalid_utf8 as an oracle, in comments, in code and in strings. The last part
@@ -858,8 +858,7 @@ TEST(Lexer, StaleAndUnknownFileIdsGiveTheSourceError) {
 }
 
 TEST(Lexer, RepoRootFindsTheReference) {
-    EXPECT_TRUE(
-        std::filesystem::exists(nex_test::repo_root() / "docs" / "language" / "reference.md"));
+    EXPECT_TRUE(std::filesystem::exists(nex_test::repo_root() / "docs" / "reference.md"));
 }
 
 TEST(Lexer, SameInputGivesTheSameResult) {

@@ -46,7 +46,7 @@ Example, for slices 8 to 10: the checker exports the fact that `payload` returns
 
 ## Language decisions in the pipeline
 
-[ADR 0003](decisions/0003-language-surface.md) sets the call and binding rules. The [language reference](language/reference.md) defines user-facing behavior. The [feature catalogue](language/features.md) separates experiments from the compiler baseline.
+[ADR 0003](decisions/0003-language-surface.md) sets the call and binding rules. The [language reference](reference.md) defines user-facing behavior. The [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) separates experiments from the compiler baseline.
 
 The table is the plan for the complete compiler. Of its rows, slice 4 implements the name part of the frontend row, and it prints the declared interface as written, with the origin that slice 8 checked or inferred. Slice 5 implements the inference of leading-dot cases in the frontend row, and `const` evaluation, ignored results and contextual literal types in the analysis row. Slice 7 implements the control-flow row. Slice 9 implements, for the subset that it lowers, result destinations, the distinction of direct construction from relocation and cleanup on ordinary exits, with errors as values and traps apart; the rest of the IR and backend row, and the driver and tests row, are not implemented.
 
@@ -59,7 +59,7 @@ The table is the plan for the complete compiler. Of its rows, slice 4 implements
 | IR and backend | Represent result destinations directly. Distinguish direct construction from relocation. Lower cleanup on ordinary exits, propagate errors as values and keep traps separate. No Nex exception personality is required |
 | Driver and tests | Generate a hosted entry adapter for fallible main, mapping success to 0 and failures to 1 after cleanup. Record expectations at the caller. Exclude test bodies from production output. Keep C exports separate from Nex visibility |
 
-The [language documentation](language/README.md) is maintained directly in Markdown.
+The [language documentation](README.md) is maintained directly in Markdown.
 
 ### Planned safety analysis
 
@@ -149,7 +149,7 @@ There is no handoff list: `Analysis::handoffs` and `HandoffReason` are removed. 
 
 ## Control-flow graphs
 
-Slice 7 fixes the order of evaluation once, so that ownership, bounds proofs and lowering read a graph and not the syntax tree. `compiler/analysis/flow/` (namespace `nex::analysis::flow`) reads the syntax trees, the finished resolution and the side tables of a package with no error. There is one graph for each function and method with a body, each `test` block and each struct field default. The `lower*.cpp` files build the graphs with explicit work stacks, `verify.cpp` checks one, `print.cpp` prints it, and `facts.cpp` answers what a branch edge implies and what an instruction consumes. A graph that fails the verifier is an internal error (status 70). To keep instructions and blocks small, a callee, the subject of a case test and the name of an open case are in lists of the graph, and the verifier checks each place in them. The graph judges nothing: it reports no ownership or borrow error. The move checks in `compiler/analysis/ownership/` read it and report NX0203, NX0210 and NX0211; they take one graph at a time and read a callee through its signature only ([ADR 0018](decisions/0018-move-checking.md)). The mutable-place checks and the loan checker there read the same graph, and `ownership.cpp` merges their findings so that one access has one report ([ADR 0020](decisions/0020-loan-checking.md), proposed). The form, its decisions and its open points are in [ADR 0015](decisions/0015-control-flow-form.md); the order itself is the reference's [evaluation order](language/reference.md#evaluation-order).
+Slice 7 fixes the order of evaluation once, so that ownership, bounds proofs and lowering read a graph and not the syntax tree. `compiler/analysis/flow/` (namespace `nex::analysis::flow`) reads the syntax trees, the finished resolution and the side tables of a package with no error. There is one graph for each function and method with a body, each `test` block and each struct field default. The `lower*.cpp` files build the graphs with explicit work stacks, `verify.cpp` checks one, `print.cpp` prints it, and `facts.cpp` answers what a branch edge implies and what an instruction consumes. A graph that fails the verifier is an internal error (status 70). To keep instructions and blocks small, a callee, the subject of a case test and the name of an open case are in lists of the graph, and the verifier checks each place in them. The graph judges nothing: it reports no ownership or borrow error. The move checks in `compiler/analysis/ownership/` read it and report NX0203, NX0210 and NX0211; they take one graph at a time and read a callee through its signature only ([ADR 0018](decisions/0018-move-checking.md)). The mutable-place checks and the loan checker there read the same graph, and `ownership.cpp` merges their findings so that one access has one report ([ADR 0020](decisions/0020-loan-checking.md), proposed). The form, its decisions and its open points are in [ADR 0015](decisions/0015-control-flow-form.md); the order itself is the reference's [evaluation order](reference.md#evaluation-order).
 
 ## Toolchain
 

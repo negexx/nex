@@ -1,7 +1,7 @@
 // Drops, flags, stores and File (slice 9 spec, IR-ORDER, IR-MOVED, IR-TEMP, IR-STORE, IR-ERROR,
 // IR-PARTS and IR-RESULT). A program runs in the interpreter, which faults on a value that is lost,
 // dropped twice or overwritten, and what it opened, closed and cleaned is compared with an order
-// written by hand from docs/language/reference.md, Cleanup order. The interpreter judges by the
+// written by hand from docs/reference.md, Cleanup order. The interpreter judges by the
 // value, so each path that must drop has one that owns a File.
 #include "analysis_fixture.hpp"
 #include "ir/eval.hpp"

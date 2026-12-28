@@ -54,7 +54,7 @@ The search for a missing case is exponential on adversarial patterns. Past 100,0
 
 ### 6. Rulings made while building
 
-These are cases that the spec and the reference left open. The [reference](../language/reference.md) now says most of the language rules among them, labelled Draft. Some are recorded here only, such as the rulings on `E.bad()`, `.none()`, an `.ok` with no parentheses and `str(s)`.
+These are cases that the spec and the reference left open. The [reference](../reference.md) now says most of the language rules among them, labelled Draft. Some are recorded here only, such as the rulings on `E.bad()`, `.none()`, an `.ok` with no parentheses and `str(s)`.
 
 - **Containment through an alias (R8).** Aliases are transparent for containment. The declarations of a containment cycle are its structs and enums, so `type R = [S; 1]` with `struct S { x: R }` is reported at the field. "At the alias target" applies to alias cycles.
 - **A wrong return value for a generic `T`** is NX0504, as every wrong return value is.

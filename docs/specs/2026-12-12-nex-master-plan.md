@@ -1,6 +1,6 @@
 # Nex master plan (project-level spec)
 
-The project plan was approved 12 December 2026. Slice 0 is done. The [Draft 0.2 overview](../../Nex.md), [Basic concepts](../language/reference.md) and [ADR 0003](../decisions/0003-language-surface.md) incorporate the 13 December design revision. Slice 1 has begun. The [feature catalogue](../language/features.md) distinguishes initial requirements from later options.
+The project plan was approved 12 December 2026. Slice 0 is done. The [Draft 0.2 overview](../../Nex.md), [Basic concepts](../reference.md) and [ADR 0003](../decisions/0003-language-surface.md) incorporate the 13 December design revision. Slice 1 has begun. The [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) distinguishes initial requirements from later options.
 
 Build the [Nex compiler](../../Nex.md) in **C++23**. Use LLVM's native C++ API to produce libraries and executables from checked Nex programs. [ADR 0002](../decisions/0002-cpp23-compiler.md) records the implementation choice. The [architecture](../architecture.md) defines target boundaries and the [roadmap](../roadmap.md) maps milestones to these slices.
 
@@ -63,8 +63,8 @@ Blocked by: none.
 
 ### 1. Language reference and conformance corpus (Stage 0)
 Blocked by: 0.
-- [x] [Basic concepts](../language/reference.md#basic-concepts) covers all 18 index rows.
-- [x] `docs/language/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
+- [x] [Basic concepts](../reference.md#basic-concepts) covers all 18 index rows.
+- [x] `docs/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
 - [x] `tests/conformance/` holds `pass/` and `fail/` programs. Each `fail/` file declares the expected diagnostic code and line.
 - [x] Every program example in `Nex.md` appears in the corpus. Every row of the "Correctness before speed" table has at least one program.
 - [x] A reviewer can predict compile or reject for each program from the reference alone (checked by review, recorded in the slice's review notes).

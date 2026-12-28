@@ -1,4 +1,4 @@
-// The productions of the reference's grammar (docs/language/reference.md, "Grammar"): one
+// The productions of the reference's grammar (docs/reference.md, "Grammar"): one
 // enumerator for each name that an `ebnf` block defines, in the order of the reference, with its
 // name as the reference spells it and its part: the lexical grammar or the syntactic grammar. The
 // tests of the grammar share this list (slice 3, step 9): the table of examples gives each

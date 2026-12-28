@@ -32,7 +32,7 @@ Two departures stand as recorded, and accepting this record accepts them:
 
 ## Context
 
-The [language reference](../language/reference.md) says what names mean, but it is silent on several points: module file names, what a bare name finds in a method, who owns a member name, where an import cycle with several rings is reported, and what a checker does when it cannot yet know a type. Slice 4 had to answer all of them without giving a diagnostic on a valid program.
+The [language reference](../reference.md) says what names mean, but it is silent on several points: module file names, what a bare name finds in a method, who owns a member name, where an import cycle with several rings is reported, and what a checker does when it cannot yet know a type. Slice 4 had to answer all of them without giving a diagnostic on a valid program.
 
 ## Decision
 
@@ -157,7 +157,7 @@ An unknown member of a built-in **value** is NX0301. An attribute other than `re
 
 ### 10. Stages, order, limits and printed forms
 
-**Decision.** The check reads the package, parses every module, collects declarations, resolves imports and cycles, then signatures, then bodies. A read or manifest error stops before parsing. A lexical or syntax error in any file stops before names. An error in a function header or in a field or payload type stops before the bodies (the reference's [rejected signature](../language/reference.md#one-diagnostic-per-program)).
+**Decision.** The check reads the package, parses every module, collects declarations, resolves imports and cycles, then signatures, then bodies. A read or manifest error stops before parsing. A lexical or syntax error in any file stops before names. An error in a function header or in a field or payload type stops before the bodies (the reference's [rejected signature](../reference.md#one-diagnostic-per-program)).
 
 **One NX0301 for each missing name.** A module reports each spelling that is missing from one place once, at its first mention in source order. A place is the bare-name lookup, which expression and type positions share; one module or type whose member is missing; the attributes; or the module paths of the package. So one member missing from two types is two diagnostics, and two modules that miss one name give one each. Every later mention still has the outcome failed, and a later mention in a signature still stops the check before the bodies. The mention that is kept is the earliest in source order, whichever stage found it (an array length is walked after the types but can be written before them). NX0302 and a name of the wrong kind ("is not a type") are reported at each use. A visible local, parameter or field that is used as a type or as a pattern head is a name of the wrong kind, not a missing one.
 

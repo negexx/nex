@@ -16,7 +16,7 @@ Nex is a proposed native systems language: ahead-of-time compiled, declared acce
 - Edits to `Nex.md` keep its labels: "Core" is a commitment, "prototype" is a hypothesis, "later" is out of scope for the first implementation.
 - Only ADRs in `docs/decisions/` with status accepted bind the project.
 
-See [architecture](../docs/architecture.md), [roadmap](../docs/roadmap.md), [language reference](../docs/language/reference.md), [feature status](../docs/language/features.md), [conformance corpus](../docs/contracts.md#conformance-corpus-format) and [diagnostic codes](../docs/contracts.md#diagnostic-codes).
+See [architecture](../docs/architecture.md), [roadmap](../docs/roadmap.md), [language reference](../docs/reference.md), [proposals](../docs/proposals/README.md), [conformance corpus](../docs/contracts.md#conformance-corpus-format) and [diagnostic codes](../docs/contracts.md#diagnostic-codes).
 
 ## Commands
 

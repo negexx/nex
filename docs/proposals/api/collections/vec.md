@@ -115,7 +115,7 @@ Vec<T>                                           unique owner, has cleanup
 
 - `Vec.new()` means `Vec.new_in(Allocator.heap())`. Both start with zero length and capacity. Supply the element type through the expected type, as in `collect`. A bare `var v = Vec.new()` gives the checker no element type. Keep construction on the type so completion shows all three choices together.
 - `Vec.try_from(src)` is shorthand for creating a fresh vector and calling `try_extend(src)`. One allocation at most. With another provider, use `Vec.new_in(mem)` followed by `try_extend`. A `core`-only decoder needs none of these names. A freestanding mode waits ([ruling 26](../../../decisions/0021-feature-audit-rulings.md)), so this design makes no freestanding claim.
-- A bare `Vec.new()` with nothing to fix `T` is [NX0405](../../../language/reference.md#generic-types). The element type can come from the expected type, from the argument of `try_from`, or through `?`.
+- A bare `Vec.new()` with nothing to fix `T` is [NX0405](../../../reference.md#generic-types). The element type can come from the expected type, from the argument of `try_from`, or through `?`.
 - `v.allocator()` lets a function that holds only the vector build a sibling on the same provider, or release a large block with `v = Vec.new_in(v.allocator())`. `Allocator` is `Copy` and holds no view, so the call leaves no loan on `v`. Without it, every such function would need a second `Allocator` parameter.
 - Keep the existing indexing, ranges and [view conversions](views.md#borrowing-rules). Only `0..len` is initialized. Out-of-bounds indexing traps. `get` returns `.none`. Spare slots cannot be indexed, borrowed or made live by assigning to `len`.
 
@@ -156,7 +156,7 @@ fn enqueue(edit files: Vec<File>, take file: File) -> Result<void, File> {
 
 The `catch` block can return the file because the reserve call never took it. A direct `files.try_push(file)` would consume it on both paths. Propagating the reserve error with `?` in a throwing function would clean up the local file on exit.
 
-The return type is a `Result` so that the file cannot be lost by accident: a bare `enqueue(edit files, f)` is [NX0501](../../../language/reference.md#discarded-results), and `_ =` discards it on purpose. An `Option<File>` would be silently cleaned up.
+The return type is a `Result` so that the file cannot be lost by accident: a bare `enqueue(edit files, f)` is [NX0501](../../../reference.md#discarded-results), and `_ =` discards it on purpose. An `Option<File>` would be silently cleaned up.
 
 **The caller cannot take the file back yet.** Binding a non-`Copy` payload, as in `.err(back) => retry(back)`, is NX0210 today. [Ruling 12](../../../decisions/0021-feature-audit-rulings.md) allows it and is a prerequisite of this example. `nex check` showed both diagnostics on 28 December 2026, with `Buffer<u8>` standing in for the file.
 
@@ -164,13 +164,13 @@ The return type is a `Result` so that the file cannot be lost by accident: a bar
 
 For [ruling 37](../../../decisions/0021-feature-audit-rulings.md), start with a closed rule. A legal `Copy` element is cloneable. `String` is cloneable. A `Vec<U>` is cloneable when `U` is cloneable. `Map` joins the list when it exists. Reject `Vec<File>.try_clone` even on an empty vector. A user method of the same name grants no implicit copying rights. The signature of `String.try_clone` is not designed yet and is needed here.
 
-The `Copy` condition is narrow today. [Arrays are never `Copy`](../../../language/reference.md#copy-types), and no struct is until `@derive(Copy)` exists. So `Vec<[u8; 4]>` and a vector of any record struct have no `get`, `try_from`, `try_extend`, `extend_reserved` or `try_clone`. They can still push, pop and lend elements.
+The `Copy` condition is narrow today. [Arrays are never `Copy`](../../../reference.md#copy-types), and no struct is until `@derive(Copy)` exists. So `Vec<[u8; 4]>` and a vector of any record struct have no `get`, `try_from`, `try_extend`, `extend_reserved` or `try_clone`. They can still push, pop and lend elements.
 
 Clone the initialized prefix only. An empty clone retains the destination handle and allocates nothing, even when the source has spare capacity. Reserve once for the destination prefix. Copy plain elements in bulk. For strings and nested vectors, clone in index order with the same destination handle at every level. Count each child as live only after success. On failure, clean up the failed child's partial state, then completed siblings in reverse order, then the outer block. Spare capacity need not match the source.
 
 ### Borrowing and cleanup
 
-An `edit` call needs exclusive access even if it ends up doing nothing, fits in spare capacity or fails. A shared view may coexist with `try_clone`. An exclusive view prevents reading the owner. [Loans through calls](../../../language/reference.md#loans-through-calls) follow origins through returned views, including `payload(packet)?`.
+An `edit` call needs exclusive access even if it ends up doing nothing, fits in spare capacity or fails. A shared view may coexist with `try_clone`. An exclusive view prevents reading the owner. [Loans through calls](../../../reference.md#loans-through-calls) follow origins through returned views, including `payload(packet)?`.
 
 ```text
 b.try_push(b[0])?          // OK for Copy when nonempty. The read finishes first.
@@ -180,7 +180,7 @@ b.push_reserved(7)        // Rejected even with spare capacity.
 return head[0]
 ```
 
-Elements cannot contain views, including through `Option` or aggregate fields. Indexing cannot move an owner out. Relocation transfers the initialized bytes without running element cleanup or creating a second live owner. Overwriting a slot evaluates the replacement before cleaning up its old value. Destruction follows [reverse cleanup order](../../../language/reference.md#cleanup-order), then releases the block once. After `clear`, destruction releases only the retained block.
+Elements cannot contain views, including through `Option` or aggregate fields. Indexing cannot move an owner out. Relocation transfers the initialized bytes without running element cleanup or creating a second live owner. Overwriting a slot evaluates the replacement before cleaning up its old value. Destruction follows [reverse cleanup order](../../../reference.md#cleanup-order), then releases the block once. After `clear`, destruction releases only the retained block.
 
 A `take` argument is consumed even on failure. To move elements out in place:
 

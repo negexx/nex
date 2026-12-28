@@ -1,6 +1,6 @@
 // The corpus in the IR (slice 9 spec, IR-CORPUS). The cases that say "runs: slice 9" run in the
 // interpreter with each push failing in turn. Their results and events are worked out by hand from
-// docs/language/reference.md, Cleanup order and Take arguments of failing calls. Every accepted
+// docs/reference.md, Cleanup order and Take arguments of failing calls. Every accepted
 // program is lowered: a body without IR is reported, and the text is the same every time and in
 // every order of the modules.
 #include "accepted_programs.hpp"

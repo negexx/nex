@@ -1416,7 +1416,7 @@ std::optional<std::uint64_t> find(const Slot* slots, Id id) {
 }
 ```
 
-Spelling from the [pool proposal](../proposals/api/allocation/pool.md).
+Spelling from the [pool proposal](api/allocation/pool.md).
 
 ## #31 Bounded compile-time calls (P2)
 
@@ -1853,7 +1853,7 @@ std::optional<std::size_t> label(std::span<char> storage, std::string_view name)
 }
 ```
 
-The [formatting proposal](../proposals/api/text/formatting.md) spells this with an f literal and returns Option<str>.
+The [formatting proposal](api/text/formatting.md) spells this with an f literal and returns Option<str>.
 
 ## #77 Explicit owned formatting (P2)
 

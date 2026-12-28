@@ -1,6 +1,6 @@
 # Allocators
 
-**Status:** proposed, not built · **Rating:** P1 ([#124, explicit allocator parameters](../../../language/feature-review.md#124-explicit-allocator-parameters-p1))) · **Decided:** every container stores its provider in the value ([ADR 0034](../../../decisions/0034-vec-and-stored-allocator.md)). Nothing here binds the project unless an accepted decision record says so.
+**Status:** proposed, not built · **Rating:** P1 ([#124, explicit allocator parameters](../../feature-review.md#124-explicit-allocator-parameters-p1))) · **Decided:** every container stores its provider in the value ([ADR 0034](../../../decisions/0034-vec-and-stored-allocator.md)). Nothing here binds the project unless an accepted decision record says so.
 
 ## What it is
 

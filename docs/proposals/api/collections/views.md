@@ -4,7 +4,7 @@
 
 ## What it is
 
-`View<T>` and `ViewMut<T>` belong in `core`. They borrow a contiguous sequence of initialized elements that something else owns, such as an array or a [`Vec<T>`](vec.md). Forming a view takes constant time, copies no elements and requires no heap. The existing rules are in [views and origins](../../../language/reference.md#views-and-origins).
+`View<T>` and `ViewMut<T>` belong in `core`. They borrow a contiguous sequence of initialized elements that something else owns, such as an array or a [`Vec<T>`](vec.md). Forming a view takes constant time, copies no elements and requires no heap. The existing rules are in [views and origins](../../../reference.md#views-and-origins).
 
 | Type | Access | Copyable | Typical owner |
 |---|---|---|---|
@@ -74,7 +74,7 @@ The [Motorwatch packet](https://github.com/negexx/nex/blob/765a180/examples/moto
 
 The first successful read proves the header exists, so `input[1..]` is safe. `prefix` checks the remaining length directly. With `[2, 72, 81, 99]`, the result borrows just `[72, 81]`, leaving 99 for the next frame. With `[0]`, it succeeds with an empty view.
 
-This example uses the [proposed Option helper](../../../language/library-priorities.md#the-first-three-new-operations) `ok_or`. A `match` on each option must work independently of that helper. Both paths preserve the input as origin. Use `Vec.try_from(body)?` only when the bytes must survive reuse of the input.
+This example uses the [proposed Option helper](https://github.com/negexx/nex/blob/765a180/docs/language/library-priorities.md#the-first-three-new-operations) `ok_or`. A `match` on each option must work independently of that helper. Both paths preserve the input as origin. Use `Vec.try_from(body)?` only when the bytes must survive reuse of the input.
 
 ### Writing into caller storage
 
@@ -108,7 +108,7 @@ For `[10, 20, 30, 40]` and `consumed = 1`, the result is `.some(3)` and the stor
 
 ### Public API
 
-These are described signatures, following the [reference appendix](../../../language/reference.md#described-signatures). Conditions on `T` describe when a method is available.
+These are described signatures, following the [reference appendix](../../../reference.md#described-signatures). Conditions on `T` describe when a method is available.
 
 ```text
 View<T>                                              Copy, shared
@@ -141,7 +141,7 @@ ViewMut<T>                                           move-only, exclusive
 | `v.slice(a, b)` | Same half-open range, wrapped in `.some` | `.none` for reversed or out-of-range bounds |
 | `v.prefix(n)` | Equivalent to `v.slice(0, n)` | `.none` if `n > len` |
 
-All five are O(1). Use brackets for an invariant and options for uncertain input. Indexes and endpoints are `usize`. Omitted endpoints mean zero and length. A subview counts from zero. `^1` is the last element of a nonempty view. `^0` is the end boundary and cannot index an element. Constant errors on fixed arrays retain the [language's index rules](../../../language/reference.md#bounds-checked-indexing-and-get).
+All five are O(1). Use brackets for an invariant and options for uncertain input. Indexes and endpoints are `usize`. Omitted endpoints mean zero and length. A subview counts from zero. `^1` is the last element of a nonempty view. `^0` is the end boundary and cannot index an element. Constant errors on fixed arrays retain the [language's index rules](../../../reference.md#bounds-checked-indexing-and-get).
 
 `prefix(0)` and `slice(len, len)` succeed. No operation silently clamps. The second argument to `slice` is always an **end**, matching bracket syntax. For untrusted offset and count, check `offset <= len` before using `v[offset..].prefix(count)`. Computing `offset + count` first could trap before any method runs.
 
@@ -184,7 +184,7 @@ bytes.copy_within(4, 8, 0)        // accepted when len >= 8
 
 These are three independent examples. Two index ranges of the same root still conflict, even if they look disjoint. `copy_within` uses one exclusive receiver and numeric bounds. It needs no new proof of disjointness.
 
-**Views of views.** Keep the [existing exception](../../../language/reference.md#views-stored-in-structs) for types such as `View<str>`. Copying a view-valued element preserves its origins. For writes into a `ViewMut` of views, apply the [store rules](../../../language/reference.md#calls-that-can-store-a-view) to the receiver as well. A bulk write must never smuggle a view of a local into caller storage. Reject a case whose origins cannot be accounted for. Struct fields, vector elements and arrays still cannot hold views.
+**Views of views.** Keep the [existing exception](../../../reference.md#views-stored-in-structs) for types such as `View<str>`. Copying a view-valued element preserves its origins. For writes into a `ViewMut` of views, apply the [store rules](../../../reference.md#calls-that-can-store-a-view) to the receiver as well. A bulk write must never smuggle a view of a local into caller storage. Reject a case whose origins cannot be accounted for. Struct fields, vector elements and arrays still cannot hold views.
 
 ### Reading through a ViewMut
 

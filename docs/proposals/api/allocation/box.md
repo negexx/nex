@@ -8,7 +8,7 @@
 
 ## Nex
 
-Not designed beyond the constructor shape in the [feature catalogue](../../../language/features.md). A sketch:
+Not designed beyond the constructor shape in the [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md). A sketch:
 
 ```text
 let node = Box(mem, value)?     // one allocation, failure is AllocError

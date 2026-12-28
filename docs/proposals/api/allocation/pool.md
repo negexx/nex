@@ -1,6 +1,6 @@
 # Pool
 
-**Status:** proposed, not implemented · **Rating:** not rated ([#29, generational handles](../../../language/feature-review.md#29-generational-handles-p2), is P2). It is not approved until speed and memory have been measured and optimized; stand-ins have been [measured](#benchmarks), with one loss still to explain. Nothing here binds the project unless an accepted decision record says so.
+**Status:** proposed, not implemented · **Rating:** not rated ([#29, generational handles](../../feature-review.md#29-generational-handles-p2), is P2). It is not approved until speed and memory have been measured and optimized; stand-ins have been [measured](#benchmarks), with one loss still to explain. Nothing here binds the project unless an accepted decision record says so.
 
 ## What it is
 

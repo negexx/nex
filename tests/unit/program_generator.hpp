@@ -1,5 +1,5 @@
 // A test-only generator of valid Nex programs, derived from the grammar of
-// docs/language/reference.md (slice 3, step 9). The generator is seeded: the same seed gives the
+// docs/reference.md (slice 3, step 9). The generator is seeded: the same seed gives the
 // same program on every standard library, because its random numbers come from std::mt19937_64
 // reduced by remainder (a standard distribution is not specified to the bit).
 //

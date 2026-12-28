@@ -183,7 +183,7 @@ With no limit (clang-cl-release, the four error families), the parse result hold
 
 ### 13. Expression statements: NX0103 and `match`
 
-**Context.** An expression statement must be a call, a call followed by `?` or `catch`, or a `match` ([statements](../language/reference.md#statements)). The words do not say what a `match` followed by another operator is.
+**Context.** An expression statement must be a call, a call followed by `?` or `catch`, or a `match` ([statements](../reference.md#statements)). The words do not say what a `match` followed by another operator is.
 
 **Decision.** A bare `match` with its arms is accepted. A `match` followed by `?`, `.len`, `[0]` or `catch`, or written in parentheses, is no longer a bare `match` and is NX0103, like `load() + 1` (ledger, step 7 rulings; pinned by `ABareMatchIsAnExpressionStatementAndNothingAfterItIs`, `tests/unit/control_flow_test.cpp`).
 

@@ -29,7 +29,7 @@ The owner can veto these.
 
 ## Consequences
 
-- A move in a loop can be reported at the move although the first rejected use, as the [reference](../language/reference.md#use-after-move) defines it, is elsewhere: a use that comes before the move in the source, on a cycle that does not write the value, even in the same pass, such as the store of `holder.buf = eat(holder)`. This follows the loop rule of the plan.
+- A move in a loop can be reported at the move although the first rejected use, as the [reference](../reference.md#use-after-move) defines it, is elsewhere: a use that comes before the move in the source, on a cycle that does not write the value, even in the same pass, such as the store of `holder.buf = eat(holder)`. This follows the loop rule of the plan.
 - The cost of reporting, in time and memory, is the number of values with an error times the number of blocks. A valid program pays none of it.
 - With a limit, values are chosen by their first bad use. A report made through the loop rule is at the move, so its line can come after the line that the note of the limit points at.
 - On a borrowed `Result` with two payloads that are not `Copy`, `catch |e|` gives two NX0210 reports, one for each payload, and `?` gives one.

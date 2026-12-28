@@ -13,7 +13,7 @@
 // parser failed at ends a region only as a line break or a closing brace, never as a keyword: in
 // `let type = 1` the `type` is a keyword used as a name, and the statement is one region.
 //
-// The tables below are the sets of the reference's grammar (docs/language/reference.md) that mean
+// The tables below are the sets of the reference's grammar (docs/reference.md) that mean
 // "an item or a member starts here". They hold keywords and `@`, and the contextual word `test`
 // before a string literal, which is the one item that starts with a name. `test` is no entry of the
 // tables: starts_test says it from the text.

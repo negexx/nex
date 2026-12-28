@@ -51,7 +51,7 @@ std::pair<int, int> demo(std::uint32_t value, unsigned char* out, int level) {
 | Bytes and bits (prototype) | `to_bits`, `f32.from_bits`, endian byte conversions, bit counts, leading and trailing zeros, rotates, bit reversal, byte swap, power-of-two tests | Restrict reinterpretation to valid representations. Never turn arbitrary bits into owners, references or enum cases |
 | Arithmetic helpers (later) | `clamp`, `gcd`, `lcm`, `midpoint`, `lerp`, `hypot`, numeric constants | Extreme integer midpoints and numerical error |
 
-Both rows are in the [feature catalogue](../../../language/features.md#text-numbers-and-time). Rotates are described in [operators](../../language/operators.md#shift-operators): they reduce the distance modulo the width. For an all-zero word, both zero counts return its width.
+Both rows are in the [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md#text-numbers-and-time). Rotates are described in [operators](../../language/operators.md#shift-operators): they reduce the distance modulo the width. For an all-zero word, both zero counts return its width.
 
 ## Open
 

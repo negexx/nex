@@ -4,7 +4,7 @@
 
 Design overview · Draft 0.2 · 13 December 2026
 
-[Language reference](docs/language/reference.md) · [Feature decisions and costs](docs/language/features.md) · [Design changes](docs/decisions/0003-language-surface.md)
+[Language reference](docs/reference.md) · [Proposals](docs/proposals/README.md) · [Design changes](docs/decisions/0003-language-surface.md)
 
 Nex aims to make three questions easy to answer when reading a function. **Who owns the data? What can change? What work might this call perform?** The answers should be visible in the types, the operations at the call site and the contracts of the libraries involved.
 
@@ -135,7 +135,7 @@ test "empty payload" {
 }
 ```
 
-The parameter supplies the element type of `[]`. The raw result gives `expect.error` its error type. A propagated failure fails the test. See [tests and diagnostics](docs/language/reference.md#tests-and-diagnostics).
+The parameter supplies the element type of `[]`. The raw result gives `expect.error` its error type. A propagated failure fails the test. See [tests and diagnostics](docs/reference.md#tests-and-diagnostics).
 
 ### What the compiler should reject
 
@@ -229,7 +229,7 @@ Arbitrary stored borrows (including local structs that hold views), self-referen
 
 **Core.** Use braces for blocks, `let` for immutable bindings initialized at runtime or earlier, `var` for mutable bindings, `const` for required compile-time values, `fn` for functions and `pub` for exported declarations. Infer local types from expressions. Public parameter types and non-void returns are explicit. An omitted return type means `void`. A field default is a constant. A bare field name in a method that also names something outside it is an error. `for` is the only loop, with `break` and `continue`. Only `_` catches everything in `match`; `match edit x` lends payloads for changes and `match take x` moves them out. Modules follow files, imports bind names explicitly and only the library root publishes package exports.
 
-By [convention](docs/language/reference.md#names-and-identifiers), use `PascalCase` for types and `snake_case` for functions, variables, fields, modules, enum cases and constants. For example, `DecodeError.missing_length` names a case of `DecodeError`.
+By [convention](docs/reference.md#names-and-identifiers), use `PascalCase` for types and `snake_case` for functions, variables, fields, modules, enum cases and constants. For example, `DecodeError.missing_length` names a case of `DecodeError`.
 
 ### Calls and bindings
 
@@ -256,7 +256,7 @@ fn main() throws(IoError) {
 }
 ```
 
-Assume `File` and `IoError` are in scope. Methods have an implicit receiver. A name that could be both a field and something outside the method is an error; write `self.count` or rename. A plain method reads, `edit fn` mutates and `take fn close()` consumes even on failure. Use `Type.member` for associated operations, `value.member` for instance access and `module.name` for imported declarations. Hosted fallible main reports an unhandled error and exits with status 1 after normal cleanup. Success exits with 0. See [entry points](docs/language/reference.md#the-main-function).
+Assume `File` and `IoError` are in scope. Methods have an implicit receiver. A name that could be both a field and something outside the method is an error; write `self.count` or rename. A plain method reads, `edit fn` mutates and `take fn close()` consumes even on failure. Use `Type.member` for associated operations, `value.member` for instance access and `module.name` for imported declarations. Hosted fallible main reports an unhandled error and exits with status 1 after normal cleanup. Success exits with 0. See [entry points](docs/reference.md#the-main-function).
 
 ```text
 struct UserId { value: u64 }
@@ -612,7 +612,7 @@ Use generated inputs to test the parser, type checker and decoder. Compare the d
 
 ## Language and library priorities
 
-[Feature decisions](docs/language/features.md) tracks the C# 12–14 and C++11–26 options, their costs, alternatives and validation. These are Nex language and library influences. The compiler stays on C++23.
+[Feature decisions](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) tracks the C# 12–14 and C++11–26 options, their costs, alternatives and validation. These are Nex language and library influences. The compiler stays on C++23.
 
 - **Core.** Specify evaluation order, direct construction, checked arithmetic, borrowed UTF-8, contextual literals and precise cleanup before optimizing. Prefer declared interfaces and static calls. Keep implicit conversions limited to safe built-in borrows and literal typing.
 - **Prototype.** Test bounded constant evaluation, fixed-capacity collections, allocation-free parsing and formatting, allocator failure, caller locations and a single-file workflow. Prioritize actual users of each API.
@@ -650,7 +650,7 @@ Before declaring a stable release, document language compatibility, package vers
 
 ## Design references
 
-The [feature catalogue](docs/language/features.md) records the costs and priorities of proposed features. [ADR 0002](docs/decisions/0002-cpp23-compiler.md) explains the compiler toolchain choice.
+The [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) records the costs and priorities of proposed features. [ADR 0002](docs/decisions/0002-cpp23-compiler.md) explains the compiler toolchain choice.
 
 - *Systems Language Feature Cost Analysis* surveys candidate features and language ecosystems.
 - *Language Design Review* checks central claims, identifies misleading comparisons and proposes experiments.

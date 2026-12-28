@@ -25,7 +25,7 @@ The original decoder spelled out result wrappers and left several call forms uns
 
 Explicit transfer markers improve local auditability but add noise to method chains. Preserve source ranges for implicit transfers and show them in diagnostics. An ignore method would compete with ordinary user methods. Unwinding would add a second failure path. One dot keeps access syntax uniform. Resolve the left operand to determine whether the member belongs to a module, a type or an instance.
 
-The [reference](../language/reference.md) gives examples and labels proposed details. The [feature catalogue](../language/features.md) records priorities, including deferred alternatives. This record accepts the decisions in the table. It does not approve every optional library API, new keyword or future execution model. [ADR 0002](0002-cpp23-compiler.md) still governs the compiler toolchain.
+The [reference](../reference.md) gives examples and labels proposed details. The [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) records priorities, including deferred alternatives. This record accepts the decisions in the table. It does not approve every optional library API, new keyword or future execution model. [ADR 0002](0002-cpp23-compiler.md) still governs the compiler toolchain.
 
 ## Verification
 

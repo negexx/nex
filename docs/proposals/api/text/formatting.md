@@ -1,6 +1,6 @@
 # Formatting
 
-**Status:** proposed, not implemented · **Rating:** not rated; [#75](../../../language/feature-review.md#75-checked-formatting-to-a-writer-p2), [#76](../../../language/feature-review.md#76-formatting-into-fixed-storage-p2), [#77](../../../language/feature-review.md#77-explicit-owned-formatting-p2) and [#78](../../../language/feature-review.md#78-named-interpolation-inside-format-calls-p2) are P2. It is not approved until it has been measured and optimized for speed and memory. Nothing here binds the project unless an accepted decision record says so.
+**Status:** proposed, not implemented · **Rating:** not rated; [#75](../../feature-review.md#75-checked-formatting-to-a-writer-p2), [#76](../../feature-review.md#76-formatting-into-fixed-storage-p2), [#77](../../feature-review.md#77-explicit-owned-formatting-p2) and [#78](../../feature-review.md#78-named-interpolation-inside-format-calls-p2) are P2. It is not approved until it has been measured and optimized for speed and memory. Nothing here binds the project unless an accepted decision record says so.
 
 ## What it is
 
@@ -76,7 +76,7 @@ out.append(f"at {p}")?          // "at (3, 4)"
 print(f"at {p}")                // no String is built
 ```
 
-`Show` is a [declared interface](../../../language/reference.md#conformance), like any other: a type with a matching `show` method that does not declare `Show` cannot fill a hole. `TextOut` is a built-in destination: a `String`, a fixed buffer or the console. It has `append` for a `str` or an `f"..."`. Writing to it, not to a `String`, keeps `print` free of allocation. Its exact surface, and what `print` does with a `WriteError`, are open.
+`Show` is a [declared interface](../../../reference.md#conformance), like any other: a type with a matching `show` method that does not declare `Show` cannot fill a hole. `TextOut` is a built-in destination: a `String`, a fixed buffer or the console. It has `append` for a `str` or an `f"..."`. Writing to it, not to a `String`, keeps `print` free of allocation. Its exact surface, and what `print` does with a `WriteError`, are open.
 
 ## Compared
 
