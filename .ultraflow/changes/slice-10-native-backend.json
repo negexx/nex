@@ -807,11 +807,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "low"
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0ca75b2b-d670-4251-be02-cea6d7c11510",
+      "evidence": "ac0958c and 4590ac9; ctest NativeLines|Link|Agree 81/81, format-check clean; worker: Native|BuildCommand 226/226, other non-slow 2808/2808, tidy clean; ultraflow:reviewer FAIL (2 majors) then PASS"
     },
     {
       "id": "t24",
@@ -1496,6 +1500,23 @@
       "action": "done",
       "key": "t22",
       "note": "ec1a6da plus review tests; ctest NativeForms|BuildCommand 20/20, format-check clean, tidy clean on the changed test; worker: LLVM-free BuildCommand passed; ultraflow:reviewer PASS, both minor test gaps closed"
+    },
+    {
+      "at": "2026-12-28T07:21:40.520Z",
+      "action": "start",
+      "key": "t23"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T08:23:08.186Z",
+      "key": "t23",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T08:23:12.221Z",
+      "action": "done",
+      "key": "t23",
+      "note": "ac0958c and 4590ac9; ctest NativeLines|Link|Agree 81/81, format-check clean; worker: Native|BuildCommand 226/226, other non-slow 2808/2808, tidy clean; ultraflow:reviewer FAIL (2 majors) then PASS"
     }
   ],
   "challengeRequired": true,
