@@ -52,12 +52,12 @@ using ir::eval::parts;
 [[nodiscard]] inline Case run_of(std::string_view name, Arguments arguments, std::string_view end,
                                  const std::vector<std::string_view>& events,
                                  Strings storage = {}) {
-    return {.name = name,
+    return {.name = std::string{name},
             .source = {},
             .function = events.front(),
             .arguments = std::move(arguments),
             .script = {},
-            .expected_end = end,
+            .expected_end = std::string{end},
             .expected_events = events_of(events),
             .expected_storage = std::move(storage)};
 }

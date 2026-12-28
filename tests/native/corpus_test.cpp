@@ -1,6 +1,6 @@
 // The conformance corpus as native code (NAT-AGREE): corpus_list.hpp has every program that the
 // checker accepts, the listed ones are built and run in both profiles against the interpreter, and
-// the number of all cases that must agree is pinned.
+// the number of runs is pinned.
 #include "accepted_programs.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "frontend/diagnostic_list.hpp"
@@ -9,7 +9,6 @@
 #include "lower_fixture.hpp"
 #include "names/package.hpp"
 #include "names_fixture.hpp"
-#include "native/agree_cases.hpp"
 #include "native/corpus_list.hpp"
 #include "native/harness.hpp"
 #include "repo_root.hpp"
@@ -22,10 +21,6 @@
 #include <cstddef>
 #include <filesystem>
 #include <format>
-#include <fstream>
-#include <ios>
-#include <iterator>
-#include <regex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -153,7 +148,8 @@ void expect_every_function_runs(const ir::Module& module, const Listed& entry,
 
 TEST(NativeCorpus, EveryBuiltProgramAgrees) {
     std::size_t built = 0;
-    for_each_accepted([&built](const std::string& id, const Made& made) {
+    std::size_t ran = 0;
+    for_each_accepted([&built, &ran](const std::string& id, const Made& made) {
         const auto entry = std::ranges::find(kPrograms, id, &Listed::program);
         // The test before this one reports what is not in the list.
         if (entry == kPrograms.end() || !entry->first.empty()) {
@@ -163,7 +159,7 @@ TEST(NativeCorpus, EveryBuiltProgramAgrees) {
         const std::vector<Case> runs = entry->runs == nullptr ? std::vector<Case>{} : entry->runs();
         expect_every_function_runs(made.lowered.module, *entry, runs);
         if (!runs.empty()) {
-            expect_agreement(made, runs);
+            ran += expect_agreement(made, runs);
             return;
         }
         for (const Profile profile : {Profile::debug, Profile::release}) {
@@ -172,6 +168,8 @@ TEST(NativeCorpus, EveryBuiltProgramAgrees) {
         }
     });
     EXPECT_EQ(built, std::ranges::count(kPrograms, std::string_view{}, &Listed::first));
+    // Another number says that runs were added or taken out on purpose.
+    EXPECT_EQ(ran, 70U);
 }
 
 // ----- The list finds what is wrong -----
@@ -209,91 +207,6 @@ TEST(NativeCorpus, FindsAnotherFirstDiagnostic) {
                                {.program = "pass/b/rev1", .first = ""}}),
               (Strings{"pass/a.nex gives 'NX1002' first, and is listed with ''",
                        "pass/b/rev1 gives '' first, and is listed with 'NX1001'"}));
-}
-
-// ----- The traps of a main -----
-
-TEST(NativeCorpus, EachKindOfTrapEndsAMain) { expect_agreement(cases::main_trap_cases()); }
-
-// ----- The number of cases -----
-
-[[nodiscard]] std::string text_of(std::string_view name) {
-    std::ifstream file(nex_test::repo_root() / "tests" / "native" / name, std::ios::binary);
-    std::string text{std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
-    EXPECT_FALSE(text.empty()) << name;
-    return text;
-}
-
-// A change of a number here says that cases were added or taken out on purpose.
-TEST(NativeCorpus, TheNumberOfAgreementCasesIsPinned) {
-    Strings counted;
-    for (const auto& [name, count] : cases::groups()) {
-        counted.push_back(std::format("{} {}", name, count));
-    }
-    EXPECT_EQ(counted, (Strings{"signed_cases 160",
-                                "unsigned_cases 90",
-                                "value_cases 12",
-                                "call_cases 10",
-                                "decoder_cases 4",
-                                "first_byte_cases 256",
-                                "struct_cases 7",
-                                "array_cases 7",
-                                "view_cases 15",
-                                "more_view_cases 5",
-                                "enum_cases 14",
-                                "result_cases 11",
-                                "get_cases 7",
-                                "cut_cases 169",
-                                "text_cases 12",
-                                "constant_cases 15",
-                                "nothing_cases 3",
-                                "many_cases 4",
-                                "binding_programs 12",
-                                "move_programs 18",
-                                "temporary_programs 20",
-                                "handler_programs 8",
-                                "store_programs 8",
-                                "part_store_programs 9",
-                                "temporary_store_program 4",
-                                "error_programs 11",
-                                "part_programs 15",
-                                "wide_tag_program 2",
-                                "held_programs 4",
-                                "main_trap_cases 5"}));
-    std::size_t in_corpus = 0;
-    for (const Listed& entry : kPrograms) {
-        in_corpus += entry.runs == nullptr ? 0 : entry.runs().size();
-    }
-    EXPECT_EQ(in_corpus, 70U);
-}
-
-// A list of cases that no test runs, or that is not counted, would leave the number as it is. So
-// each function of agree_cases.hpp that gives cases is in groups() and in a test, and no test of
-// them is switched off.
-TEST(NativeCorpus, EveryGroupOfCasesIsCountedAndRun) {
-    const std::string source = text_of("agree_cases.hpp");
-    const std::string tests = text_of("agree_test.cpp") + text_of("corpus_test.cpp");
-    const std::regex gives{
-        R"re(inline (?:std::vector<Case>|std::vector<FileProgram>|FileProgram) (\w+)\()re"};
-    Strings declared;
-    for (std::sregex_iterator at{source.begin(), source.end(), gives}, end; at != end; ++at) {
-        const std::string name = (*at)[1];
-        // It makes the cases of any program.
-        if (name != "file_cases") {
-            declared.push_back(name);
-        }
-    }
-    Strings counted;
-    std::ranges::transform(cases::groups(), std::back_inserter(counted), &cases::Group::name);
-    EXPECT_EQ(counted, declared);
-    for (const std::string& name : declared) {
-        EXPECT_TRUE(tests.contains(std::format("cases::{}(", name))) << "no test runs " << name;
-    }
-    // Without the name whole, as this file is read too.
-    for (const std::string& off :
-         {std::format("DISABLED{}", '_'), std::format("GTEST{}SKIP", '_')}) {
-        EXPECT_FALSE(tests.contains(off)) << off;
-    }
 }
 
 }  // namespace

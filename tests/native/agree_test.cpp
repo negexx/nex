@@ -12,6 +12,7 @@
 #include "native/agree_cases.hpp"
 #include "native/harness.hpp"
 #include "native/image.hpp"
+#include "native/slice9_list.hpp"
 #include "repo_root.hpp"
 #include "runtime/nex_rt.hpp"
 #include "temp_directory.hpp"
@@ -25,12 +26,15 @@
 #include <cstdint>
 #include <expected>
 #include <filesystem>
+#include <format>
 #include <fstream>
 #include <functional>
 #include <initializer_list>
 #include <ios>
 #include <iterator>
 #include <memory>
+#include <ostream>
+#include <regex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -379,25 +383,7 @@ TEST(NativeImage, RelocationWritesTheAddress) {
     EXPECT_EQ(image.bytes, bytes_of({0, 0x09, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0}));
 }
 
-// ----- NativeAgree: cases that must agree -----
-
-TEST(NativeAgree, SignedArithmeticAtTheEdgesOfEachWidth) {
-    for (const cases::Signed& of : cases::kSigned) {
-        SCOPED_TRACE(of.type);
-        expect_agreement(cases::signed_cases(of, cases::arithmetic_source(of.type, true)));
-    }
-}
-
-TEST(NativeAgree, UnsignedArithmeticAtTheEdgesOfEachWidth) {
-    for (const cases::Unsigned& of : cases::kUnsigned) {
-        SCOPED_TRACE(of.type);
-        expect_agreement(cases::unsigned_cases(of, cases::arithmetic_source(of.type, false)));
-    }
-}
-
-TEST(NativeAgree, ValuesConversionsAndArguments) { expect_agreement(cases::value_cases()); }
-
-TEST(NativeAgree, CallsControlFlowAndTheirEvents) { expect_agreement(cases::call_cases()); }
+// ----- NativeAgreement: cases that must agree -----
 
 // Without its tests, which use expect.
 [[nodiscard]] std::string decoder() {
@@ -408,97 +394,385 @@ TEST(NativeAgree, CallsControlFlowAndTheirEvents) { expect_agreement(cases::call
     return source.substr(0, source.find("\ntest "));
 }
 
-TEST(NativeAgree, TheFourRowsOfTheDecoder) { expect_agreement(cases::decoder_cases(decoder())); }
-
-TEST(NativeAgree, TheDecoderOnEveryFirstByte) {
-    const std::string source = decoder();
-    const std::vector<cases::FirstByte> rows = cases::first_bytes();
-    ASSERT_EQ(rows.size(), 256U);
-    expect_agreement(cases::first_byte_cases(source, rows));
-}
-
-TEST(NativeAgree, StructsAndResultsThatAliasTheirArguments) {
-    expect_agreement(cases::struct_cases());
-}
-
-TEST(NativeAgree, ArraysSpreadsAndElements) { expect_agreement(cases::array_cases()); }
-
-TEST(NativeAgree, BoundsOfViews) { expect_agreement(cases::view_cases()); }
-
-TEST(NativeAgree, ViewsOfArraysAndWritesThroughThem) { expect_agreement(cases::more_view_cases()); }
-
-TEST(NativeAgree, EnumsAndTheirPayloads) { expect_agreement(cases::enum_cases()); }
-
-TEST(NativeAgree, ResultsAndOptionsInEachOther) { expect_agreement(cases::result_cases()); }
-
-TEST(NativeAgree, AGetGivesAnElementOrNone) { expect_agreement(cases::get_cases()); }
-
-TEST(NativeAgree, EveryCutOfAStr) {
-    const std::vector<cases::CutEnd> rows = cases::cut_ends();
-    ASSERT_EQ(rows.size(), 169U);
-    expect_agreement(cases::cut_cases(rows));
-}
-
-TEST(NativeAgree, PartsOfTexts) { expect_agreement(cases::text_cases()); }
-
-TEST(NativeAgree, ConstantsAndViewsOfThem) { expect_agreement(cases::constant_cases()); }
-
-TEST(NativeAgree, WhatTakesNoSpace) { expect_agreement(cases::nothing_cases()); }
-
-TEST(NativeAgree, ATagOfTwoBytes) {
-    const std::string source = cases::many_source();
-    expect_agreement(cases::many_cases(source));
-}
-
-// ----- NativeAgree: File -----
-
-void expect_file_agreement(std::span<const cases::FileProgram> programs) {
-    for (const cases::FileProgram& of : programs) {
-        SCOPED_TRACE(of.program);
-        const std::string source = cases::source_of(of);
-        expect_agreement(cases::file_cases(source, of.runs));
+[[nodiscard]] std::vector<Case> all_signed_cases() {
+    std::vector<Case> all;
+    for (const cases::Signed& of : cases::kSigned) {
+        all.append_range(cases::signed_cases(of, cases::arithmetic_source(of.type, true)));
     }
+    return all;
 }
 
-TEST(NativeAgree, CleanupOfBindingsAndParameters) {
-    expect_file_agreement(cases::binding_programs());
+[[nodiscard]] std::vector<Case> all_unsigned_cases() {
+    std::vector<Case> all;
+    for (const cases::Unsigned& of : cases::kUnsigned) {
+        all.append_range(cases::unsigned_cases(of, cases::arithmetic_source(of.type, false)));
+    }
+    return all;
 }
 
-TEST(NativeAgree, CleanupOfWhatIsMovedOnSomePaths) {
-    expect_file_agreement(cases::move_programs());
-}
+[[nodiscard]] Made checked(const std::string& source) { return lower_fixture::made_one(source); }
 
-TEST(NativeAgree, CleanupOfTemporaries) { expect_file_agreement(cases::temporary_programs()); }
-
-TEST(NativeAgree, CleanupOfTheErrorOfAHandler) { expect_file_agreement(cases::handler_programs()); }
-
-TEST(NativeAgree, CleanupAtAStore) { expect_file_agreement(cases::store_programs()); }
-
-TEST(NativeAgree, CleanupAtAStoreToAPart) { expect_file_agreement(cases::part_store_programs()); }
-
-TEST(NativeAgree, CleanupAtAStoreToATemporary) {
-    const cases::FileProgram of = cases::temporary_store_program();
-    const std::string source = cases::source_of(of);
+// The ownership check rejects a write to a temporary, so this is without it.
+[[nodiscard]] Made unchecked(const std::string& source) {
     Made made{.typed = analysis_fixture::type_check({{.path = "main", .text = source}},
                                                     {.keep_constants = true}),
               .lowered = {}};
     const auto& [checked, analysis] = made.typed;
     auto lowering = lower::lower(checked.map, checked.package, checked.resolution, analysis);
-    ASSERT_TRUE(lowering.has_value()) << lowering.error();
+    if (!lowering) {
+        ADD_FAILURE() << lowering.error();
+        return made;
+    }
     made.lowered = *std::move(lowering);
-    expect_agreement(made, cases::file_cases(source, of.runs));
+    return made;
 }
 
-TEST(NativeAgree, CleanupOfErrorsAndResults) { expect_file_agreement(cases::error_programs()); }
-
-TEST(NativeAgree, CleanupOfThePartsOfAValue) { expect_file_agreement(cases::part_programs()); }
-
-TEST(NativeAgree, CleanupByATagOfTwoBytes) {
-    const cases::FileProgram of = cases::wide_tag_program();
-    expect_file_agreement({&of, 1});
+[[nodiscard]] Made with_math(const std::string& source) {
+    return lower_fixture::made(
+        {{.path = "main", .text = source}, {.path = "math", .text = std::string{slice9::kMath}}});
 }
 
-TEST(NativeAgree, ATrapCleansNothing) { expect_file_agreement(cases::held_programs()); }
+struct Group {
+    std::string_view name;
+    // How many there are. Another number says that cases were added or taken out on purpose.
+    std::size_t count{};
+    std::vector<Case> (*cases)() = nullptr;
+    Made (*lowering)(const std::string&) = checked;
+
+    friend std::ostream& operator<<(std::ostream& out, const Group& of) { return out << of.name; }
+};
+
+// Every case that must agree, besides those of the corpus: a test for each group runs it and
+// compares the number that ran.
+constexpr std::array kGroups{
+    Group{.name = "signed_cases", .count = 160, .cases = all_signed_cases},
+    Group{.name = "unsigned_cases", .count = 90, .cases = all_unsigned_cases},
+    Group{.name = "value_cases", .count = 12, .cases = cases::value_cases},
+    Group{.name = "call_cases", .count = 10, .cases = cases::call_cases},
+    Group{.name = "decoder_cases",
+          .count = 4,
+          .cases = [] { return cases::decoder_cases(decoder()); }},
+    Group{.name = "first_byte_cases",
+          .count = 256,
+          .cases = [] { return cases::first_byte_cases(decoder(), cases::first_bytes()); }},
+    Group{.name = "lone_byte_cases",
+          .count = 256,
+          .cases = [] { return cases::lone_byte_cases(decoder()); }},
+    Group{.name = "struct_cases", .count = 7, .cases = cases::struct_cases},
+    Group{.name = "array_cases", .count = 7, .cases = cases::array_cases},
+    Group{.name = "view_cases", .count = 15, .cases = cases::view_cases},
+    Group{.name = "more_view_cases", .count = 5, .cases = cases::more_view_cases},
+    Group{.name = "enum_cases", .count = 14, .cases = cases::enum_cases},
+    Group{.name = "result_cases", .count = 11, .cases = cases::result_cases},
+    Group{.name = "get_cases", .count = 7, .cases = cases::get_cases},
+    Group{.name = "cut_cases",
+          .count = 169,
+          .cases = [] { return cases::cut_cases(cases::cut_ends()); }},
+    Group{.name = "text_cases", .count = 12, .cases = cases::text_cases},
+    Group{.name = "constant_cases", .count = 15, .cases = cases::constant_cases},
+    Group{.name = "nothing_cases", .count = 3, .cases = cases::nothing_cases},
+    Group{.name = "many_cases",
+          .count = 4,
+          .cases = [] { return cases::many_cases(cases::many_source()); }},
+    Group{.name = "binding_programs",
+          .count = 12,
+          .cases = [] { return cases::file_cases(cases::binding_programs()); }},
+    Group{.name = "move_programs",
+          .count = 18,
+          .cases = [] { return cases::file_cases(cases::move_programs()); }},
+    Group{.name = "temporary_programs",
+          .count = 20,
+          .cases = [] { return cases::file_cases(cases::temporary_programs()); }},
+    Group{.name = "handler_programs",
+          .count = 8,
+          .cases = [] { return cases::file_cases(cases::handler_programs()); }},
+    Group{.name = "store_programs",
+          .count = 8,
+          .cases = [] { return cases::file_cases(cases::store_programs()); }},
+    Group{.name = "part_store_programs",
+          .count = 9,
+          .cases = [] { return cases::file_cases(cases::part_store_programs()); }},
+    Group{.name = "temporary_store_program",
+          .count = 4,
+          .cases = [] { return cases::file_cases(cases::temporary_store_program()); },
+          .lowering = unchecked},
+    Group{.name = "error_programs",
+          .count = 11,
+          .cases = [] { return cases::file_cases(cases::error_programs()); }},
+    Group{.name = "part_programs",
+          .count = 15,
+          .cases = [] { return cases::file_cases(cases::part_programs()); }},
+    Group{.name = "wide_tag_program",
+          .count = 2,
+          .cases = [] { return cases::file_cases(cases::wide_tag_program()); }},
+    Group{.name = "held_programs",
+          .count = 4,
+          .cases = [] { return cases::file_cases(cases::held_programs()); }},
+    Group{.name = "control_cases", .count = 2, .cases = cases::control_cases},
+    Group{.name = "main_trap_cases", .count = 5, .cases = cases::main_trap_cases},
+    Group{.name = "scalar_programs",
+          .count = 21,
+          .cases = [] { return slice9::cases_of(slice9::scalar_programs()); }},
+    Group{.name = "control_programs",
+          .count = 27,
+          .cases = [] { return slice9::cases_of(slice9::control_programs()); }},
+    Group{.name = "index_programs",
+          .count = 25,
+          .cases = [] { return slice9::cases_of(slice9::index_programs()); }},
+    Group{.name = "str_programs",
+          .count = 69,
+          .cases = [] { return slice9::cases_of(slice9::str_programs()); }},
+    Group{.name = "constant_programs",
+          .count = 17,
+          .cases = [] { return slice9::cases_of(slice9::constant_programs()); }},
+    Group{.name = "deep_programs",
+          .count = 1,
+          .cases = [] { return slice9::cases_of(slice9::deep_programs()); }},
+    Group{.name = "aggregate_programs",
+          .count = 25,
+          .cases = [] { return slice9::cases_of(slice9::aggregate_programs()); }},
+    Group{.name = "temporary_write_program",
+          .count = 1,
+          .cases = [] { return slice9::cases_of(slice9::temporary_write_program()); },
+          .lowering = unchecked},
+    Group{.name = "result_programs",
+          .count = 18,
+          .cases = [] { return slice9::cases_of(slice9::result_programs()); }},
+    Group{.name = "struct_constant_programs",
+          .count = 9,
+          .cases = [] { return slice9::cases_of(slice9::struct_constant_programs()); }},
+    Group{.name = "void_default_programs",
+          .count = 9,
+          .cases = [] { return slice9::cases_of(slice9::void_default_programs()); }},
+    Group{.name = "default_programs",
+          .count = 24,
+          .cases = [] { return slice9::cases_of(slice9::default_programs()); }},
+    Group{.name = "builtin_programs",
+          .count = 16,
+          .cases = [] { return slice9::cases_of(slice9::builtin_programs()); }},
+    Group{
+        .name = "module_cases", .count = 1, .cases = slice9::module_cases, .lowering = with_math}};
+
+class NativeAgreement : public testing::TestWithParam<Group> {};
+
+TEST_P(NativeAgreement, EveryCaseAgrees) {
+    EXPECT_EQ(expect_agreement(GetParam().cases(), GetParam().lowering), GetParam().count);
+}
+
+INSTANTIATE_TEST_SUITE_P(, NativeAgreement, testing::ValuesIn(kGroups),
+                         [](const auto& group) { return std::string{group.param.name}; });
+
+// ----- NativeAgree: nothing is left out of the groups -----
+
+[[nodiscard]] std::string source_of_test(std::string_view name) {
+    std::string text = contents_of((nex_test::repo_root() / "tests" / name).string());
+    EXPECT_FALSE(text.empty()) << name;
+    return text;
+}
+
+[[nodiscard]] std::size_t times(std::string_view text, std::string_view word) {
+    std::size_t found = 0;
+    for (std::size_t at = text.find(word); at != std::string_view::npos;
+         at = text.find(word, at + 1)) {
+        ++found;
+    }
+    return found;
+}
+
+// The functions of a file that give cases, without the two that make the cases of any program.
+[[nodiscard]] Strings lists_in(std::string_view file) {
+    static const std::regex gives{
+        R"re(inline std::vector<(?:Case|FileProgram|Program)> (?!file_cases|cases_of)(\w+)\()re"};
+    const std::string source = source_of_test(file);
+    Strings lists;
+    for (std::sregex_iterator at{source.begin(), source.end(), gives}, end; at != end; ++at) {
+        lists.push_back((*at)[1]);
+    }
+    return lists;
+}
+
+// A function that gives cases and is in no group would run nowhere.
+TEST(NativeAgree, EveryListOfCasesIsAGroup) {
+    const std::string tests = source_of_test("native/agree_test.cpp");
+    Strings lists = lists_in("native/agree_cases.hpp");
+    lists.append_range(lists_in("native/slice9_list.hpp"));
+    EXPECT_GE(lists.size(), 46U);
+    for (const std::string& name : lists) {
+        EXPECT_TRUE(std::ranges::contains(kGroups, name, &Group::name)) << name;
+        EXPECT_TRUE(tests.contains(std::format("::{}", name))) << name;
+    }
+}
+
+// Cases that another test compares would not be counted. The words are not whole here, as this
+// file is read too.
+TEST(NativeAgree, OnlyTheCountedTestsCompareCases) {
+    for (const std::string_view file : {"native/agree_test.cpp", "native/corpus_test.cpp"}) {
+        const std::string tests = source_of_test(file);
+        EXPECT_EQ(times(tests, std::format("expect{}agreement(", '_')), 1U) << file;
+        EXPECT_EQ(times(tests, std::format("DISABLED{}", '_')), 0U) << file;
+        EXPECT_EQ(times(tests, std::format("GTEST{}SKIP", '_')), 0U) << file;
+    }
+}
+
+// ----- NativeAgree: every test of the lowering is in the list -----
+
+struct FoundTest {
+    std::string name;
+    std::string body;
+};
+
+// The tests in the text of a file. The body ends at the first line that is a } alone.
+[[nodiscard]] std::vector<FoundTest> tests_in(const std::string& source) {
+    static const std::regex head{R"re((?:^|\n)TEST(?:_F|_P)?\(\s*(\w+)\s*,\s*(\w+)\s*\))re"};
+    std::vector<FoundTest> found;
+    for (std::sregex_iterator at{source.begin(), source.end(), head}, end; at != end; ++at) {
+        const auto from = static_cast<std::size_t>(at->position() + at->length());
+        found.push_back({.name = std::format("{}.{}", (*at)[1].str(), (*at)[2].str()),
+                         .body = source.substr(from, source.find("\n}\n", from) - from)});
+    }
+    return found;
+}
+
+[[nodiscard]] std::vector<FoundTest> lowering_tests() {
+    std::vector<FoundTest> found;
+    for (const auto& file :
+         std::filesystem::directory_iterator{nex_test::repo_root() / "tests" / "unit"}) {
+        const std::string name = file.path().filename().string();
+        if (name.starts_with("lower_") && name.ends_with("_test.cpp")) {
+            found.append_range(tests_in(contents_of(file.path().string())));
+        }
+    }
+    return found;
+}
+
+// By the names of the helpers of those files that run a function in the interpreter.
+[[nodiscard]] bool runs_a_program(std::string_view body) {
+    constexpr std::array<std::string_view, 9> kRuns{
+        "run(",      "run_test(",   "result_of(",
+        "value_of(", "calls_in(",   "reserves(",
+        "cleaned(",  "expect_run(", "expect_one_bound_cuts("};
+    return std::ranges::any_of(kRuns,
+                               [body](std::string_view word) { return body.contains(word); });
+}
+
+// What an entry can name: each group, and each of its cases.
+[[nodiscard]] Strings named_cases() {
+    Strings names;
+    for (const Group& group : kGroups) {
+        names.emplace_back(group.name);
+        for (const Case& of : group.cases()) {
+            names.push_back(std::format("{}: {}", group.name, of.name));
+        }
+    }
+    return names;
+}
+
+// What is wrong with an entry for a test that was found.
+[[nodiscard]] Strings faults_of(const slice9::Listed& entry, const FoundTest& test,
+                                const Strings& cases) {
+    Strings faults;
+    if (entry.native.empty() && entry.why_not.empty()) {
+        faults.push_back(std::format("{} has no case and no reason", test.name));
+    }
+    if (runs_a_program(test.body) == (entry.why_not == slice9::kNoRun)) {
+        faults.push_back(
+            std::format("{} is listed wrongly as one that {}", test.name,
+                        entry.why_not == slice9::kNoRun ? "runs no program" : "runs a program"));
+    }
+    for (const std::string& native : entry.native) {
+        if (!std::ranges::contains(cases, native)) {
+            faults.push_back(std::format("{} names no case: {}", test.name, native));
+        }
+    }
+    return faults;
+}
+
+// None: each test is there once, with cases that exist or with a reason, and nothing else is.
+[[nodiscard]] Strings faults_of(const std::vector<slice9::Listed>& list,
+                                const std::vector<FoundTest>& found, const Strings& cases) {
+    Strings faults;
+    for (const FoundTest& test : found) {
+        const auto count = std::ranges::count(list, test.name, &slice9::Listed::test);
+        if (count != 1) {
+            faults.push_back(std::format("{} is listed {} times", test.name, count));
+            continue;
+        }
+        faults.append_range(
+            faults_of(*std::ranges::find(list, test.name, &slice9::Listed::test), test, cases));
+    }
+    for (const slice9::Listed& entry : list) {
+        if (!std::ranges::contains(found, entry.test, &FoundTest::name)) {
+            faults.push_back(std::format("{} is no test", entry.test));
+        }
+    }
+    return faults;
+}
+
+TEST(NativeAgree, EveryTestOfTheLoweringIsListedOnce) {
+    const std::vector<FoundTest> found = lowering_tests();
+    EXPECT_GE(found.size(), 167U);
+    EXPECT_EQ(faults_of(slice9::tests(), found, named_cases()), Strings{});
+}
+
+// A copy that no entry names would be of a test that is gone.
+TEST(NativeAgree, EveryCopiedProgramIsListed) {
+    const std::vector<slice9::Listed> list = slice9::tests();
+    for (const std::string& name : named_cases()) {
+        if (name.contains(": Lower")) {
+            EXPECT_TRUE(std::ranges::any_of(list, [&name](const slice9::Listed& entry) {
+                return std::ranges::contains(entry.native, name);
+            })) << name;
+        }
+    }
+}
+
+[[nodiscard]] std::vector<slice9::Listed> two_listed() {
+    return {{.test = "Lower.Runs", .native = {"some_cases: one"}, .why_not = {}},
+            {.test = "Lower.Prints", .native = {}, .why_not = slice9::kNoRun}};
+}
+
+constexpr std::string_view kTwoTests{"TEST(Lower, Runs) {\n    run(made);\n}\n\n"
+                                     "TEST(Lower,\n     Prints) {\n    print(made);\n}\n"};
+
+[[nodiscard]] Strings faults_with(const std::vector<slice9::Listed>& list,
+                                  std::string_view source) {
+    return faults_of(list, tests_in(std::string{source}), {"some_cases", "some_cases: one"});
+}
+
+TEST(NativeAgree, AListOfTestsThatIsRightHasNoFaults) {
+    EXPECT_EQ(faults_with(two_listed(), kTwoTests), Strings{});
+}
+
+TEST(NativeAgree, FindsATestThatIsNotListedOrTwice) {
+    EXPECT_EQ(faults_with(two_listed(),
+                          std::format("{}TEST(Lower, More) {{\n    run(made);\n}}\n", kTwoTests)),
+              Strings{"Lower.More is listed 0 times"});
+    std::vector<slice9::Listed> twice = two_listed();
+    twice.push_back(twice.front());
+    EXPECT_EQ(faults_with(twice, kTwoTests), Strings{"Lower.Runs is listed 2 times"});
+}
+
+TEST(NativeAgree, FindsAnEntryOfNoTest) {
+    std::vector<slice9::Listed> stale = two_listed();
+    stale.push_back({.test = "Lower.Gone", .native = {}, .why_not = slice9::kBuffer});
+    EXPECT_EQ(faults_with(stale, kTwoTests), Strings{"Lower.Gone is no test"});
+}
+
+TEST(NativeAgree, FindsAnEntryWithoutItsCaseOrReason) {
+    std::vector<slice9::Listed> list = two_listed();
+    list.front().native = {"some_cases: another"};
+    EXPECT_EQ(faults_with(list, kTwoTests),
+              Strings{"Lower.Runs names no case: some_cases: another"});
+    list.front().native = {};
+    EXPECT_EQ(faults_with(list, kTwoTests), Strings{"Lower.Runs has no case and no reason"});
+}
+
+TEST(NativeAgree, FindsATestThatRunsAProgramAfterAll) {
+    std::vector<slice9::Listed> list = two_listed();
+    list.front() = {.test = "Lower.Runs", .native = {}, .why_not = slice9::kNoRun};
+    EXPECT_EQ(faults_with(list, kTwoTests),
+              Strings{"Lower.Runs is listed wrongly as one that runs no program"});
+}
 
 // ----- NativeAgree: the comparison finds what is wrong -----
 
@@ -507,8 +781,7 @@ constexpr std::array kProfiles{Profile::debug, Profile::release};
 // main.f(9) as native code of one source and in the interpreter from another, against what the
 // second one does: the result 3, after the calls of a and b. Both profiles find the same.
 [[nodiscard]] Strings found_between(std::string_view native, std::string_view interpreted) {
-    const Case of = cases::scalar_case("control", interpreted, "main.f", {number(9)}, "3",
-                                       {"called main.f", "called main.a", "called main.b"});
+    const Case of = cases::control_cases().front();
     const Made one = lower_fixture::made_one(std::string{native});
     const Made other = lower_fixture::made_one(std::string{interpreted});
     const NativeOutcome expected = run_interpreted(other, of);
@@ -517,19 +790,15 @@ constexpr std::array kProfiles{Profile::debug, Profile::release};
     return found;
 }
 
-constexpr std::string_view kControl{"fn a(n: u8) -> u8 { return n }\n"
-                                    "fn b(n: u8) -> u8 { return n / 3 }\n"
-                                    "fn f(n: u8) -> u8 { return a(n) / b(n) }\n"};
-
 TEST(NativeAgree, FindsNothingBetweenOneSourceAndItself) {
-    EXPECT_EQ(found_between(kControl, kControl), Strings{});
+    EXPECT_EQ(found_between(cases::kControl, cases::kControl), Strings{});
 }
 
 TEST(NativeAgree, FindsAWrongResult) {
     EXPECT_EQ(found_between("fn a(n: u8) -> u8 { return n }\n"
                             "fn b(n: u8) -> u8 { return n / 3 }\n"
                             "fn f(n: u8) -> u8 { return a(n) - b(n) }\n",
-                            kControl),
+                            cases::kControl),
               (Strings{"end: native code gives 6, the interpreter 3",
                        "end: native code gives 6, expected 3"}));
 }
@@ -538,7 +807,7 @@ TEST(NativeAgree, FindsAWrongOrderOfEvents) {
     EXPECT_EQ(found_between("fn a(n: u8) -> u8 { return n }\n"
                             "fn b(n: u8) -> u8 { return n / 3 }\n"
                             "fn f(n: u8) -> u8 { return 9 / (b(n) * a(n) / 9) }\n",
-                            kControl),
+                            cases::kControl),
               (Strings{"events: native code gives (called main.f; called main.b; called main.a), "
                        "the interpreter (called main.f; called main.a; called main.b)",
                        "events: native code gives (called main.f; called main.b; called main.a), "
@@ -547,12 +816,10 @@ TEST(NativeAgree, FindsAWrongOrderOfEvents) {
 
 // The kind of a trap and each end of its range count.
 TEST(NativeAgree, FindsAWrongTrap) {
-    const std::string_view source{"fn f(n: u8) -> u8 { return n / 3 }\n"
-                                  "fn g(n: u8) -> u8 { return n + 255 }\n"};
-    const auto expecting = [source](std::string_view end) {
-        return cases::leaf_case("control", source, "main.g", {number(9)}, end);
+    const auto expecting = [](std::string_view end) {
+        return cases::leaf_case("control", cases::kControlTrap, "main.g", {number(9)}, end);
     };
-    const Made made = lower_fixture::made_one(std::string{source});
+    const Made made = lower_fixture::made_one(std::string{cases::kControlTrap});
     const std::string_view right{"trap overflow at main.nex:2:28-2:35"};
     const NativeOutcome native = run_native(made, expecting(right), Profile::debug);
     EXPECT_EQ(run_native(made, expecting(right), Profile::release).end, right);
@@ -570,7 +837,7 @@ TEST(NativeAgree, FindsAWrongTrap) {
 }
 
 TEST(NativeAgree, FindsAWrongStorage) {
-    const Case of = cases::leaf_case("control", kControl, "main.a", {number(9)}, "9");
+    const Case of = cases::leaf_case("control", cases::kControl, "main.a", {number(9)}, "9");
     const NativeOutcome right{.end = "9", .events = {"called main.a"}, .storage = {}};
     NativeOutcome wrong = right;
     wrong.storage = {"[1, 2]"};
