@@ -1853,7 +1853,7 @@ std::optional<std::size_t> label(std::span<char> storage, std::string_view name)
 }
 ```
 
-text.md spells this with an f literal and returns Option<str>.
+The [formatting proposal](../proposals/api/text/formatting.md) spells this with an f literal and returns Option<str>.
 
 ## #77 Explicit owned formatting (P2)
 

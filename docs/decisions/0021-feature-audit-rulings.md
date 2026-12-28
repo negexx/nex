@@ -9,7 +9,7 @@ The [feature audit](https://github.com/negexx/nex/blob/765a180/docs/reviews/feat
 
 ## Decision
 
-Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../language/operator-reference.md), [resource management and destructors](../language/resource-management-and-destructors.md), [text](../language/text.md) and [maps](../proposals/api/collections/map.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
+Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../language/operator-reference.md), [resource management and destructors](../language/resource-management-and-destructors.md), [text](../proposals/api/text/string.md) and [maps](../proposals/api/collections/map.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
 
 ### Calls, names and control flow
 

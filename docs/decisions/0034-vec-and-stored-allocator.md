@@ -7,7 +7,7 @@
 
 The growable contiguous owner is called `Buffer<T>` in the reference, the compiler, the corpus and [ADR 0021](0021-feature-audit-rulings.md) (rulings 9 and 37). The [slice 12 design](../proposals/api/collections/vec.md) proposes `Vec<T>`.
 
-The containers also disagree about allocators. The [design overview](../../Nex.md#memory-allocation-and-libraries) says to store a stable allocator handle in the owning container for the prototype. The drafts for [maps](../proposals/api/collections/map.md), [sets](../proposals/api/collections/set.md), [pools](../proposals/api/allocation/pool.md), [deques](../proposals/api/collections/deque.md), [priority queues](../proposals/api/collections/priority-queue.md), [sorted maps](../proposals/api/collections/sorted-map.md), [text](../language/text.md) and the older [buffer draft](../proposals/api/collections/vec.md) put it in the type, as `A: Allocator = Heap`, when this was written. One rule is needed before any of them is built.
+The containers also disagree about allocators. The [design overview](../../Nex.md#memory-allocation-and-libraries) says to store a stable allocator handle in the owning container for the prototype. The drafts for [maps](../proposals/api/collections/map.md), [sets](../proposals/api/collections/set.md), [pools](../proposals/api/allocation/pool.md), [deques](../proposals/api/collections/deque.md), [priority queues](../proposals/api/collections/priority-queue.md), [sorted maps](../proposals/api/collections/sorted-map.md), [text](../proposals/api/text/string.md) and the older [buffer draft](../proposals/api/collections/vec.md) put it in the type, as `A: Allocator = Heap`, when this was written. One rule is needed before any of them is built.
 
 ## Decision
 

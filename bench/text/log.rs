@@ -1,4 +1,4 @@
-// The example of text.md: total sizes per path, then a report.
+// The example of docs/proposals/api/text/string.md: total sizes per path, then a report.
 use crate::common::*;
 use crate::fmt::{put, put_u64, Text};
 use crate::parse::{mixed, swar};

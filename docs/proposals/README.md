@@ -2,11 +2,11 @@
 
 One row for every proposal. **Nothing here is binding** unless an [accepted decision record](../decisions) says so; what the language does today is in the [reference](../language/reference.md).
 
-> **In progress.** [Closures](language/closures.md), the [collection designs](api/collections/) and [allocation](api/allocation/) are in the new layout. The other links point to where each entry is now.
+> **In progress.** [Closures](language/closures.md), the [collection designs](api/collections/), [allocation](api/allocation/) and [text](api/text/) are in the new layout. The other links point to where each entry is now.
 
 **Keep** means the review found the language already has it, **P1** foundation work and **P2** follow-on work. **Core**, **Prototype**, **Later**, **Defer** and **Cut** are the feature catalogue's labels.
 
-[Language features](#language-features) (70) · [API proposals](#api-proposals) (47) · [Compiler and tools](#compiler-and-tools) (7)
+[Language features](#language-features) (70) · [API proposals](#api-proposals) (48) · [Compiler and tools](#compiler-and-tools) (7)
 
 A `#` number marks one of the 42 rated features.
 
@@ -157,13 +157,14 @@ A `#` number marks one of the 42 rated features.
 
 | Proposal | Rating | State |
 |---|---|---|
-| [Text](../language/text.md) | not rated | proposed |
+| [Strings](api/text/string.md) | not rated | proposed |
+| [Formatting](api/text/formatting.md) | not rated | proposed |
 | #75 [Checked formatting to a writer](../language/feature-review.md#75-checked-formatting-to-a-writer-p2) | P2 | not built |
 | #76 [Formatting into fixed storage](../language/feature-review.md#76-formatting-into-fixed-storage-p2) | P2 | not built |
 | #77 [Explicit owned formatting](../language/feature-review.md#77-explicit-owned-formatting-p2) | P2 | not built |
 | #78 [Named interpolation inside format calls](../language/feature-review.md#78-named-interpolation-inside-format-calls-p2) | P2 | not built |
 | [Text types and raw literals](../language/features.md) | Core | decided, not built |
-| [Parsing and formatting APIs](../language/features.md) | Prototype | proposed |
+| [Parsing and formatting APIs](api/text/parsing.md) | Prototype | proposed |
 
 ### Numbers, bytes and time
 
