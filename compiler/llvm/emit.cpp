@@ -1,7 +1,9 @@
 #include "ir/ir.hpp"
 #include "ir/layout.hpp"
 #include "llvm/function.hpp"
+#include "llvm/lines.hpp"
 #include "llvm/native.hpp"
+#include "llvm/optimize.hpp"
 #include "llvm/target.hpp"
 #include "support/source_map.hpp"
 
@@ -31,6 +33,7 @@
 #include <cstdlib>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -201,6 +204,9 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
     if (!machine) {
         return std::unexpected(machine.error());
     }
+    // The optimizer drops the llvm.trap behind a call that does not return. This ends the block
+    // with a ud2 all the same, so a trap whose runtime did return never runs on into other code.
+    (*machine)->Options.TrapUnreachable = true;
     std::string errors;
     llvm::LLVMContext context;
     collect_errors(context, errors);
@@ -218,14 +224,28 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
                     .cleanup = ir::CleanupMemo{module},
                     .drops = {},
                     .undefined_drops = {}};
+    std::optional<LineTables> lines;
+    if (options.profile == Profile::debug) {
+        program.lines = &lines.emplace(out, sources, options.path_prefix);
+    }
     if (const Done built = build(program, options.entry); !built) {
         return std::unexpected(built.error());
     }
     if (const Done added = add_test_code(program, options); !added) {
         return std::unexpected(added.error());
     }
+    if (lines) {
+        lines->finish();
+    }
     if (const Done verified = verify(out); !verified) {
         return std::unexpected(verified.error());
+    }
+    optimize(out, **machine, options.profile);
+    if (const Done verified = verify(out); !verified) {
+        return std::unexpected("after LLVM's passes, " + verified.error());
+    }
+    if (!errors.empty()) {
+        return std::unexpected("LLVM reports: " + errors);
     }
 
     llvm::SmallVector<char, 0> code;

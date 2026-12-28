@@ -68,6 +68,36 @@ namespace {
     return std::format("the IR of {} does not verify: {}", where, first.message);
 }
 
+// Whether each block is on the way out of more than one exit. An exit jumps into a chain of blocks
+// that end the scopes it leaves, and a chain block jumps to one that was made before it.
+[[nodiscard]] std::vector<bool> shared_exits(const flow::Graph& graph,
+                                             const std::vector<bool>& reached) {
+    std::vector<std::size_t> exits(graph.blocks.size());
+    // Adds to the chain block that a block jumps to, where it jumps to one.
+    const auto count = [&](std::size_t at, std::size_t of) {
+        const auto* jump = std::get_if<flow::Jump>(&graph.blocks[at].terminator);
+        if (reached[at] && jump != nullptr && graph.blocks[jump->target.index].chain) {
+            exits[jump->target.index] += of;
+        }
+    };
+    for (std::size_t at = 0; at < graph.blocks.size(); ++at) {
+        if (!graph.blocks[at].chain) {
+            count(at, 1);
+        }
+    }
+    // Then from each chain block to the next, which was made before it.
+    for (std::size_t at = graph.blocks.size(); at > 0; --at) {
+        if (graph.blocks[at - 1].chain) {
+            count(at - 1, exits[at - 1]);
+        }
+    }
+    std::vector<bool> shared(graph.blocks.size());
+    for (std::size_t at = 0; at < shared.size(); ++at) {
+        shared[at] = graph.blocks[at].chain && exits[at] > 1;
+    }
+    return shared;
+}
+
 }  // namespace
 
 Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
@@ -106,10 +136,40 @@ void Lowerer::declare_functions() {
         const names::ModuleId module{.index = at};
         for (const DeclId item : tree(module).items()) {
             const DeclId id = tree(module).declaration_of(item);
+            if (for_build_) {
+                report_exports(module, item);
+            }
             if (for_build_ && std::holds_alternative<TestDecl>(tree(module).decl(id).data)) {
                 continue;
             }
             declare_item(module, id);
+        }
+    }
+}
+
+// An export has no C symbol yet, so a build that passed one over could not be linked against.
+void Lowerer::report_exports(names::ModuleId module, DeclId item) {
+    const SyntaxTree& syntax = tree(module);
+    const auto look = [&](const auto& attributes) {
+        for (const auto& attribute : attributes) {
+            if (spelled(attribute.name) != "export") {
+                continue;
+            }
+            build_reports_.push_back({.code = kNotLowered,
+                                      .severity = Severity::error,
+                                      .message =
+                                          "@export is not lowered yet: a limit of this compiler, "
+                                          "not a rule of the language",
+                                      .primary = attribute.span,
+                                      .related = {},
+                                      .help = std::nullopt});
+        }
+    };
+    look(syntax.attributes_of(item));
+    if (const auto* structure =
+            std::get_if<StructId>(&syntax.decl(syntax.declaration_of(item)).data)) {
+        for (const MemberId member : syntax.list(syntax.struct_decl(*structure).members)) {
+            look(syntax.list(syntax.member(member).attributes));
         }
     }
 }
@@ -310,7 +370,7 @@ std::expected<Lowered, std::string> Lowerer::finish(std::size_t max_diagnostics)
     if (fault_) {
         return std::unexpected{std::move(*fault_)};
     }
-    std::vector<Diagnostic> found = std::move(main_reports_);
+    std::vector<Diagnostic> found = std::move(build_reports_);
     for (const Unlowered& unlowered : reports_ | std::views::values) {
         found.push_back(
             {.code = kNotLowered,
@@ -373,9 +433,13 @@ void Lowerer::lower(const flow::Graph& graph) {
     // What is on no path is accepted without a look at what it does, so it may have no IR that
     // verifies.
     const std::vector<bool> reached = flow::reachable(graph);
+    // What several exits share is code of none of them, so it is at the closing brace: a debugger
+    // then never shows the statement of another exit.
+    const std::vector<bool> shared = shared_exits(graph, reached);
+    const Span closing{.file = graph.span.file, .begin = graph.span.end - 1, .end = graph.span.end};
     for (std::uint32_t at = 0; at < graph.blocks.size(); ++at) {
         if (reached[at]) {
-            lower_block(graph.blocks[at], at);
+            lower_block(graph.blocks[at], at, shared[at] ? std::optional{closing} : std::nullopt);
         } else {
             block_ = {.index = at};
             span_ = graph.blocks[at].terminator_span;
@@ -427,16 +491,16 @@ void Lowerer::start_body(const flow::Graph& graph, const ir::Function& declared)
     plan_drops(graph);
 }
 
-void Lowerer::lower_block(const flow::Block& block, std::uint32_t at) {
+void Lowerer::lower_block(const flow::Block& block, std::uint32_t at, std::optional<Span> instead) {
     block_ = {.index = at};
     for (std::uint32_t next = 0; next < block.instructions.size(); ++next) {
         const flow::Instruction& instruction = block.instructions[next];
-        span_ = instruction.span;
+        span_ = instead.value_or(instruction.span);
         const Point point{.block = at, .at = next};
         lower(instruction.data, point);
         update_flags(point);
     }
-    terminate(block.terminator, block.terminator_span);
+    terminate(block.terminator, instead.value_or(block.terminator_span));
 }
 
 void Lowerer::terminate(const flow::Terminator& terminator, Span span) {

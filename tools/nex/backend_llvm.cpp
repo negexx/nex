@@ -114,8 +114,9 @@ private:
     return {};
 }
 
-[[nodiscard]] std::expected<void, std::string>
-link_object(std::span<const std::byte> object, const fs::path& output, bool executable) {
+[[nodiscard]] std::expected<void, std::string> link_object(std::span<const std::byte> object,
+                                                           const fs::path& output, bool executable,
+                                                           bool lines, std::string& warning) {
     std::expected<fs::path, std::string> made = make_folder();
     if (!made) {
         return std::unexpected(std::move(made.error()));
@@ -124,8 +125,11 @@ link_object(std::span<const std::byte> object, const fs::path& output, bool exec
     const LinkJob job{.object = file.path(),
                       .runtime = program_folder() / kRuntimeName,
                       .output = output,
-                      .executable = executable};
-    return write_object(job.object, object).and_then([&job] { return link(job); });
+                      .executable = executable,
+                      .lines = lines};
+    return write_object(job.object, object).and_then([&job, &warning] {
+        return link(job, &warning);
+    });
 }
 
 // A run that something outside the package ended. What the linker wrote ends in a line feed, and
@@ -133,6 +137,13 @@ link_object(std::span<const std::byte> object, const fs::path& output, bool exec
 [[nodiscard]] CheckRun failed(std::string_view reason) {
     const std::string_view line = reason.substr(0, reason.find_last_not_of("\r\n") + 1);
     return CheckRun{.status = kFailedStatus, .out = {}, .err = std::format("nex: {}\n", line)};
+}
+
+// The bytes that the emitter gives, as the text of a run.
+[[nodiscard]] std::string text_of(std::span<const std::byte> bytes) {
+    std::string text(bytes.size(), '\0');
+    std::ranges::copy(bytes, std::as_writable_bytes(std::span{text}).begin());
+    return text;
 }
 
 }  // namespace
@@ -144,19 +155,42 @@ CheckRun build_native(const ir::Module& module, const SourceMap& map, const Nati
         return finish(map, limited(std::move(found)), false);
     }
     const bool executable = module.entry.has_value();
-    const auto object = native::emit(module, map,
-                                     {.profile = native::Profile::debug,
-                                      .form = native::Form::object,
-                                      .entry = executable,
-                                      .path_prefix = job.path_prefix,
-                                      .probes = {}});
+    const auto object =
+        native::emit(module, map,
+                     {.profile = job.release ? native::Profile::release : native::Profile::debug,
+                      .form = native::Form::object,
+                      .entry = executable,
+                      .path_prefix = job.path_prefix,
+                      .probes = {}});
     if (!object) {
         return internal_error(object.error());
     }
-    if (const auto linked = link_object(*object, job.output, executable); !linked) {
+    std::string warning;
+    if (const auto linked = link_object(*object, job.output, executable, !job.release, warning);
+        !linked) {
         return failed(linked.error());
     }
+    if (!warning.empty()) {
+        return CheckRun{.status = 0, .out = {}, .err = std::format("nex: warning: {}\n", warning)};
+    }
     return {};
+}
+
+CheckRun print_native(const ir::Module& module, const SourceMap& map, const PrintJob& job) {
+    if (std::vector<Diagnostic> found = native::unsupported(module); !found.empty()) {
+        return finish(map, limited(std::move(found)), false);
+    }
+    const auto text = native::emit(
+        module, map,
+        {.profile = job.release ? native::Profile::release : native::Profile::debug,
+         .form = job.form == PrintForm::assembly ? native::Form::assembly : native::Form::llvm_ir,
+         .entry = module.entry.has_value(),
+         .path_prefix = job.path_prefix,
+         .probes = {}});
+    if (!text) {
+        return internal_error(text.error());
+    }
+    return CheckRun{.status = 0, .out = text_of(*text), .err = {}};
 }
 
 }  // namespace nex

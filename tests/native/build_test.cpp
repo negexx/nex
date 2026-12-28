@@ -157,10 +157,48 @@ private:
 TEST_F(NativeBuild, TheCounterProgramRuns) {
     fs::copy_file(corpus_file("counter_main.nex"), work() / "counter_main.nex");
     expect_built({L"counter_main.nex"});
-    EXPECT_EQ(names_in(work()), (Names{"counter_main.nex", "counter_main.exe"}));
+    EXPECT_EQ(names_in(work()),
+              (Names{"counter_main.nex", "counter_main.exe", "counter_main.pdb"}));
     expect_end(work() / "counter_main.exe", {}, 1, "nex: error: IoError.failed\n");
     write_text(work() / "records.bin", "record");
     expect_end(work() / "counter_main.exe", {}, 0, "");
+}
+
+// About 1 MiB of local arrays, which with the frames is more than the stack that Windows gives by
+// default.
+[[nodiscard]] std::string large_locals() {
+    std::string source{"fn main() -> i32 {\n    let a0: [u64; 8] = [1, 1, 1, 1, 1, 1, 1, 1]\n"};
+    for (int at = 1; at <= 13; ++at) {
+        source += std::format("    let a{} = [..a{}, ..a{}]\n", at, at - 1, at - 1);
+    }
+    return source + "    if a13[65535] != 1 { return 1 }\n    return 3\n}\n";
+}
+
+TEST_F(NativeBuild, LargeLocalsRunInBothProfiles) {
+    write_text(work() / "big.nex", large_locals());
+    expect_built({L"-o", L"debug.exe", L"big.nex"});
+    expect_end(work() / "debug.exe", {}, 3, "");
+    expect_built({L"--release", L"-o", L"release.exe", L"big.nex"});
+    expect_end(work() / "release.exe", {}, 3, "");
+}
+
+// The program above runs on less than the 8 MiB that nex reserves, so the header is read too.
+TEST_F(NativeBuild, AProgramReserves8MiBOfStack) {
+    write_text(work() / "small.nex", kProgram);
+    expect_built({L"-o", L"debug.exe", L"small.nex"});
+    expect_built({L"--release", L"-o", L"release.exe", L"small.nex"});
+    for (const wchar_t* const program : {L"debug.exe", L"release.exe"}) {
+        const auto read =
+            run_process(NEX_NATIVE_READOBJ, Arguments{L"--file-headers", program}, work());
+        ASSERT_TRUE(read.has_value()) << read.error();
+        EXPECT_EQ(read->status, 0U);
+        EXPECT_TRUE(read->output.contains("SizeOfStackReserve: 8388608")) << read->output;
+    }
+}
+
+TEST_F(NativeBuild, AnExportForCIsReported) {
+    write_text(work() / "lib.nex", "@export(C)\npub fn size(x: u32) -> u32 { return x }\n");
+    expect_refused({L"lib.nex"}, "error[NX1001]: @export is not lowered yet");
 }
 
 // The file has test blocks, whose built-ins have no native code.
@@ -208,9 +246,13 @@ TEST_F(NativeBuild, TheSameSourceGivesTheSameBytes) {
         const std::string extension = executable ? ".exe" : ".lib";
         write_text(work() / "a" / "src" / "one.nex", text);
         write_text(work() / "b c" / "src" / "one.nex", text);
+        // The same name in another folder, as a program names its PDB.
+        fs::create_directory(work() / "other");
         expect_built({L"a"});
-        expect_built({L"-o", L"other.out", L"b c"});
-        EXPECT_TRUE(read_text(work() / ("a" + extension)) == read_text(work() / "other.out"));
+        expect_built({L"-o", L"other/" + std::wstring{executable ? L"a.exe" : L"a.lib"}, L"b c"});
+        EXPECT_TRUE(read_text(work() / ("a" + extension)) ==
+                    read_text(work() / "other" / ("a" + extension)));
+        fs::remove_all(work() / "other");
     }
 }
 
@@ -238,8 +280,12 @@ TEST_F(NativeBuild, TheOutputIsNamedAfterThePackage) {
     };
     for (const auto& [argument, output] : kRows) {
         expect_built({std::wstring{argument}});
-        EXPECT_EQ(names_in(work()), Names{output});
+        // A program comes with its PDB.
+        const fs::path pdb = fs::path{output}.replace_extension(".pdb");
+        const bool is_program = fs::path{output}.extension() == ".exe";
+        EXPECT_EQ(names_in(work()), is_program ? (Names{output, pdb}) : Names{output});
         fs::remove(work() / output);
+        fs::remove(work() / pdb);
     }
 }
 
@@ -261,7 +307,7 @@ TEST_F(NativeBuild, AnArgumentMayHaveSpacesAndLetters) {
     expect_end(work() / (name + L".exe"), {}, 7, "");
     fs::create_directory(work() / name);
     expect_built({L"-o", name + L"/" + name, name + L".nex"});
-    EXPECT_EQ(names_in(work() / name), Names{name});
+    EXPECT_EQ(names_in(work() / name), (Names{name, name + L".pdb"}));
 }
 
 // Windows gives nex its arguments in the code page, and would put a like letter for one that the
@@ -286,7 +332,7 @@ TEST_F(NativeBuild, AnEarlierOutputIsReplaced) {
     write_text(work() / "a.nex", kProgram);
     write_text(work() / "-o.lib", "before");
     expect_built({L"-o", L"-o.lib", L"a.nex"});
-    EXPECT_EQ(names_in(work()), (Names{"a.nex", "-o.lib"}));
+    EXPECT_EQ(names_in(work()), (Names{"a.nex", "-o.lib", "-o.pdb"}));
     EXPECT_TRUE(read_text(work() / "-o.lib").starts_with("MZ"));
 }
 

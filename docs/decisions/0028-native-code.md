@@ -44,7 +44,7 @@ Lowering emits two, for the lower and then the upper bound, just before each `Su
 
 ### Traps and cleanup
 
-- A failed check calls `nex_rt_trap(kind, site)` in a cold block; the site is the source path and range. `llvm.trap` and `unreachable` follow. A trap runs no cleanup.
+- A failed check calls `nex_rt_trap(kind, site)` in a cold block; the site is the source path and range. `llvm.trap` and `unreachable` follow. A trap runs no cleanup. The optimizer removes the `llvm.trap` behind the call, so code is generated with `TrapUnreachable`: a `ud2` follows every call of `nex_rt_trap` in both profiles.
 - Each struct, enum and array type that owns a `File` and is dropped has one internal function that cleans it up: fields, payloads and elements from the last to the first, and of an enum those of its active case ([ADR 0026](0026-cleanup-and-division-rulings.md)). A `File` is dropped or closed through the runtime; a failed close still consumes it.
 
 ### What is not supported
@@ -53,6 +53,6 @@ Lowering emits two, for the lower and then the upper bound, just before each `Su
 
 ## Consequences
 
-Layout has one source that tests can read without LLVM. It is compared with values written by hand, with LLVM's data layout and with a C compiler (`tests/native/layout_test.cpp`). The layout is internal to the compiler and is not a stable ABI. Tests run native code against the slice 9 interpreter; no LLVM IR optimization pass runs yet (the release profile raises only the code generator's level), so agreement says nothing about optimized IR. A frame larger than the stack is a crash and not a Nex trap.
+Layout has one source that tests can read without LLVM. It is compared with values written by hand, with LLVM's data layout and with a C compiler (`tests/native/layout_test.cpp`). The layout is internal to the compiler and is not a stable ABI. Tests run native code against the slice 9 interpreter, without optimization and with the O2 pipeline of the release profile. The agreement programs trace every call, which holds the optimizer back. The profiles differ in one known way: O2 turns some tail calls into loops, so a recursion that overflows the stack in debug may return or run on in release. A frame larger than the stack is a crash and not a Nex trap.
 
 Each bound of a `str` slice costs one more check in the IR. No cost has been measured.

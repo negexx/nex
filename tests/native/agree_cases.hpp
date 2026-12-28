@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ir/eval.hpp"
+#include "ir/fakes.hpp"
 #include "native/harness.hpp"
 
 #include <algorithm>
@@ -31,12 +32,12 @@ using ir::eval::Value;
 [[nodiscard]] inline Case scalar_case(std::string_view name, std::string_view source,
                                       std::string_view function, std::vector<Value> arguments,
                                       std::string_view end, Events events) {
-    return {.name = name,
-            .source = source,
+    return {.name = std::string{name},
+            .source = std::string{source},
             .function = function,
             .arguments = [arguments = std::move(arguments)] { return arguments; },
             .script = {},
-            .expected_end = end,
+            .expected_end = std::string{end},
             .expected_events = std::move(events),
             .expected_storage = {}};
 }
@@ -359,12 +360,12 @@ struct Leaves {
 [[nodiscard]] inline Case memory_case(std::string_view name, std::string_view source,
                                       std::string_view function, Arguments arguments,
                                       std::string_view end, const Leaves& leaves) {
-    return {.name = name,
-            .source = source,
+    return {.name = std::string{name},
+            .source = std::string{source},
             .function = function,
             .arguments = std::move(arguments),
             .script = {},
-            .expected_end = end,
+            .expected_end = std::string{end},
             .expected_events = calls(leaves.called),
             .expected_storage = leaves.storage};
 }
@@ -425,6 +426,20 @@ struct FirstByte {
         };
         all.push_back(memory_case(name, source, "main.payload", input, end,
                                   {.called = {"payload"}, .storage = {storage}}));
+    }
+    return all;
+}
+
+// Each first byte alone: only 0 has its whole body.
+[[nodiscard]] inline std::vector<Case> lone_byte_cases(std::string_view source) {
+    std::vector<Case> all;
+    all.reserve(256);
+    for (std::uint64_t first = 0; first < 256; ++first) {
+        all.push_back(
+            memory_case(std::format("{} alone", first), source, "main.payload",
+                        [first] { return std::vector{viewed({first})}; },
+                        first == 0 ? "case 0(view 0 in storage 0 at 1)" : "case 1(case 1)",
+                        {.called = {"payload"}, .storage = {std::format("[{}]", first)}}));
     }
     return all;
 }
@@ -1076,14 +1091,22 @@ struct FileProgram {
     std::vector<Case> all;
     all.reserve(runs.size());
     for (const FileRun& run : runs) {
-        all.push_back({.name = run.name,
-                       .source = source,
+        all.push_back({.name = std::string{run.name},
+                       .source = std::string{source},
                        .function = "main.f",
                        .arguments = run.arguments,
                        .script = run.script,
-                       .expected_end = run.end,
+                       .expected_end = std::string{run.end},
                        .expected_events = run.events,
                        .expected_storage = run.storage});
+    }
+    return all;
+}
+
+[[nodiscard]] inline std::vector<Case> file_cases(const std::vector<FileProgram>& programs) {
+    std::vector<Case> all;
+    for (const FileProgram& of : programs) {
+        all.append_range(file_cases(source_of(of), of.runs));
     }
     return all;
 }
@@ -1534,19 +1557,19 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
 
 // Of LowerCleanup, Stores. The ownership check rejects a write to a temporary, so the test lowers
 // this program without it.
-[[nodiscard]] inline FileProgram temporary_store_program() {
-    return {.program = "fn two() -> Two throws(IoError) {\n"
-                       "    return Two { x: open(\"x\")?, y: open(\"y\")? }\n"
-                       "}\n"
-                       "fn f() throws(IoError) { two()?.x = open(\"n\")? }\n",
-            .runs = {file_run("a field of a temporary", none,
-                              {"+0 n", "two", "+1 x", "+2 y", "~1 x", "~2 y", "~0 n"}, kDone),
-                     failing_opens({0}, file_run("no new value", none, {"-"}, kIoError)),
-                     failing_opens({1}, file_run("no temporary", none, {"+0 n", "two", "-", "~0 n"},
-                                                 kIoError)),
-                     failing_opens({2}, file_run("half a temporary", none,
-                                                 {"+0 n", "two", "+1 x", "-", "~1 x", "~0 n"},
-                                                 kIoError))}};
+[[nodiscard]] inline std::vector<FileProgram> temporary_store_program() {
+    return {{.program = "fn two() -> Two throws(IoError) {\n"
+                        "    return Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                        "}\n"
+                        "fn f() throws(IoError) { two()?.x = open(\"n\")? }\n",
+             .runs = {file_run("a field of a temporary", none,
+                               {"+0 n", "two", "+1 x", "+2 y", "~1 x", "~2 y", "~0 n"}, kDone),
+                      failing_opens({0}, file_run("no new value", none, {"-"}, kIoError)),
+                      failing_opens({1}, file_run("no temporary", none,
+                                                  {"+0 n", "two", "-", "~0 n"}, kIoError)),
+                      failing_opens({2}, file_run("half a temporary", none,
+                                                  {"+0 n", "two", "+1 x", "-", "~1 x", "~0 n"},
+                                                  kIoError))}}};
 }
 
 // Of LowerCleanup, Errors and Results. A failed test waits for nex test.
@@ -1689,16 +1712,16 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
 
 // An enum of 300 cases, of which the last owns a File. c43 differs from it in the second byte of
 // the tag alone: 299 is 256 + 43.
-[[nodiscard]] inline FileProgram wide_tag_program() {
+[[nodiscard]] inline std::vector<FileProgram> wide_tag_program() {
     std::string program{"enum Wide {"};
     for (int at = 0; at < 299; ++at) {
         program += std::format(" c{},", at);
     }
     program += " held(File) }\nfn f(take value: Wide) { }\n";
-    return {.program = std::move(program),
-            .runs = {file_run("a tag of two bytes", given({chosen(299, {file(0, "f0")})}),
-                              {"~0 f0"}, "nothing"),
-                     file_run("the lower byte of it", given({chosen(43)}), {}, "nothing")}};
+    return {{.program = std::move(program),
+             .runs = {file_run("a tag of two bytes", given({chosen(299, {file(0, "f0")})}),
+                               {"~0 f0"}, "nothing"),
+                      file_run("the lower byte of it", given({chosen(43)}), {}, "nothing")}}};
 }
 
 // A trap ends the run, whatever is held: by the function, by its caller, or by both.
@@ -1719,6 +1742,53 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
              .runs = {file_run("a trap in a callee", two(0), {"deep"},
                                "trap zero divisor at main.nex:12:48-12:54"),
                       file_run("a callee without one", two(2), {"deep", "~0 p", "~1 q"}, "5")}}};
+}
+
+// ----- The programs that the comparison is tried on -----
+
+inline constexpr std::string_view kControl{"fn a(n: u8) -> u8 { return n }\n"
+                                           "fn b(n: u8) -> u8 { return n / 3 }\n"
+                                           "fn f(n: u8) -> u8 { return a(n) / b(n) }\n"};
+inline constexpr std::string_view kControlTrap{"fn f(n: u8) -> u8 { return n / 3 }\n"
+                                               "fn g(n: u8) -> u8 { return n + 255 }\n"};
+
+[[nodiscard]] inline std::vector<Case> control_cases() {
+    return {scalar_case("control", kControl, "main.f", {number(9)}, "3",
+                        {"called main.f", "called main.a", "called main.b"}),
+            leaf_case("control trap", kControlTrap, "main.g", {number(9)},
+                      "trap overflow at main.nex:2:28-2:35")};
+}
+
+// ----- The traps of a main -----
+
+// Every kind of trap that native code has, from a main, whose arguments the optimizer knows. The
+// kind that is left, no capacity, needs a Buffer.
+[[nodiscard]] inline std::vector<Case> main_trap_cases() {
+    const auto row = [](std::string_view kind, std::string_view callee, std::string_view source,
+                        std::string_view end) {
+        return memory_case(kind, source, "main.main", none, end,
+                           {.called = {"main", callee}, .storage = {}});
+    };
+    return {row("overflow", "next",
+                "fn next(x: u8) -> u8 { return x + 1 }\n"
+                "fn main() { _ = next(255) }\n",
+                "trap overflow at main.nex:1:31-1:36"),
+            row("zero divisor", "over",
+                "fn over(x: u8, y: u8) -> u8 { return x / y }\n"
+                "fn main() { _ = over(1, 0) }\n",
+                "trap zero divisor at main.nex:1:38-1:43"),
+            row("index", "at",
+                "fn at(v: View<u8>, i: usize) -> u8 { return v[i] }\n"
+                "fn main() { _ = at([1, 2], 2) }\n",
+                "trap index at main.nex:1:45-1:49"),
+            row("range", "tail",
+                "fn tail(v: View<u8>, i: usize) -> View<u8> { return v[i..] }\n"
+                "fn main() { _ = tail([1, 2], 3) }\n",
+                "trap range at main.nex:1:53-1:59"),
+            row("assertion", "need",
+                "fn need(ok: bool) { assert(ok) }\n"
+                "fn main() { need(false) }\n",
+                "trap assertion at main.nex:1:21-1:31")};
 }
 
 }  // namespace nex::native::cases

@@ -28,10 +28,10 @@ struct Options {
 struct Lowered {
     // Every function whose signature has an IR type, those that are not lowered without a body.
     ir::Module module;
-    // With for_build, first the kInvalidMain reports: each main after the first, a main beside a
-    // library module, or else a wrong signature. Then module.entry is not set. One kNotLowered for
-    // each function with a construct that is not lowered yet, at the first one in the source, and a
-    // note where the limit left some out.
+    // With for_build, first a kNotLowered for each @export, then the kInvalidMain reports: each
+    // main after the first, a main beside a library module, or else a wrong signature. Then
+    // module.entry is not set. One kNotLowered for each function with a construct that is not
+    // lowered yet, at the first one in the source, and a note where the limit left some out.
     std::vector<Diagnostic> diagnostics;
 };
 

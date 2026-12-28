@@ -145,6 +145,12 @@ The check runs in stages, and one run gives one document or one text, whatever t
 
 A check that gives `0` has no syntax, name, type, constraint, conformance or ownership error that this version can find, and nothing more. A loan through the result of a call, and a view that a call may store, are followed from the signature of the callee ([ADR 0020](../decisions/0020-loan-checking.md) and [ADR 0023](../decisions/0023-call-loans.md), both proposed).
 
+## `nex build`
+
+`nex build [--release] [--emit=ir|asm|llvm-ir] [-o <path>] <path>` writes diagnostics as text on standard error; it has no `--json` and no `--max-errors`. It reports what `nex check` reports and, where the check passes, `NX1001`, `NX1002` and `NX1003`; `--emit=ir` never reports `NX1002`, as it stops before the backend. With `--emit` the printed form goes to standard output, and a package with an error prints none.
+
+The exit status is `0` on success, also with a warning about a file of an earlier build that could not be removed; `1` when a diagnostic is an error or the output cannot be made; `2` for a usage error, for a package with no name and no `-o`, for an output path that cannot be converted or made absolute, for an output or a PDB that is a file of the package, for a program named `.pdb` in a build without `--release`, for `--emit` with `-o`, for an argument with a character that the Windows code page lacks, and for a `nex` built without the native backend; and `70` for an internal failure.
+
 ## Diagnostic limit
 
 A file that is wrong in every byte would otherwise give one diagnostic for each, so the checker keeps a limited number of diagnostics: 1,000 unless `--max-errors=<n>` says otherwise, and `0` means no limit. The limit counts lexical and syntax diagnostics for each file, and name or type diagnostics once for the whole package. It is a limit of this compiler and not a rule of the language. It was added with slice 3, and it changes neither the shape of the document nor `schema_version`.

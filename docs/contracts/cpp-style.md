@@ -1,6 +1,6 @@
 # C++ coding standard
 
-Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository: the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test, the `nex_support`, `nex_frontend`, `nex_names` and `nex_analysis` libraries and the `nex` driver, and their tests, and it will bind the later compiler libraries. The language checker is partial: since slice 5 it reads and parses, resolves names and checks types, result handling and required constants, since slice 6 it checks generic constraints, and since slice 8 it checks ownership. It has no code generation.
+Status: stable interface, added 13 December 2026 under [ADR 0008](../decisions/0008-cpp-coding-standard.md). It binds all C++ in this repository: the corpus checker (`tests/conformance/tools/corpus_lint.cpp` and `corpus_lint.hpp`) and its test, the `nex_support`, `nex_frontend`, `nex_names` and `nex_analysis` libraries and the `nex` driver, and their tests, and it will bind the later compiler libraries. The language checker is partial: since slice 5 it reads and parses, resolves names and checks types, result handling and required constants, since slice 6 it checks generic constraints, and since slice 8 it checks ownership. Since slice 10 it generates native code for Windows x86-64, for a subset of the language.
 
 The compiler is C++23 ([ADR 0002](../decisions/0002-cpp23-compiler.md)) and most of its code will be written by agents. This file says which C++ is acceptable, so that code is modern, uniform and checked by tools instead of by memory. Readers who write C++ for this repository read it first. Reviewers use the [checklist](#review-checklist).
 
@@ -212,7 +212,7 @@ Not verified: GCC and Clang on Linux x86-64 (the second target). The flags are t
 
 ### System headers
 
-Third-party and LLVM headers are included as system or external headers, so their warnings never fail the build: `SYSTEM` on `target_include_directories`, or an imported target (CMake marks its include path as system); `-isystem` for GCC and Clang, `/external:I <dir> /external:W0` for `cl`, and `/external:env:INCLUDE /external:W0` for the toolchain's own headers. The MSVC standard library headers gave no warning under the sets above with or without `/external:env:INCLUDE /external:W0`. LLVM headers appear only in `nex_llvm` ([architecture](../architecture.md#cmake-targets-and-data-flow)).
+Third-party and LLVM headers are included as system or external headers, so their warnings never fail the build: `SYSTEM` on `target_include_directories`, or an imported target (CMake marks its include path as system); `-isystem` for GCC and Clang, `/external:I <dir> /external:W0` for `cl`, and `/external:env:INCLUDE /external:W0` for the toolchain's own headers. The MSVC standard library headers gave no warning under the sets above with or without `/external:env:INCLUDE /external:W0`. Outside the native tests, LLVM headers appear only in `nex_llvm` ([architecture](../architecture.md#cmake-targets-and-data-flow)).
 
 ### Library hardening
 
