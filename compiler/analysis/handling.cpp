@@ -351,7 +351,7 @@ private:
     void leave_all(Span at);
 
     std::span<const Variable> variables_;
-    const LoopVariables* loops_{};
+    const LoopVariables* loops_{};       // set by start(), before any other call
     std::vector<std::uint32_t> held_;    // the node of each variable
     std::vector<std::uint32_t> latest_;  // of each variable: the number of what it was last given
     std::vector<std::uint32_t> slot_;    // of each variable: its last entry in joined_
@@ -805,7 +805,7 @@ private:
     std::reference_wrapper<Context> context_;
     // Of the body that is read; start sets or empties them all.
     names::ModuleId module_;
-    const SyntaxTree* syntax_{};
+    const SyntaxTree* syntax_{};            // of the body being checked, null before the first
     std::span<const TypeRef> conditional_;  // sorted
     std::vector<Step> steps_;               // the next one last
     std::vector<FlowOp> ops_;

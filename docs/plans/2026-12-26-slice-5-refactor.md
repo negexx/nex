@@ -232,11 +232,11 @@ Exponents for doubled sizes, baseline and now:
 | `types`, 4,000 to 16,000 | 1.06, 1.03 | 1.03, 1.01 |
 | `modules`, 400 to 1,600 | 1.04, 1.05 | 1.00, 0.99 |
 
-No shape has a whole-run exponent over 1.02, so the 1.10 of the spec holds. For checking alone, two shapes are over 1.10, as they were before: `struct_chain` (1.10, now 1.12 from 750 to 6,000) and `hub` (1.12, now 1.15 from 400 to 1,600).
+No shape has a whole-run exponent over 1.02, so the 1.10 of the spec holds if it means whole runs. A first run over two sizes also had `big_struct` (1.126), `array_lit` (1.124), `generic_chain` (1.107) and `impls` (1.104) over 1.10 for checking alone; with more sizes all four are under it. For checking alone, two shapes stay over 1.10, as they were before: `struct_chain` (1.10, now 1.12 from 750 to 6,000) and `hub` (1.12, now 1.15 from 400 to 1,600).
 
 ### Steps
 
-No step was rejected. Each time is against the state before the step.
+No step was rejected. Contract M rejects a result that stays unclear after one repeat; steps 4 and 10 were accepted while still unclear, and were confirmed only in step 13. Each time is against the state before the step. Allocations of `mixed` fell by 5.6% in step 4, 8.75% in step 5 and 11% to 30% over the shapes in step 9.
 
 | Step | `mixed` | Threshold | Note |
 |---|---:|---|---|
@@ -256,7 +256,7 @@ No step was rejected. Each time is against the state before the step.
 
 ### Checks at the close
 
-- **B:** every group ran, 32,285 runs, 0 different.
+- **B:** every group ran, 32,285 runs, 0 different. Every input is also run through the numeric dump.
 - **`clang-cl-release`, full suite:** 3,119 of 3,120 pass. `NexFrontendMeasure.WrapperPassesAPathWithSpaces` fails, as at the baseline: CMake finds the 32-bit PowerShell, whose policy forbids scripts. The same command passes under the 64-bit one, whose policy allows local scripts.
 - **`msvc-release` does not build, and did not before.** 21 objects fail at 765a180. The same 20 fail now, and `declarations.cpp` builds. They are six of `nex_analysis` (`persistent_arrays.cpp` and five in `ownership/`), two of `nex_lower`, two of `tests/ir` and ten unit tests. So neither `nex` nor any test of the type checker links there: of 1,670 registered tests, 1,405 pass and 265 have nothing to run or fail for that reason, among them the PowerShell test.
 - **MSVC, with warnings that are not errors** (`/WX-`, a copy outside the repository): 2,884 of 2,891 tests pass, among them all of the type checker and the corpus. Six test programs cannot be built, because `tests/ir/eval.cpp` has an error that is no warning, also at 765a180. The seventh is the PowerShell test.
@@ -284,6 +284,11 @@ Slice 6 starts from the merge of step 13 and gets:
 - `Walker::is_copy`, `goes_with`, `type_table`, `result_type`, `constraint_member` and `mentioned` with the same signatures
 - `generic_signature`, `accepted_`, `mentioned_` and the unused `open_length`, all untouched
 - `flat_map.hpp` and `persistent_arrays.*`, unchanged
+
+Two things to watch when slice 6 adds to the walk:
+
+- A new expression kind fails to compile only in the overloads of the walker. `has_parts` and `shape_of` in `sources.cpp`, and `gives_nothing` and `read_expression` in `handling.cpp`, pass it over.
+- `awaits_sources` searches at once and may continue, so nothing before the call may be unsafe to continue from.
 
 ## Risks
 

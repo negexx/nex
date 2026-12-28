@@ -385,6 +385,7 @@ std::optional<ExprId> Walker::find_sources(std::vector<ExprRef>& stack, std::siz
     return waits;
 }
 
+// Fills a shape of an earlier expression again, so that its parts are not allocated anew.
 void Walker::shape_of(Shape& shape, ExprRef at) {
     const SyntaxTree& syntax_tree = tree(context_, at.module);
     const ExprData& data = syntax_tree.expr(at.expr).data;

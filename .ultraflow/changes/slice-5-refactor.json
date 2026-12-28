@@ -7,17 +7,37 @@
     {
       "id": "same-output",
       "text": "Same bytes as the baseline",
-      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py compare"
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py compare",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T00:58:23.002Z",
+        "run": "69bdbfac-f2be-4f04-bc25-99d1ccad23d7",
+        "commit": "66b15750972bd62e6332694889aef2ab04300165",
+        "exit": 0
+      }
     },
     {
       "id": "gate",
       "text": "Release build, tests and format-check",
-      "check": "ctest --preset clang-cl-release -j 2"
+      "check": "ctest --preset clang-cl-release -j 2",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T00:56:40.306Z",
+        "run": "77cb4255-cab4-4b2e-959a-db367e6d5f99",
+        "commit": "66b15750972bd62e6332694889aef2ab04300165",
+        "exit": 0
+      }
     },
     {
       "id": "faster",
       "text": "Goals measured by contract M",
-      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py measure"
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_a1f40b13-3d5a-40b3-a779-084515f8b106/slice5-tools/harness.py measure",
+      "result": {
+        "status": "pending",
+        "at": "2026-12-28T00:58:23.308Z",
+        "run": "9a1654b0-9a34-46db-aa74-e3603b448424",
+        "commit": "66b15750972bd62e6332694889aef2ab04300165"
+      }
     }
   ],
   "tasks": [
@@ -477,14 +497,15 @@
         "docs/plans/2026-12-26-slice-5-refactor.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T17:51:42.459Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "cc91f87a-58ed-4ecc-af5b-6ad7a5350a48",
+      "evidence": "gate passed (ctest -LE slow) after the tidy fix; full clang-cl suite 3119/3120, the one failure is the PowerShell wrapper test (32-bit PowerShell policy); format clean; tidy one finding fixed; same bytes over 32285 runs; time goals met, peak, retained and three working-set goals narrowly missed; branch review still to do"
     }
   ],
   "events": [
@@ -861,6 +882,24 @@
       "at": "2026-12-28T00:53:08.370Z",
       "key": "s13",
       "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T00:53:30.752Z",
+      "action": "done",
+      "key": "s13",
+      "note": "gate passed (ctest -LE slow) after the tidy fix; full clang-cl suite 3119/3120, the one failure is the PowerShell wrapper test (32-bit PowerShell policy); format clean; tidy one finding fixed; same bytes over 32285 runs; time goals met, peak, retained and three working-set goals narrowly missed; branch review still to do"
+    },
+    {
+      "action": "verify",
+      "key": "gate",
+      "at": "2026-12-28T00:56:40.306Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "same-output",
+      "at": "2026-12-28T00:58:23.002Z",
+      "note": "passed"
     }
   ],
   "challengeRequired": true,
