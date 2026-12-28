@@ -2,7 +2,7 @@
 
 One row for every proposal. **Nothing here is binding** unless an [accepted decision record](../decisions) says so; what the language does today is in the [reference](../language/reference.md).
 
-> **In progress.** [Closures](language/closures.md), [ownership](language/ownership.md), [operators](language/operators.md), the [collection designs](api/collections/), [allocation](api/allocation/), [text](api/text/) and [system](api/system/) are in the new layout. The other links point to where each entry is now.
+> **In progress.** [Closures](language/closures.md), [ownership](language/ownership.md), [operators](language/operators.md), the [collection designs](api/collections/), [allocation](api/allocation/), [text](api/text/), [system](api/system/) and [numbers](api/numbers/) are in the new layout. The other links point to where each entry is now.
 
 **Keep** means the review found the language already has it, **P1** foundation work and **P2** follow-on work. **Core**, **Prototype**, **Later**, **Defer** and **Cut** are the feature catalogue's labels.
 
@@ -170,10 +170,10 @@ A `#` number marks one of the 42 rated features.
 
 | Proposal | Rating | State |
 |---|---|---|
-| #2 [Duration](../language/feature-review.md#2-duration-p2) | P2 | not built |
-| #3 [Instant](../language/feature-review.md#3-instant-p2) | P2 | not built |
-| [Numeric helpers and constants](../language/features.md) | Later | proposed |
-| [Bit and endian operations](../language/features.md) | Prototype | proposed |
+| #2 [Duration](api/numbers/duration.md) | P2 | not built |
+| #3 [Instant](api/numbers/instant.md) | P2 | not built |
+| [Numeric helpers and constants](api/numbers/helpers.md) | Later | proposed |
+| [Bit and endian operations](api/numbers/helpers.md) | Prototype | proposed |
 | #97 [Compile-time layout queries](../language/feature-review.md#97-compile-time-layout-queries-p2) | P2 | not built |
 | [Fixed-lane SIMD](../language/features.md) | Later | proposed |
 
