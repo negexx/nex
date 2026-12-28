@@ -836,11 +836,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "54294176-5137-421a-9b2b-4d1e7a100d24",
+      "evidence": "14ce867, e873d09, dabcbd9; ctest ^Native(Corpus|Agree). 72/72 over 1508 cases, format-check clean; 51 accepted programs, 21 built; worker: tidy clean, no native/interpreter divergence; ultraflow:reviewer FAIL (slice 9 half) then PASS, two minors open"
     },
     {
       "id": "t25",
@@ -1517,6 +1521,23 @@
       "action": "done",
       "key": "t23",
       "note": "ac0958c and 4590ac9; ctest NativeLines|Link|Agree 81/81, format-check clean; worker: Native|BuildCommand 226/226, other non-slow 2808/2808, tidy clean; ultraflow:reviewer FAIL (2 majors) then PASS"
+    },
+    {
+      "at": "2026-12-28T10:33:42.894Z",
+      "action": "start",
+      "key": "t24"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T11:52:47.427Z",
+      "key": "t24",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T11:52:51.648Z",
+      "action": "done",
+      "key": "t24",
+      "note": "14ce867, e873d09, dabcbd9; ctest ^Native(Corpus|Agree). 72/72 over 1508 cases, format-check clean; 51 accepted programs, 21 built; worker: tidy clean, no native/interpreter divergence; ultraflow:reviewer FAIL (slice 9 half) then PASS, two minors open"
     }
   ],
   "challengeRequired": true,
