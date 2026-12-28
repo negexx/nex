@@ -155,14 +155,14 @@ void Lowerer::report_exports(names::ModuleId module, DeclId item) {
             if (spelled(attribute.name) != "export") {
                 continue;
             }
-            build_reports_.push_back(
-                {.code = kNotLowered,
-                 .severity = Severity::error,
-                 .message = "an @export(C) function is not lowered yet: a limit of this compiler, "
-                            "not a rule of the language",
-                 .primary = attribute.span,
-                 .related = {},
-                 .help = std::nullopt});
+            build_reports_.push_back({.code = kNotLowered,
+                                      .severity = Severity::error,
+                                      .message =
+                                          "@export is not lowered yet: a limit of this compiler, "
+                                          "not a rule of the language",
+                                      .primary = attribute.span,
+                                      .related = {},
+                                      .help = std::nullopt});
         }
     };
     look(syntax.attributes_of(item));

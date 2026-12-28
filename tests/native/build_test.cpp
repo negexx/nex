@@ -164,7 +164,8 @@ TEST_F(NativeBuild, TheCounterProgramRuns) {
     expect_end(work() / "counter_main.exe", {}, 0, "");
 }
 
-// About 1 MiB of local arrays, which is more than the stack that Windows gives by default.
+// About 1 MiB of local arrays, which with the frames is more than the stack that Windows gives by
+// default.
 [[nodiscard]] std::string large_locals() {
     std::string source{"fn main() -> i32 {\n    let a0: [u64; 8] = [1, 1, 1, 1, 1, 1, 1, 1]\n"};
     for (int at = 1; at <= 13; ++at) {
@@ -183,7 +184,7 @@ TEST_F(NativeBuild, LargeLocalsRunInBothProfiles) {
 
 TEST_F(NativeBuild, AnExportForCIsReported) {
     write_text(work() / "lib.nex", "@export(C)\npub fn size(x: u32) -> u32 { return x }\n");
-    expect_refused({L"lib.nex"}, "error[NX1001]: an @export(C) function is not lowered yet");
+    expect_refused({L"lib.nex"}, "error[NX1001]: @export is not lowered yet");
 }
 
 // The file has test blocks, whose built-ins have no native code.
