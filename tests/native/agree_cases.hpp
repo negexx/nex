@@ -5,6 +5,7 @@
 #pragma once
 
 #include "ir/eval.hpp"
+#include "ir/fakes.hpp"
 #include "native/harness.hpp"
 
 #include <algorithm>
@@ -1719,6 +1720,100 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
              .runs = {file_run("a trap in a callee", two(0), {"deep"},
                                "trap zero divisor at main.nex:12:48-12:54"),
                       file_run("a callee without one", two(2), {"deep", "~0 p", "~1 q"}, "5")}}};
+}
+
+// ----- The traps of a main -----
+
+// Every kind of trap that native code has, from a main, whose arguments the optimizer knows. The
+// kind that is left, no capacity, needs a Buffer.
+[[nodiscard]] inline std::vector<Case> main_trap_cases() {
+    const auto row = [](std::string_view kind, std::string_view callee, std::string_view source,
+                        std::string_view end) {
+        return memory_case(kind, source, "main.main", none, end,
+                           {.called = {"main", callee}, .storage = {}});
+    };
+    return {row("overflow", "next",
+                "fn next(x: u8) -> u8 { return x + 1 }\n"
+                "fn main() { _ = next(255) }\n",
+                "trap overflow at main.nex:1:31-1:36"),
+            row("zero divisor", "over",
+                "fn over(x: u8, y: u8) -> u8 { return x / y }\n"
+                "fn main() { _ = over(1, 0) }\n",
+                "trap zero divisor at main.nex:1:38-1:43"),
+            row("index", "at",
+                "fn at(v: View<u8>, i: usize) -> u8 { return v[i] }\n"
+                "fn main() { _ = at([1, 2], 2) }\n",
+                "trap index at main.nex:1:45-1:49"),
+            row("range", "tail",
+                "fn tail(v: View<u8>, i: usize) -> View<u8> { return v[i..] }\n"
+                "fn main() { _ = tail([1, 2], 3) }\n",
+                "trap range at main.nex:1:53-1:59"),
+            row("assertion", "need",
+                "fn need(ok: bool) { assert(ok) }\n"
+                "fn main() { need(false) }\n",
+                "trap assertion at main.nex:1:21-1:31")};
+}
+
+// ----- How many there are -----
+
+// A function above that gives cases, and the number of them.
+struct Group {
+    std::string name;
+    std::size_t cases{};
+
+    friend bool operator==(const Group&, const Group&) = default;
+};
+
+[[nodiscard]] inline std::size_t runs_in(std::span<const FileProgram> programs) {
+    return std::ranges::fold_left(
+        programs, std::size_t{0},
+        [](std::size_t sum, const FileProgram& of) { return sum + of.runs.size(); });
+}
+
+// In the order in which they are written.
+[[nodiscard]] inline std::vector<Group> groups() {
+    std::size_t of_signed = 0;
+    for (const Signed& of : kSigned) {
+        of_signed += signed_cases(of, "").size();
+    }
+    std::size_t of_unsigned = 0;
+    for (const Unsigned& of : kUnsigned) {
+        of_unsigned += unsigned_cases(of, "").size();
+    }
+    const std::vector<FirstByte> bytes = first_bytes();
+    const std::vector<CutEnd> cuts = cut_ends();
+    const FileProgram stored = temporary_store_program();
+    const FileProgram wide = wide_tag_program();
+    return {{.name = "signed_cases", .cases = of_signed},
+            {.name = "unsigned_cases", .cases = of_unsigned},
+            {.name = "value_cases", .cases = value_cases().size()},
+            {.name = "call_cases", .cases = call_cases().size()},
+            {.name = "decoder_cases", .cases = decoder_cases("").size()},
+            {.name = "first_byte_cases", .cases = first_byte_cases("", bytes).size()},
+            {.name = "struct_cases", .cases = struct_cases().size()},
+            {.name = "array_cases", .cases = array_cases().size()},
+            {.name = "view_cases", .cases = view_cases().size()},
+            {.name = "more_view_cases", .cases = more_view_cases().size()},
+            {.name = "enum_cases", .cases = enum_cases().size()},
+            {.name = "result_cases", .cases = result_cases().size()},
+            {.name = "get_cases", .cases = get_cases().size()},
+            {.name = "cut_cases", .cases = cut_cases(cuts).size()},
+            {.name = "text_cases", .cases = text_cases().size()},
+            {.name = "constant_cases", .cases = constant_cases().size()},
+            {.name = "nothing_cases", .cases = nothing_cases().size()},
+            {.name = "many_cases", .cases = many_cases("").size()},
+            {.name = "binding_programs", .cases = runs_in(binding_programs())},
+            {.name = "move_programs", .cases = runs_in(move_programs())},
+            {.name = "temporary_programs", .cases = runs_in(temporary_programs())},
+            {.name = "handler_programs", .cases = runs_in(handler_programs())},
+            {.name = "store_programs", .cases = runs_in(store_programs())},
+            {.name = "part_store_programs", .cases = runs_in(part_store_programs())},
+            {.name = "temporary_store_program", .cases = stored.runs.size()},
+            {.name = "error_programs", .cases = runs_in(error_programs())},
+            {.name = "part_programs", .cases = runs_in(part_programs())},
+            {.name = "wide_tag_program", .cases = wide.runs.size()},
+            {.name = "held_programs", .cases = runs_in(held_programs())},
+            {.name = "main_trap_cases", .cases = main_trap_cases().size()}};
 }
 
 }  // namespace nex::native::cases

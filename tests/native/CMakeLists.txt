@@ -69,6 +69,20 @@ add_dependencies(native_agree_test native_runner)
 # A run that does not end is ended after 30 seconds, so a test that passes stays far below this.
 gtest_discover_tests(native_agree_test PROPERTIES TIMEOUT 300)
 
+# Every program of the conformance corpus that the checker accepts, as native code or as what the
+# backend does not build. nex_cli reads the packages.
+add_executable(native_corpus_test corpus_test.cpp harness.cpp $<TARGET_OBJECTS:nex_scripted_rt>)
+target_include_directories(native_corpus_test PRIVATE "${PROJECT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(native_corpus_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_LINK_OPTIONS=\"${nex_link_options_file}\""
+    "NEX_NATIVE_RUNNER=\"$<TARGET_FILE:native_runner>\"")
+target_link_libraries(native_corpus_test PRIVATE nex_native_image nex_cli nex_llvm nex_lower
+    nex_options GTest::gtest_main)
+add_dependencies(native_corpus_test native_runner)
+gtest_discover_tests(native_corpus_test PROPERTIES TIMEOUT 300)
+
 # An LLVM of another version stops the configure step, although the right one is on PATH.
 add_test(NAME nex_native_wrong_llvm COMMAND ${CMAKE_COMMAND} --fresh
     -S "${CMAKE_CURRENT_SOURCE_DIR}/wrong_llvm" -B "${CMAKE_CURRENT_BINARY_DIR}/wrong_llvm"
