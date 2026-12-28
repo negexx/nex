@@ -23,4 +23,4 @@ target_link_libraries(corpus_lint_test PRIVATE nex_options)
 add_test(NAME corpus_lint_test COMMAND corpus_lint_test)
 add_test(NAME corpus_lint_corpus
     COMMAND corpus_lint "${CMAKE_SOURCE_DIR}/tests/conformance"
-            "${CMAKE_SOURCE_DIR}/docs/contracts/diagnostic-codes.md")
+            "${CMAKE_SOURCE_DIR}/docs/contracts.md")

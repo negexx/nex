@@ -1,5 +1,5 @@
 // Diagnostic codes, severities and span resolution. The registry test reads
-// docs/contracts/diagnostic-codes.md, so a registered code without a registry row fails.
+// docs/contracts.md, so a registered code without a registry row fails.
 #include "line_column.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -28,8 +28,7 @@ using nex_test::at;
 // This file is tests/unit/diagnostic_test.cpp, so the repository root is three directories up.
 [[nodiscard]] fs::path registry_path() {
     const fs::path here{std::source_location::current().file_name()};
-    return here.parent_path().parent_path().parent_path() / "docs" / "contracts" /
-           "diagnostic-codes.md";
+    return here.parent_path().parent_path().parent_path() / "docs" / "contracts.md";
 }
 
 // True when code<N>() is a valid call, which it is only for N up to 9999.

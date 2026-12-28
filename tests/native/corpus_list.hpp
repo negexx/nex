@@ -1,7 +1,7 @@
 // Every program of the conformance corpus that the checker accepts, once: built as native code,
 // with the runs in which it must agree with the interpreter, or out of scope with the code of the
 // first diagnostic that nex build gives. A program is a case, or each revision of one. Each
-// expected end, event and storage is worked out by hand from docs/language/reference.md.
+// expected end, event and storage is worked out by hand from docs/reference.md.
 #pragma once
 
 #include "ir/eval.hpp"

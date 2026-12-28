@@ -301,12 +301,12 @@ struct Renderers {
     Render json = &nex::render_json;
 };
 
-// The validator of docs/contracts/diagnostics.schema.json, built once, or nullptr when the schema
+// The validator of docs/diagnostics.schema.json, built once, or nullptr when the schema
 // cannot be read or is not JSON.
 [[nodiscard]] inline const nlohmann::json_schema::json_validator* schema_validator() {
     static const std::unique_ptr<nlohmann::json_schema::json_validator> validator = [] {
         const std::optional<std::string> schema =
-            read_file_text(repo_root() / "docs" / "contracts" / "diagnostics.schema.json");
+            read_file_text(repo_root() / "docs" / "diagnostics.schema.json");
         if (!schema.has_value()) {
             return std::unique_ptr<nlohmann::json_schema::json_validator>{};
         }

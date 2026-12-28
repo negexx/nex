@@ -76,7 +76,7 @@ private:
     std::uint16_t number_{};
 };
 
-// The registered codes. Each has a row in docs/contracts/diagnostic-codes.md.
+// The registered codes. Each has a row in docs/contracts.md.
 namespace codes {
 
 inline constexpr DiagnosticCode kCannotReadFile = DiagnosticCode::code<1>();

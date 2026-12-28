@@ -2,7 +2,7 @@
 // interpreter is run as native code too, or is out of scope with its reason, or the test runs no
 // program. The programs here are copies of those of the tests that agree_cases.hpp has no case for,
 // with the ends, calls and storages that the test expects. What a test leaves open, such as the
-// other calls of a run, is worked out by hand from docs/language/reference.md.
+// other calls of a run, is worked out by hand from docs/reference.md.
 #pragma once
 
 #include "ir/eval.hpp"

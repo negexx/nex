@@ -2,7 +2,7 @@
 
 **Accepted** by the owner on 22 December 2026 · written 19 December 2026 · Slice 5, type checking. The acceptance includes the spec's rules R14 and R15.
 
-This record fixes the decisions that slice 5 took inside the approved [spec](../specs/2026-12-18-slice-5-types.md) and [plan](../plans/2026-12-18-slice-5-types.md), and the rulings made while building it. It describes the code of the slice. `nex check` now checks syntax, names, types, result handling and required constants. There is no generic constraint checker, no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
+This record fixes the decisions that slice 5 took inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-18-slice-5-types.md) and [plan](https://github.com/negexx/nex/blob/765a180/docs/plans/2026-12-18-slice-5-types.md), and the rulings made while building it. It describes the code of the slice. `nex check` now checks syntax, names, types, result handling and required constants. There is no generic constraint checker, no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
 
 ## Context
 
@@ -54,7 +54,7 @@ The search for a missing case is exponential on adversarial patterns. Past 100,0
 
 ### 6. Rulings made while building
 
-These are cases that the spec and the reference left open. The [reference](../language/reference.md) now says most of the language rules among them, labelled Draft. Some are recorded here only, such as the rulings on `E.bad()`, `.none()`, an `.ok` with no parentheses and `str(s)`.
+These are cases that the spec and the reference left open. The [reference](../reference.md) now says most of the language rules among them, labelled Draft. Some are recorded here only, such as the rulings on `E.bad()`, `.none()`, an `.ok` with no parentheses and `str(s)`.
 
 - **Containment through an alias (R8).** Aliases are transparent for containment. The declarations of a containment cycle are its structs and enums, so `type R = [S; 1]` with `struct S { x: R }` is reported at the field. "At the alias target" applies to alias cycles.
 - **A wrong return value for a generic `T`** is NX0504, as every wrong return value is.

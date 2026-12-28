@@ -1,6 +1,6 @@
 // Buffer, get and expect (slice 9 spec, IR-PARTS for Buffer and IR-TRAP no_capacity). A program
-// runs in the interpreter, and its value and events are compared with what docs/language/
-// reference.md says, worked out by hand: Take arguments of failing calls, Cleanup order,
+// runs in the interpreter, and its value and events are compared with what
+// docs/reference.md says, worked out by hand: Take arguments of failing calls, Cleanup order,
 // Bounds-checked indexing and get, and Tests and diagnostics.
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"

@@ -4,7 +4,7 @@
 
 ## Context
 
-Nex has no statement terminator. The [reference](../language/reference.md#punctuation) says one statement sits on each line and lists in prose where a statement continues: inside call arguments and array literals, after an unfinished operator, before a chained dot and through a declaration awaiting its body. A lexer cannot apply that list as written. It needs a rule it can check from the bracket stack and the neighbouring tokens. One case collides. A line that starts with `.` can continue a call chain (`.len`) or begin a match arm (`.missing => 1`). Slice 3 builds the lexer and the conformance corpus needs the boundaries, so the rule is fixed now and written into the [grammar](../language/reference.md#newlines-and-statement-continuation).
+Nex has no statement terminator. The [reference](../reference.md#punctuation) says one statement sits on each line and lists in prose where a statement continues: inside call arguments and array literals, after an unfinished operator, before a chained dot and through a declaration awaiting its body. A lexer cannot apply that list as written. It needs a rule it can check from the bracket stack and the neighbouring tokens. One case collides. A line that starts with `.` can continue a call chain (`.len`) or begin a match arm (`.missing => 1`). Slice 3 builds the lexer and the conformance corpus needs the boundaries, so the rule is fixed now and written into the [grammar](../reference.md#newlines-and-statement-continuation).
 
 ## Decisions
 

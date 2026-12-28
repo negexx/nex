@@ -22,7 +22,7 @@ Use the existing `read`, `edit`, `take` and `from` vocabulary. Keep whole-owner 
 
 ### Start with two regressions
 
-Both are now rejected and are [conformance cases](../../tests/conformance/): [the first](../../tests/conformance/fail/index_replaces_base.nex) with NX0204, and [a form of the second](../../tests/conformance/fail/fill_part_of_str.nex) with NX0207. The first graph borrowed `data`, called `replace` with edit access, then read the length and element through the first borrow.
+Both are now rejected and are [conformance cases](../../tests/conformance): [the first](../../tests/conformance/fail/index_replaces_base.nex) with NX0204, and [a form of the second](../../tests/conformance/fail/fill_part_of_str.nex) with NX0207. The first graph borrowed `data`, called `replace` with edit access, then read the length and element through the first borrow.
 
 ```nex
 fn replace(edit data: Buffer<u8>, take other: Buffer<u8>) -> usize {
@@ -35,7 +35,7 @@ fn example(edit data: Buffer<u8>, take other: Buffer<u8>) -> u8 {
 }
 ```
 
-The second graph borrowed a `str` for editing and constructed a `ViewMut<u8>`. The [existing rule](../language/reference.md#forming-a-viewmut) requires NX0207 at `s[1..]`.
+The second graph borrowed a `str` for editing and constructed a `ViewMut<u8>`. The [existing rule](../reference.md#forming-a-viewmut) requires NX0207 at `s[1..]`.
 
 ```nex
 fn fill(edit dst: ViewMut<u8>) {
@@ -47,7 +47,7 @@ fn example(s: str) {
 }
 ```
 
-**Decided.** The indexed-write conflict rules extend to reads and ranges, with NX0204 for an edit and NX0203 for a nested move, and a spread lends its source until the elements are copied ([ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0019](../decisions/0019-loan-rulings.md), [evaluation order](../language/reference.md#evaluation-order)). The checks take one function at a time and follow a loan through the result of a call, and a view that a call may store, from the signature of the callee ([ADR 0023](../decisions/0023-call-loans.md), proposed).
+**Decided.** The indexed-write conflict rules extend to reads and ranges, with NX0204 for an edit and NX0203 for a nested move, and a spread lends its source until the elements are copied ([ADR 0017](../decisions/0017-slice-8-rulings.md), [ADR 0019](../decisions/0019-loan-rulings.md), [evaluation order](../reference.md#evaluation-order)). The checks take one function at a time and follow a loan through the result of a call, and a view that a call may store, from the signature of the callee ([ADR 0023](../decisions/0023-call-loans.md), proposed).
 
 ### Check the full expression
 

@@ -1,5 +1,5 @@
 // The syntax diagnostic codes of the front end. Each has a row in
-// docs/contracts/diagnostic-codes.md. They are built here with DiagnosticCode::code<N>(), so the
+// docs/contracts.md. They are built here with DiagnosticCode::code<N>(), so the
 // list in support/diagnostic.hpp stays as it is.
 #pragma once
 

@@ -1,5 +1,5 @@
 // The lowering of scalars, control flow, views and traps, and what it leaves out. Every expected
-// value is worked out by hand from docs/language/reference.md.
+// value is worked out by hand from docs/reference.md.
 #include "analysis_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "ir/eval.hpp"
@@ -766,7 +766,7 @@ TEST(LowerScalars, TheLimitKeepsTheFirstReportsAndAddsANote) {
 
 TEST(LowerScalars, TheCodeHasARowThatSaysItIsALimitOfTheCompiler) {
     EXPECT_EQ(nex::lower::kNotLowered.text(), "NX1001");
-    const std::ifstream input{nex_test::repo_root() / "docs" / "contracts" / "diagnostic-codes.md"};
+    const std::ifstream input{nex_test::repo_root() / "docs" / "contracts.md"};
     std::ostringstream contents;
     contents << input.rdbuf();
     const std::string registry = contents.str();

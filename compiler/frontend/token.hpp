@@ -1,4 +1,4 @@
-// Tokens of the lexical grammar (docs/language/reference.md#lexical-grammar). A token is a kind and
+// Tokens of the lexical grammar (docs/reference.md#lexical-grammar). A token is a kind and
 // a half-open byte range of the source. It holds no text: names and literals are read back from the
 // source by span.
 #pragma once

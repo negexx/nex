@@ -1,6 +1,6 @@
 // The grammar-derived generator of valid programs (see program_generator.hpp). Slice 3, step 9.
 //
-// The rules below are written from the productions of docs/language/reference.md, one function for
+// The rules below are written from the productions of docs/reference.md, one function for
 // each family of them, and each use of a production is counted. Nothing here recurses: run() keeps
 // the pieces that are still to be expanded on an explicit stack.
 //
