@@ -175,7 +175,8 @@ private:
     // ----- The frame of a body (lower.cpp) -----
 
     void start_body(const flow::Graph& graph, const ir::Function& declared);
-    void lower_block(const flow::Block& block, std::uint32_t at);
+    // Its code has the span given instead of its own, where one is.
+    void lower_block(const flow::Block& block, std::uint32_t at, std::optional<Span> instead);
     void terminate(const flow::Terminator& terminator, Span span);
     // A slot that no local or temporary of the graph has.
     [[nodiscard]] ir::SlotId new_slot(ir::TypeId type, std::string name = {});

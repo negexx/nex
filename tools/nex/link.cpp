@@ -132,38 +132,6 @@ private:
     bool made_{};
 };
 
-// Puts a new program and its PDB in their places. Where one of the two does not go there, what was
-// at the path of the PDB is put back. The old one waits under its name, which is free.
-[[nodiscard]] std::error_code replace_both(const fs::path& staged_program, const fs::path& program,
-                                           const fs::path& staged_pdb, const fs::path& pdb,
-                                           const fs::path& aside) {
-    std::error_code error;
-    const bool had_pdb = fs::exists(pdb, error);
-    if (had_pdb) {
-        fs::rename(pdb, aside, error);
-        if (error) {
-            return error;
-        }
-    }
-    fs::rename(staged_pdb, pdb, error);
-    const bool placed = !error;
-    if (placed) {
-        fs::rename(staged_program, program, error);
-    }
-    std::error_code ignored;
-    if (!error) {
-        fs::remove(aside, ignored);
-        return error;
-    }
-    if (placed) {
-        fs::remove(pdb, ignored);
-    }
-    if (had_pdb) {
-        fs::rename(aside, pdb, ignored);
-    }
-    return error;
-}
-
 // What lld-link reads after its first argument. The object is named without its folder, which is
 // the directory of the process, because a library records the name as it is given.
 [[nodiscard]] std::vector<std::wstring> options_of(const LinkJob& job, const fs::path& output,
@@ -254,7 +222,7 @@ run_linker(const fs::path& linker, const LinkJob& job, std::span<const std::wstr
 // A program and its PDB. A PDB records the command line and the folder of the linker, so both are
 // linked in the folder of the object under names that are the same in every build, and then copied
 // to the folder of the output.
-[[nodiscard]] std::expected<void, std::string>
+[[nodiscard]] std::expected<std::string, std::string>
 link_with_pdb(const fs::path& linker, const LinkJob& job, const std::string& name) {
     const std::string shown = utf8_path_text(job.output);
     const fs::path pdb = fs::path{job.output}.replace_extension(".pdb");
@@ -275,7 +243,7 @@ link_with_pdb(const fs::path& linker, const LinkJob& job, const std::string& nam
     if (auto done = run_linker(linker, job, options_of(job, here / program_name, here / pdb_name),
                                response.path(), response.path().filename(), shown);
         !done) {
-        return done;
+        return Fault(done.error());
     }
     const fs::path out = job.output.parent_path();
     const TemporaryFile staged_program{out / (name + ".tmp")};
@@ -285,17 +253,70 @@ link_with_pdb(const fs::path& linker, const LinkJob& job, const std::string& nam
     if (!error) {
         fs::copy_file(linked_pdb, staged_pdb.path(), error);
     }
-    if (!error) {
-        error = replace_both(staged_program.path(), job.output, staged_pdb.path(), pdb,
-                             out / (name + ".old"));
-    }
     if (error) {
         return Fault(std::format("{} cannot be written: {}", shown, error.message()));
     }
-    return {};
+    return replace_with_pdb({.staged_program = staged_program.path(),
+                             .program = job.output,
+                             .staged_pdb = staged_pdb.path(),
+                             .pdb = pdb,
+                             .aside = out / (name + ".old")},
+                            file_actions());
 }
 
 }  // namespace
+
+FileActions file_actions() {
+    return {.rename =
+                [](const fs::path& from, const fs::path& to) {
+                    std::error_code error;
+                    fs::rename(from, to, error);
+                    return error;
+                },
+            .remove =
+                [](const fs::path& file) {
+                    std::error_code error;
+                    fs::remove(file, error);
+                    return error;
+                }};
+}
+
+std::expected<std::string, std::string> replace_with_pdb(const Replacement& files,
+                                                         const FileActions& actions) {
+    const auto unwritten = [](const fs::path& file, const std::error_code& error) {
+        return std::format("{} cannot be written: {}", utf8_path_text(file), error.message());
+    };
+    std::error_code error;
+    const bool had_pdb = fs::exists(files.pdb, error);
+    if (had_pdb) {
+        error = actions.rename(files.pdb, files.aside);
+        if (error) {
+            return Fault(unwritten(files.pdb, error));
+        }
+    }
+    error = actions.rename(files.staged_pdb, files.pdb);
+    const bool placed = !error;
+    if (placed) {
+        error = actions.rename(files.staged_program, files.program);
+    }
+    if (!error) {
+        if (actions.remove(files.aside)) {
+            return std::format("{} holds the earlier PDB and could not be removed",
+                               utf8_path_text(files.aside));
+        }
+        return std::string{};
+    }
+    std::string reason = unwritten(placed ? files.program : files.pdb, error);
+    // The earlier PDB takes the place of the new one, which is otherwise removed.
+    if (had_pdb) {
+        if (actions.rename(files.aside, files.pdb)) {
+            reason += std::format("; the earlier PDB is in {}", utf8_path_text(files.aside));
+        }
+    } else if (placed && actions.remove(files.pdb)) {
+        reason += std::format("; the new PDB stays at {}", utf8_path_text(files.pdb));
+    }
+    return Fault(std::move(reason));
+}
 
 std::expected<fs::path, std::string> find_linker() {
     if (const auto named = environment_variable(std::wstring{kLinkerVariable})) {
@@ -327,7 +348,7 @@ std::expected<fs::path, std::string> find_linker() {
                              kLinkerName));
 }
 
-std::expected<void, std::string> link(const LinkJob& job) {
+std::expected<void, std::string> link(const LinkJob& job, std::string* warning) {
     const std::expected<fs::path, std::string> linker = find_linker();
     if (!linker) {
         return Fault(linker.error());
@@ -342,7 +363,11 @@ std::expected<void, std::string> link(const LinkJob& job) {
     std::random_device random;
     const std::string name = std::format("nex-{:08x}{:08x}", random(), random());
     if (full->executable && full->lines) {
-        return link_with_pdb(*linker, *full, name);
+        return link_with_pdb(*linker, *full, name).transform([warning](std::string said) {
+            if (warning != nullptr) {
+                *warning = std::move(said);
+            }
+        });
     }
     // Both are in the folder of the output, so that the second is on its volume and a rename puts
     // it in place whole.

@@ -1,5 +1,6 @@
 // The line tables of a debug build: CodeView in the objects, and a PDB beside a program. nex runs
 // as a user runs it, and llvm-pdbutil and llvm-readobj of the pinned LLVM read what it made.
+#include "nex/link.hpp"
 #include "nex/process.hpp"
 #include "temp_directory.hpp"
 
@@ -10,6 +11,7 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <filesystem>
 #include <fstream>
 #include <ios>
@@ -20,6 +22,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -39,6 +42,45 @@ constexpr std::string_view kTrap{"\n\nfn next(x: u8) -> u8 {\n    return x + 1\n
 constexpr std::string_view kTrapLine{"nex: trap: overflow at t.nex:4:12-4:17\n"};
 constexpr std::string_view kProgram{"fn main() -> i32 { return 7 }\n"};
 constexpr std::string_view kLibrary{"pub fn double(n: u32) -> u32 {\n    return n + n\n}\n"};
+
+// Both returns are behind one block that drops the file, if there is one, and returns. The closing
+// brace is on line 6, and on line 7 after an import.
+constexpr std::string_view kTwoReturns{"fn pick(c: bool) -> u32 {\n    if c {\n        return 1\n"
+                                       "    }\n    return 2\n}\n"};
+constexpr std::string_view kTwoReturnsWithFile{
+    "import std.fs.{File}\n"
+    "fn pick(take f: File, c: bool) -> u32 {\n    if c {\n        return 1\n"
+    "    }\n    return 2\n}\n"};
+constexpr std::string_view kOneReturnWithFile{
+    "import std.fs.{File}\n"
+    "fn pick(take f: File) -> u32 {\n\n    return 2\n}\n"};
+
+// The lines of the instructions of the LLVM IR that hold the text.
+[[nodiscard]] std::set<int> lines_at(const std::string& ir, std::string_view text) {
+    std::map<std::string, int> locations;
+    const std::regex location{R"(^(![0-9]+) = !DILocation\(line: ([0-9]+))"};
+    std::vector<std::string> wanted;
+    std::size_t at = 0;
+    while (at < ir.size()) {
+        const std::size_t end = std::min(ir.find('\n', at), ir.size());
+        std::string line = ir.substr(at, end - at);
+        at = end + 1;
+        if (line.ends_with('\r')) {
+            line.pop_back();
+        }
+        std::smatch found;
+        if (std::regex_search(line, found, location)) {
+            locations.emplace(found[1].str(), std::stoi(found[2].str()));
+        } else if (line.contains(text) && line.contains("!dbg ")) {
+            wanted.push_back(line.substr(line.rfind("!dbg ") + 5));
+        }
+    }
+    std::set<int> lines;
+    for (const std::string& name : wanted) {
+        lines.insert(locations.at(name));
+    }
+    return lines;
+}
 
 // The first bytes of a PDB.
 constexpr std::string_view kPdbMagic{"Microsoft C/C++ MSF 7.00"};
@@ -186,6 +228,29 @@ private:
     std::map<std::wstring, std::optional<std::wstring>> before_;
 };
 
+TEST_F(NativeLines, AReturnThatTwoExitsShareIsOnTheClosingBrace) {
+    write_text(work() / "lib.nex", kTwoReturns);
+    const Ended ir = build({L"--emit=llvm-ir", L"lib.nex"}, work());
+    ASSERT_EQ(ir.status, 0U) << ir.output;
+    EXPECT_EQ(lines_at(ir.output, " ret i32 "), std::set{6});
+}
+
+TEST_F(NativeLines, ADropThatTwoExitsShareIsOnTheClosingBrace) {
+    write_text(work() / "lib.nex", kTwoReturnsWithFile);
+    const Ended ir = build({L"--emit=llvm-ir", L"lib.nex"}, work());
+    ASSERT_EQ(ir.status, 0U) << ir.output;
+    EXPECT_EQ(lines_at(ir.output, "@nex_rt_file_drop"), std::set{7});
+    EXPECT_EQ(lines_at(ir.output, " ret i32 "), std::set{7});
+}
+
+TEST_F(NativeLines, TheDropOfTheOnlyReturnIsOnItsLine) {
+    write_text(work() / "lib.nex", kOneReturnWithFile);
+    const Ended ir = build({L"--emit=llvm-ir", L"lib.nex"}, work());
+    ASSERT_EQ(ir.status, 0U) << ir.output;
+    EXPECT_EQ(lines_at(ir.output, "@nex_rt_file_drop"), std::set{4});
+    EXPECT_EQ(lines_at(ir.output, " ret i32 "), std::set{4});
+}
+
 TEST_F(NativeLines, ADebugProgramHasAPdbWithItsLines) {
     write_text(work() / "t.nex", kTrap);
     expect_built({L"t.nex"});
@@ -294,6 +359,110 @@ TEST_F(NativeLines, AFileThatIsNoPdbIsNotReplaced) {
     fs::remove(work() / "t.pdb");
     fs::create_directory(work() / "t.pdb");
     expect_refused({L"t.nex"}, 1, "t.pdb is no PDB");
+}
+
+// A stream holds its file so that it cannot be renamed, as a debugger does.
+TEST_F(NativeLines, APdbThatIsHeldIsNamed) {
+    write_text(work() / "t.nex", kProgram);
+    expect_built({L"t.nex"});
+    const std::string program = read_bytes(work() / "t.exe");
+    write_text(work() / "t.nex", kTrap);
+    const std::ifstream held(work() / "t.pdb", std::ios::binary);
+    ASSERT_TRUE(held.is_open());
+    expect_refused({L"t.nex"}, 1, "t.pdb cannot be written");
+    EXPECT_TRUE(read_bytes(work() / "t.exe") == program);
+}
+
+// The path is made absolute once, which drops a dot or a space at the end of a name.
+TEST_F(NativeLines, AnOutputIsCheckedAsItIsWritten) {
+    write_text(work() / "t.nex", kProgram);
+    expect_refused({L"-o", L"t.pdb/.", L"t.nex"}, 2, ".pdb");
+    expect_built({L"-o", L"x.foo.", L"t.nex"});
+    EXPECT_EQ(names_in(work()), (Names{"t.nex", "x.foo", "x.pdb"}));
+    write_text(work() / "y.pdb", kProgram);
+    expect_refused({L"-o", L"y.foo.", L"y.pdb"}, 2, "would replace a source");
+}
+
+// ----- Putting a program and its PDB in place -----
+
+// The files of a replacement, with the earlier two there and the new two staged.
+[[nodiscard]] Replacement replacement_in(const fs::path& folder) {
+    Replacement files{.staged_program = folder / "new.exe",
+                      .program = folder / "a.exe",
+                      .staged_pdb = folder / "new.pdb",
+                      .pdb = folder / "a.pdb",
+                      .aside = folder / "a.old"};
+    write_text(files.staged_program, "new program");
+    write_text(files.program, "old program");
+    write_text(files.staged_pdb, "new pdb");
+    write_text(files.pdb, "old pdb");
+    return files;
+}
+
+// The system's actions, but a rename of one of the files and a removal of another fail.
+[[nodiscard]] FileActions failing(const std::vector<fs::path>& renames,
+                                  const std::vector<fs::path>& removals) {
+    FileActions actions = file_actions();
+    actions.rename = [renames = renames, real = actions.rename](const fs::path& from,
+                                                                const fs::path& to) {
+        return std::ranges::contains(renames, from)
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : real(from, to);
+    };
+    actions.remove = [removals = removals, real = actions.remove](const fs::path& file) {
+        return std::ranges::contains(removals, file)
+                   ? std::make_error_code(std::errc::permission_denied)
+                   : real(file);
+    };
+    return actions;
+}
+
+[[nodiscard]] std::string error_of(const std::expected<std::string, std::string>& done) {
+    return done ? std::string{} : done.error();
+}
+
+TEST_F(NativeLines, AnEarlierPdbThatCannotBePutBackIsNamed) {
+    const Replacement files = replacement_in(work());
+    const std::string error =
+        error_of(replace_with_pdb(files, failing({files.staged_program, files.aside}, {})));
+    EXPECT_TRUE(error.contains("a.exe cannot be written")) << error;
+    EXPECT_TRUE(error.contains("the earlier PDB is in ")) << error;
+    EXPECT_TRUE(error.contains("a.old")) << error;
+    EXPECT_EQ(read_bytes(files.aside), "old pdb");
+    EXPECT_EQ(read_bytes(files.program), "old program");
+
+    // The same where the PDB did not get to its place.
+    const Replacement again = replacement_in(beside("again"));
+    const std::string second =
+        error_of(replace_with_pdb(again, failing({again.staged_pdb, again.aside}, {})));
+    EXPECT_TRUE(second.contains("a.pdb cannot be written")) << second;
+    EXPECT_TRUE(second.contains("a.old")) << second;
+    EXPECT_EQ(read_bytes(again.aside), "old pdb");
+}
+
+TEST_F(NativeLines, ANewPdbThatCannotBeRemovedIsNamed) {
+    const Replacement files = replacement_in(work());
+    fs::remove(files.pdb);
+    const std::string error =
+        error_of(replace_with_pdb(files, failing({files.staged_program}, {files.pdb})));
+    EXPECT_TRUE(error.contains("a.exe cannot be written")) << error;
+    EXPECT_TRUE(error.contains("the new PDB stays at ")) << error;
+    EXPECT_TRUE(error.contains("a.pdb")) << error;
+}
+
+TEST_F(NativeLines, ALeftoverOfAReplacementIsReported) {
+    const Replacement files = replacement_in(work());
+    const auto done = replace_with_pdb(files, failing({}, {files.aside}));
+    ASSERT_TRUE(done.has_value()) << done.error();
+    EXPECT_TRUE(done->contains("a.old")) << *done;
+    EXPECT_EQ(read_bytes(files.program), "new program");
+    EXPECT_EQ(read_bytes(files.pdb), "new pdb");
+
+    const Replacement clean = replacement_in(beside("clean"));
+    const auto quiet = replace_with_pdb(clean, file_actions());
+    ASSERT_TRUE(quiet.has_value()) << quiet.error();
+    EXPECT_EQ(*quiet, "");
+    EXPECT_EQ(names_in(beside("clean")), (Names{"a.exe", "a.pdb"}));
 }
 
 TEST_F(NativeLines, AFailedBuildKeepsBothEarlierOutputs) {

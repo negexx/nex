@@ -116,7 +116,7 @@ private:
 
 [[nodiscard]] std::expected<void, std::string> link_object(std::span<const std::byte> object,
                                                            const fs::path& output, bool executable,
-                                                           bool lines) {
+                                                           bool lines, std::string& warning) {
     std::expected<fs::path, std::string> made = make_folder();
     if (!made) {
         return std::unexpected(std::move(made.error()));
@@ -127,7 +127,9 @@ private:
                       .output = output,
                       .executable = executable,
                       .lines = lines};
-    return write_object(job.object, object).and_then([&job] { return link(job); });
+    return write_object(job.object, object).and_then([&job, &warning] {
+        return link(job, &warning);
+    });
 }
 
 // A run that something outside the package ended. What the linker wrote ends in a line feed, and
@@ -163,8 +165,13 @@ CheckRun build_native(const ir::Module& module, const SourceMap& map, const Nati
     if (!object) {
         return internal_error(object.error());
     }
-    if (const auto linked = link_object(*object, job.output, executable, !job.release); !linked) {
+    std::string warning;
+    if (const auto linked = link_object(*object, job.output, executable, !job.release, warning);
+        !linked) {
         return failed(linked.error());
+    }
+    if (!warning.empty()) {
+        return CheckRun{.status = 0, .out = {}, .err = std::format("nex: warning: {}\n", warning)};
     }
     return {};
 }

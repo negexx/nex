@@ -187,11 +187,9 @@ parse_request(std::span<const std::string_view> args) {
            });
 }
 
-// Whether the path is that of a PDB, by its extension. Windows does not look at case, and drops the
-// dots and spaces at the end of a name.
+// Whether the path is that of a PDB, by its extension. Windows does not look at case.
 [[nodiscard]] bool is_named_pdb(const fs::path& path) {
     std::string name = utf8_path_text(path);
-    name.erase(name.find_last_not_of(". ") + 1);
     std::ranges::transform(name, name.begin(), [](char letter) {
         return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
     });
@@ -267,6 +265,13 @@ parse_request(std::span<const std::string_view> args) {
         output_of(request, source, checked.loaded, executable);
     if (!output) {
         return refused(output.error());
+    }
+    // Once, so that what is checked is what is written: Windows drops the dots and spaces at the
+    // end of a name, and a "." behind it.
+    std::error_code error;
+    *output = fs::absolute(*output, error);
+    if (error) {
+        return refused(std::format("the output is no path: {}", error.message()));
     }
     if (const auto reason =
             refusal_of(checked.loaded.files, *output, executable && !request.release)) {
