@@ -212,7 +212,7 @@ Not verified: GCC and Clang on Linux x86-64 (the second target). The flags are t
 
 ### System headers
 
-Third-party and LLVM headers are included as system or external headers, so their warnings never fail the build: `SYSTEM` on `target_include_directories`, or an imported target (CMake marks its include path as system); `-isystem` for GCC and Clang, `/external:I <dir> /external:W0` for `cl`, and `/external:env:INCLUDE /external:W0` for the toolchain's own headers. The MSVC standard library headers gave no warning under the sets above with or without `/external:env:INCLUDE /external:W0`. LLVM headers appear only in `nex_llvm` ([architecture](../architecture.md#cmake-targets-and-data-flow)).
+Third-party and LLVM headers are included as system or external headers, so their warnings never fail the build: `SYSTEM` on `target_include_directories`, or an imported target (CMake marks its include path as system); `-isystem` for GCC and Clang, `/external:I <dir> /external:W0` for `cl`, and `/external:env:INCLUDE /external:W0` for the toolchain's own headers. The MSVC standard library headers gave no warning under the sets above with or without `/external:env:INCLUDE /external:W0`. Outside the native tests, LLVM headers appear only in `nex_llvm` ([architecture](../architecture.md#cmake-targets-and-data-flow)).
 
 ### Library hardening
 
