@@ -6,7 +6,7 @@ target_link_libraries(nex_json_validate PRIVATE nex_options nlohmann_json::nlohm
     nlohmann_json_schema_validator::validator)
 
 set(nex_e2e_fixtures "${CMAKE_CURRENT_SOURCE_DIR}/fixtures")
-set(nex_e2e_schema "${PROJECT_SOURCE_DIR}/docs/contracts/diagnostics.schema.json")
+set(nex_e2e_schema "${PROJECT_SOURCE_DIR}/docs/diagnostics.schema.json")
 
 # Adds one test. ARGS is the list of arguments for nex, STATUS, STDOUT and STDERR are the checks
 # that run_nex_check.cmake describes, CODE is the exact code of the one diagnostic that a JSON

@@ -5,7 +5,7 @@
 
 ## Context
 
-The [feature audit](../reviews/feature-audit.md#owner-decisions) ended in 47 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented or measured.
+The [feature audit](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions) ended in 47 decisions by the owner on 23 December 2026. Several reverse rulings in accepted records, so they need one record before the reference rules, the checker and the corpus change. Nothing here is implemented or measured.
 
 ## Decision
 
@@ -83,7 +83,7 @@ Numbers in the first column are those of the audit. The supporting designs are t
 | 35 | A struct may declare several interfaces (`struct S: A + B`), `match` accepts literal patterns, and module-level values are `const` only | The grammar's single-path `conformance`. ADR 0007, row "Other forms left out", for literal patterns |
 | 36 | A `ViewMut` parameter without `edit` is rejected at the signature. Named constant arrays are static data. Whether a generic call type-checks does not depend on the order of its arguments | The reference's read-only `ViewMut` parameter (NX0207) and its definition of static data. [ADR 0014](0014-generics.md), "Order of arguments (known gap)" |
 | 37 | `@derive(Key)` replaces separate `Eq` and `Hash` for map keys. `impl I for S` is only for a type declared elsewhere. `try_clone` stays on `Buffer`, `String` and `Map` when their elements can be cloned. `Key` joins the `@derive` list of ruling 27 | The reference's `impl` for any type. The catalogue's `@derive(Eq, Hash)` |
-| 39 | A skipped linked directory is warned about. Files in `tests/` and `benches/` import the package as an outside user does. `nex fmt` and `nex lsp` move earlier. The manifest `source` key is removed, so sources live in `src/` | The [package manifest](../contracts/package-manifest.md)'s `source` key and silent skip. [ADR 0011](0011-names-and-modules.md), as far as it has either |
+| 39 | A skipped linked directory is warned about. Files in `tests/` and `benches/` import the package as an outside user does. `nex fmt` and `nex lsp` move earlier. The manifest `source` key is removed, so sources live in `src/` | The [package manifest](../contracts.md#package-manifest-and-module-paths)'s `source` key and silent skip. [ADR 0011](0011-names-and-modules.md), as far as it has either |
 
 ### Cleanup, numbers, the C boundary and the map
 
@@ -130,7 +130,7 @@ The owner can veto these.
 
 ## Consequences
 
-Each ruling changes the [reference](../language/reference.md), the [diagnostic registry](../contracts/diagnostic-codes.md), the corpus and its coverage manifest together with the change that implements it. Until then the reference keeps today's rule and marks the decision beside it.
+Each ruling changes the [reference](../language/reference.md), the [diagnostic registry](../contracts.md#diagnostic-codes), the corpus and its coverage manifest together with the change that implements it. Until then the reference keeps today's rule and marks the decision beside it.
 
 - **Front end.** New grammar for raw strings, the assertion message, call-site `edit`, the four `for` forms, `break`, `continue`, `match edit` and `match take`, `let edit`, `drop`, `Self`, `unsafe`, `[value; count]`, the bit operators, `CFn`, several interfaces and literal patterns. Written `read` and `=>` bodies leave the grammar. The head restriction and the grammar-example test move with it.
 - **Checker.** Name lookup (2), arm reachability and case-like names (4), signatures (5), constant folding over `let` (8), literal defaults (23), `Ordered` and `Copy` derivation (15, 16). The ownership checker needs move state per field (13), field-precise loans (19), payload and element loans (12, 21), a shared loan of a `ViewMut` (20), narrower inference (9) and `drop` in the cleanup lowering (17). Generics need the `Discard` constraint in place of the call-graph conditions (24) and reserved constraint names (25). Attribute places and arguments are checked (27), and the NX0305 message changes (29). It also needs the unclosed-file check (34), the signature and static-array rules and order-independent inference (36), `Key` derivation and the `impl` restriction (37), and float conversions (41). View holders and exact-instance `impl`s are removed (32).

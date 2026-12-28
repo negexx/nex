@@ -1,4 +1,4 @@
-// The diagnostic code of the lowering. It has a row in docs/contracts/diagnostic-codes.md.
+// The diagnostic code of the lowering. It has a row in docs/contracts.md.
 #pragma once
 
 #include "support/diagnostic.hpp"

@@ -4,7 +4,7 @@
 
 ## Context
 
-`Nex.md` states the access modes and the view rules in outline. It does not settle the cases below. Slice 1 met them while it wrote the [reference](../language/reference.md#ownership-and-access-modes) and the conformance corpus, and the reference states each ruling in the section that the row links. The master plan requires every ambiguity found in that work to be recorded as an ADR ([step 4](../plans/slice-1-language-reference.md#step-4-adrs-for-ambiguities-and-the-diagnostic-registry)). The [ledger](../plans/slice-1-language-reference.progress.md) records when each ruling was made. It describes the step 3 rulings as conservative first-version rules, each Draft and relaxable later. No compiler has checked any of these rules.
+`Nex.md` states the access modes and the view rules in outline. It does not settle the cases below. Slice 1 met them while it wrote the [reference](../language/reference.md#ownership-and-access-modes) and the conformance corpus, and the reference states each ruling in the section that the row links. The master plan requires every ambiguity found in that work to be recorded as an ADR ([step 4](https://github.com/negexx/nex/blob/765a180/docs/plans/slice-1-language-reference.md#step-4-adrs-for-ambiguities-and-the-diagnostic-registry)). The [ledger](https://github.com/negexx/nex/blob/765a180/docs/plans/slice-1-language-reference.progress.md) records when each ruling was made. It describes the step 3 rulings as conservative first-version rules, each Draft and relaxable later. No compiler has checked any of these rules.
 
 ## Decisions
 
@@ -32,7 +32,7 @@ Dropping the view holder section was considered. The ledger kept it as a Prototy
 
 ## Verification
 
-No compiler or tool checks these rules, and no row is claimed to be implemented. `corpus_lint` checks each program's header against the registry and the manifest, and it does not run the rules. At commit 15bf7e4 the committed corpus has 36 pass and 67 fail programs and 102 manifest entries, and `corpus_lint` reports them as ok. The second blind review predicted the headers of the 80 programs that existed then (31 pass, 49 fail), from the reference alone ([review](../reviews/slice-1-corpus-prediction.md)). A third blind review, round 3 in the same file, predicted the 22 programs that 15bf7e4 added and two changed ones, and all 24 match their headers. A review shows that the reference reads consistently to a reviewer. It does not show that a checker agrees with it.
+No compiler or tool checks these rules, and no row is claimed to be implemented. `corpus_lint` checks each program's header against the registry and the manifest, and it does not run the rules. At commit 15bf7e4 the committed corpus has 36 pass and 67 fail programs and 102 manifest entries, and `corpus_lint` reports them as ok. The second blind review predicted the headers of the 80 programs that existed then (31 pass, 49 fail), from the reference alone ([review](https://github.com/negexx/nex/blob/765a180/docs/reviews/slice-1-corpus-prediction.md)). A third blind review, round 3 in the same file, predicted the 22 programs that 15bf7e4 added and two changed ones, and all 24 match their headers. A review shows that the reference reads consistently to a reviewer. It does not show that a checker agrees with it.
 
 Rows are numbered as in the table. Each program's header gives its expected result.
 

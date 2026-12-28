@@ -1,6 +1,6 @@
 # Shorter Nex programs with Motorwatch
 
-**Design proposal · Release undecided.** The two language changes below stand on their own. The library ideas are separate candidates. The [current reference](reference.md) and [Motorwatch sources](../../examples/motorwatch/src/main.nex) still describe the existing syntax.
+**Design proposal · Release undecided.** The two language changes below stand on their own. The library ideas are separate candidates. The [current reference](reference.md) and [Motorwatch sources](https://github.com/negexx/nex/blob/765a180/examples/motorwatch/src/main.nex) still describe the existing syntax.
 
 ## What the two changes buy
 

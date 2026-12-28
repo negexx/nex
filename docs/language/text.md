@@ -29,10 +29,11 @@ only after `in`
     for line in s.lines()
     for i, c in s.chars()                      c: u32, i: its byte offset. `for c in` also works
 
-String<A: Allocator = Heap>                    not Copy, has cleanup
+String                                         not Copy, has cleanup
     static fn new() -> String                  never allocates. Hosted only
-    static fn new_in(mem: A) -> String<A>
-    static fn from_utf8(take bytes: Buffer<u8, A>) -> String<A> throws(Utf8Error)   no copy
+    static fn new_in(mem: Allocator) -> String
+    fn allocator() -> Allocator
+    static fn from_utf8(take bytes: Buffer<u8>) -> String throws(Utf8Error)   no copy
     len, capacity: usize                       read-only
     edit fn reserve(additional: usize) throws(AllocError)
     edit fn append(text: str) throws(AllocError)          also takes f"..."
@@ -229,7 +230,7 @@ From memory, not checked against current documentation.
 8. Patterns in `match`.
 9. Floats, which need exact rounding.
 
-Tokenizers that loop on a condition will use `for condition { }`, the one loop keyword ([decision 3](../reviews/feature-audit.md#owner-decisions)), which this proposal does not define.
+Tokenizers that loop on a condition will use `for condition { }`, the one loop keyword ([decision 3](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)), which this proposal does not define.
 
 ## Open decisions
 
@@ -245,7 +246,7 @@ This design is not approved until it has been measured and optimized for speed a
 
 ## Benchmarks
 
-Source is in [bench/text](../../bench/text/); `full.txt` summarizes three launches. **No Nex compiler takes part:** the "Nex" columns are Rust stand-ins that lower the code as a Nex compiler might. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. Lower is better. **Timings are noisy:** launches often differ by 30 to 60%. The substring search rows swing by 30% to 150% in many cases, so no conclusion is drawn from them here.
+Source is in [bench/text](../../bench/text); `full.txt` summarizes three launches. **No Nex compiler takes part:** the "Nex" columns are Rust stand-ins that lower the code as a Nex compiler might. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. Lower is better. **Timings are noisy:** launches often differ by 30 to 60%. The substring search rows swing by 30% to 150% in many cases, so no conclusion is drawn from them here.
 
 **Lines,** nanoseconds per line:
 

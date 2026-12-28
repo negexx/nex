@@ -1,6 +1,6 @@
-// The JSON document of render_json: golden strings for each shape that docs/contracts/diagnostics-
-// json.md names, the escape table, parse-back of ill-formed text, and validation against
-// docs/contracts/diagnostics.schema.json with negative controls that prove the check can fail.
+// The JSON document of render_json: golden strings for each shape that docs/contracts.md
+// names, the escape table, parse-back of ill-formed text, and validation against
+// docs/diagnostics.schema.json with negative controls that prove the check can fail.
 // Each golden string is the whole document, character for character.
 #include "parse_document.hpp"
 #include "support/diagnostic.hpp"
@@ -60,8 +60,7 @@ using nex_test::parse_document;
 // This file is tests/unit/json_render_test.cpp, so the repository root is three directories up.
 [[nodiscard]] fs::path schema_path() {
     const fs::path here{std::source_location::current().file_name()};
-    return here.parent_path().parent_path().parent_path() / "docs" / "contracts" /
-           "diagnostics.schema.json";
+    return here.parent_path().parent_path().parent_path() / "docs" / "diagnostics.schema.json";
 }
 
 // Counts the errors that the schema validator reports. It keeps no messages: a count is enough

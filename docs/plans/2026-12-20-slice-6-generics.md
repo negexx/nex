@@ -19,7 +19,7 @@
 - The `TypeKind` enumerators stay. The type tables keep their keys. New public fields are additive.
 - The quadratic bounds of slice 5 do not get worse: ADR 0012, Consequences, the three bullets on `Pair<T, T>`, bit-reversed order and "n such calls with n type parameters". Every `AnalysisScaling.*` test keeps its time (CTest `TIMEOUT`), and the `types.lists()`, `types.size()` and `kInstanceMemoryLimit` bounds in `ManyCallsThatEachGiveAnotherInstanceWithManyArguments` and `ManyCallsThatUseInstancesWithManyArguments` stay as written. A bound that fails is a finding for the reviewer, never a number to raise.
 - Constraint, view and condition checks per use cost O(constrained positions × log arity), never O(arity): `ManyGenericCallsThatFixManyTypeParameters` has 100,000 uses of 100,000 arguments.
-- C++ follows [cpp-style](../contracts/cpp-style.md). Tests first; a test states the final behaviour of the slice, never a transitional one. Messages are free text; tests match code, module and line.
+- C++ follows [cpp-style](../cpp-style.md). Tests first; a test states the final behaviour of the slice, never a transitional one. Messages are free text; tests match code, module and line.
 - Builds, tests and tidy use at most 3 parallel jobs. Windows shell with `vcvars64.bat` run, `VCPKG_ROOT` set, LLVM 23.1.7 tools first on `PATH`. Never push or merge.
 - Commit (bash), never writing git config:
 
@@ -278,7 +278,7 @@ Scaling (`analysis_scaling_test.cpp`), same programs, new expectations:
 
 **Files:**
 - Create: `docs/decisions/0014-generics.md` (status proposed; S1 to S6, the generic-types half of the spec)
-- Modify: `docs/architecture.md` (the analysis section: substitution, use records), `docs/language/reference.md` (fields, payloads, inference and impls of generic types), `docs/contracts/diagnostic-codes.md` (NX0303 for G9, NX0405 for unfixed parameters)
+- Modify: `docs/architecture.md` (the analysis section: substitution, use records), `docs/language/reference.md` (fields, payloads, inference and impls of generic types), `docs/contracts.md` (NX0303 for G9, NX0405 for unfixed parameters)
 
 - [ ] **Step 1:** Grep `HandoffReason::(generic_literal|generic_impl_member|unfixed_parameter|unevaluated_constant)` in `compiler/` and `tests/`: Expected: no producer left; enumerators stay until Task 15.
 - [ ] **Step 2:** Full run: `ctest --preset clang-cl-debug -j 3` (slow included). Expected: all pass.
@@ -543,9 +543,9 @@ Scaling (new, in `analysis_scaling_test.cpp`): `ManyInstancesUpToTheLimit` (10,0
 
 **Files:**
 - Create in `tests/conformance/`: `fail/min_f64.nex` (`NX0601`), `pass/interface_constraint.nex`, `fail/interface_missing_method.nex` (`NX0603`), `fail/conformance_by_accident.nex` (`NX0601`), `fail/declared_ordered.nex` (`NX0604`), `pass/file_closable.nex` (the spec's `Closable` example)
-- Modify: `tests/conformance/coverage.txt` (`rule.interface-conformance`, `rule.declared-ordered`), `docs/language/reference.md` (Ordered and Copy constraints, NX0602 for generic structs and enums with the spec's four-row table, conformance and its privacy, body rules, results through type parameters, static calls through an interface name, the instance limit), `docs/contracts/diagnostic-codes.md` (widen NX0302, NX0303, NX0401, NX0404, NX0405, NX0501, NX0601, NX0602; add NX0603, NX0604, NX0605), `docs/decisions/0014-generics.md` (S7 to S13, status proposed), `docs/decisions/0012-type-checking.md` (section 7 and the known gaps point to ADR 0014), `docs/architecture.md`, `docs/roadmap.md`, `docs/specs/2026-12-12-nex-master-plan.md` (the three slice 6 boxes), `docs/backlog.md` (SEM3), `.claude/CLAUDE.md` (corpus count, `--emit=interface|deps|instances`, codes NX0601 to NX0605, "no generic constraint checker" sentences)
+- Modify: `tests/conformance/coverage.txt` (`rule.interface-conformance`, `rule.declared-ordered`), `docs/language/reference.md` (Ordered and Copy constraints, NX0602 for generic structs and enums with the spec's four-row table, conformance and its privacy, body rules, results through type parameters, static calls through an interface name, the instance limit), `docs/contracts.md` (widen NX0302, NX0303, NX0401, NX0404, NX0405, NX0501, NX0601, NX0602; add NX0603, NX0604, NX0605), `docs/decisions/0014-generics.md` (S7 to S13, status proposed), `docs/decisions/0012-type-checking.md` (section 7 and the known gaps point to ADR 0014), `docs/architecture.md`, `docs/roadmap.md`, `docs/specs/2026-12-12-nex-master-plan.md` (the three slice 6 boxes), `docs/backlog.md` (SEM3), `.claude/CLAUDE.md` (corpus count, `--emit=interface|deps|instances`, codes NX0601 to NX0605, "no generic constraint checker" sentences)
 
-- [ ] **Step 1:** Each new corpus case has the header of [the corpus contract](../contracts/conformance-corpus.md); `corpus_lint_corpus` and `ctest -R nex_corpus` pass.
+- [ ] **Step 1:** Each new corpus case has the header of [the corpus contract](../contracts.md#conformance-corpus-format); `corpus_lint_corpus` and `ctest -R nex_corpus` pass.
 - [ ] **Step 2:** Full run `ctest --preset clang-cl-debug -j 3`. Expected: all pass.
 - [ ] **Step 3:** `cmake --build --preset clang-cl-debug --target tidy --parallel 3 -- -k 0`. Expected: no finding.
 - [ ] **Step 4:** `format-check`, commit `docs: slice 6 constraints, corpus cases, ADR 0014`.

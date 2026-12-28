@@ -5,7 +5,7 @@
 
 ## Context
 
-Slice 9 lowers checked bodies to an IR in which cleanup is explicit ([spec](../changes/slice-9-lowering.md#spec)). The reference gives the order of cleanup ([Cleanup order](../language/reference.md#cleanup-order)), but the control-flow graph does not: its `EndScope` instructions end a `catch` or `match` join local in the order in which its storage begins, not in the order in which its value was made. A value may also be held on some paths to a point and not on others.
+Slice 9 lowers checked bodies to an IR in which cleanup is explicit ([spec](https://github.com/negexx/nex/blob/765a180/docs/changes/slice-9-lowering.md#spec)). The reference gives the order of cleanup ([Cleanup order](../language/reference.md#cleanup-order)), but the control-flow graph does not: its `EndScope` instructions end a `catch` or `match` join local in the order in which its storage begins, not in the order in which its value was made. A value may also be held on some paths to a point and not on others.
 
 ## Decision
 

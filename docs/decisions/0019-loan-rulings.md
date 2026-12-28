@@ -4,7 +4,7 @@
 
 ## Context
 
-Planning part 2 of the [slice 8 spec](../specs/2026-12-22-slice-8-ownership.md) found forms that the spec, ADR 0017 and the [reference](../language/reference.md) do not decide, and a part 2 too large for one review.
+Planning part 2 of the [slice 8 spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-22-slice-8-ownership.md) found forms that the spec, ADR 0017 and the [reference](../language/reference.md) do not decide, and a part 2 too large for one review.
 
 ## Decision
 

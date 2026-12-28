@@ -5,9 +5,10 @@
 ## API
 
 ```text
-Set<K: Key, A: Allocator = Heap>                 not Copy, has cleanup
+Set<K: Key>                                    not Copy, has cleanup
     static fn new() -> Set<K>                    never allocates. Hosted only
-    static fn new_in(mem: A) -> Set<K, A>        never allocates
+    static fn new_in(mem: Allocator) -> Set<K>   never allocates
+    fn allocator() -> Allocator                  the one it uses
 
     len: usize                                   read-only
     items                                        len elements of K, never writable
@@ -111,7 +112,7 @@ Lazy `union` and `difference` wait for iterators. A set of small integers is bet
 
 **Decided by the owner:** `Set` keeps `items`, positions and insertion order, using the `Map` layout with no values. The flat table is not adopted.
 
-Rust stand-ins only, on one Ryzen 5 5600; no Nex compiler took part. Sources and the decision rules written before timing are in [bench/set](../../bench/set/). The raw rows are not committed; the programs write them again. Scores cover `u64` and `u32` over hit, miss, mixed, dedup, build, churn and drain, relative to the `Map` index without values. Lower is better.
+Rust stand-ins only, on one Ryzen 5 5600; no Nex compiler took part. Sources and the decision rules written before timing are in [bench/set](../../bench/set). The raw rows are not committed; the programs write them again. Scores cover `u64` and `u32` over hit, miss, mixed, dedup, build, churn and drain, relative to the `Map` index without values. Lower is better.
 
 | Layout | Time | Live memory |
 |---|---:|---:|

@@ -2,7 +2,7 @@
 
 **Proposal for discussion. Nothing here is accepted or implemented**, and it is not approved until speed and memory have been measured and optimized. Stand-ins have been [measured](#benchmarks), with [one loss still to explain](#benchmarks). It follows [buffers](buffers.md) and [maps](maps.md).
 
-**Recommendation.** One type, `Pool<T, A: Allocator = Heap>`: values in slots that never change number, each with a generation. `insert` returns an 8-byte `Id<T>`. A stale ID never reaches a newer entry of the same pool. Two entries are lent to one call by a small language rule.
+**Recommendation.** One type, `Pool<T>`: values in slots that never change number, each with a generation. `insert` returns an 8-byte `Id<T>`. A stale ID never reaches a newer entry of the same pool. Two entries are lent to one call by a small language rule.
 
 A pool is needed when objects are removed while others still refer to them: connections, entities, graphs. Where nothing is removed, a `Buffer` and an index are enough.
 
@@ -12,9 +12,10 @@ A pool is needed when objects are removed while others still refer to them: conn
 Id<T>                                          Copy for every T, 8 bytes, has == and is a Key
     slot: usize                                read-only, for side arrays
 
-Pool<T, A: Allocator = Heap>                   not Copy, has cleanup
+Pool<T>                                      not Copy, has cleanup
     static fn new() -> Pool<T>                 never allocates. Hosted only
-    static fn new_in(mem: A) -> Pool<T, A>     never allocates
+    static fn new_in(mem: Allocator) -> Pool<T>  never allocates
+    fn allocator() -> Allocator                  the one it uses
 
     len: usize                                 live entries, read-only
     capacity: usize                            read-only
@@ -97,9 +98,9 @@ match edit conns.find(id) {
 }
 ```
 
-`match conns.find(id)` lends the entry to read; `match edit` lends it for changes, as for any `match` ([decision 12](../reviews/feature-audit.md#owner-decisions)). The pool is borrowed until the last use of `conn`, as for a view. One check replaces one per `p[id]`, and the code must say what a stale ID does instead of trapping.
+`match conns.find(id)` lends the entry to read; `match edit` lends it for changes, as for any `match` ([decision 12](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). The pool is borrowed until the last use of `conn`, as for a view. One check replaces one per `p[id]`, and the code must say what a stale ID does instead of trapping.
 
-`let conn = p[id]` and `let edit conn = p[id]` also borrow one entry ([decision 21](../reviews/feature-audit.md#owner-decisions)), and trap when the ID is stale. Neither is implemented yet ([ADR 0021](../decisions/0021-feature-audit-rulings.md), accepted). `find` remains a **language addition**: it is a call that lends one entry only inside a `match`, and an `Option` cannot hold a borrow. It should also serve `Map` and `Buffer`.
+`let conn = p[id]` and `let edit conn = p[id]` also borrow one entry ([decision 21](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)), and trap when the ID is stale. Neither is implemented yet ([ADR 0021](../decisions/0021-feature-audit-rulings.md), accepted). `find` remains a **language addition**: it is a call that lends one entry only inside a `match`, and an `Option` cannot hold a borrow. It should also serve `Map` and `Buffer`.
 
 ## Iteration
 
@@ -145,7 +146,7 @@ Loans; default type parameters; built-in `Id<T>`; indexing by it; two-name `for`
 
 ## Benchmarks
 
-Source is in [bench/pool](../../bench/pool/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `slotmap_like` and `slab_like` are imitations written from the designs, not the crates. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. The decision rules are at the top of `pool_bench.rs` and were written before timing; their output is in `decisions.txt`.
+Source is in [bench/pool](../../bench/pool). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `slotmap_like` and `slab_like` are imitations written from the designs, not the crates. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. The decision rules are at the top of `pool_bench.rs` and were written before timing; their output is in `decisions.txt`.
 
 Nanoseconds per live entry or per operation, 1,024 slots, 16-byte values:
 
@@ -180,7 +181,7 @@ The rules say a loss against the baseline blocks approval until it is explained 
 
 ## The churn gap, investigated
 
-Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's code generation, not in the layout: the insert loop reloaded the free-list head from the pool on every insert, because the cold growth path never assigned it. Setting the head to "none" on that path, which changes no behaviour, gave these medians of 3 launches for one remove and insert, in ns. Sources are in [bench/pool/churn](../../bench/pool/churn/).
+Rust stand-ins only (rustc 1.100.1, one CPU). The cause was in the stand-in's code generation, not in the layout: the insert loop reloaded the free-list head from the pool on every insert, because the cold growth path never assigned it. Setting the head to "none" on that path, which changes no behaviour, gave these medians of 3 launches for one remove and insert, in ns. Sources are in [bench/pool/churn](../../bench/pool/churn).
 
 | Value bytes, entries, % holes | As before | Fixed | `slotmap` imitation |
 |---|---:|---:|---:|

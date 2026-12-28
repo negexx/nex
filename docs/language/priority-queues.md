@@ -2,7 +2,7 @@
 
 **Proposal for discussion. Nothing here is accepted or implemented.** It follows [buffers](buffers.md), [maps](maps.md) and [deques](deques.md). Stand-ins have been [measured](#benchmarks).
 
-**Recommendation.** One type, `PriorityQueue<P: Ordered, V, A: Allocator = Heap>`: a 4-ary heap with priorities apart from values, smallest priority first. It hands out positions, never a borrow of the front. The name cannot be `Heap`, which is the default allocator.
+**Recommendation.** One type, `PriorityQueue<P: Ordered, V>`: a 4-ary heap with priorities apart from values, smallest priority first. It hands out positions, never a borrow of the front. The name cannot be `Heap`, which is the default allocator.
 
 ## What exists today
 
@@ -14,9 +14,10 @@ A separate integer priority works within all of these.
 ## API
 
 ```text
-PriorityQueue<P: Ordered, V, A: Allocator = Heap>   not Copy, has cleanup
+PriorityQueue<P: Ordered, V>                      not Copy, has cleanup
     static fn new() -> PriorityQueue<P, V>              never allocates. Hosted only
-    static fn new_in(mem: A) -> PriorityQueue<P, V, A>  never allocates
+    static fn new_in(mem: Allocator) -> PriorityQueue<P, V>  never allocates
+    fn allocator() -> Allocator                              the one it uses
 
     len: usize                                 read-only
     capacity: usize                            read-only
@@ -81,7 +82,7 @@ Any edit call may move any entry. Only position 0 has a lasting meaning.
 
 ## Layout and growth
 
-- 24-byte header with `Heap`. One block, so growth succeeds or changes nothing. Factor 2, first capacity 8.
+- 32-byte header with the plain allocator handle that [ADR 0034](../decisions/0034-vec-and-stored-allocator.md) prototypes. One block, so growth succeeds or changes nothing. Factor 2, first capacity 8.
 - Priorities apart from values, and 4 children per node, as [measured](#benchmarks). Both are invisible to programs, because `priorities` and `values` can only be indexed.
 
 ## Example: shortest paths
@@ -140,7 +141,7 @@ Loans; default type parameters; index-only places; `for x in c`. Popping owning 
 
 ## Benchmarks
 
-Source is in [bench/priority-queue](../../bench/priority-queue/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `std::priority_queue` and Go were not measured. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. **Timings are noisy:** in 107 of 431 timing rows the launches differed by more than 30%.
+Source is in [bench/priority-queue](../../bench/priority-queue). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** every variant is a Rust stand-in, and `std::priority_queue` and Go were not measured. Medians of three launches, one pinned logical CPU of an AMD Ryzen 5 5600 on Windows, a machine in normal use. **Timings are noisy:** in 107 of 431 timing rows the launches differed by more than 30%.
 
 ### Layout
 

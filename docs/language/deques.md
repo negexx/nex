@@ -2,14 +2,15 @@
 
 **Proposal for discussion. Nothing here is accepted or implemented.** `Deque<T>` is the double-ended queue. It follows [buffers](buffers.md), [views](views.md) and [maps](maps.md). Stand-ins have been [measured](#benchmarks).
 
-**Recommendation.** One growable ring buffer, `Deque<T, A: Allocator = Heap>`. Storage is lent one contiguous run at a time, so no function returns two views.
+**Recommendation.** One growable ring buffer, `Deque<T>`. Storage is lent one contiguous run at a time, so no function returns two views.
 
 ## API
 
 ```text
-Deque<T, A: Allocator = Heap>                  not Copy, has cleanup
+Deque<T>                                     not Copy, has cleanup
     static fn new() -> Deque<T>                never allocates. Hosted only
-    static fn new_in(mem: A) -> Deque<T, A>    never allocates
+    static fn new_in(mem: Allocator) -> Deque<T>  never allocates
+    fn allocator() -> Allocator                   the one it uses
 
     len: usize                                 read-only
     capacity: usize                            read-only
@@ -73,7 +74,7 @@ A run's length depends on layout: rely only on it being non-empty. `push_front` 
 
 ## Layout and growth
 
-- Pointer, head, length and capacity: 32 bytes on 64-bit with `Heap`.
+- Pointer, head, length, capacity and the allocator's provider: 40 bytes on 64-bit with the plain handle that [ADR 0034](../decisions/0034-vec-and-stored-allocator.md) prototypes.
 - Slot of `i` is `head + i`, less `capacity` when past the end. Any capacity works.
 - Growth is `max(len + additional, 2 * capacity)`. A deque that is not wrapped grows its block. A wrapped one takes a new block and copies its two pieces in order.
 - Emptying resets `head`, so the next run is as long as possible.
@@ -108,13 +109,13 @@ From memory, not checked against current documentation.
 
 ## Gaps and prerequisites
 
-- "Until the queue is empty" is `for out.len > 0 { }` ([decision 3](../reviews/feature-audit.md#owner-decisions)), which the checker does not accept yet.
+- "Until the queue is empty" is `for out.len > 0 { }` ([decision 3](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)), which the checker does not accept yet.
 - No two writable runs at once.
 - Needs loans, default type parameters and `for x in c`. Popping owning elements relies on the rule that matching a temporary gives the values themselves (decision 12).
 
 ## Benchmarks
 
-Source is in [bench/deque](../../bench/deque/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** the ring is a C++ stand-in. Medians of three launches, nanoseconds per element, lower is better. AMD Ryzen 5 5600, Windows, clang 23.1.7 with the MSVC STL, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Source is in [bench/deque](../../bench/deque). The raw rows are not committed; the programs write them again. **No Nex compiler takes part:** the ring is a C++ stand-in. Medians of three launches, nanoseconds per element, lower is better. AMD Ryzen 5 5600, Windows, clang 23.1.7 with the MSVC STL, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case, 4-byte elements | Entries | Ring | Ring with mask | Rust `VecDeque` | MSVC `std::deque` |
 |---|---:|---:|---:|---:|---:|

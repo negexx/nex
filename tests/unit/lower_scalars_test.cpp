@@ -636,7 +636,7 @@ TEST(LowerScalars, TheLimitKeepsTheFirstReportsAndAddsANote) {
 
 TEST(LowerScalars, TheCodeHasARowThatSaysItIsALimitOfTheCompiler) {
     EXPECT_EQ(nex::lower::kNotLowered.text(), "NX1001");
-    const std::ifstream input{nex_test::repo_root() / "docs" / "contracts" / "diagnostic-codes.md"};
+    const std::ifstream input{nex_test::repo_root() / "docs" / "contracts.md"};
     std::ostringstream contents;
     contents << input.rdbuf();
     const std::string registry = contents.str();

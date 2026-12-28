@@ -2,8 +2,8 @@
 
 Status: slice 1. The corpus holds 158 programs under `pass/` and `fail/`, and `coverage.txt` lists the manifest. The checker `corpus_lint` validates the corpus format only. `nex check` also runs on every case (the `nex_corpus_*` tests) and checks its syntax, its names and, since slice 5, its types, results and required constants, since slice 6 its constraints and conformances, and since slice 8 its moves (NX0203, NX0210 and NX0211), its mutable places (NX0207), its view and origin rules (NX0205, NX0206 and NX0208, and the origins that NX0603 compares) and its loans and view lifetimes, also through calls (NX0201, NX0202, NX0203 under a loan, NX0204 and NX0209). There is no working Nex compiler.
 
-- Format: [conformance-corpus.md](../../docs/contracts/conformance-corpus.md)
-- Diagnostic codes: [diagnostic-codes.md](../../docs/contracts/diagnostic-codes.md)
+- Format: [conformance-corpus.md](../../docs/contracts.md#conformance-corpus-format)
+- Diagnostic codes: [diagnostic-codes.md](../../docs/contracts.md#diagnostic-codes)
 - Checker: `tools/corpus_lint.cpp` (entry point) and `tools/corpus_lint.hpp` (shared implementation, not built on its own). Its test: `tools/corpus_lint_test.cpp`. Fixtures: `tools/fixtures/`.
 
 ## How the corpus tests are checked
@@ -18,7 +18,7 @@ So a run that selects some of the corpus tests (`ctest -R nex_corpus_pass_min_ge
 
 The current build is CMake and CTest, which build and run this test and the checker. These commands are the standalone path, with no CMake. Run them from the repository root, in a shell where the MSVC environment is set up (a Developer Command Prompt, or a shell after `vcvars64.bat` has run).
 
-The tool follows the [C++ coding standard](../../docs/contracts/cpp-style.md), so every build uses its strict warning set with warnings as errors, and the language level is C++23 with extensions off. MSVC 19.51 has no `/std:c++23`: use `/std:c++23preview`, because `/std:c++latest` selects the C++26 draft. The test commands also define the standard library's own checks: `_MSVC_STL_HARDENING=1` for the MSVC library, which defaults the macro to 0, and `_GLIBCXX_ASSERTIONS` for libstdc++. With them an out-of-range `operator[]` stops the program. Define both flag sets once per shell:
+The tool follows the [C++ coding standard](../../docs/cpp-style.md), so every build uses its strict warning set with warnings as errors, and the language level is C++23 with extensions off. MSVC 19.51 has no `/std:c++23`: use `/std:c++23preview`, because `/std:c++latest` selects the C++26 draft. The test commands also define the standard library's own checks: `_MSVC_STL_HARDENING=1` for the MSVC library, which defaults the macro to 0, and `_GLIBCXX_ASSERTIONS` for libstdc++. With them an out-of-range `operator[]` stops the program. Define both flag sets once per shell:
 
 ```bat
 set MSVC_WARN=/W4 /WX /permissive- /Zc:__cplusplus /utf-8 /w14062 /w14242 /w14263 /w14265 /w14287 /w14296 /w14311 /w14365 /w14555 /w14619 /w14668

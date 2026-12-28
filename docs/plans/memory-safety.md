@@ -22,7 +22,7 @@ Use the existing `read`, `edit`, `take` and `from` vocabulary. Keep whole-owner 
 
 ### Start with two regressions
 
-Both are now rejected and are [conformance cases](../../tests/conformance/): [the first](../../tests/conformance/fail/index_replaces_base.nex) with NX0204, and [a form of the second](../../tests/conformance/fail/fill_part_of_str.nex) with NX0207. The first graph borrowed `data`, called `replace` with edit access, then read the length and element through the first borrow.
+Both are now rejected and are [conformance cases](../../tests/conformance): [the first](../../tests/conformance/fail/index_replaces_base.nex) with NX0204, and [a form of the second](../../tests/conformance/fail/fill_part_of_str.nex) with NX0207. The first graph borrowed `data`, called `replace` with edit access, then read the length and element through the first borrow.
 
 ```nex
 fn replace(edit data: Buffer<u8>, take other: Buffer<u8>) -> usize {

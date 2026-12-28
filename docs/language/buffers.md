@@ -1,24 +1,27 @@
 # Buffer: API, ownership and borrowing rules
 
-**Proposal for discussion. Nothing here is accepted or implemented.** `Buffer<T>` is the growable owned sequence. It owns its elements and storage, and lends them as [views](views.md). The allocator parameter comes from the allocation proposal on `codex/heap-allocation-api`.
+**For slice 12, see the [Vec API draft](../specs/2026-12-27-slice-12-vec.md).** The compiler still calls this type `Buffer<T>`. This earlier proposal explores a wider API and [growth benchmarks](#benchmarks). Its implementation notes predate slice 9.
 
-**Recommendation.** One type, `Buffer<T, A: Allocator = Heap>`. Plain names, with failure visible in the signature. Every `edit` call conflicts with every live view. Storage is relocated as bytes. Start growth at factor 2, which [measured faster](#benchmarks) than 1.5.
+`Buffer<T>` is the growable owned sequence. It owns its elements and storage, and lends them as [views](views.md). The allocator is stored in the value, not in the type ([ADR 0034](../decisions/0034-vec-and-stored-allocator.md)).
+
+**Recommendation.** One type, `Buffer<T>`. Plain names, with failure visible in the signature. Every `edit` call conflicts with every live view. Storage is relocated as bytes. Start growth at factor 2, which [measured faster](#benchmarks) than 1.5.
 
 ## What exists today
 
 | Status | Fact |
 |---|---|
 | In the compiler | `len`, `get`, `clear`, `try_reserve`, `push_reserved`, `try_push` |
-| Not in the compiler | `capacity`, `new`, the allocator parameter and everything else below |
+| Not in the compiler | `capacity`, `new`, `new_in`, `allocator` and everything else below |
 | Draft rules | A `take` argument is consumed even on failure. Failed growth returns `AllocError` and leaves the buffer unchanged. Elements cannot be views |
 | Checked | Moves and loan conflicts, also through the results of calls and calls that may store a view. Nothing has been compiled or run |
 
 ## API
 
 ```text
-Buffer<T, A: Allocator = Heap>                 not Copy, has cleanup
+Buffer<T>                                    not Copy, has cleanup
     static fn new() -> Buffer<T>               never allocates. Hosted only
-    static fn new_in(mem: A) -> Buffer<T, A>   never allocates
+    static fn new_in(mem: Allocator) -> Buffer<T>  never allocates
+    fn allocator() -> Allocator                    the one it uses
 
     len: usize                                 read-only
     capacity: usize                            read-only
@@ -67,7 +70,7 @@ Indexing, ranges, `get` and every view operation come from the conversion to `Vi
 
 `try_reserve` and `try_push` become `reserve` and `push`: `throws` already says they can fail. The names are two strings in `compiler/names/builtins.cpp`, and about 40 files mention them, some historical.
 
-`try_clone` stays on `Buffer` when the elements can be cloned ([decision 37](../reviews/feature-audit.md#owner-decisions)). Its signature, and any `try_clone_in`, are not designed; for `Copy` elements, `new` then `append` works meanwhile.
+`try_clone` stays on `Buffer` when the elements can be cloned ([decision 37](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). Its signature, and any `try_clone_in`, are not designed; for `Copy` elements, `new` then `append` works meanwhile.
 
 ## Failure and ownership
 
@@ -125,18 +128,18 @@ let n = file.read(edit b[old..]) catch ...     // remove the zeros before passin
 b.remove_range(old + n, b.len)
 ```
 
-A later addition to the file API, `read_reserved(edit dst: Buffer<u8, A>)`, would read into spare capacity and count only the bytes written. It waits until zeroing shows up in a real program. Nothing exposes a `set_len` or uninitialized memory.
+A later addition to the file API, `read_reserved(edit dst: Buffer<u8>)`, would read into spare capacity and count only the bytes written. It waits until zeroing shows up in a real program. Nothing exposes a `set_len` or uninitialized memory.
 
 ## Elements that own resources
 
 - Any element that is not a view or holds one is allowed.
 - `clear`, `remove_range` and cleanup destroy from the last element to the first, then release the storage.
 - `b[i] = x` evaluates `x`, cleans up the old element, then stores.
-- `pop` on non-`Copy` elements relies on the rule that matching a temporary gives the values themselves ([decision 12](../reviews/feature-audit.md#owner-decisions)). `remove` does not.
+- `pop` on non-`Copy` elements relies on the rule that matching a temporary gives the values themselves ([decision 12](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). `remove` does not.
 
 ## Layout, growth and relocation
 
-- A pointer, a length and a capacity: 24 bytes on 64-bit with `Heap`, plus the handle of another allocator.
+- A pointer, a length, a capacity and the allocator's provider: 32 bytes on 64-bit with the plain handle that [ADR 0034](../decisions/0034-vec-and-stored-allocator.md) prototypes. The layout is private.
 - `new_cap = max(len + additional, 2 * capacity)`, with a minimum of 8 for small elements. `reserve` on an empty buffer asks for exactly what was requested. Only amortized O(1) `push` is promised.
 - Before calling the allocator, check `len + additional`, the multiplication by the element size and the largest allocation. Each failure is `AllocError`.
 - Zero-sized elements never allocate.
@@ -192,7 +195,7 @@ The `?` on `append` is noise: the type does not know that room was reserved.
 
 ## Benchmarks
 
-Sources are in [bench/buffer](../../bench/buffer/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part.** "Prototype" is a small C++ class with the proposed layout, a failure result and `realloc` growth. Medians of five launches, nanoseconds per element (per byte for the last two rows), lower is better. AMD Ryzen 5 5600, Windows, Clang 23.1.7 with the MSVC library, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Sources are in [bench/buffer](../../bench/buffer). The raw rows are not committed; the programs write them again. **No Nex compiler takes part.** "Prototype" is a small C++ class with the proposed layout, a failure result and `realloc` growth. Medians of five launches, nanoseconds per element (per byte for the last two rows), lower is better. AMD Ryzen 5 5600, Windows, Clang 23.1.7 with the MSVC library, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case, `u32` unless stated | `std::vector` | Rust `Vec` | Prototype 2x | Prototype 1.5x |
 |---|---:|---:|---:|---:|

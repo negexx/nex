@@ -1,6 +1,6 @@
 # Nex arithmetic, conversions, division, bitwise operations and shifts
 
-**Design reference for Claude · Proposal only · Based on origin/main at `7b0ecf5`.** This note records recommendations for discussion. The owner adopted its conversions and bit operations on 23 December 2026 and dropped `overflowing_*` ([decision 14](../reviews/feature-audit.md#owner-decisions)). [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records it. A reference change and checker work are still needed, and nothing here is implemented. Examples marked proposed describe future behavior.
+**Design reference for Claude · Proposal only · Based on origin/main at `7b0ecf5`.** This note records recommendations for discussion. The owner adopted its conversions and bit operations on 23 December 2026 and dropped `overflowing_*` ([decision 14](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records it. A reference change and checker work are still needed, and nothing here is implemented. Examples marked proposed describe future behavior.
 
 ## Recommendation
 
@@ -69,7 +69,7 @@ let mean = f64.nearest(total) / f64.nearest(length)
 - `W`, `usize` and `isize` follow the target width, as for arithmetic.
 - There is no `as` and no implicit conversion.
 - The `NX0403` message for a rejected `T(x)` should name these forms.
-- Float-to-integer conversion is by name ([decision 41](../reviews/feature-audit.md#owner-decisions)): `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN; `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows `f64`.
+- Float-to-integer conversion is by name ([decision 41](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)): `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN; `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows `f64`.
 - The constant evaluator accepts only `T(x)` calls today, so these need support in required constants.
 
 ## Division and remainder
@@ -154,7 +154,7 @@ Preserve the relative precedence of every existing operator. Proposed binding or
 | 7 | `== != < <= > >=` |
 | 8–9 | `&&`, then `\|\|` |
 
-**Parentheses when mixing.** A shift or bitwise operator has no precedence against arithmetic or against a different shift or bitwise operator. Without parentheses, its operand may be a binary expression only when that expression uses the same operator. Call, subscript and prefix operators still bind first. Comparisons, `&&` and `||` bind more loosely, so they need no parentheses. An operator before `catch` needs them ([decision 6](../reviews/feature-audit.md#owner-decisions)); an operator after the fallback is an open point of [ADR 0021](../decisions/0021-feature-audit-rulings.md#open-points).
+**Parentheses when mixing.** A shift or bitwise operator has no precedence against arithmetic or against a different shift or bitwise operator. Without parentheses, its operand may be a binary expression only when that expression uses the same operator. Call, subscript and prefix operators still bind first. Comparisons, `&&` and `||` bind more loosely, so they need no parentheses. An operator before `catch` needs them ([decision 6](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)); an operator after the fallback is an open point of [ADR 0021](../decisions/0021-feature-audit-rulings.md#open-points).
 
 | Expression | Result |
 |---|---|

@@ -1,4 +1,4 @@
-# Formatting for all Nex compiler and tool C++. See docs/contracts/cpp-style.md.
+# Formatting for all Nex compiler and tool C++. See docs/cpp-style.md.
 # Checked with clang-format 23.1.7: clang-format --dry-run --Werror <files>
 ---
 Language: Cpp

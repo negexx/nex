@@ -2,7 +2,7 @@
 
 **Proposed** · 23 December 2026 · Slice 8, pull request 2b.
 
-This record fixes the design of the loan checker as it was built, inside the approved [spec](../specs/2026-12-22-slice-8-ownership.md), [ADR 0017](0017-slice-8-rulings.md) and [ADR 0019](0019-loan-rulings.md). The code is `roots`, `holders`, `loans` and `walk` in `compiler/analysis/ownership/`, and the merge in `ownership.cpp`. It reports NX0201, NX0202, NX0203 under a loan, NX0204 and NX0209 inside one function. In that pull request a call result carried no loan. Since part 3b it holds what its origin argument holds or lends, and a call may store a view ([ADR 0023](0023-call-loans.md), proposed). There is no code generation, and nothing here is a benchmark: the costs below come from reading the code.
+This record fixes the design of the loan checker as it was built, inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-22-slice-8-ownership.md), [ADR 0017](0017-slice-8-rulings.md) and [ADR 0019](0019-loan-rulings.md). The code is `roots`, `holders`, `loans` and `walk` in `compiler/analysis/ownership/`, and the merge in `ownership.cpp`. It reports NX0201, NX0202, NX0203 under a loan, NX0204 and NX0209 inside one function. In that pull request a call result carried no loan. Since part 3b it holds what its origin argument holds or lends, and a call may store a view ([ADR 0023](0023-call-loans.md), proposed). There is no code generation, and nothing here is a benchmark: the costs below come from reading the code.
 
 [ADR 0022](0022-view-cuts.md) (proposed) removed the structs that hold views, `take` view parameters and view field defaults; the table and the consequences describe the checker without them.
 

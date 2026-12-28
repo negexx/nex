@@ -1,4 +1,4 @@
-# format-check and tidy: the C++ gate of docs/contracts/cpp-style.md, as build targets.
+# format-check and tidy: the C++ gate of docs/cpp-style.md, as build targets.
 # Both tools are pinned to the LLVM release of the verified toolchain because their output
 # changes between releases. They are found on PATH.
 

@@ -4,19 +4,19 @@
 
 ## Context
 
-The [conformance corpus](../contracts/conformance-corpus.md) states each rejected program as a code and a line, `expect: NXnnnn line N`. [`corpus_lint`](../contracts/conformance-corpus.md#diagnostic-registry) reports a code that has no row in the [registry](../contracts/diagnostic-codes.md), so the corpus cannot use a code before the scheme says what codes look like and what they mean. `Nex.md` already prints `error[NX0201]` for a view conflict, and slice 2 adds `nex check --json`, whose output tools read. A code has to stay the same while a check moves between passes and while its message is reworded.
+The [conformance corpus](../contracts.md#conformance-corpus-format) states each rejected program as a code and a line, `expect: NXnnnn line N`. [`corpus_lint`](../contracts.md#registry) reports a code that has no row in the [registry](../contracts.md#diagnostic-codes), so the corpus cannot use a code before the scheme says what codes look like and what they mean. `Nex.md` already prints `error[NX0201]` for a view conflict, and slice 2 adds `nex check --json`, whose output tools read. A code has to stay the same while a check moves between passes and while its message is reworded.
 
 ## Decisions
 
 | Question | Decision | Consequence |
 |---|---|---|
 | Code form | `NX` followed by four digits, `NXppnn`. `pp` is the phase group. `nn` runs from 00 to 99 within the group | Every code has six characters and matches `NX[0-9]{4}`, the pattern the registry and the corpus use |
-| Groups | 00 driver and source input, 01 lexical and syntax, 02 ownership and borrowing, 03 names and modules, 04 types, 05 errors and results, 06 generics and constraints, 07 constants and compile-time, 08 attributes and foreign layout, 09 tests. The [registry](../contracts/diagnostic-codes.md#groups) holds the table | Ten groups, each named for a part of the language |
+| Groups | 00 driver and source input, 01 lexical and syntax, 02 ownership and borrowing, 03 names and modules, 04 types, 05 errors and results, 06 generics and constraints, 07 constants and compile-time, 08 attributes and foreign layout, 09 tests. The [registry](../contracts.md#groups) holds the table | Ten groups, each named for a part of the language |
 | What a group names | The part of the language a rule belongs to, not the pass that reports it | A check can move to another pass without a new code. A reader finds the area of a rule from its code. An unknown attribute name is a name-resolution failure, so it is NX0301 in group 03, and group 08 holds only the rules about where a known attribute may appear and foreign layout, which the first version leaves unspecified |
 | Pinned code | `NX0201` means cannot mutate or invalidate an owner while a view of it is live. It is the first row of group 02, and the registry starts at NX0101 | `Nex.md` already shows `error[NX0201]` for this rule |
 | Reuse and retirement | A code is never reused. A retired code keeps its row, and its Meaning starts with `Retired:` | A program or tool that names a retired code still gets the same meaning |
 | Message text | Messages and help text may change. Codes may not | The corpus matches the code and the line, never the message, so rewording breaks no program |
-| Registry | `docs/contracts/diagnostic-codes.md` has one table row per code, in code order. A `fail/` program whose code has no row is `unregistered-code`. A second row for a code is `registry` | A code enters the corpus only after its row exists |
+| Registry | `docs/contracts.md` has one table row per code, in code order. A `fail/` program whose code has no row is `unregistered-code`. A second row for a code is `registry` | A code enters the corpus only after its row exists |
 | Machine output | `nex check --json` (slice 2) carries the code as an identifier, spelled as in the registry | Editors and scripts match a diagnostic by its code, not by its message |
 
 ## Alternatives and follow-up
@@ -31,4 +31,4 @@ Adding a group or changing the form needs a new ADR, because the registry patter
 
 ## Amendment 15 December 2026
 
-The registry starts at `NX0001`, not `NX0101`, as the Pinned code row above says. Group 00 (driver and source input) holds `NX0001` and `NX0002`, which slice 2 added for reading source files. Their rows are defined in the [source input errors](../contracts/diagnostics-json.md#source-input-errors) of the diagnostics contract. The text above is kept as it was written on 13 December 2026.
+The registry starts at `NX0001`, not `NX0101`, as the Pinned code row above says. Group 00 (driver and source input) holds `NX0001` and `NX0002`, which slice 2 added for reading source files. Their rows are defined in the [source input errors](../contracts.md#source-input-errors) of the diagnostics contract. The text above is kept as it was written on 13 December 2026.

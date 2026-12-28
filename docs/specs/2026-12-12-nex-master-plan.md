@@ -17,7 +17,7 @@ Why: `Nex.md` is a design proposal with no code. The stated first demonstration 
 - Language semantics come from `Nex.md`. Where it is silent or ambiguous (for example the full grammar or the limits of origin inference), the slice that needs the answer records it as an ADR in `docs/decisions/` and updates the language reference.
 - Build the C++23 compiler with CMake and Ninja. Run compiler tests through CTest. Only `nex_llvm` may depend directly on LLVM. The check-only configuration requires no LLVM development package. First target Windows x86-64 (Microsoft ABI), second Linux x86-64 (System V ABI).
 - Toolchain baseline, verified 12 December 2026 with a throwaway probe (LLVM 23.1.7 development package, MSVC 19.51, `clang-cl` 23.1.7, vcpkg-provided zlib, zstd and libxml2): see [verified local toolchain](../architecture.md#verified-local-toolchain). Pin versions in a vcpkg manifest and CMake presets. Keep machine-specific paths out of tracked files.
-- Docs locations: `docs/architecture.md` (current architecture), `docs/roadmap.md`, `docs/contracts/` (stable interfaces), `docs/decisions/` (ADRs), `docs/specs/` (specs). No `ARCHITECTURE.md` or `ROADMAP.md` at the project root.
+- Docs locations: `docs/architecture.md` (current architecture), `docs/roadmap.md`, `docs/contracts.md` (stable interfaces), `docs/decisions/` (ADRs), `docs/specs/` (specs). No `ARCHITECTURE.md` or `ROADMAP.md` at the project root.
 - Every behaviour change gets a test first where the code allows it. Negative tests assert diagnostic code and location.
 - Acceptance targets in `Nex.md` (allocation counts, 5% loop target, warm `nex check` under 1 s p95 on a 10,000-line fixture) are investigation triggers, measured in slice 15, not promises.
 - Not yet a git repo before this session. Repo created with `git init -b main` on 2026-12-12. Each slice works on branch `ultraflow/<slug>`.
@@ -78,7 +78,7 @@ Blocked by: 1.
 - [x] Diagnostics carry a code, primary range, related locations and help text, rendered as text and as JSON with a schema version.
 - [x] `nex check --json` runs on a file and emits a valid, schema-versioned document (initially empty or with I/O errors).
 - [x] CTest discovers and passes compiler unit tests. Verify the documented configure, build and test commands on a clean checkout and update the project instructions.
-- [x] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../contracts/cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
+- [x] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
 - [x] A vcpkg manifest and CMake presets reproduce the verified toolchain without machine-specific paths in tracked files. The default manifest holds test libraries only. A separate native feature holds zlib, zstd and libxml2 for LLVM, so the LLVM-free configuration never needs them.
 
 ### 3. Lexer and parser
@@ -88,7 +88,7 @@ Blocked by: 2.
 - [x] Every `pass/` and `fail/` conformance program lexes and parses, except programs whose expected failure is a syntax error, which fail with the expected code and line.
 - [x] Syntax errors recover and report more than one error per file where independent. The known limits are in ADR 0010, topic 8.
 - [x] Source ranges are retained on every node.
-- [x] All C++ in this slice follows [the C++ standard](../contracts/cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
+- [x] All C++ in this slice follows [the C++ standard](../cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
 - [x] `nex check` reports syntax diagnostics. A second parse of the same input gives identical output.
 
 ### 4. Names and modules

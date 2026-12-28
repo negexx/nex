@@ -5,7 +5,7 @@
 
 ## Context
 
-The reference did not say in which order the parts of one value are cleaned, where a reassigned `var` stands in the cleanup order, or what `/` and `%` do for a signed minimum and `-1`. Lowering needs each answer. The owner decided the first three rows below on 24 December 2026 ([spec](../changes/slice-9-lowering.md#spec)).
+The reference did not say in which order the parts of one value are cleaned, where a reassigned `var` stands in the cleanup order, or what `/` and `%` do for a signed minimum and `-1`. Lowering needs each answer. The owner decided the first three rows below on 24 December 2026 ([spec](https://github.com/negexx/nex/blob/765a180/docs/changes/slice-9-lowering.md#spec)).
 
 ## Decision
 

@@ -16,7 +16,7 @@ Nex is a proposed native systems language: ahead-of-time compiled, declared acce
 - Edits to `Nex.md` keep its labels: "Core" is a commitment, "prototype" is a hypothesis, "later" is out of scope for the first implementation.
 - Only ADRs in `docs/decisions/` with status accepted bind the project.
 
-See [architecture](../docs/architecture.md), [roadmap](../docs/roadmap.md), [language reference](../docs/language/reference.md), [feature status](../docs/language/features.md), [conformance corpus](../docs/contracts/conformance-corpus.md) and [diagnostic codes](../docs/contracts/diagnostic-codes.md).
+See [architecture](../docs/architecture.md), [roadmap](../docs/roadmap.md), [language reference](../docs/language/reference.md), [feature status](../docs/language/features.md), [conformance corpus](../docs/contracts.md#conformance-corpus-format) and [diagnostic codes](../docs/contracts.md#diagnostic-codes).
 
 ## Commands
 
@@ -44,8 +44,8 @@ cmake --build --preset clang-cl-release -j 6 --target tidy -- -k 0
 
 ## Rules
 
-- C++ follows [cpp-style](../docs/contracts/cpp-style.md): strict warnings as errors and `clang-format` pass before a step is done. `clang-tidy` runs once, at the end of a change, because it takes minutes.
-- Record architecture decisions as ADRs in `docs/decisions/`. Keep the current architecture in `docs/architecture.md` and each stable interface in `docs/contracts/`.
+- C++ follows [cpp-style](../docs/cpp-style.md): strict warnings as errors and `clang-format` pass before a step is done. `clang-tidy` runs once, at the end of a change, because it takes minutes.
+- Record architecture decisions as ADRs in `docs/decisions/`. Keep the current architecture in `docs/architecture.md` and each stable interface in `docs/contracts.md`.
 - Never commit or print `.env` files or secrets.
 - Destructive shell commands are blocked by the guard hook; ask the user to run them.
 

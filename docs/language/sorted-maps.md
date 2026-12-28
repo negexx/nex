@@ -7,9 +7,10 @@
 ## API
 
 ```text
-SortedMap<K: Ordered, V, A: Allocator = Heap>      not Copy, has cleanup
+SortedMap<K: Ordered, V>                         not Copy, has cleanup
     static fn new() -> SortedMap<K, V>             never allocates. Hosted only
-    static fn new_in(mem: A) -> SortedMap<K, V, A> never allocates
+    static fn new_in(mem: Allocator) -> SortedMap<K, V>  never allocates
+    fn allocator() -> Allocator                          the one it uses
 
     len: usize                                     read-only
     keys[i]                                        never writable
@@ -29,8 +30,8 @@ SortedMap<K: Ordered, V, A: Allocator = Heap>      not Copy, has cleanup
     edit fn remove_range(start: usize, end: usize)
     edit fn clear()
 
-SortedSet<K: Ordered, A: Allocator = Heap>
-    new, new_in, len, keys[i], lower_bound, upper_bound, reserve, remove_range, clear
+SortedSet<K: Ordered>
+    new, new_in, allocator, len, keys[i], lower_bound, upper_bound, reserve, remove_range, clear
     fn contains(key: K) -> bool
     edit fn add(take key: K) throws(AllocError) -> bool      true when new
     edit fn remove(key: K) -> bool
@@ -77,7 +78,7 @@ Positions are weaker than in `Map`: adding or removing shifts every later one. A
 
 ## Keys
 
-Only `<` is needed. `Ordered` must be extended to `str` and `String`, comparing bytes, which is code-point order rather than a language's alphabetical order. User types are `Ordered` by `@derive(Ordered)` or a written `compare` ([decision 15](../reviews/feature-audit.md#owner-decisions)). Floats stay out. A lookup takes a `str` for `String` keys.
+Only `<` is needed. `Ordered` must be extended to `str` and `String`, comparing bytes, which is code-point order rather than a language's alphabetical order. User types are `Ordered` by `@derive(Ordered)` or a written `compare` ([decision 15](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). Floats stay out. A lookup takes a `str` for `String` keys.
 
 ## Why a B-tree
 

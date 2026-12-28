@@ -2,7 +2,7 @@
 
 **Proposed** · 23 December 2026 · Slice 8, part 3. Rows marked "owner" were answered by the owner on that date.
 
-This record covers part 3a, the origin of a signature, and part 3b, loans through calls. Rows of part 3b are marked (3b). The [spec](../specs/2026-12-23-slice-8-part-3.md) is approved. It extends [ADR 0020](0020-loan-checking.md) and [ADR 0022](0022-view-cuts.md), both still proposed.
+This record covers part 3a, the origin of a signature, and part 3b, loans through calls. Rows of part 3b are marked (3b). The [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-23-slice-8-part-3.md) is approved. It extends [ADR 0020](0020-loan-checking.md) and [ADR 0022](0022-view-cuts.md), both still proposed.
 
 ## Context
 

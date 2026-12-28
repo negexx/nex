@@ -1,5 +1,5 @@
 # One INTERFACE target that every Nex target links, tests included, so no target can leave out
-# the language level or the warning set. The flags are the sets in docs/contracts/cpp-style.md.
+# the language level or the warning set. The flags are the sets in docs/cpp-style.md.
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -46,7 +46,7 @@ else()
     endif()
     if(MINGW)
         # MinGW g++ 15.2 keeps the terminal helpers of std::print in libstdc++exp
-        # (docs/contracts/cpp-style.md, Language level).
+        # (docs/cpp-style.md, Language level).
         target_link_libraries(nex_options INTERFACE stdc++exp)
         # Link libstdc++ statically so that a different libstdc++-6.dll earlier on PATH
         # (Git for Windows ships one) cannot be loaded by a test or the driver.

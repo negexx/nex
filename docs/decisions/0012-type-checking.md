@@ -2,7 +2,7 @@
 
 **Accepted** by the owner on 22 December 2026 · written 19 December 2026 · Slice 5, type checking. The acceptance includes the spec's rules R14 and R15.
 
-This record fixes the decisions that slice 5 took inside the approved [spec](../specs/2026-12-18-slice-5-types.md) and [plan](../plans/2026-12-18-slice-5-types.md), and the rulings made while building it. It describes the code of the slice. `nex check` now checks syntax, names, types, result handling and required constants. There is no generic constraint checker, no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
+This record fixes the decisions that slice 5 took inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-18-slice-5-types.md) and [plan](https://github.com/negexx/nex/blob/765a180/docs/plans/2026-12-18-slice-5-types.md), and the rulings made while building it. It describes the code of the slice. `nex check` now checks syntax, names, types, result handling and required constants. There is no generic constraint checker, no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
 
 ## Context
 

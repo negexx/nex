@@ -9,7 +9,7 @@
 - `write` writes all of its input. `write_some` may write less and returns the count.
 - `File` has no hidden buffer. `BufReader` and `BufWriter` are visible wrappers.
 - `close` consumes the file even when it fails, and is never retried. It does not mean the data is on disk. `sync` does.
-- Dropping a `File` closes it and ignores the error, through its `drop { }` block ([decision 17](../reviews/feature-audit.md#owner-decisions)). A `BufWriter` must be finished on every normal path, because it holds unwritten bytes. A written `File` that is dropped unclosed on a successful path is an error ([decision 34](../reviews/feature-audit.md#owner-decisions)); read-only use, early exits and a file that is returned, passed on or stored are not reported, and `_ = file.close()` ignores the failure on purpose.
+- Dropping a `File` closes it and ignores the error, through its `drop { }` block ([decision 17](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). A `BufWriter` must be finished on every normal path, because it holds unwritten bytes. A written `File` that is dropped unclosed on a successful path is an error ([decision 34](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)); read-only use, early exits and a file that is returned, passed on or stored are not reported, and `_ = file.close()` ignores the failure on purpose.
 - Functions that work on a name, not on an open file, live in `fs`.
 
 ```text

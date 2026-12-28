@@ -16,9 +16,10 @@
 ## API
 
 ```text
-Map<K: Key, V, A: Allocator = Heap>            not Copy, has cleanup
+Map<K: Key, V>                               not Copy, has cleanup
     static fn new() -> Map<K, V>               never allocates. Hosted only
-    static fn new_in(mem: A) -> Map<K, V, A>   never allocates
+    static fn new_in(mem: Allocator) -> Map<K, V>  never allocates
+    fn allocator() -> Allocator                    the one it uses
 
     len: usize                                 read-only
     keys                                       len elements of K, never writable
@@ -104,7 +105,7 @@ m.values[m.find_or_add(k, 0)?] += 1   // rejected: the index edits its own base
 
 ## Layout, order and growth
 
-The chosen design is the "still split" variant in [bench/map/v2](../../bench/map/v2/) (`dense.rs`, a Rust stand-in). Nothing is implemented in Nex.
+The chosen design is the "still split" variant in [bench/map/v2](../../bench/map/v2) (`dense.rs`, a Rust stand-in). Nothing is implemented in Nex.
 
 - Entries stay dense: `keys` and `values` are separate arrays in insertion order, and a position index finds them.
 - The index is an array of 64-byte groups: 12 one-byte tags, 12 32-bit positions and 4 bytes of overflow counters. One SIMD compare tests a whole group. A group takes 10 entries on average before the index grows, and a map holds fewer than 2^32 entries.
@@ -164,7 +165,7 @@ From memory, not checked against current documentation.
 
 ## Benchmarks
 
-Source is in [bench/map](../../bench/map/). The raw rows are not committed; the programs write them again. **No Nex compiler takes part.** "Recommended" is a Rust stand-in for the earlier layout; "first design" is safe Rust with a one-slot-at-a-time index. All use `u64` keys and values and SipHash. Medians of three launches, nanoseconds per operation, lower is better. AMD Ryzen 5 5600, Windows, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
+Source is in [bench/map](../../bench/map). The raw rows are not committed; the programs write them again. **No Nex compiler takes part.** "Recommended" is a Rust stand-in for the earlier layout; "first design" is safe Rust with a one-slot-at-a-time index. All use `u64` keys and values and SipHash. Medians of three launches, nanoseconds per operation, lower is better. AMD Ryzen 5 5600, Windows, rustc 1.100.1, one pinned logical CPU on a machine in normal use.
 
 | Case | Entries | Rust `HashMap` | First design | Recommended |
 |---|---:|---:|---:|---:|
@@ -190,7 +191,7 @@ Source is in [bench/map](../../bench/map/). The raw rows are not committed; the 
 
 ### Two redesigns
 
-Source is in [bench/map/v2](../../bench/map/v2/) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Still split is chosen** (ADR 0021, ruling 44). The layout described above is the earlier proposal; the API is unchanged.
+Source is in [bench/map/v2](../../bench/map/v2) (`main.rs`, `dense.rs`, `flat.rs`, `table.mjs`). **No Nex compiler takes part:** every variant is Rust. Three launches, the median of each, then the geometric mean of six sizes from the entry count shown to 1.8 times it. Same machine, one pinned logical CPU. **Still split is chosen** (ADR 0021, ruling 44). The layout described above is the earlier proposal; the API is unchanged.
 
 | Variant | What it is |
 |---|---|

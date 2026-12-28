@@ -68,5 +68,5 @@ Renaming a parameter breaks its callers. There is no builder and no options stru
 - Typed errors from scoped closures (the proposal: `throws(E)`, reporting the lowest index).
 - How `recv` tells a stop from a closed channel.
 - Whether a `Thread` can be stored in a field or container. Storing it must not hide the join.
-- Struct destructuring, `never` and `unsafe` blocks ([decision 18](../reviews/feature-audit.md#owner-decisions)), which the library needs and which are not designed or implemented. Its conditional loop is `for condition { }` (decision 3).
+- Struct destructuring, `never` and `unsafe` blocks ([decision 18](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)), which the library needs and which are not designed or implemented. Its conditional loop is `for condition { }` (decision 3).
 - The memory model text and the platform layer.
