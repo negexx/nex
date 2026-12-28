@@ -2,7 +2,7 @@
 
 One row for every proposal. **Nothing here is binding** unless an [accepted decision record](../decisions) says so; what the language does today is in the [reference](../language/reference.md).
 
-> **In progress.** [Closures](language/closures.md), the [collection designs](api/collections/), [allocation](api/allocation/) and [text](api/text/) are in the new layout. The other links point to where each entry is now.
+> **In progress.** [Closures](language/closures.md), the [collection designs](api/collections/), [allocation](api/allocation/), [text](api/text/) and [system](api/system/) are in the new layout. The other links point to where each entry is now.
 
 **Keep** means the review found the language already has it, **P1** foundation work and **P2** follow-on work. **Core**, **Prototype**, **Later**, **Defer** and **Cut** are the feature catalogue's labels.
 
@@ -192,8 +192,8 @@ A `#` number marks one of the 42 rated features.
 
 | Proposal | Rating | State |
 |---|---|---|
-| [Files and byte streams](../language/file-io.md) | not rated | proposed |
-| [Threads](../language/threads.md) | not rated | proposed |
+| [Files and byte streams](api/system/files.md) | not rated | proposed |
+| [Threads](api/system/threads.md) | not rated | proposed |
 | [Lock guards and shared state](../language/features.md) | Later | proposed |
 | [Workers, stop tokens, then async](../language/features.md) | Later | proposed |
 

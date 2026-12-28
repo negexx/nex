@@ -1,8 +1,62 @@
-# Threads: quick reference
+# Threads
 
-**Proposal for discussion. Nothing here is accepted or implemented.** It records the direction for [concurrency](../../Nex.md#concurrency-and-foreign-code), which Nex.md puts under Later. Details are left to the spec and plan. The code uses syntax that does not exist yet.
+**Status:** proposed, not implemented · **Rating:** not rated. Nothing here binds the project unless an accepted decision record says so.
 
-## Decided direction
+## What it is
+
+Plain OS threads with scoped and owned shapes. This records the direction for [concurrency](../../../../Nex.md#concurrency-and-foreign-code), which Nex.md puts under Later; details are left to the spec and plan. The code uses syntax that does not exist yet.
+
+## Nex
+
+```nex
+fn run(take jobs: Receiver<Job>) throws(StartError) {
+    let worker = Thread.start([take jobs]() => {
+        serve(jobs)
+    }, name: "decoder")?
+    worker.stop()
+    worker.join()
+}
+```
+
+## Rust
+
+```rust
+use std::sync::mpsc::Receiver;
+use std::thread;
+
+fn serve(jobs: Receiver<u64>) {
+    for _job in jobs {}
+}
+
+fn run(jobs: Receiver<u64>) -> std::io::Result<()> {
+    let worker = thread::Builder::new()
+        .name("decoder".into())
+        .spawn(move || serve(jobs))?;
+    worker.join().expect("the worker panicked");  // no stop request: close the channel
+    Ok(())
+}
+```
+
+## C++23
+
+```cpp
+#include <stop_token>
+#include <thread>
+
+void serve(std::stop_token stop) {
+    while (!stop.stop_requested()) std::this_thread::yield();
+}
+
+void run() {
+    std::jthread worker{serve};  // throws std::system_error if it cannot start
+    worker.request_stop();
+    worker.join();
+}
+```
+
+## Design
+
+### Decided direction
 
 | Shape | Calls | Borrowing | Join |
 |---|---|---|---|
@@ -26,13 +80,11 @@ worker.stop()
 worker.join()?
 ```
 
-## First release
+### First release
 
 `Thread<T>` with `start`, `join`, `stop`, `is_finished`; the module functions `stopping`, `sleep`, `parallelism` and the three scoped calls; `Mutex`, `Atomic`, `Channel` with separate sender and receiver, and `Shared`.
 
-Later: once initialization, read/write lock, semaphore, barrier, thread-local storage, lock-free collections, waiting on several channels, a pool and weaker memory orderings. Never: condition variables (`with_lock_when` covers them), lock guards and hidden global pools. Hazard pointers stay out of the standard library.
-
-## Configuration
+### Configuration
 
 Settings are optional named arguments of the one start function.
 
@@ -56,13 +108,17 @@ Named optional arguments with constant defaults are decided (ruling 46) and not 
 
 Renaming a parameter breaks its callers. There is no builder and no options struct: both would hold a `str`, which a struct passed between functions may not do.
 
-## Constraints on other features
+### Constraints on other features
 
 - Closures, a way to write their types and optional named arguments (decision 46) are prerequisites. Closures are the first thing to design once borrowing works (decision 38).
 - A closure that runs once drops its captures when it returns, not at `join`. Otherwise a failed consumer keeps a channel open and its producer hangs.
 - A capture by `edit` or `take` must be listed, so a move is never invisible.
 
-## Open for the spec
+## Left out
+
+Later: once initialization, read/write lock, semaphore, barrier, thread-local storage, lock-free collections, waiting on several channels, a pool and weaker memory orderings. Never: condition variables (`with_lock_when` covers them), lock guards and hidden global pools. Hazard pointers stay out of the standard library.
+
+## Open
 
 - Exact signatures and callable type syntax.
 - Typed errors from scoped closures (the proposal: `throws(E)`, reporting the lowest index).
