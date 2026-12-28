@@ -30,4 +30,4 @@ Slice 10 makes `nex build` produce Windows x86-64 programs and libraries. Genera
 
 ## Consequences
 
-A program needs no Nex runtime at run time beyond what is linked into it. There is no `--release` and no `--emit` yet, and no debug information. A frame larger than the stack is a crash and not a trap. If `nex` is killed while it links, temporary files can stay in the output folder and in the temporary folder.
+A program needs no Nex runtime at run time beyond what is linked into it. `nex build --release` runs LLVM's O2 pipeline ([ADR 0028](0028-native-code.md)); without it there is no optimization. There is no `--emit` yet, and no debug information. A frame larger than the stack is a crash and not a trap. If `nex` is killed while it links, temporary files can stay in the output folder and in the temporary folder.

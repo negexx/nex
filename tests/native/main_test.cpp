@@ -153,6 +153,8 @@ protected:
         set(kOpensVariable, failing_opens ? failing_opens->c_str() : nullptr);
         for (const Profile profile : kProfiles) {
             SCOPED_TRACE(name_of(profile));
+            // A run that records nothing must not find the events of the one before.
+            std::filesystem::remove(folder() / "events.txt");
             expect_run(build(one(program), profile, Runtime::scripted), {}, status, "");
             EXPECT_EQ(read_text(folder() / "events.txt"), events);
         }

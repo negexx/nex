@@ -743,11 +743,14 @@
         "tests/native/main_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2026-12-27T23:28:55.806Z",
+      "lastCheck": "passed",
+      "failures": 0
     },
     {
       "id": "t22",
@@ -1454,6 +1457,17 @@
       "action": "done",
       "key": "t20",
       "note": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
+    },
+    {
+      "at": "2026-12-27T23:28:55.819Z",
+      "action": "start",
+      "key": "t21"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T00:17:44.266Z",
+      "key": "t21",
+      "note": "passed (exit 0)"
     }
   ],
   "challengeRequired": true,

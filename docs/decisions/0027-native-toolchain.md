@@ -13,7 +13,7 @@ Slice 10 builds `nex_llvm` against the LLVM development package. The architectur
 - **Build tree.** The preset `clang-cl-native` has its own tree: Release, `CMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded` (`/MT`), the vcpkg triplet `x64-windows-static-release` and the manifest feature `native`. The LLVM-free `clang-cl-*` and `msvc-*` presets keep the dynamic CRT and `x64-windows-static-md`, and never look for LLVM.
 - **Libraries.** vcpkg provides zlib 1.3.2 and zstd 1.5.7. libxml2 is left out: no component that Nex links needs it.
 - **Linker.** `nex build` runs `lld-link` as a child process ([ADR 0029](0029-native-runtime.md)).
-- **Assertions.** No assertion-enabled LLVM is built in slice 10: it would be a long source build. LLVM's verifier runs on every module before emission, in every build.
+- **Assertions.** No assertion-enabled LLVM is built in slice 10: it would be a long source build. LLVM's verifier runs on every module before and after the passes, in every build.
 
 ## Consequences
 
