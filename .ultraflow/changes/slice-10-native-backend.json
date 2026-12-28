@@ -874,7 +874,9 @@
       "decisions": [],
       "complexity": "easy",
       "failureCost": "medium",
-      "startedAt": "2026-12-28T12:01:37.285Z"
+      "startedAt": "2026-12-28T12:01:37.285Z",
+      "lastCheck": "passed",
+      "failures": 0
     }
   ],
   "events": [
@@ -1544,6 +1546,12 @@
       "at": "2026-12-28T12:01:37.286Z",
       "action": "start",
       "key": "t25"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T14:48:39.388Z",
+      "key": "t25",
+      "note": "passed (exit 0)"
     }
   ],
   "challengeRequired": true,

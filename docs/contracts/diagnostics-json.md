@@ -149,7 +149,7 @@ A check that gives `0` has no syntax, name, type, constraint, conformance or own
 
 `nex build [--release] [--emit=ir|asm|llvm-ir] [-o <path>] <path>` writes diagnostics as text on standard error; it has no `--json` and no `--max-errors`. It reports what `nex check` reports and, where the check passes, `NX1001`, `NX1002` and `NX1003`; `--emit=ir` never reports `NX1002`, as it stops before the backend. With `--emit` the printed form goes to standard output, and a package with an error prints none.
 
-The exit status is `0` on success, also with a warning about a file of an earlier build that could not be removed; `1` when a diagnostic is an error or the output cannot be made; `2` for a usage error, for an output or a PDB that is a file of the package, for a program named `.pdb` in a build without `--release`, for `--emit` with `-o`, for an argument with a character that the Windows code page lacks, and for a `nex` built without the native backend; and `70` for an internal failure.
+The exit status is `0` on success, also with a warning about a file of an earlier build that could not be removed; `1` when a diagnostic is an error or the output cannot be made; `2` for a usage error, for a package with no name and no `-o`, for an output path that cannot be converted or made absolute, for an output or a PDB that is a file of the package, for a program named `.pdb` in a build without `--release`, for `--emit` with `-o`, for an argument with a character that the Windows code page lacks, and for a `nex` built without the native backend; and `70` for an internal failure.
 
 ## Diagnostic limit
 

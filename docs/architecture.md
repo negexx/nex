@@ -49,7 +49,7 @@ Example, for slices 8 to 10: the checker exports the fact that `payload` returns
 
 [ADR 0003](decisions/0003-language-surface.md) sets the call and binding rules. The [language reference](language/reference.md) defines user-facing behavior. The [feature catalogue](language/features.md) separates experiments from the compiler baseline.
 
-The table is the plan for the complete compiler. Of its rows, slice 4 implements the name part of the frontend row, and it prints the declared interface as written, with the origin that slice 8 checked or inferred. Slice 5 implements the inference of leading-dot cases in the frontend row, and `const` evaluation, ignored results and contextual literal types in the analysis row. Slice 7 implements the control-flow row. Slice 9 implements, for the subset that it lowers, result destinations, the distinction of direct construction from relocation and cleanup on ordinary exits, with errors as values and traps apart; slice 10 implements the IR and backend row for the lowered subset and, of the driver and tests row, the hosted entry for `main` and the leaving out of test bodies. Recording expectations at the caller in native code and C exports are not implemented.
+The table is the plan for the complete compiler. Of its rows, slice 4 implements the name part of the frontend row, and it prints the declared interface as written, with the origin that slice 8 checked or inferred. Slice 5 implements the inference of leading-dot cases in the frontend row, and `const` evaluation, ignored results and contextual literal types in the analysis row. Slice 7 implements the control-flow row. Slice 9 implements, for the subset that it lowers, result destinations, the distinction of direct construction from relocation and cleanup on ordinary exits, with errors as values and traps apart; slice 10 implements the IR and backend row for the lowered subset without `Buffer`, `String` and the test built-ins and, of the driver and tests row, the hosted entry for `main` and the leaving out of test bodies. Recording expectations at the caller in native code and C exports are not implemented.
 
 | Stage | Required information and checks |
 |---|---|
@@ -70,7 +70,7 @@ For the [checked guarantees and explanation prototype](plans/safety-and-effects.
 
 ## CMake targets and data flow
 
-Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis`, `nex_ir`, `nex_lower`, `nex_ir_eval` (with the tests) and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_llvm` is in `compiler/llvm/`, built only with `NEX_ENABLE_LLVM=ON`. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
+Each library exposes a small C++ interface. Directory names below are proposed source locations. Add a target with its first tested behavior. Today the CMake project builds `nex_support`, `nex_frontend`, `nex_names`, `nex_analysis`, `nex_ir`, `nex_lower`, `nex_ir_eval` (with the tests) and `nex` (and `nex_cli`, the driver's library, from the `nex` row): `nex_llvm` is in `compiler/llvm/`, and `nex_rt` in `runtime/`, both built only with `NEX_ENABLE_LLVM=ON`. The order of rows describes the stages, while the dependency column describes which libraries each target may use.
 
 | Target and location | Direct project dependencies | Input and output |
 |---|---|---|
