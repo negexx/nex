@@ -5,6 +5,7 @@
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/literals.hpp"
+#include "analysis/member_tables.hpp"
 #include "analysis/walker.hpp"
 #include "frontend/syntax.hpp"
 #include "names/builtins.hpp"
@@ -102,16 +103,17 @@ void Walker::begin_call(const ExprWork& work, const Call& call) {
 void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path) {
     const Context& context = context_;
     const SegmentList segments = syntax().list(path.path.segments);
-    if (names_no_value(segments.back())) {
+    const FoundName last = look_up(segments.back());
+    if (last.deferred == names::DeferReason::wrong_kind) {
         set_callee_type(call.callee, of(TypeKind::error));
         not_a_function(work, call);
         return;
     }
-    if (const std::optional<std::size_t> head = value_head(segments)) {
+    if (const std::optional<ValueHead> head = find_value(segments, last)) {
         begin_value_path_call(work, call, segments, *head);
         return;
     }
-    const std::optional<names::SymbolId> symbol = resolved(segments.back());
+    const std::optional<names::SymbolId> symbol = last.symbol;
     if (!symbol) {
         if (segments.size() == 2 &&
             deferred_reason(segments.front()) == names::DeferReason::generic_type) {
@@ -176,7 +178,7 @@ void Walker::begin_path_call(const ExprWork& work, const Call& call, const PathE
 }
 
 void Walker::begin_value_path_call(const ExprWork& work, const Call& call,
-                                   const SegmentList& segments, std::size_t head) {
+                                   const SegmentList& segments, ValueHead head) {
     const ExprId named = without_parentheses(call.callee);
     const std::expected<FoundMember, TypeRef> found =
         value_path(named, segments, head, std::nullopt);
@@ -223,7 +225,7 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
             skip_call(work, call, of(TypeKind::error));
             return;
         }
-        const BuiltinSignature& signature = builtin_signature(receiver, *built_in);
+        const BuiltinSignature& signature = members_.builtin_signature(receiver, *built_in);
         if (built_in->name == "get") {
             require_copy_element(receiver, work.expr);
         }
@@ -312,7 +314,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
                            .symbol = std::nullopt,
                            .builtin_member = built_in->name,
                            .type = {}});
-        const BuiltinSignature& signature = builtin_signature(of(shape->kind), *built_in);
+        const BuiltinSignature& signature = members_.builtin_signature(of(shape->kind), *built_in);
         begin_checked_call(work, call,
                            Callee{.form = CallForm::parameters,
                                   .params = signature.params,
@@ -761,25 +763,7 @@ bool Walker::printable(TypeRef type) {
     if (is_integer(data.kind) || std::ranges::contains(kPrintable, data.kind)) {
         return true;
     }
-    return data.kind == enumeration && data.symbol && payload_free(*data.symbol);
-}
-
-bool Walker::payload_free(names::SymbolId enumeration) {
-    std::optional<bool>& known = payload_free_[enumeration.index];
-    if (!known) {
-        const Context& context = context_;
-        const names::Symbol& named = names::symbol(context.resolution, enumeration);
-        const auto* id = std::get_if<EnumId>(&named.site);
-        if (!named.module || id == nullptr) {
-            return false;
-        }
-        const SyntaxTree& declaring = tree(context, *named.module);
-        known = std::ranges::all_of(declaring.list(declaring.enum_decl(*id).cases),
-                                    [&declaring](const EnumCase enum_case) {
-                                        return declaring.list(enum_case.payload).empty();
-                                    });
-    }
-    return *known;
+    return data.kind == enumeration && data.symbol && copies_.payload_free(*data.symbol);
 }
 
 }  // namespace nex::analysis::detail

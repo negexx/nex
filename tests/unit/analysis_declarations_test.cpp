@@ -17,9 +17,14 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <ostream>
+#include <print>
 #include <set>
+#include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -28,11 +33,14 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
-using nex::analysis::BindingSite;
 using nex::analysis::ParameterSite;
+using nex::analysis::TypeKind;
 using nex::analysis::TypeRef;
 using nex::analysis::detail::Context;
 using nex::analysis::detail::declare_types;
+using nex::analysis::detail::fn_types;
+using nex::analysis::detail::FnTable;
+using nex::analysis::detail::FnTypes;
 using nex::analysis::detail::make_context;
 using nex::analysis::detail::StorageFacts;
 using nex::names::SymbolId;
@@ -43,15 +51,27 @@ using nex::names::SymbolKind;
                                               std::uint32_t count) {
     std::vector<TypeRef> types;
     for (std::uint32_t index = 0; index < count; ++index) {
-        const auto found = typed.analysis.modules.front().bindings.find(
-            BindingSite{ParameterSite{.fn = fn, .index = index}});
-        if (found == typed.analysis.modules.front().bindings.end()) {
+        const std::optional<TypeRef> found =
+            typed.analysis.modules.front().bindings.find(ParameterSite{.fn = fn, .index = index});
+        if (!found) {
             ADD_FAILURE() << "no binding for parameter " << index;
             continue;
         }
-        types.push_back(found->second);
+        types.push_back(*found);
     }
     return types;
+}
+
+// The signature kept for the function of the first module; an empty one, and a failure, for none.
+[[nodiscard]] FnTypes signature_of(const Context& context, std::uint32_t fn) {
+    const auto function = context.queries.function({.index = 0}, {.index = fn});
+    if (function) {
+        if (const auto types = fn_types(context, function->symbol)) {
+            return types->get();
+        }
+    }
+    ADD_FAILURE() << "no signature for function " << fn;
+    return {};
 }
 
 [[nodiscard]] std::vector<std::string> spelled(const Typed& typed,
@@ -242,6 +262,35 @@ TEST(AnalysisDeclarations, AStructThatContainsItselfIsReportedOnce) {
     }
 }
 
+// A cycle is reported at its own first declaration: neither what leads to it nor what it leads to
+// is named, unless that is a cycle too.
+TEST(AnalysisDeclarations, EachCycleOfContainmentIsReportedAtItsFirstDeclaration) {
+    EXPECT_EQ(type_errors("struct Before { b: B }\n"
+                          "struct A { x: u8, b: Option<B> }\n"
+                          "struct B { d: D, a: [A; 2] }\n"
+                          "struct After { x: u8 }\n"
+                          "struct D { n: After, d: D }\n"
+                          "struct Twice { b: B, c: B, d: D }\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2},
+                                     {.code = "NX0401", .module = "main", .line = 5}}));
+}
+
+// More type arguments than one node of a list has.
+TEST(AnalysisDeclarations, ALongListOfTypeArgumentsHoldsWhatItsParametersAre) {
+    std::string parameters;
+    std::string scalars;
+    for (int k = 0; k < 40; ++k) {
+        parameters += std::format("T{}, ", k);
+        scalars += "u8, ";
+    }
+    const std::string wide = std::format("struct Wide<{}L> {{ v: L }}\n", parameters);
+    EXPECT_EQ(type_errors(wide + std::format("struct A {{ w: Wide<{}A> }}\n", scalars)),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2}}));
+    EXPECT_EQ(type_errors(wide + std::format("struct A {{ w: Wide<A, {}> }}\n",
+                                             scalars.substr(0, scalars.size() - 2))),
+              std::vector<Reported>{});
+}
+
 TEST(AnalysisDeclarations, AnAliasCycleIsReportedOnce) {
     EXPECT_EQ(type_errors("type A = B\ntype B = [A; 1]\n"),
               (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 1}}));
@@ -393,6 +442,37 @@ TEST(AnalysisDeclarations, TheHoldersOfBorrowableStorage) {
                                              "OfString", "OfStruct", "OfView", "OfViewMut"}));
 }
 
+// A Buffer holds a view that is its element, though not by value, and a type argument counts only
+// where the struct or enum holds its parameter by value.
+TEST(AnalysisDeclarations, TheHoldersOfViewsAndTheParametersHeldByValue) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("struct Direct { v: str }\n"
+                                 "struct Through { d: Option<Direct> }\n"
+                                 "struct InBuffer { v: Buffer<Direct> }\n"
+                                 "struct Box<T> { v: T }\n"
+                                 "struct Tag<T> { n: u8 }\n"
+                                 "struct Row<T> { v: Buffer<T> }\n"
+                                 "struct Second<A, B> { t: Tag<A>, r: Row<A>, b: [Box<B>; 2] }\n"
+                                 "enum Either<A, B> { none, some(B), both(Second<B, A>) }\n"
+                                 "struct Held { v: Box<Direct> }\n"
+                                 "struct NotHeld { v: Tag<Direct>, w: Second<Direct, u8> }\n"
+                                 "struct Bytes { v: Buffer<u8> }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    EXPECT_EQ(named_in(checked, context.declared.view_holders),
+              (std::vector<std::string_view>{"Direct", "Held", "InBuffer", "Through"}));
+
+    std::vector<std::string> held;
+    held.reserve(context.result.storage.parameters.size());
+    for (const auto& [symbol, index] : context.result.storage.parameters) {
+        held.push_back(
+            std::format("{} {}", nex::names::symbol(checked.resolution, symbol).name, index));
+    }
+    std::ranges::sort(held);
+    EXPECT_EQ(held, (std::vector<std::string>{"Box 0", "Either 0", "Either 1", "Second 1"}));
+}
+
 // The positions of the types that hold in the sense asked.
 [[nodiscard]] std::vector<std::size_t> positions(const std::vector<TypeRef>& types,
                                                  const auto& holds) {
@@ -426,9 +506,9 @@ TEST(AnalysisDeclarations, WhatATypeHoldsThatCanBeBorrowed) {
     declare_types(context);
     ASSERT_TRUE(context.reports.empty());
 
-    ASSERT_EQ(context.declared.functions.size(), 1U);
     StorageFacts facts{context.result};
-    const std::vector<TypeRef>& types = context.declared.functions.begin()->second.params;
+    const std::vector<TypeRef> types = signature_of(context, 0).params;
+    ASSERT_EQ(types.size(), 26U);
     const auto storage =
         positions(types, [&facts](const TypeRef& type) { return facts.holds_storage(type); });
     const auto parameter =
@@ -451,12 +531,282 @@ TEST(AnalysisDeclarations, ATypeThatSharesItsPartsIsAskedOnce) {
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
     declare_types(context);
-    ASSERT_EQ(context.declared.functions.size(), 1U);
     StorageFacts facts{context.result};
-    const TypeRef type = context.declared.functions.begin()->second.params.front();
+    const std::vector<TypeRef> types = signature_of(context, 0).params;
+    ASSERT_EQ(types.size(), 1U);
+    const TypeRef type = types.front();
     EXPECT_TRUE(facts.holds_storage(type));
     EXPECT_TRUE(facts.visibly_holds(type));
     EXPECT_FALSE(facts.holds_parameter(type));
+}
+
+// A context that no walker has registered with evaluates no length: the array is an error, nothing
+// is reported and the rest is typed.
+TEST(AnalysisDeclarations, WithoutAWalkerAComputedLengthIsAnError) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("fn f(a: [u8; 1 + 2], b: [u8; 3], c: u16) {}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    std::vector<TypeKind> kinds;
+    for (const TypeRef type : signature_of(context, 0).params) {
+        kinds.push_back(context.result.types.get(type).kind);
+    }
+    EXPECT_EQ(kinds, (std::vector{TypeKind::error, TypeKind::array, TypeKind::u16}));
+    EXPECT_TRUE(context.reports.empty());
+}
+
+// ----- The table of signatures -----
+
+[[nodiscard]] FnTypes giving(std::uint32_t type) {
+    return FnTypes{.params = {TypeRef{.index = type}},
+                   .modes = {},
+                   .result = {.index = type},
+                   .throws = std::nullopt};
+}
+
+TEST(FnTable, ASignatureIsFoundOnceItIsSet) {
+    FnTable table{{{.index = 2}, {.index = 5}, {.index = 9}}};
+    // In another order than that of the symbols, as the methods of impls come.
+    table.set({.index = 9}, giving(90));
+    table.set({.index = 2}, giving(20));
+    const auto last = table.find({.index = 9});
+    ASSERT_TRUE(last.has_value());
+    EXPECT_EQ(last->get().result, TypeRef{.index = 90});
+    const auto first = table.find({.index = 2});
+    ASSERT_TRUE(first.has_value());
+    EXPECT_EQ(first->get().result, TypeRef{.index = 20});
+}
+
+TEST(FnTable, NothingIsFoundForASymbolWithoutASignature) {
+    FnTable table{{{.index = 2}, {.index = 5}}};
+    table.set({.index = 2}, giving(20));
+    // One that is not set yet, and symbols that are not functions.
+    for (const std::uint32_t symbol : {0U, 5U, 7U, 100U}) {
+        EXPECT_FALSE(table.find({.index = symbol}).has_value()) << symbol;
+    }
+    EXPECT_FALSE(FnTable{}.find({.index = 0}).has_value());
+}
+
+// Calls hold spans of the parameters while other functions are declared.
+TEST(FnTable, ASignatureStaysWhereItIsWhileOthersAreSet) {
+    constexpr std::uint32_t kCount = 1000;
+    std::vector<SymbolId> symbols;
+    symbols.reserve(kCount);
+    for (std::uint32_t at = 0; at < kCount; ++at) {
+        symbols.push_back({.index = 3 * at});
+    }
+    FnTable table{std::move(symbols)};
+    table.set({.index = 1500}, giving(7));
+    const auto held = table.find({.index = 1500});
+    ASSERT_TRUE(held.has_value());
+    const std::span<const TypeRef> params = held->get().params;
+    for (std::uint32_t at = 0; at < kCount; ++at) {
+        if (at != 500) {
+            table.set({.index = 3 * at}, giving(at));
+        }
+    }
+    const auto again = table.find({.index = 1500});
+    ASSERT_TRUE(again.has_value());
+    EXPECT_EQ(&held->get(), &again->get());
+    EXPECT_EQ(params.data(), again->get().params.data());
+    EXPECT_EQ(params.front(), TypeRef{.index = 7});
+}
+
+TEST(FnTable, ASymbolThatIsNotAFunctionCannotBeSet) {
+    FnTable table{{{.index = 2}, {.index = 5}}};
+    EXPECT_THROW(table.set({.index = 3}, giving(1)), std::out_of_range);
+    EXPECT_THROW(table.set({.index = 6}, giving(1)), std::out_of_range);
+    EXPECT_FALSE(table.find({.index = 5}).has_value());
+}
+
+// The methods of an impl get their symbols after those of all functions, so here the order of
+// declaration is not that of the symbols.
+TEST(AnalysisDeclarations, FunctionsAndMethodsInAnyOrderHaveTheirSignatures) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("interface I { fn m() -> u8 }\n"
+                                 "interface J { fn n() -> u16 }\n"
+                                 "struct S {\n    x: u8\n    fn own() -> u32 { return 1 }\n}\n"
+                                 "impl I for S { fn m() -> u8 { return 1 } }\n"
+                                 "fn f() -> u64 { return 1 }\n"
+                                 "impl J for S { fn n() -> u16 { return 1 } }\n"
+                                 "fn g() -> i8 { return 1 }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    std::set<TypeKind> results;
+    for (std::uint32_t fn = 0; fn < checked.package.modules.front().tree.fn_count(); ++fn) {
+        results.insert(context.result.types.get(signature_of(context, fn).result).kind);
+    }
+    EXPECT_EQ(results,
+              (std::set{TypeKind::u8, TypeKind::u16, TypeKind::u32, TypeKind::u64, TypeKind::i8}));
+}
+
+// ----- What the refactor of slice 5 must keep: bindings, shared types and type numbers -----
+
+// The bindings of the module "main" in the order of their sites: the kind of the site (0 statement,
+// 1 pattern, 2 catch, 3 parameter), and the number and the spelling of the type.
+struct Bound {
+    std::size_t site{};
+    std::uint32_t type{};
+    std::string spelled;
+
+    friend bool operator==(const Bound&, const Bound&) = default;
+
+    friend std::ostream& operator<<(std::ostream& out, const Bound& bound) {
+        std::print(out, "{{{}, {}, {}}}", bound.site, bound.type, bound.spelled);
+        return out;
+    }
+};
+
+[[nodiscard]] std::vector<Bound> bindings_of(const Typed& typed) {
+    std::vector<Bound> all;
+    for (const auto& [site, type] : typed.analysis.modules.front().bindings.entries()) {
+        all.push_back({.site = site.index(),
+                       .type = type.index,
+                       .spelled = typed.analysis.types.spell(type, typed.checked.resolution)});
+    }
+    return all;
+}
+
+[[nodiscard]] std::vector<std::string> types_of(const Typed& typed) {
+    std::vector<std::string> all;
+    all.reserve(typed.analysis.types.size());
+    for (std::uint32_t at = 0; at < typed.analysis.types.size(); ++at) {
+        all.push_back(typed.analysis.types.spell(TypeRef{.index = at}, typed.checked.resolution));
+    }
+    return all;
+}
+
+TEST(AnalysisDeclarations, ABindingAtEachKindOfSite) {
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = "enum E { bad(u8) }\n"
+                             "fn g() -> u8 throws(E) { return 0 }\n"
+                             "fn f(c: bool) {\n"
+                             "    let x = g() catch |e| {\n"
+                             "        return\n"
+                             "    }\n"
+                             "    for i in 0..2 {}\n"
+                             "    match Option.some(x) { .some(v) => {}, .none => {} }\n"
+                             "}\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{{.site = 0, .type = 5, .spelled = "u8"},
+                                                      {.site = 0, .type = 1, .spelled = "usize"},
+                                                      {.site = 1, .type = 5, .spelled = "u8"},
+                                                      {.site = 2, .type = 3, .spelled = "E"},
+                                                      {.site = 3, .type = 2, .spelled = "bool"}}));
+}
+
+TEST(AnalysisDeclarations, ATypeNamedBeforeAndAfterItsDeclarationIsOneType) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "fn early(a: S, b: A) {}\n"
+                                             "struct S { x: u8 }\n"
+                                             "type A = [S; 2]\n"
+                                             "fn late(a: S, b: A) {}\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    const Bound s{.site = 3, .type = 4, .spelled = "S"};
+    const Bound a{.site = 3, .type = 5, .spelled = "[S; 2]"};
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{s, a, s, a}));
+}
+
+TEST(AnalysisDeclarations, AnErroneousAliasUsedTwiceIsReportedOnce) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "type B = View\n"
+                                             "fn f(a: B) {}\n"
+                                             "fn g(a: B) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 1}}));
+    const Bound error{.site = 3, .type = 3, .spelled = "<error>"};
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{error, error}));
+    EXPECT_TRUE(typed.analysis.signatures_rejected);
+}
+
+TEST(AnalysisDeclarations, AnErrorWrittenTwiceIsReportedTwice) {
+    const Typed typed = type_check({{.path = "main", .text = "fn f(a: View, b: View) {}\n"}});
+    const Reported report{.code = "NX0401", .module = "main", .line = 1};
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{report, report}));
+    const Bound error{.site = 3, .type = 4, .spelled = "<error>"};
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{error, error}));
+}
+
+// The length is typed while the written type of the parameter is, and the annotated let in it types
+// a written type of its own.
+TEST(AnalysisDeclarations, AMatchInALengthTypesItsAnnotatedLet) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum E { a, b }\n"
+                                             "const C: E = .a\n"
+                                             "fn f(x: [u8; match C { .a => 2, .b => {\n"
+                                             "    let k: u16 = 1\n"
+                                             "} }]) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+    EXPECT_EQ(types_of(typed), (std::vector<std::string>{"<handed off>", "usize", "bool", "E",
+                                                         "void", "<error>", "u8", "u16"}));
+    EXPECT_EQ(bindings_of(typed),
+              (std::vector<Bound>{{.site = 0, .type = 7, .spelled = "u16"},
+                                  {.site = 3, .type = 5, .spelled = "<error>"}}));
+}
+
+TEST(AnalysisDeclarations, ACatchOfACallInALengthTypesItsAnnotatedLet) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "enum E { a }\n"
+                                             "fn g() -> usize throws(E) { return 1 }\n"
+                                             "fn f(x: [u8; g() catch {\n"
+                                             "    let k: u16 = 1\n"
+                                             "}]) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 3}}));
+    EXPECT_EQ(
+        types_of(typed),
+        (std::vector<std::string>{"<handed off>", "usize", "bool", "E", "void", "<error>",
+                                  "Result<usize, E>", "u8", "Result<usize, <handed off>>", "u16"}));
+    EXPECT_EQ(bindings_of(typed),
+              (std::vector<Bound>{{.site = 0, .type = 9, .spelled = "u16"},
+                                  {.site = 3, .type = 5, .spelled = "<error>"}}));
+}
+
+TEST(AnalysisDeclarations, ACatchOfAConstantInALengthTypesItsAnnotatedLet) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "const R: Result<usize, bool> = .ok(1)\n"
+                                             "fn f(x: [u8; R catch {\n"
+                                             "    let k: u16 = 1\n"
+                                             "}], y: u16) {}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2}}));
+    EXPECT_EQ(types_of(typed),
+              (std::vector<std::string>{"<handed off>", "usize", "bool", "void", "<error>", "u16",
+                                        "Result<usize, bool>", "u8"}));
+    EXPECT_EQ(bindings_of(typed), (std::vector<Bound>{{.site = 0, .type = 5, .spelled = "u16"},
+                                                      {.site = 3, .type = 4, .spelled = "<error>"},
+                                                      {.site = 3, .type = 5, .spelled = "u16"}}));
+}
+
+TEST(AnalysisDeclarations, ALengthThatIsAConstantExpressionGivesTheParameterItsType) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "const N: usize = 2\n"
+                                             "fn f(a: [u8; N + 1]) {}\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(bindings_of(typed),
+              (std::vector<Bound>{{.site = 3, .type = 6, .spelled = "[u8; 3]"}}));
+    EXPECT_EQ(types_of(typed), (std::vector<std::string>{"<handed off>", "usize", "bool", "void",
+                                                         "<error>", "u8", "[u8; 3]"}));
+    EXPECT_EQ(declared(typed, SymbolKind::constant, "N"), "usize");
+}
+
+// An alias whose length is evaluated has no parts where it is named, and waits for that length.
+TEST(AnalysisDeclarations, ANameOfAnAliasThatWaitsForItsLengthIsTypedWithIt) {
+    const Typed typed = type_check({{.path = "main",
+                                     .text = "const N: usize = 1 + 1\n"
+                                             "type Row = [u8; N + 1]\n"
+                                             "fn f(a: Row, b: Option<Row>) -> Row { return a }\n"
+                                             "struct S { r: Row }\n"}});
+    EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
+    EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 2)),
+              (std::vector<std::string>{"[u8; 3]", "Option<[u8; 3]>"}));
+    EXPECT_EQ(returned(typed, SymbolKind::function, "f"), "[u8; 3]");
+    EXPECT_EQ(declared(typed, SymbolKind::field, "r"), "[u8; 3]");
 }
 
 TEST(AnalysisLimit, KeepsTheFirstAndSaysHowManyAreLeft) {

@@ -719,7 +719,7 @@ void expect_the_written_type_of_the_first_let(const Typed& typed) {
     const nex::SyntaxTree& tree = typed.checked.package.modules.front().tree;
     const nex::analysis::ModuleTypes& tables = typed.analysis.modules.front();
     std::size_t lets = 0;
-    for (const auto& [site, written] : tables.bindings) {
+    for (const auto& [site, written] : tables.bindings.entries()) {
         const auto* stmt = std::get_if<nex::StmtId>(&site);
         if (stmt == nullptr || lets++ > 0) {
             continue;

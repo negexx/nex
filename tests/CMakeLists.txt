@@ -8,6 +8,9 @@ add_subdirectory(ir)
 add_subdirectory(unit)
 # End-to-end tests of the built nex binary.
 add_subdirectory(e2e)
+if(NEX_ENABLE_LLVM)
+    add_subdirectory(native)
+endif()
 
 # The slice 1 corpus checker, built from its own directory. corpus_lint_test includes
 # corpus_lint.hpp and has its own main, so it does not link GoogleTest.

@@ -4,13 +4,13 @@
 #include "analysis/literals.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "names/resolution.hpp"
+#include "support/compact_optional.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
-#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
@@ -44,61 +44,123 @@ namespace {
     return found == detail::kBuiltinShapes.end() ? std::string_view{} : found->name;
 }
 
+// The slots of the table of types when the first one is made.
+constexpr std::size_t kFirstSlots = 16;
+
+[[nodiscard]] std::size_t hash_of(const TypeData& data) noexcept {
+    // The mixing of FlatMap, over words of 64 bits. Where a length or a symbol is missing it is
+    // read as 0: such a pair is told apart when the two are compared.
+    constexpr std::uint64_t kMultiplier = 0x9e37'79b9'7f4a'7c15;
+    constexpr unsigned kHalf = 32;
+    const std::array words{
+        (std::uint64_t{data.arguments.index} << kHalf) | std::to_underlying(data.kind),
+        data.length.value_or(0), std::uint64_t{data.symbol.value_or(names::SymbolId{}).index}};
+    std::uint64_t hash = 0;
+    for (const std::uint64_t word : words) {
+        hash = (hash ^ word) * kMultiplier;
+        hash ^= hash >> kHalf;
+    }
+    return static_cast<std::size_t>(hash);
+}
+
 }  // namespace
 
-TypeRef TypeTable::intern(TypeData data) {
-    const TypeRef next{.index = static_cast<std::uint32_t>(types_.size())};
-    const auto [at, added] = refs_.try_emplace(data, next);
-    if (!added) {
-        return at->second;
+std::size_t TypeTable::slot_of(const TypeData& data) const noexcept {
+    const std::size_t mask = slots_.size() - 1;
+    std::size_t slot = hash_of(data) & mask;
+    while (slots_[slot] != 0 && types_[slots_[slot] - 1] != data) {
+        slot = (slot + 1) & mask;
     }
-    types_.push_back(data);
-    // An array or a view passes on what its element is. Another type with an array of any length
-    // among its arguments is mixed.
-    if (data.kind == TypeKind::array || data.kind == TypeKind::view ||
-        data.kind == TypeKind::view_mut) {
-        const Openness element = openness_[argument(next, 0).index];
-        const bool any_length = data.kind == TypeKind::array && !data.length && !data.open_length;
-        openness_.push_back(any_length && element == Openness::closed ? Openness::hint : element);
-    } else {
-        openness_.push_back(closed_lists_[data.arguments.index] != 0 ? Openness::closed
-                                                                     : Openness::mixed);
+    return slot;
+}
+
+void TypeTable::grow_slots() {
+    slots_.assign(std::max(kFirstSlots, 2 * slots_.size()), 0);
+    for (std::uint32_t number = 0; const TypeData& data : types_) {
+        slots_[slot_of(data)] = ++number;
+    }
+}
+
+TypeRef TypeTable::intern(TypeData data) {
+    // Half of the slots at most are taken, so a probe ends soon.
+    if (2 * (types_.size() + 1) > slots_.size()) {
+        grow_slots();
+    }
+    std::uint32_t& number = slots_[slot_of(data)];
+    if (number == 0) {
+        type_flags_.push_back(static_cast<std::uint8_t>(flags_of(data)));
+        types_.push_back(data);
+        number = static_cast<std::uint32_t>(types_.size());
+    }
+    return TypeRef{.index = number - 1};
+}
+
+std::uint32_t TypeTable::flags_of(const TypeData& data) const noexcept {
+    using enum TypeKind;
+    // What the arguments hold, the type holds. That it is untyped is not passed on by a list.
+    std::uint32_t flags = list_flags_[data.arguments.index] & ~kUntyped;
+    switch (data.kind) {
+        case error:
+            flags |= kError;
+            break;
+        case handed_off:
+            flags |= kHandedOff;
+            break;
+        case untyped_integer:
+        case untyped_float:
+            flags |= kLiteral | kUntyped;
+            break;
+        case i64:
+        case u64:
+        case f64:
+            flags |= kLiteral;
+            break;
+        case generic_param:
+            flags |= kGeneric;
+            break;
+        default:
+            break;
+    }
+    if (data.open_length) {
+        flags |= kOpenLength;
     }
     // An option that names no argument, as a bare type name does, wraps nothing.
-    const bool wraps = (data.kind == TypeKind::array || data.kind == TypeKind::option) &&
-                       data.arguments != ListRef{};
-    const bool untyped = data.kind == TypeKind::untyped_integer ||
-                         data.kind == TypeKind::untyped_float ||
-                         (wraps && is_untyped(argument(next, 0)));
-    untyped_.push_back(static_cast<std::uint8_t>(untyped));
-    const bool generic = data.kind == TypeKind::generic_param || mentions_generic(data.arguments);
-    generic_types_.push_back(static_cast<std::uint8_t>(generic));
-    const bool open = data.open_length || open_length_lists_[data.arguments.index] != 0;
-    open_lengths_.push_back(static_cast<std::uint8_t>(open));
-    const bool handed =
-        data.kind == TypeKind::handed_off || handed_off_lists_[data.arguments.index] != 0;
-    handed_off_types_.push_back(static_cast<std::uint8_t>(handed));
-    const bool literal = data.kind == TypeKind::i64 || data.kind == TypeKind::u64 ||
-                         data.kind == TypeKind::f64 || data.kind == TypeKind::untyped_integer ||
-                         data.kind == TypeKind::untyped_float ||
-                         literal_lists_[data.arguments.index] != 0;
-    literal_types_.push_back(static_cast<std::uint8_t>(literal));
-    const bool erroneous = data.kind == TypeKind::error || error_lists_[data.arguments.index] != 0;
-    error_types_.push_back(static_cast<std::uint8_t>(erroneous));
-    return next;
+    if ((data.kind == array || data.kind == option) && data.arguments != ListRef{} &&
+        is_untyped(element(data.arguments, 0))) {
+        flags |= kUntyped;
+    }
+    // An array or a view passes on what its element is. Another type with an array of any length
+    // among its arguments is mixed.
+    if (data.kind == array && !data.length && !data.open_length) {
+        flags |= kAnyLength;
+    } else if (data.kind != array && data.kind != view && data.kind != view_mut &&
+               (flags & kAnyLength) != 0) {
+        flags |= kMixed;
+    }
+    return flags;
 }
 
 TypeRef TypeTable::of(TypeKind kind) {
-    return intern(TypeData{.kind = kind, .arguments = {}, .length = {}, .symbol = {}});
+    CompactOptional<TypeRef>& known = std::span{plain_}[std::to_underlying(kind)];
+    if (!known) {
+        known = intern(TypeData{.kind = kind, .arguments = {}, .length = {}, .symbol = {}});
+    }
+    return *known;
 }
 
 const TypeData& TypeTable::get(TypeRef type) const noexcept { return types_[type.index]; }
 
 ListRef TypeTable::list(std::span<const TypeRef> arguments) {
-    std::vector<std::uint32_t> numbers;
-    numbers.reserve(arguments.size());
-    std::ranges::transform(arguments, std::back_inserter(numbers), &TypeRef::index);
-    const ArrayRef made = arguments_.make(numbers);
+    ArrayRef made;
+    if (arguments.size() <= kFanout) {
+        // One node, the one that make would store.
+        std::array<std::uint32_t, kFanout> numbers{};
+        std::ranges::transform(arguments, numbers.begin(), &TypeRef::index);
+        made = arguments_.stored(0, std::span{numbers}.first(arguments.size()));
+    } else {
+        made = arguments_.make(arguments | std::views::transform(&TypeRef::index) |
+                               std::ranges::to<std::vector>());
+    }
     note_lists();
     return ListRef{.index = made.index};
 }
@@ -111,35 +173,15 @@ ListRef TypeTable::rebuilt(const ListNode& like, std::span<const std::uint32_t> 
 
 // The nodes under a node are made before it, so what they hold is known.
 void TypeTable::note_lists() {
-    for (std::size_t at = closed_lists_.size(); at < arguments_.count(); ++at) {
+    for (std::size_t at = list_flags_.size(); at < arguments_.count(); ++at) {
         const PersistentArrays::Node& node =
             arguments_.node(ArrayRef{.index = static_cast<std::uint32_t>(at)});
-        const std::span items = std::span{node.items}.first(node.count);
-        const bool types = node.height == 0;
-        const bool closed = std::ranges::all_of(items, [this, types](std::uint32_t item) {
-            return types ? openness_[item] == Openness::closed : closed_lists_[item] != 0;
-        });
-        closed_lists_.push_back(static_cast<std::uint8_t>(closed));
-        const bool generic = std::ranges::any_of(items, [this, types](std::uint32_t item) {
-            return types ? generic_types_[item] != 0 : generic_lists_[item] != 0;
-        });
-        generic_lists_.push_back(static_cast<std::uint8_t>(generic));
-        const bool open = std::ranges::any_of(items, [this, types](std::uint32_t item) {
-            return types ? open_lengths_[item] != 0 : open_length_lists_[item] != 0;
-        });
-        open_length_lists_.push_back(static_cast<std::uint8_t>(open));
-        const bool handed = std::ranges::any_of(items, [this, types](std::uint32_t item) {
-            return types ? handed_off_types_[item] != 0 : handed_off_lists_[item] != 0;
-        });
-        handed_off_lists_.push_back(static_cast<std::uint8_t>(handed));
-        const bool literal = std::ranges::any_of(items, [this, types](std::uint32_t item) {
-            return types ? literal_types_[item] != 0 : literal_lists_[item] != 0;
-        });
-        literal_lists_.push_back(static_cast<std::uint8_t>(literal));
-        const bool erroneous = std::ranges::any_of(items, [this, types](std::uint32_t item) {
-            return types ? error_types_[item] != 0 : error_lists_[item] != 0;
-        });
-        error_lists_.push_back(static_cast<std::uint8_t>(erroneous));
+        const std::vector<std::uint8_t>& below = node.height == 0 ? type_flags_ : list_flags_;
+        std::uint32_t flags = 0;
+        for (const std::uint32_t item : std::span{node.items}.first(node.count)) {
+            flags |= below[item];
+        }
+        list_flags_.push_back(static_cast<std::uint8_t>(flags));
     }
 }
 
@@ -263,9 +305,8 @@ std::optional<TypeRef> TypeTable::lengthened(TypeRef type, TypeRef known, Takes 
 }
 
 std::optional<ListRef> TypeTable::lengthened(ListRef list, ListRef known, Takes takes) const {
-    const bool fills = takes != Takes::lengths && handed_off_lists_[list.index] != 0;
-    if (takes == Takes::closed ? !fills
-                               : (open_length_lists_[list.index] == 0 && !fills) || list == known) {
+    const bool fills = takes != Takes::lengths && has_handed_off(list);
+    if (takes == Takes::closed ? !fills : (!holds(list, kOpenLength) && !fills) || list == known) {
         return list;
     }
     const auto found = lengthened_lists_.find({list, known, takes});

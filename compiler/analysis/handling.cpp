@@ -7,6 +7,8 @@
 // bindings that one of them changed get a new node. A loop needs no second round: what its end
 // holds is one more edge into what its entry holds. So the work is linear in the operations, times
 // the nesting that the parser allows and the logarithm of the bindings. Nothing recurses.
+//
+// The storage of both is kept from one body to the next: reading a body starts by emptying it.
 #include "analysis/handling.hpp"
 
 #include "analysis/analysis.hpp"
@@ -24,10 +26,9 @@
 #include <format>
 #include <functional>
 #include <limits>
-#include <map>
-#include <numeric>
+#include <memory>
 #include <optional>
-#include <set>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -79,7 +80,67 @@ struct Variable {
 };
 
 // The bindings that each loop may give a result to, its inner loops included.
-using LoopVariables = std::vector<std::vector<std::uint32_t>>;
+class LoopVariables {
+public:
+    void clear() noexcept {
+        runs_.clear();
+        variables_.clear();
+        open_.clear();
+        gained_.clear();
+    }
+
+    // Opens a loop, and gives its number.
+    [[nodiscard]] std::uint32_t enter() {
+        open_.push_back(
+            Open{.loop = static_cast<std::uint32_t>(runs_.size()), .first = gained_.size()});
+        runs_.emplace_back();
+        return open_.back().loop;
+    }
+
+    // Adds a binding to the loop that is open, if one is.
+    void add(std::uint32_t var) {
+        if (!open_.empty()) {
+            gained_.push_back(var);
+        }
+    }
+
+    // Ends the innermost loop. What it gives a result to, the loop around it does too.
+    void leave() {
+        const Open ended = open_.back();
+        open_.pop_back();
+        const auto first = gained_.begin() + static_cast<std::ptrdiff_t>(ended.first);
+        std::ranges::sort(first, gained_.end());
+        const auto repeated = std::ranges::unique(first, gained_.end());
+        gained_.erase(repeated.begin(), repeated.end());
+        runs_[ended.loop] = Run{.first = variables_.size(), .size = gained_.size() - ended.first};
+        variables_.append_range(std::span{gained_}.subspan(ended.first));
+        if (open_.empty()) {
+            gained_.clear();
+        }
+    }
+
+    // Those of a loop that has ended, sorted.
+    [[nodiscard]] std::span<const std::uint32_t> of(std::uint32_t loop) const {
+        const Run run = runs_[loop];
+        return std::span{variables_}.subspan(run.first, run.size);
+    }
+
+private:
+    struct Run {
+        std::size_t first{};  // of variables_
+        std::size_t size{};
+    };
+
+    struct Open {
+        std::uint32_t loop{};
+        std::size_t first{};  // of gained_: what follows is of the loop
+    };
+
+    std::vector<Run> runs_;  // by the number of the loop
+    std::vector<std::uint32_t> variables_;
+    std::vector<Open> open_;             // the innermost last
+    std::vector<std::uint32_t> gained_;  // of the open loops
+};
 
 enum class FindingKind : std::uint8_t { member, assigned_over, dropped };
 
@@ -93,19 +154,15 @@ struct Finding {
 
 class Unhandled {
 public:
-    Unhandled(std::span<const Variable> variables, const LoopVariables& loops)
-        : variables_{variables}, loops_{loops}, held_(variables.size(), kNothing),
-          latest_(variables.size()), slot_(variables.size(), kNone),
-          unchecked_(variables.size(), false),
-          count_{static_cast<std::uint32_t>(variables.size())} {
-        std::ranges::iota(latest_, std::uint32_t{0});
-    }
-
+    // Empties it for the operations of a body on the variables, which have to outlive them, as the
+    // loops do.
+    void start(std::span<const Variable> variables, const LoopVariables& loops);
     void apply(const FlowOp& op);
     // Once every operation is applied: one for each result that may be dropped unhandled, and one
     // for each member access that is the first of a result, or, where the variable holds none that
     // is unhandled, the first since it was last given one.
-    [[nodiscard]] std::vector<Finding> findings() const;
+    // They are kept until the next start.
+    [[nodiscard]] std::span<const Finding> findings();
 
 private:
     static constexpr std::uint32_t kNothing = 0;  // the node
@@ -157,9 +214,15 @@ private:
     };
 
     struct Loop {
-        std::size_t seen{};  // of changes_: what follows is of the loop
+        std::size_t seen{};   // of changes_: what follows is of the loop
+        std::size_t first{};  // of entries_: what follows is of the loop
         bool reachable{};
-        std::vector<std::pair<std::uint32_t, std::uint32_t>> entries;  // variable and node
+    };
+
+    // What a variable holds where a loop begins.
+    struct Entry {
+        std::uint32_t var;
+        std::uint32_t node;
     };
 
     struct Drop {
@@ -277,8 +340,10 @@ private:
         return dead_.empty() || var >= dead_.back().floor;
     }
 
-    // By node: whether a result reaches it, reported or not.
-    [[nodiscard]] std::vector<bool> holding() const;
+    // Fills holding_.
+    void find_holding();
+    // Whether a result that no search has been through reaches the node.
+    [[nodiscard]] bool unreported(std::uint32_t from);
     void enter_dead(std::uint32_t floor);
     void end_dead();
     void enter_loop(std::uint32_t loop);
@@ -286,25 +351,58 @@ private:
     void leave_all(Span at);
 
     std::span<const Variable> variables_;
-    std::reference_wrapper<const LoopVariables> loops_;
+    const LoopVariables* loops_{};       // set by start(), before any other call
     std::vector<std::uint32_t> held_;    // the node of each variable
     std::vector<std::uint32_t> latest_;  // of each variable: the number of what it was last given
     std::vector<std::uint32_t> slot_;    // of each variable: its last entry in joined_
     std::vector<bool> unchecked_;        // whether it is in noted_
     std::vector<std::uint32_t> noted_;
-    std::vector<Node> nodes_{Node{}};
+    std::vector<Node> nodes_;
     std::vector<Edge> edges_;
     std::vector<Change> changes_;
     std::vector<Fork> forks_;
     std::vector<Joined> joined_;  // of the open forks, those of the innermost last
     std::vector<Loop> open_loops_;
-    std::vector<Dead> dead_;  // the open arms that no value reaches
+    std::vector<Entry> entries_;  // of the open loops
+    std::vector<Dead> dead_;      // the open arms that no value reaches
     std::vector<Access> accessed_;
     std::vector<Drop> overwritten_;
     std::vector<Drop> dropped_;
-    std::uint32_t count_;  // of the numbers that are given out
+    std::uint32_t count_{};  // of the numbers that are given out
     bool reachable_{true};
+    // Of findings().
+    std::vector<Finding> found_;
+    std::vector<bool> searched_;        // by node: whether a search has been through it
+    std::vector<bool> holding_;         // by node: whether a result reaches it, reported or not
+    std::vector<bool> reported_;        // by what was given: whether an access of it is
+    std::vector<std::uint32_t> stack_;  // of the nodes that a search has still to look at
+    std::vector<std::uint32_t> last_;   // by node: the last of the list of who takes from it
+    std::vector<Edge> takers_;
 };
+
+void Unhandled::start(std::span<const Variable> variables, const LoopVariables& loops) {
+    variables_ = variables;
+    loops_ = &loops;
+    held_.assign(variables.size(), kNothing);
+    latest_.assign_range(
+        std::views::iota(std::uint32_t{0}, static_cast<std::uint32_t>(variables.size())));
+    slot_.assign(variables.size(), kNone);
+    unchecked_.assign(variables.size(), false);
+    noted_.clear();
+    nodes_.assign(1, Node{});
+    edges_.clear();
+    changes_.clear();
+    forks_.clear();
+    joined_.clear();
+    open_loops_.clear();
+    entries_.clear();
+    dead_.clear();
+    accessed_.clear();
+    overwritten_.clear();
+    dropped_.clear();
+    count_ = static_cast<std::uint32_t>(variables.size());
+    reachable_ = true;
+}
 
 void Unhandled::apply(const FlowOp& op) {
     using enum FlowKind;
@@ -453,111 +551,112 @@ void Unhandled::meet() {
 
 // The entry holds what was there before the loop, and what each iteration leaves.
 void Unhandled::enter_loop(std::uint32_t loop) {
-    Loop entered{.seen = changes_.size(), .reachable = reachable_, .entries = {}};
-    for (const std::uint32_t var : loops_.get()[loop]) {
+    const Loop entered{.seen = changes_.size(), .first = entries_.size(), .reachable = reachable_};
+    for (const std::uint32_t var : loops_->of(loop)) {
         const std::uint32_t entry = new_node(false);
         add_edge(entry, held_[var]);
         set(var, entry);
-        entered.entries.emplace_back(var, entry);
+        entries_.push_back(Entry{.var = var, .node = entry});
     }
-    open_loops_.push_back(std::move(entered));
+    open_loops_.push_back(entered);
 }
 
 // The body may run no times, so what follows the loop holds what its entry holds: what was there
 // before it, and for what the body may give a result to, what an iteration leaves. A variable that
 // the body only takes from adds nothing to its entry, so it has no node of its own.
 void Unhandled::end_loop() {
-    const Loop ended = std::move(open_loops_.back());
+    const Loop ended = open_loops_.back();
     open_loops_.pop_back();
+    const std::span<const Entry> entries = std::span{entries_}.subspan(ended.first);
     if (reachable_) {
-        for (const auto& [var, entry] : ended.entries) {
-            add_edge(entry, held_[var]);
+        for (const auto& [var, node] : entries) {
+            add_edge(node, held_[var]);
         }
     }
     undo(ended.seen);
-    for (const auto& [var, entry] : ended.entries) {
-        set(var, entry);
+    for (const auto& [var, node] : entries) {
+        set(var, node);
     }
+    entries_.resize(ended.first);
     reachable_ = ended.reachable;
 }
 
 // The nodes are followed from each result to those that take what it holds, each once.
-std::vector<bool> Unhandled::holding() const {
-    std::vector<std::uint32_t> last(nodes_.size(), kNone);  // of the list of who takes from each
-    std::vector<Edge> takers;
-    takers.reserve(edges_.size());
-    std::vector<std::uint32_t> stack;
+void Unhandled::find_holding() {
+    last_.assign(nodes_.size(), kNone);
+    takers_.clear();
     for (std::uint32_t node = 0; node < nodes_.size(); ++node) {
         if (nodes_[node].result) {
-            stack.push_back(node);
+            stack_.push_back(node);
         }
         for (std::uint32_t edge = nodes_[node].edges; edge != kNone; edge = edges_[edge].next) {
-            takers.push_back(Edge{.from = node, .next = last[edges_[edge].from]});
-            last[edges_[edge].from] = static_cast<std::uint32_t>(takers.size() - 1);
+            const std::uint32_t from = edges_[edge].from;
+            takers_.push_back(Edge{.from = node, .next = last_[from]});
+            last_[from] = static_cast<std::uint32_t>(takers_.size() - 1);
         }
     }
-    std::vector<bool> held(nodes_.size(), false);
-    while (!stack.empty()) {
-        const std::uint32_t node = stack.back();
-        stack.pop_back();
-        if (held[node]) {
+    holding_.assign(nodes_.size(), false);
+    while (!stack_.empty()) {
+        const std::uint32_t node = stack_.back();
+        stack_.pop_back();
+        if (holding_[node]) {
             continue;
         }
-        held[node] = true;
-        for (std::uint32_t edge = last[node]; edge != kNone; edge = takers[edge].next) {
-            stack.push_back(takers[edge].from);
+        holding_[node] = true;
+        for (std::uint32_t edge = last_[node]; edge != kNone; edge = takers_[edge].next) {
+            stack_.push_back(takers_[edge].from);
         }
     }
-    return held;
+}
+
+bool Unhandled::unreported(std::uint32_t from) {
+    bool found = false;
+    stack_.push_back(from);
+    while (!stack_.empty()) {
+        const std::uint32_t node = stack_.back();
+        stack_.pop_back();
+        if (node == kNothing || searched_[node]) {
+            continue;
+        }
+        searched_[node] = true;
+        found = found || nodes_[node].result;
+        for (std::uint32_t edge = nodes_[node].edges; edge != kNone; edge = edges_[edge].next) {
+            stack_.push_back(edges_[edge].from);
+        }
+    }
+    return found;
 }
 
 // A result is reported once: at a member, else where it is assigned over, else where it is first
 // dropped. A node that one search has been through leads to no result that is not reported. An
 // access of a variable that holds no result, such as one that was handled, is reported where no
 // access was before of what the variable was last given.
-std::vector<Finding> Unhandled::findings() const {
-    std::vector<bool> searched(nodes_.size(), false);
-    std::vector<std::uint32_t> stack;
-    const auto unreported = [this, &searched, &stack](std::uint32_t from) {
-        bool found = false;
-        stack.push_back(from);
-        while (!stack.empty()) {
-            const std::uint32_t node = stack.back();
-            stack.pop_back();
-            if (node == kNothing || searched[node]) {
-                continue;
-            }
-            searched[node] = true;
-            found = found || nodes_[node].result;
-            for (std::uint32_t edge = nodes_[node].edges; edge != kNone; edge = edges_[edge].next) {
-                stack.push_back(edges_[edge].from);
-            }
-        }
-        return found;
-    };
-
-    std::vector<Finding> found;
-    const std::vector<bool> held = accessed_.empty() ? std::vector<bool>{} : holding();
-    std::vector<bool> reported(count_, false);  // an access of what was given is
+std::span<const Finding> Unhandled::findings() {
+    found_.clear();
+    searched_.assign(nodes_.size(), false);
+    if (!accessed_.empty()) {
+        find_holding();
+        reported_.assign(count_, false);
+    }
     for (const Access& access : accessed_) {
-        if (held[access.node] ? unreported(access.node) : !reported[access.given]) {
-            reported[access.given] = true;
-            found.push_back(
+        if (holding_[access.node] ? unreported(access.node) : !reported_[access.given]) {
+            reported_[access.given] = true;
+            found_.push_back(
                 Finding{.var = access.var, .at = access.at, .kind = FindingKind::member});
         }
     }
     for (const Drop& drop : overwritten_) {
         if (unreported(drop.node)) {
-            found.push_back(
+            found_.push_back(
                 Finding{.var = drop.var, .at = drop.at, .kind = FindingKind::assigned_over});
         }
     }
     for (const Drop& drop : dropped_) {
         if (unreported(drop.node)) {
-            found.push_back(Finding{.var = drop.var, .at = drop.at, .kind = FindingKind::dropped});
+            found_.push_back(Finding{.var = drop.var, .at = drop.at, .kind = FindingKind::dropped});
         }
     }
-    return found;
+    return found_;
 }
 
 // ----- Reading a body -----
@@ -568,15 +667,30 @@ struct Value {
     std::optional<std::uint32_t> into;
 };
 
+// A let or var that holds a result, whose name stands for the variable from here on.
+struct Declared {
+    ExprId init;
+    names::SymbolId symbol;
+    std::uint32_t var{};
+};
+
 // What is left to read, and the operations that stand between.
-using Step = std::variant<StmtId, Value, FlowOp>;
+using Step = std::variant<StmtId, Value, Declared, FlowOp>;
 
-class Collector {
+// A variable by the binding that it is.
+struct Named {
+    names::SymbolId symbol;
+    std::uint32_t var{};
+};
+
+}  // namespace
+
+// Reads one body after another. What it says of a body does not depend on those before it.
+class ResultReader {
 public:
-    Collector(Context& context, names::ModuleId module)
-        : context_{context}, module_{module}, syntax_{tree(context, module)} {}
+    explicit ResultReader(Context& context) : context_{context} {}
 
-    void check(const FnBody& body, std::span<const Owned> owned,
+    void check(names::ModuleId module, const FnBody& body, std::span<const Owned> owned,
                std::span<const TypeRef> conditional);
 
 private:
@@ -615,11 +729,10 @@ private:
     // parameter.
     [[nodiscard]] std::optional<TypeRef> bound_type(StmtId stmt) const {
         const Context& context = context_;
-        const auto& bindings = context.result.modules[module_.index].bindings;
-        const auto found = bindings.find(stmt);
-        return found != bindings.end() &&
-                       (kind_of(found->second) == TypeKind::result || condition_of(found->second))
-                   ? std::optional{found->second}
+        const std::optional<TypeRef> found =
+            context.result.modules[module_.index].bindings.find(stmt);
+        return found && (kind_of(*found) == TypeKind::result || condition_of(*found))
+                   ? found
                    : std::nullopt;
     }
 
@@ -629,32 +742,49 @@ private:
     variable(std::optional<names::SymbolId> symbol) const;
     // The variable that an expression is, when it is the name of one alone.
     [[nodiscard]] std::optional<std::uint32_t> named_variable(ExprId expr) const;
-    std::uint32_t declare(Variable added);
-    void declare_binding(names::SymbolId symbol, std::optional<Span> declared,
-                         std::optional<TypeRef> condition);
+    // Whether reading the expression gives nothing: a literal, a case, self, and the name of
+    // anything alone while no binding that holds a result is known by its name. It is asked when
+    // the statement of the expression is read, so the bindings that the name can be are read.
+    [[nodiscard]] bool gives_nothing(ExprId expr) const;
+    // Empties what is kept of the body before.
+    void start(names::ModuleId module, std::span<const TypeRef> conditional);
+    [[nodiscard]] std::uint32_t declare(const Variable& added);
+    [[nodiscard]] std::uint32_t declare_binding(names::SymbolId symbol,
+                                                std::optional<Span> declared,
+                                                std::optional<TypeRef> condition);
+    // Makes the binding known by its name.
+    void name(names::SymbolId symbol, std::uint32_t var);
 
+    // Adds to what the step that is read gives, in the order that it runs (run_steps).
     void then(FlowKind kind, std::uint32_t var = 0, std::uint32_t from = 0, Span at = {}) {
-        next_.emplace_back(FlowOp{.kind = kind, .var = var, .from = from, .at = at});
+        steps_.emplace_back(FlowOp{.kind = kind, .var = var, .from = from, .at = at});
     }
 
-    void then(StmtId stmt) { next_.emplace_back(stmt); }
+    void then(StmtId stmt) { steps_.emplace_back(stmt); }
 
-    void then(ExprId expr, std::optional<std::uint32_t> into = std::nullopt) {
-        next_.emplace_back(Value{.expr = expr, .into = into});
+    void then(ExprId expr) {
+        if (!gives_nothing(expr)) {
+            steps_.emplace_back(Value{.expr = expr, .into = std::nullopt});
+        }
     }
 
-    // Puts what a step gave on the stack, to run next and in order.
-    void schedule() {
-        steps_.insert(steps_.end(), next_.rbegin(), next_.rend());
-        next_.clear();
+    void then(ExprId expr, std::optional<std::uint32_t> into) {
+        if (into) {
+            steps_.emplace_back(Value{.expr = expr, .into = into});
+        } else {
+            then(expr);
+        }
     }
 
+    void run_steps();
     void emit(FlowOp op);
-    void gains(std::uint32_t var);
 
     void read(StmtId stmt);
     void read_block(const BlockStmt& block);
-    void read_binding(StmtId stmt, const Binding& binding);
+    void read(const Declared& binding);
+
+    void read(const FlowOp& op) { emit(op); }
+
     void read_assignment(Span at, const Assignment& assignment);
     void read_if(const If& branch);
     void read(const Value& value);
@@ -667,22 +797,26 @@ private:
     void report_member(Span at);
     // A member of a result that a local or parameter holds, reported once for each result.
     void report_binding_member(names::SymbolId symbol, Span at);
+    // The local or parameter that the path of a value starts at.
+    [[nodiscard]] std::optional<names::SymbolId> head_of(std::span<const SegmentInfo> found,
+                                                         Span name) const;
+    [[nodiscard]] std::optional<names::SymbolId> binding(names::SymbolId symbol) const;
 
     std::reference_wrapper<Context> context_;
+    // Of the body that is read; start sets or empties them all.
     names::ModuleId module_;
-    std::reference_wrapper<const SyntaxTree> syntax_;
+    const SyntaxTree* syntax_{};            // of the body being checked, null before the first
     std::span<const TypeRef> conditional_;  // sorted
     std::vector<Step> steps_;               // the next one last
-    std::vector<Step> next_;                // of the step that is read, in the order they run
     std::vector<FlowOp> ops_;
     std::vector<Variable> variables_;
-    std::map<names::SymbolId, std::uint32_t> named_;  // the variable of each binding
-    std::set<names::SymbolId> accessed_;
+    std::vector<Named> named_;               // sorted by symbol
+    std::vector<names::SymbolId> accessed_;  // sorted
     LoopVariables loops_;
-    std::vector<std::uint32_t> open_loops_;
+    Unhandled unhandled_;
 };
 
-std::optional<names::SymbolId> Collector::binding_named(Span name) const {
+std::optional<names::SymbolId> ResultReader::binding_named(Span name) const {
     const Context& context = context_;
     const auto use = names::use_at(context.resolution.get().modules[module_.index], name.begin);
     if (!use) {
@@ -692,21 +826,50 @@ std::optional<names::SymbolId> Collector::binding_named(Span name) const {
     if (found == nullptr) {
         return std::nullopt;
     }
-    const SymbolKind kind = names::symbol(context.resolution, found->symbol).kind;
-    return kind == SymbolKind::local || kind == SymbolKind::param ? std::optional{found->symbol}
+    return binding(found->symbol);
+}
+
+std::optional<names::SymbolId> ResultReader::binding(names::SymbolId symbol) const {
+    const Context& context = context_;
+    const SymbolKind kind = names::symbol(context.resolution, symbol).kind;
+    return kind == SymbolKind::local || kind == SymbolKind::param ? std::optional{symbol}
                                                                   : std::nullopt;
 }
 
-std::optional<std::uint32_t> Collector::variable(std::optional<names::SymbolId> symbol) const {
+std::optional<names::SymbolId> ResultReader::head_of(std::span<const SegmentInfo> found,
+                                                     Span name) const {
+    // The names need no search where the path is recorded with what it starts at.
+    if (!found.empty() && found.front().target) {
+        const auto& symbol = found.front().target->symbol;
+        return symbol ? binding(*symbol) : std::nullopt;
+    }
+    return binding_named(name);
+}
+
+std::optional<std::uint32_t> ResultReader::variable(std::optional<names::SymbolId> symbol) const {
     if (!symbol) {
         return std::nullopt;
     }
-    const auto found = named_.find(*symbol);
-    return found == named_.end() ? std::nullopt : std::optional{found->second};
+    const auto found = std::ranges::lower_bound(named_, *symbol, {}, &Named::symbol);
+    return found == named_.end() || found->symbol != *symbol ? std::nullopt
+                                                             : std::optional{found->var};
 }
 
-std::optional<std::uint32_t> Collector::named_variable(ExprId expr) const {
-    const SyntaxTree& syntax = syntax_;
+bool ResultReader::gives_nothing(ExprId expr) const {
+    const SyntaxTree& syntax = *syntax_;
+    const ExprData& data = syntax.expr(expr).data;
+    if (const auto* path = std::get_if<PathExpr>(&data)) {
+        return named_.empty() && syntax.list(path->path.segments).size() == 1;
+    }
+    return std::holds_alternative<Literal>(data) || std::holds_alternative<ContextCase>(data) ||
+           std::holds_alternative<SelfExpr>(data) || std::holds_alternative<ErrorExpr>(data);
+}
+
+std::optional<std::uint32_t> ResultReader::named_variable(ExprId expr) const {
+    if (named_.empty()) {
+        return std::nullopt;
+    }
+    const SyntaxTree& syntax = *syntax_;
     const auto* path = std::get_if<PathExpr>(&syntax.expr(expr).data);
     if (path == nullptr || syntax.list(path->path.segments).size() != 1) {
         return std::nullopt;
@@ -714,52 +877,43 @@ std::optional<std::uint32_t> Collector::named_variable(ExprId expr) const {
     return variable(binding_named(syntax.list(path->path.segments).front()));
 }
 
-std::uint32_t Collector::declare(Variable added) {
+std::uint32_t ResultReader::declare(const Variable& added) {
     variables_.push_back(added);
     return static_cast<std::uint32_t>(variables_.size() - 1);
 }
 
-void Collector::declare_binding(names::SymbolId symbol, std::optional<Span> declared,
-                                std::optional<TypeRef> condition) {
+std::uint32_t ResultReader::declare_binding(names::SymbolId symbol, std::optional<Span> declared,
+                                            std::optional<TypeRef> condition) {
     const Context& context = context_;
-    named_.insert_or_assign(symbol,
-                            declare(Variable{.name = names::symbol(context.resolution, symbol).name,
-                                             .declared = declared,
-                                             .temporary = false,
-                                             .condition = condition}));
+    return declare(Variable{.name = names::symbol(context.resolution, symbol).name,
+                            .declared = declared,
+                            .temporary = false,
+                            .condition = condition});
 }
 
-void Collector::gains(std::uint32_t var) {
-    if (!open_loops_.empty() && !variables_[var].temporary) {
-        loops_[open_loops_.back()].push_back(var);
-    }
+// Symbols are numbered in the order that a body declares them, which is the one that it is read in,
+// so a new one goes to the end.
+void ResultReader::name(names::SymbolId symbol, std::uint32_t var) {
+    named_.insert(std::ranges::upper_bound(named_, symbol, {}, &Named::symbol),
+                  Named{.symbol = symbol, .var = var});
 }
 
 // Collects, on the way, the bindings that may hold more after each loop than before it.
-void Collector::emit(FlowOp op) {
+void ResultReader::emit(FlowOp op) {
     using enum FlowKind;
     switch (op.kind) {
         case gen:
         case move:
-            gains(op.var);
-            break;
-        case loop:
-            op.var = static_cast<std::uint32_t>(loops_.size());
-            loops_.emplace_back();
-            open_loops_.push_back(op.var);
-            break;
-        case loop_end: {
-            std::vector<std::uint32_t>& ended = loops_[open_loops_.back()];
-            open_loops_.pop_back();
-            std::ranges::sort(ended);
-            const auto repeated = std::ranges::unique(ended);
-            ended.erase(repeated.begin(), repeated.end());
-            if (!open_loops_.empty()) {
-                std::vector<std::uint32_t>& outer = loops_[open_loops_.back()];
-                outer.insert(outer.end(), ended.begin(), ended.end());
+            if (!variables_[op.var].temporary) {
+                loops_.add(op.var);
             }
             break;
-        }
+        case loop:
+            op.var = loops_.enter();
+            break;
+        case loop_end:
+            loops_.leave();
+            break;
         case use:
         case overwrite:
         case scope_end:
@@ -777,53 +931,73 @@ void Collector::emit(FlowOp op) {
     ops_.push_back(op);
 }
 
-void Collector::check(const FnBody& body, std::span<const Owned> owned,
-                      std::span<const TypeRef> conditional) {
-    const SyntaxTree& syntax = syntax_;
+void ResultReader::start(names::ModuleId module, std::span<const TypeRef> conditional) {
+    const Context& context = context_;
+    module_ = module;
+    syntax_ = &tree(context, module);
     conditional_ = conditional;
-    for (const Owned& parameter : owned) {
-        declare_binding(parameter.symbol, std::nullopt, parameter.condition);
-        emit(FlowOp{.kind = FlowKind::gen, .var = named_.at(parameter.symbol)});
-    }
-    // The end of the body drops what is left, at its `}` or at the expression after =>.
-    Span end{};
-    if (const auto* block = std::get_if<StmtId>(&body)) {
-        const Span braces = syntax.span(syntax.stmt(*block).span);
-        end = Span{.file = braces.file, .begin = braces.end - 1, .end = braces.end};
-        then(*block);
-    } else if (const auto* value = std::get_if<ExprId>(&body)) {
-        end = syntax.span(syntax.expr(*value).span);
-        then(*value);
-    }
-    then(FlowKind::leave, 0, 0, end);
-    // Room for a small body, so that these do not grow one element at a time.
-    steps_.reserve(32);
-    next_.reserve(16);
-    ops_.reserve(64);
-    schedule();
+    steps_.clear();
+    ops_.clear();
+    variables_.clear();
+    named_.clear();
+    accessed_.clear();
+    loops_.clear();
+}
+
+// A step puts what it gives after those that are left, and that is then turned round, so that the
+// first of it is the next.
+void ResultReader::run_steps() {
     while (!steps_.empty()) {
         const Step step = steps_.back();
         steps_.pop_back();
-        if (const auto* stmt = std::get_if<StmtId>(&step)) {
-            read(*stmt);
-        } else if (const auto* value = std::get_if<Value>(&step)) {
-            read(*value);
-        } else if (const auto* op = std::get_if<FlowOp>(&step)) {
-            emit(*op);
-        }
-        schedule();
+        const std::size_t left = steps_.size();
+        std::visit([this](const auto& next) { read(next); }, step);
+        std::ranges::reverse(std::span{steps_}.subspan(left));
     }
+}
+
+void ResultReader::check(names::ModuleId module, const FnBody& body, std::span<const Owned> owned,
+                         std::span<const TypeRef> conditional) {
+    start(module, conditional);
+    const SyntaxTree& syntax = *syntax_;
+    const auto* block = std::get_if<StmtId>(&body);
+    const auto* value = std::get_if<ExprId>(&body);
+    // A constant is most often a literal.
+    if (owned.empty() && block == nullptr && (value == nullptr || gives_nothing(*value))) {
+        return;
+    }
+    // Room for a small body, so that these do not grow one element at a time.
+    steps_.reserve(32);
+    ops_.reserve(64);
+    for (const Owned& parameter : owned) {
+        const std::uint32_t var =
+            declare_binding(parameter.symbol, std::nullopt, parameter.condition);
+        name(parameter.symbol, var);
+        emit(FlowOp{.kind = FlowKind::gen, .var = var});
+    }
+    // The end of the body drops what is left, at its `}` or at the expression after =>.
+    Span end{};
+    if (block != nullptr) {
+        const Span braces = syntax.span(syntax.stmt(*block).span);
+        end = Span{.file = braces.file, .begin = braces.end - 1, .end = braces.end};
+        then(*block);
+    } else if (value != nullptr) {
+        end = syntax.span(syntax.expr(*value).span);
+        then(*value);
+    }
+    run_steps();
 
     // Every finding is of a variable, so without one there is nothing to follow.
     if (variables_.empty()) {
         return;
     }
+    emit(FlowOp{.kind = FlowKind::leave, .at = end});
 
-    Unhandled unhandled{variables_, loops_};
+    unhandled_.start(variables_, loops_);
     for (const FlowOp& op : ops_) {
-        unhandled.apply(op);
+        unhandled_.apply(op);
     }
-    for (const Finding& finding : unhandled.findings()) {
+    for (const Finding& finding : unhandled_.findings()) {
         const std::string_view name = variables_[finding.var].name;
         if (finding.kind == FindingKind::member) {
             report_member(finding.at);
@@ -841,34 +1015,36 @@ void Collector::check(const FnBody& body, std::span<const Owned> owned,
     }
 }
 
-void Collector::report(Span at, std::string message) {
+void ResultReader::report(Span at, std::string message) {
     detail::report(context_, module_, kUnhandledResult, at, std::move(message));
 }
 
-void Collector::report_member(Span at) {
+void ResultReader::report_member(Span at) {
     report(at, "a `Result` has no members: handle it with `?`, `match` or `catch`");
 }
 
 // What a variable holds is known on its paths, so its accesses are reported with them: once for
 // each result. A binding that is none, such as a read parameter, holds one result throughout.
-void Collector::report_binding_member(names::SymbolId symbol, Span at) {
+void ResultReader::report_binding_member(names::SymbolId symbol, Span at) {
     if (const auto var = variable(symbol)) {
         then(FlowKind::accessed, *var, 0, at);
-    } else if (accessed_.insert(symbol).second) {
+    } else if (const auto found = std::ranges::lower_bound(accessed_, symbol);
+               found == accessed_.end() || *found != symbol) {
+        accessed_.insert(found, symbol);
         report_member(at);
     }
 }
 
 // ----- Statements -----
 
-void Collector::read(StmtId stmt) {
-    const SyntaxTree& syntax = syntax_;
+void ResultReader::read(StmtId stmt) {
+    const SyntaxTree& syntax = *syntax_;
     const StmtData& data = syntax.stmt(stmt).data;
     const Span at = syntax.span(syntax.stmt(stmt).span);
     if (const auto* block = std::get_if<BlockStmt>(&data)) {
         read_block(*block);
     } else if (const auto* binding = std::get_if<Binding>(&data)) {
-        read_binding(stmt, *binding);
+        then(binding->init);  // one that holds a result is a Declared
     } else if (const auto* constant = std::get_if<ConstStmt>(&data)) {
         then(constant->init);
     } else if (const auto* discard = std::get_if<Discard>(&data)) {
@@ -904,44 +1080,40 @@ void Collector::read(StmtId stmt) {
     }
 }
 
-// The bindings that the block declares end with it.
-void Collector::read_block(const BlockStmt& block) {
+// The bindings that the block declares end with it. Their variables have the numbers from first on.
+void ResultReader::read_block(const BlockStmt& block) {
     const Context& context = context_;
-    const SyntaxTree& syntax = syntax_;
-    std::vector<std::uint32_t> declared;
+    const SyntaxTree& syntax = *syntax_;
+    const auto first = static_cast<std::uint32_t>(variables_.size());
     for (const StmtId stmt : syntax.list(block.statements)) {
-        then(stmt);
-        const std::optional<TypeRef> bound = std::holds_alternative<Binding>(syntax.stmt(stmt).data)
-                                                 ? bound_type(stmt)
-                                                 : std::nullopt;
-        if (!bound) {
+        const auto* binding = std::get_if<Binding>(&syntax.stmt(stmt).data);
+        const std::optional<TypeRef> bound = binding != nullptr ? bound_type(stmt) : std::nullopt;
+        const std::optional<names::SymbolId> local =
+            bound ? context.queries.declared(module_, SymbolKind::local, stmt) : std::nullopt;
+        if (!local) {
+            then(stmt);
             continue;
         }
-        if (const auto local = context.queries.declared(module_, SymbolKind::local, stmt)) {
+        const std::uint32_t var =
             declare_binding(*local, syntax.span(syntax.stmt(stmt).span), condition_of(*bound));
-            declared.push_back(named_.at(*local));
-        }
+        steps_.emplace_back(Declared{.init = binding->init, .symbol = *local, .var = var});
     }
-    for (const std::uint32_t var : declared) {
+    for (const std::uint32_t var :
+         std::views::iota(first, static_cast<std::uint32_t>(variables_.size()))) {
         then(FlowKind::scope_end, var);
     }
 }
 
-void Collector::read_binding(StmtId stmt, const Binding& binding) {
-    const Context& context = context_;
-    const auto var = variable(context.queries.declared(module_, SymbolKind::local, stmt));
-    if (!var) {
-        then(binding.init);
-        return;
-    }
+void ResultReader::read(const Declared& binding) {
+    name(binding.symbol, binding.var);
     const std::uint32_t value =
         declare(Variable{.name = {}, .declared = {}, .temporary = true, .condition = std::nullopt});
     then(binding.init, value);
-    then(FlowKind::move, *var, value);
+    then(FlowKind::move, binding.var, value);
 }
 
 // The value is evaluated first, and then what the place holds is dropped.
-void Collector::read_assignment(Span at, const Assignment& assignment) {
+void ResultReader::read_assignment(Span at, const Assignment& assignment) {
     const auto var =
         assignment.op == AssignOp::assign ? named_variable(assignment.place) : std::nullopt;
     if (!var) {
@@ -958,8 +1130,8 @@ void Collector::read_assignment(Span at, const Assignment& assignment) {
 
 // A chain of else if is one fork: each condition runs on the path that reaches it, and each block
 // is an arm.
-void Collector::read_if(const If& branch) {
-    const SyntaxTree& syntax = syntax_;
+void ResultReader::read_if(const If& branch) {
+    const SyntaxTree& syntax = *syntax_;
     const If* at = &branch;
     then(at->condition);
     then(FlowKind::fork);
@@ -987,8 +1159,8 @@ void Collector::read_if(const If& branch) {
 
 // Where a value is bound, parentheses, match arms and catch fallbacks hand on what they give. The
 // name of a binding moves what it holds, and any other result is a new one.
-void Collector::read(const Value& value) {
-    const SyntaxTree& syntax = syntax_;
+void ResultReader::read(const Value& value) {
+    const SyntaxTree& syntax = *syntax_;
     const ExprData& data = syntax.expr(value.expr).data;
     if (const auto* paren = std::get_if<Paren>(&data)) {
         then(paren->inner, value.into);
@@ -1011,8 +1183,8 @@ void Collector::read(const Value& value) {
 }
 
 // Anywhere else, what a binding holds is handled where the binding is named.
-void Collector::read_expression(ExprId expr) {
-    const SyntaxTree& syntax = syntax_;
+void ResultReader::read_expression(ExprId expr) {
+    const SyntaxTree& syntax = *syntax_;
     const ExprData& data = syntax.expr(expr).data;
     if (const auto* path = std::get_if<PathExpr>(&data)) {
         read_path(expr, *path);
@@ -1061,25 +1233,25 @@ void Collector::read_expression(ExprId expr) {
 
 // The segments of a path that follow a value are its members. The first one of a result is the
 // mistake, and ends what the path is looked at for.
-void Collector::read_path(ExprId expr, const PathExpr& path) {
+void ResultReader::read_path(ExprId expr, const PathExpr& path) {
     const Context& context = context_;
-    const SyntaxTree& syntax = syntax_;
+    const SyntaxTree& syntax = *syntax_;
     const SegmentList segments = syntax.list(path.path.segments);
-    const auto head = binding_named(segments.front());
     if (segments.size() == 1) {
-        if (const auto var = variable(head)) {
+        if (const auto var = named_variable(expr)) {
             then(FlowKind::use, *var);
         }
         return;
     }
+    const auto& paths = context.result.modules[module_.index].paths;
+    const std::span<const SegmentInfo> found = paths.find(expr.index);
+    const auto head = head_of(found, segments.front());
     if (const auto type = head ? declared_type(context, *head) : std::nullopt;
         type && kind_of(*type) == TypeKind::result) {
         report_binding_member(*head, segments[1]);
         return;
     }
     // A field that holds a result, by the types of the segments.
-    const auto& paths = context.result.modules[module_.index].paths;
-    const std::span<const SegmentInfo> found = paths.find(expr.index);
     for (std::size_t at = 1; at < found.size(); ++at) {
         const SegmentInfo& before = found[at - 1];
         if (before.target && kind_of(before.type) == TypeKind::result) {
@@ -1089,8 +1261,8 @@ void Collector::read_path(ExprId expr, const PathExpr& path) {
     }
 }
 
-void Collector::read_member(const Member& access) {
-    const SyntaxTree& syntax = syntax_;
+void ResultReader::read_member(const Member& access) {
+    const SyntaxTree& syntax = *syntax_;
     if (kind_of(access.base) != TypeKind::result) {
         then(access.base);
         return;
@@ -1113,9 +1285,9 @@ void Collector::read_member(const Member& access) {
 
 // Each arm that a value reaches is a path, and a match with none ends the path. One that none
 // reaches is read apart from the paths. The variables that it declares are those from here on.
-void Collector::read_match(const Match& match, std::optional<std::uint32_t> into) {
+void ResultReader::read_match(const Match& match, std::optional<std::uint32_t> into) {
     const Context& context = context_;
-    const SyntaxTree& syntax = syntax_;
+    const SyntaxTree& syntax = *syntax_;
     const auto before = static_cast<std::uint32_t>(variables_.size());
     then(match.scrutinee);
     then(FlowKind::fork);
@@ -1129,7 +1301,8 @@ void Collector::read_match(const Match& match, std::optional<std::uint32_t> into
 }
 
 // Two paths: the success of what is caught, which is a new result where it is one, and the handler.
-void Collector::read_catch(ExprId expr, const CatchExpr& node, std::optional<std::uint32_t> into) {
+void ResultReader::read_catch(ExprId expr, const CatchExpr& node,
+                              std::optional<std::uint32_t> into) {
     then(node.lhs);
     then(FlowKind::fork);
     then(FlowKind::arm);
@@ -1143,11 +1316,19 @@ void Collector::read_catch(ExprId expr, const CatchExpr& node, std::optional<std
     then(FlowKind::join);
 }
 
-}  // namespace
+HandlingChecker::HandlingChecker(Context& context)
+    : reader_{std::make_unique<ResultReader>(context)} {}
+
+HandlingChecker::~HandlingChecker() = default;
+
+void HandlingChecker::check(names::ModuleId module, const FnBody& body,
+                            std::span<const Owned> owned, std::span<const TypeRef> conditional) {
+    reader_->check(module, body, owned, conditional);
+}
 
 void check_handling(Context& context, names::ModuleId module, const FnBody& body,
                     std::span<const Owned> owned, std::span<const TypeRef> conditional) {
-    Collector{context, module}.check(body, owned, conditional);
+    ResultReader{context}.check(module, body, owned, conditional);
 }
 
 }  // namespace nex::analysis::detail

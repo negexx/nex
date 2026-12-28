@@ -9,6 +9,7 @@
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
 #include "analysis/literals.hpp"
+#include "analysis/member_tables.hpp"
 #include "analysis/needs.hpp"
 #include "frontend/syntax.hpp"
 #include "names/package.hpp"
@@ -41,17 +42,23 @@ using names::SymbolKind;
 }  // namespace
 
 Walker::Walker(Context& context, Learned& learned)
-    : context_{context}, evaluator_{context}, needs_{context}, learned_{learned},
-      payload_free_(context.resolution.get().symbols.size()),
+    : context_{context}, evaluator_{context}, handling_{context}, endings_{context},
+      copies_{context}, members_{context}, needs_{context}, learned_{learned},
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         sources_.emplace_back(parsed.tree.expr_count());
-        completes_.emplace_back(parsed.tree.stmt_count());
     }
     await_constants();
+    context.walker = *this;
 }
 
 void Walker::check_bodies() {
+    // The declarations and constants have grown the logs to their own sizes. Their storage is
+    // freed here, once; from here on each log keeps that of the largest body. A braced empty list
+    // would keep the storage, so each is given an empty vector.
+    Context& logged = context_;
+    logged.written.expressions = decltype(Written::expressions){};
+    logged.written.types = decltype(Written::types){};
     const Context& context = context_;
     const auto count = static_cast<std::uint32_t>(context.package.get().modules.size());
     for (std::uint32_t index = 0; index < count; ++index) {
@@ -87,6 +94,7 @@ void Walker::check_item(ModuleId module, DeclId id) {
         }
     };
     if (const auto* asserted = std::get_if<ComptimeAssert>(&data)) {
+        empty_logs();
         check_assert(module, id, *asserted);
     } else if (const auto* fn = std::get_if<FnId>(&data)) {
         check_function(module, *fn);
@@ -100,6 +108,7 @@ void Walker::check_item(ModuleId module, DeclId id) {
 }
 
 void Walker::check_function(ModuleId module, FnId fn) {
+    empty_logs();
     const Context& context = context_;
     const std::optional<names::Signature> signature = context.queries.function(module, fn);
     if (!signature) {
@@ -137,37 +146,37 @@ void Walker::check_function(ModuleId module, FnId fn) {
     }
     // The type parameters of the function and of its struct that count as results: a value of one
     // is handled as a Result, and what that would report is a condition on it (S9).
-    std::vector<TypeRef> conditional;
+    conditional_.clear();
     if (const auto generic = generic_signature(signature->symbol)) {
-        const auto add = [this, &conditional](const GenericSignature& from) {
+        const auto add = [this](const GenericSignature& from) {
             std::ranges::copy_if(
-                from.own, std::back_inserter(conditional),
+                from.own, std::back_inserter(conditional_),
                 [this](TypeRef parameter) { return counts_as_result(context_, parameter); });
         };
         if (generic->get().owner) {
             add(generic->get().owner->get());
         }
         add(generic->get());
-        std::ranges::sort(conditional);
+        std::ranges::sort(conditional_);
     }
-    std::vector<Owned> owned;  // the take parameters that hold a Result, or a conditional value
+    owned_.clear();
     for (std::size_t at = 0; at < signature->params.size(); ++at) {
         const TypeRef parameter = types->get().params[at];
         if (types->get().modes[at] != AccessMode::take) {
             continue;
         }
         if (kind_of(parameter) == TypeKind::result) {
-            owned.push_back(Owned{.symbol = signature->params[at], .condition = std::nullopt});
-        } else if (std::ranges::binary_search(conditional, parameter)) {
-            owned.push_back(Owned{.symbol = signature->params[at], .condition = parameter});
+            owned_.push_back(Owned{.symbol = signature->params[at], .condition = std::nullopt});
+        } else if (std::ranges::binary_search(conditional_, parameter)) {
+            owned_.push_back(Owned{.symbol = signature->params[at], .condition = parameter});
         }
     }
-    check_handling(context_, module, body, owned, conditional);
+    handling_.check(module, body, owned_, conditional_);
 }
 
 // A path that reaches the } of a function that returns a value returns none (NX0504).
 void Walker::check_closing_brace(StmtId block) {
-    if (kind_of(body_.result) == TypeKind::void_type || !completes_normally(body_.module, block)) {
+    if (kind_of(body_.result) == TypeKind::void_type || !endings_.completes(body_.module, block)) {
         return;
     }
     const Span braces = syntax().span(syntax().stmt(block).span);
@@ -190,17 +199,28 @@ void Walker::check_field_default(ModuleId module, MemberId member, ExprId value)
     push(value, expected);
     run();
     require(type_of(value), expected, span_of(value), kTypeMismatch);
-    check_handling(context_, module, FnBody{value});
+    handling_.check(module, FnBody{value});
 }
 
 void Walker::check_test(ModuleId module, StmtId body) {
+    empty_logs();
     body_ = Body{.module = module,
                  .result = of(TypeKind::void_type),
                  .self_type = std::nullopt,
                  .kind = BodyKind::test};
     push(body);
     run();
-    check_handling(context_, module, FnBody{body});
+    handling_.check(module, FnBody{body});
+}
+
+// The logs are read by forget, in a component of needs, which empties them itself, and from the
+// place where a use began, by the net of that use. A function, test or assertion starts from
+// check_bodies alone, after the run of the one before has left no work: no use is under way, and
+// every place that is held later is taken after this.
+void Walker::empty_logs() noexcept {
+    Context& context = context_;
+    context.written.expressions.clear();
+    context.written.types.clear();
 }
 
 void Walker::run() {
@@ -223,8 +243,7 @@ void Walker::step(const ExprWork& work) {
 }
 
 void Walker::step(const StmtWork& work) {
-    std::visit([this, &work](const auto& node) { statement(work, node); },
-               syntax().stmt(work.stmt).data);
+    std::visit([&](const auto& node) { statement(work, node); }, syntax().stmt(work.stmt).data);
 }
 
 void Walker::resume(const ExprWork& work) {
@@ -562,26 +581,35 @@ TypeTable& Walker::type_table() const noexcept {
 }
 
 TypeRef Walker::result_type(TypeRef success, TypeRef failure) {
-    if (kind_of(success) == TypeKind::error || kind_of(failure) == TypeKind::error) {
-        return of(TypeKind::error);
-    }
-    Context& context = context_;
-    return context.result.types.intern(
-        TypeData{.kind = TypeKind::result,
-                 .arguments = context.result.types.list(std::array{success, failure}),
-                 .length = {},
-                 .symbol = {}});
+    return detail::result_type(type_table(), success, failure);
 }
 
-std::optional<names::DeferReason> Walker::deferred_reason(Span name) const noexcept {
+FoundName Walker::look_up(Span name) const noexcept {
     const Context& context = context_;
     const auto use =
         names::use_at(context.resolution.get().modules[body_.module.index], name.begin);
     if (!use) {
-        return std::nullopt;
+        return {};
+    }
+    if (const auto* found = std::get_if<names::Resolved>(&use->outcome)) {
+        return FoundName{.symbol = found->symbol, .deferred = std::nullopt};
     }
     const auto* deferred = std::get_if<names::Deferred>(&use->outcome);
-    return deferred != nullptr ? std::optional{deferred->reason} : std::nullopt;
+    return FoundName{.symbol = std::nullopt,
+                     .deferred =
+                         deferred != nullptr ? std::optional{deferred->reason} : std::nullopt};
+}
+
+std::optional<names::SymbolId> Walker::resolved(Span name) const noexcept {
+    return look_up(name).symbol;
+}
+
+std::optional<names::DeferReason> Walker::deferred_reason(Span name) const noexcept {
+    return look_up(name).deferred;
+}
+
+bool Walker::names_no_value(Span name) const noexcept {
+    return deferred_reason(name) == names::DeferReason::wrong_kind;
 }
 
 TypeKind Walker::kind_of(TypeRef type) const noexcept {
@@ -603,21 +631,6 @@ void Walker::set_type(ExprId expr, TypeRef type) {
     tables().expressions[expr.index] = ExprInfo{.type = type, .converted = std::nullopt};
     Context& context = context_;
     context.written.expressions.emplace_back(body_.module, expr);
-}
-
-std::optional<names::SymbolId> Walker::resolved(Span name) const noexcept {
-    const Context& context = context_;
-    const auto use =
-        names::use_at(context.resolution.get().modules[body_.module.index], name.begin);
-    if (!use) {
-        return std::nullopt;
-    }
-    const auto* found = std::get_if<names::Resolved>(&use->outcome);
-    return found != nullptr ? std::optional{found->symbol} : std::nullopt;
-}
-
-bool Walker::names_no_value(Span name) const noexcept {
-    return deferred_reason(name) == names::DeferReason::wrong_kind;
 }
 
 }  // namespace nex::analysis::detail

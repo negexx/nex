@@ -10,22 +10,28 @@
 // walks over the parts of types, aggregates.cpp members, cases and struct literals, arrays.cpp
 // array literals, indexes and the forming of views, patterns.cpp match and its patterns,
 // results.cpp ?, catch, throw and return, statements.cpp the other statements, and instances.cpp
-// the instance step that follows the bodies. A node kind with no function of its own gets the error
-// type, or does nothing as a statement, and its parts are not walked. Once a body is typed,
-// handling.cpp checks that its results are handled. Internal to nex_analysis.
+// the instance step that follows the bodies. Every node kind has an overload of expression() or
+// statement(), so a new kind does not compile until it has one. Once a body is typed, handling.cpp
+// checks that its results are handled. work.hpp has the items of the stack that stand for a node.
+// The rules that need no walk keep their own answers: block_endings.hpp, copy_types.hpp and
+// member_tables.hpp. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/block_endings.hpp"
 #include "analysis/constant_table.hpp"
 #include "analysis/constants.hpp"
 #include "analysis/context.hpp"
+#include "analysis/copy_types.hpp"
 #include "analysis/exhaustiveness.hpp"
 #include "analysis/flat_map.hpp"
+#include "analysis/handling.hpp"
+#include "analysis/member_tables.hpp"
 #include "analysis/needs.hpp"
 #include "analysis/persistent_arrays.hpp"
+#include "analysis/work.hpp"  // IWYU pragma: export
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
-#include "names/builtins.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -75,65 +81,6 @@ struct Body {
     BodyKind kind{BodyKind::function};
 };
 
-// An expression of any module.
-struct ExprRef {
-    names::ModuleId module;
-    ExprId expr;
-};
-
-// The places where a view can be formed from an owner, and what view each forms (spec, Views,
-// arrays and indexing).
-enum class ViewSite : std::uint8_t {
-    none,
-    read_parameter,  // an argument of a read parameter: a View
-    edit_parameter,  // an argument of an edit parameter: a ViewMut
-    value,           // a let or var initializer, or a returned value: either
-};
-
-[[nodiscard]] constexpr bool may_form(ViewSite site, TypeKind view) noexcept {
-    switch (site) {
-        case ViewSite::read_parameter:
-            return view == TypeKind::view;
-        case ViewSite::edit_parameter:
-            return view == TypeKind::view_mut;
-        case ViewSite::value:
-            return view == TypeKind::view || view == TypeKind::view_mut;
-        case ViewSite::none:
-            break;
-    }
-    return false;
-}
-
-// The site of the argument at a position. A take parameter forms no view, and neither does what has
-// no declared modes: a case, or a built-in function or method, whose view parameters are take ones.
-[[nodiscard]] inline ViewSite parameter_site(std::span<const AccessMode> modes,
-                                             std::size_t at) noexcept {
-    if (at >= modes.size() || modes[at] == AccessMode::take) {
-        return ViewSite::none;
-    }
-    return modes[at] == AccessMode::edit ? ViewSite::edit_parameter : ViewSite::read_parameter;
-}
-
-struct ExprWork {
-    ExprId expr;
-    std::uint32_t step{};
-    std::optional<TypeRef> expected;  // nullopt: it is synthesized
-    ViewSite site{ViewSite::none};    // where a view can be formed from what it gives
-    bool returned{};  // its value is a returned one, through parentheses and match arms
-};
-
-struct StmtWork {
-    StmtId stmt;
-    std::uint32_t step{};
-    std::size_t reports{};  // those before the statement: of a const and a comptime assert
-};
-
-// Types an array length of an annotation, and notes whether that found a mistake.
-struct LengthWork {
-    ExprId length;
-    std::optional<std::size_t> reports;  // those before it: nullopt until it begins
-};
-
 // Finds the sources of expressions before they are asked for. What one cannot be found without is
 // typed first: the receiver of a method call that name resolution does not name, which has its
 // type from a generic call, or the scrutinee of a match, whose bindings are needed in its arms.
@@ -169,43 +116,83 @@ struct Operation {
     Span at;  // of the expression or the statement
 };
 
-// The source of an expression that has no parts, and the parts that decide it otherwise.
-struct Shape {
-    Source base{Source::itself};
+// What a shape says beside its parts.
+struct ShapeRules {
+    Source base{Source::itself};  // the source where there are no parts
+    bool negated{};               // then a wide part does not make the whole wide
+    bool array{};                 // an array literal with elements
+    bool passes_array{};          // a match or parentheses: an array where a part is one
+    // Of a use of a constant that has a value: whether that has an integer over i64.
+    std::optional<bool> constant_wide;
+    bool constant_use{};  // the parts are the initializer of a constant that it names
+    bool wraps{};         // it puts what its parts give into a type of its own, as Option.some does
+    bool unwraps{};       // it takes that out again, as ? and catch do
+};
+
+// The parts that decide the source of an expression, and how they do.
+struct Shape : ShapeRules {
     std::vector<ExprRef> parts;
     // Of a generic call, the end of each group of parts. A group holds the arguments that fix one
     // type parameter of the result: the source of the whole is that of the weakest group, or base
     // when that is weaker, and of one group that of its strongest part.
     std::vector<std::size_t> groups;
-    bool wide{};                  // a literal that is an integer beyond i64
-    bool negated{};               // then a wide part does not make the whole wide
-    bool array{};                 // an array literal with elements
-    bool passes_array{};          // a match or parentheses: an array where a part is one
     std::optional<ExprId> waits;  // what must be typed before the parts are known
-    // Of a use of a constant that has a value: whether that has an integer over i64.
-    std::optional<bool> constant_wide;
     std::optional<ExprId> binds;  // a match whose patterns are bound before the parts are
-    bool constant_use{};          // the parts are the initializer of a constant that it names
-    bool wraps{};    // it puts what its parts give into a type of its own, as Option.some does
-    bool unwraps{};  // it takes that out again, as ? and catch do
 };
 
-// What synthesizes has found of one expression.
+// A shape that took lookups, kept while the sources of its parts are found: where its parts and
+// groups begin in KeptShapes, whose last ones are those of the last shape.
+struct KeptShape {
+    ShapeRules rules;
+    std::size_t depth{};  // of the stack, with the expression on top
+    std::size_t parts{};
+    std::size_t groups{};
+};
+
+struct KeptShapes {
+    std::vector<KeptShape> shapes;  // the innermost last
+    std::vector<ExprRef> parts;
+    std::vector<std::size_t> groups;  // as in Shape: counted from the first part of the shape
+};
+
+// The storage of the searches for sources, which each one leaves as it found it. A search that
+// begins inside another adds to it.
+struct SourceSearch {
+    std::vector<ExprRef> stack;  // what is left to look at
+    KeptShapes kept;
+    Shape shape;  // of the expression that is looked at, for its vectors
+};
+
+// What synthesizes has found of one expression. There is one for each expression of the package,
+// so its fields are bit-fields.
 struct SourceMark {
-    std::optional<Source> source;
-    bool open{};            // its parts are being found
-    bool waited{};          // a source waited for it: with no type yet, it is being typed
-    bool wide{};            // an integer literal in it is beyond i64: literals that nothing types
-                            // are u64
-    bool array{};           // an array literal with elements, or a match of one
-    bool patterns_bound{};  // of a match
+    Source source : 2 {};  // once found is set
+    bool found : 1 {};
+    bool open : 1 {};            // its parts are being found
+    bool waited : 1 {};          // a source waited for it: with no type yet, it is being typed
+    bool wide : 1 {};            // an integer literal in it is beyond i64: literals that nothing
+                                 // types are u64
+    bool array : 1 {};           // an array literal with elements, or a match of one
+    bool patterns_bound : 1 {};  // of a match
     // Literals give a type here: the source is theirs, or it is the context and literals fix a
     // part that is put together with what needs one.
-    bool literals{};
+    bool literals : 1 {};
     // Literals in it are inside a type of their own, such as Option: no scalar is its type, so it
     // can lead, and cannot be asked for the default of a literal.
-    bool wraps{};
+    bool wraps : 1 {};
 };
+
+static_assert(sizeof(SourceMark) <= 2);
+
+// The source that the mark has, or that of a value with a type of its own where it is not found.
+[[nodiscard]] constexpr Source source_in(const SourceMark& mark) noexcept {
+    return mark.found ? mark.source : Source::itself;
+}
+
+constexpr void set_source(SourceMark& mark, Source source) noexcept {
+    mark.source = source;
+    mark.found = true;
+}
 
 // What the values that have to be of one type say of it, where it is not solved or a part of it
 // is not.
@@ -256,19 +243,22 @@ struct PatternItem {
            kind == io_error;
 }
 
-// How the arguments of a call are checked.
-enum class CallForm : std::uint8_t {
-    parameters,    // each against its parameter
-    print,         // one argument, which is synthesized
-    wraps,         // Option.some with no T to take: Option of the type of its argument
-    expect_equal,  // two integers or two bool values
-    expect_error,  // a Result, and then a value of its error type
-};
-
 // The segment at a position of a path.
 [[nodiscard]] inline Span segment_at(const SegmentList& segments, std::size_t index) noexcept {
     return segments[static_cast<std::ptrdiff_t>(index)];
 }
+
+// What name resolution says of one name.
+struct FoundName {
+    std::optional<names::SymbolId> symbol;       // what it resolved to
+    std::optional<names::DeferReason> deferred;  // why it was left to the checker
+};
+
+// The segment of a path that names a value, with only types and modules before it.
+struct ValueHead {
+    std::size_t index{};
+    names::SymbolId symbol;
+};
 
 // What the signature of a generic function or method says of the type parameters that a use of it
 // binds, what a struct or enum says of its own, and what a struct literal or an enum case says of
@@ -488,26 +478,6 @@ struct Substitution {
     ArrayRef none;
 };
 
-// What a call names: a function, a method, a case with a payload or a constructor.
-struct Callee {
-    CallForm form{};
-    // Of CallForm::parameters: the parameters or the payload. A view of storage that does not move,
-    // so that a call costs no more for a long list.
-    std::span<const TypeRef> params;
-    // Of a declared function or method, the access modes of its parameters.
-    std::span<const AccessMode> modes;
-    TypeRef result;  // Result<T, E> for a function that throws
-    // Set for a generic function or method, and for a method of a generic struct, whose params and
-    // result are as declared.
-    std::optional<std::reference_wrapper<const GenericSignature>> generic = std::nullopt;
-    // Of a method of a generic struct: the instance that the receiver or an alias names, whose
-    // type arguments the parameters of the struct have.
-    std::optional<TypeRef> receiver = std::nullopt;
-    // Of a call through a constraint, a method or a static one: the type parameter that it is made
-    // on. The callee is then a signature of an interface.
-    std::optional<TypeRef> constrained = std::nullopt;
-};
-
 // The number of arguments that the callee takes.
 [[nodiscard]] inline std::size_t arity_of(const Callee& callee) noexcept {
     if (callee.form == CallForm::parameters) {
@@ -522,25 +492,6 @@ struct FoundMember {
     Target target;
     TypeRef type;
     bool method{};
-};
-
-// The method of one name that the constraints of a type parameter give: none, one (the first where
-// the constraints give it with one signature), or two with different signatures.
-struct ConstraintLookup {
-    std::optional<names::SymbolId> found;
-    bool conflict{};
-};
-
-// The methods that the constraints of one type parameter give, by name and whether the method is
-// static.
-using ConstraintMethods = std::map<std::pair<std::string_view, bool>, ConstraintLookup>;
-
-// What the lookups of one type parameter have cost, against what its constraints have (see
-// Walker::constraint_lookup).
-struct ConstraintScans {
-    std::size_t scanned{};  // constraints looked at, for the names asked so far
-    std::size_t methods{};  // that its constraints have in all
-    std::optional<ConstraintMethods> listed;
 };
 
 // What the fill of a solved use takes to an expression: the type that it has there.
@@ -582,12 +533,6 @@ struct CaseUse {
     std::optional<std::reference_wrapper<const GenericSignature>> generic = std::nullopt;
 };
 
-// The parameters and the result of a built-in member, for one receiver type.
-struct BuiltinSignature {
-    std::vector<TypeRef> params;
-    TypeRef result;
-};
-
 // A part of a component of needs that is typed together: a member, or those on a cycle of what
 // typing needs, which is then broken.
 struct NeedGroup {
@@ -613,9 +558,16 @@ struct NeedSearch {
     std::vector<std::uint32_t> path;  // the calls
 };
 
-class Walker {
+class Walker final : public LengthsAndCopies {
 public:
+    // Registers itself in the context, which asks it from then on: it must live for as long as the
+    // context is used.
     Walker(Context& context, Learned& learned);
+    Walker(const Walker&) = delete;
+    Walker(Walker&&) = delete;
+    Walker& operator=(const Walker&) = delete;
+    Walker& operator=(Walker&&) = delete;
+    ~Walker() = default;
 
     // Types the module constants and field defaults, each after what it needs
     // (requirements.cpp).
@@ -633,16 +585,16 @@ public:
     void list_instances();
 
     // Types the lengths of Context::units, each after what it needs (requirements.cpp).
-    void resolve_lengths();
+    void resolve_lengths() override;
     // The value of an array length that is not a literal, whose constants are typed and evaluated
     // by now (requirements.cpp). It is typed where no statement has typed it. Where there is no
     // value, the kind of the type of the array: error, or handed_off where the length reads what
     // has no type, which is then handed_off too.
     [[nodiscard]] std::expected<std::uint64_t, TypeKind>
-    array_length(names::ModuleId module, ExprId length, Placement placement);
+    array_length(names::ModuleId module, ExprId length, Placement placement) override;
 
     // Whether the type is Copy (is_copy), for what the declarations are checked against.
-    [[nodiscard]] bool copyable(TypeRef type) { return is_copy(type); }
+    [[nodiscard]] bool copyable(TypeRef type) override { return is_copy(type); }
 
     // The values of the constants, once all are checked.
     [[nodiscard]] ConstantTable constants() const { return evaluator_.table(); }
@@ -657,6 +609,9 @@ private:
     void check_test(names::ModuleId module, StmtId body);
 
     // The stack (walker.cpp).
+    // Empties Context::written of the expressions and written types that were typed before. Only
+    // where no use is under way, as a use holds places in the log of expressions.
+    void empty_logs() noexcept;
     void run();
     void step(const ExprWork& work);
     void step(const StmtWork& work);
@@ -728,7 +683,10 @@ private:
     void set_type(ExprId expr, TypeRef type);
     // Result<success, failure>, or error when either of them is.
     [[nodiscard]] TypeRef result_type(TypeRef success, TypeRef failure);
-    // What name resolution found for the name at that span of the body's module.
+    // What name resolution says of the name at that span of the body's module. This and each of the
+    // three below is one lookup, so what needs two answers looks up once and keeps this.
+    [[nodiscard]] FoundName look_up(Span name) const noexcept;
+    // The symbol that the name resolved to.
     [[nodiscard]] std::optional<names::SymbolId> resolved(Span name) const noexcept;
     // Why name resolution left the name to the checker; nullopt for one that it resolved.
     [[nodiscard]] std::optional<names::DeferReason> deferred_reason(Span name) const noexcept;
@@ -774,22 +732,30 @@ private:
     // needs an annotation.
     [[nodiscard]] bool literals_give(ExprId expr);
     [[nodiscard]] Source source_of(ExprRef root);
-    // Looks at the stack until every source in it is found. With wait, stops at the first that
-    // something must be typed for, and gives that.
-    [[nodiscard]] std::optional<ExprId> find_sources(std::vector<ExprRef>& stack, bool wait);
-    // Pushes the work of finding the sources of these, and false where all are found.
-    bool push_sources(std::span<const ExprId> roots);
-    // As push_sources, with `work` to be done again after it.
+    // Whether the source is known. That of an expression that no part decides is found here.
+    [[nodiscard]] bool source_found(ExprRef at);
+    // Looks at what the stack has past that size until every source in it is found. With wait,
+    // stops at the first that something must be typed for, and gives that.
+    [[nodiscard]] std::optional<ExprId> find_sources(std::vector<ExprRef>& stack, std::size_t from,
+                                                     bool wait);
+    // Types what a search waits for, before the work that is left of it.
+    void push_awaited(ExprId wait);
+    // Pushes the work of finding the sources of these, for those that have parts.
+    void push_sources(std::span<const ExprId> roots);
+    // Finds the sources of these at once. Where something must be typed first, pushes `work`, to be
+    // done again, and then what is left of the search.
     [[nodiscard]] bool awaits_sources(const Work& work, std::span<const ExprId> roots);
-    // The function or method that a call names: what name resolution says, else the method that the
-    // type of the receiver has. Sets shape.waits where that type is not known yet.
+    // The function or method that a call names, where name resolution does not name that of a path:
+    // the method that the type of the receiver has. Sets shape.waits where that type is not known
+    // yet.
     [[nodiscard]] std::optional<names::SymbolId> called_function(names::ModuleId module,
                                                                  ExprId callee, Shape& shape);
     [[nodiscard]] std::optional<names::SymbolId> method_named(TypeRef receiver,
                                                               std::string_view name);
     // The static method that the constraints of the type parameter written there give by the name.
     [[nodiscard]] std::optional<names::SymbolId> constraint_static(Span parameter, Span name);
-    [[nodiscard]] Shape shape_of(ExprRef at);
+    // Writes the shape of an expression whose source source_found does not find into an empty one.
+    void shape_of(Shape& shape, ExprRef at);
     // The shape of a match, of a call and of a path.
     void match_shape(Shape& shape, ExprRef at, const Match& match);
     void call_shape(Shape& shape, names::ModuleId module, const Call& call);
@@ -799,18 +765,26 @@ private:
     // of literals and untyped constants.
     [[nodiscard]] std::optional<TypeRef> untyped_expected(ExprId init);
 
-    // Literals and names (expressions.cpp).
-    void expression(const ExprWork& work, const auto& /*not typed yet*/) {
+    // What the parser skipped is an error.
+    void expression(const ExprWork& work, const ErrorExpr& /*skipped*/) {
         set_type(work.expr, of(TypeKind::error));
     }
 
+    static void statement(const StmtWork& /*work*/, const ErrorStmt& /*skipped*/) {}
+
+    // Literals and names (expressions.cpp).
     void expression(const ExprWork& work, const Literal& literal);
     void expression(const ExprWork& work, const Paren& paren);
     void expression(const ExprWork& work, const SelfExpr& self);
     void expression(const ExprWork& work, const PathExpr& path);
-    // A path that no value heads: a case, or what is no value.
-    void type_path(const ExprWork& work, const SegmentList& segments);
-    // The position of the first segment that names a value, when only modules are before it.
+    // A path that no value heads: a case, or what is no value. symbol: what its last segment names.
+    void type_path(const ExprWork& work, const SegmentList& segments,
+                   std::optional<names::SymbolId> symbol);
+    // The first segment that names a value, when only types and modules are before it. last: what
+    // the last segment was found to be, where the caller has looked it up.
+    [[nodiscard]] std::optional<ValueHead>
+    find_value(const SegmentList& segments, std::optional<FoundName> last = std::nullopt) const;
+    // The position of that segment.
     [[nodiscard]] std::optional<std::size_t> value_head(const SegmentList& segments) const;
     // The type that a use of a constant made of literals takes; wanted is what is asked of it.
     [[nodiscard]] TypeRef typed_constant(names::SymbolId constant, TypeRef type,
@@ -819,10 +793,11 @@ private:
     // error is the type of a path that failed.
     [[nodiscard]] std::expected<FoundMember, TypeRef> value_path(ExprId expr,
                                                                  const SegmentList& segments,
-                                                                 std::size_t head,
+                                                                 ValueHead head,
                                                                  std::optional<TypeRef> expected);
-    // Records the segments of a path in ModuleTypes::paths. A path has as many at every record.
-    void keep_path(ExprId expr, std::span<const SegmentInfo> segments);
+    // The record of a path in ModuleTypes::paths, with every segment set to no target and no type,
+    // whatever an earlier record says. A path has as many segments at every record.
+    [[nodiscard]] std::span<SegmentInfo> fresh_path(ExprId expr, std::size_t segments);
     // What a path that did not resolve gives: NX0301 for a member of a built-in type name that the
     // appendix does not describe (R13).
     [[nodiscard]] TypeRef unresolved_path(const SegmentList& segments);
@@ -873,8 +848,10 @@ private:
     // The value of a bound that is constant: an integer literal or a constant name.
     [[nodiscard]] std::optional<std::uint64_t> constant_bound(std::optional<ExprId> bound,
                                                               bool from_end);
-    // Reference, Copy types. What is not known here counts as Copy. Iterative.
-    [[nodiscard]] bool is_copy(TypeRef type);
+
+    // Whether the type is Copy (copy_types.hpp).
+    [[nodiscard]] bool is_copy(TypeRef type) { return copies_.is_copy(type); }
+
     // get needs a Copy element (NX0401); a type parameter is Copy where it declares it.
     void require_copy_element(TypeRef receiver, ExprId call);
     // A spread copies the elements of its source, so they are Copy (NX0401).
@@ -909,7 +886,7 @@ private:
     void begin_path_call(const ExprWork& work, const Call& call, const PathExpr& path);
     // A call of a path that begins at a value: a method, or something that is no function.
     void begin_value_path_call(const ExprWork& work, const Call& call, const SegmentList& segments,
-                               std::size_t head);
+                               ValueHead head);
     // After the base of a member callee is typed.
     void begin_member_call(const ExprWork& work, const Call& call, const Member& access);
     void begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
@@ -947,8 +924,6 @@ private:
     // The function or method that the symbol declares; nullopt for one with no signature.
     [[nodiscard]] std::optional<Callee> callee_of(names::SymbolId function);
     [[nodiscard]] bool printable(TypeRef type);
-    // Whether no case of the enum has a payload. Found once for each enum.
-    [[nodiscard]] bool payload_free(names::SymbolId enumeration);
 
     // Generic calls (generics.cpp).
     // The generic parameters that a type mentions, sorted. Found once for each type.
@@ -1207,9 +1182,6 @@ private:
     [[nodiscard]] std::optional<FoundMember>
     constraint_member(TypeRef parameter, std::string_view name, bool is_static,
                       std::optional<Span> at = std::nullopt);
-    // The method of the name that the constraints of the parameter give, or none, or a conflict.
-    [[nodiscard]] ConstraintLookup constraint_lookup(names::SymbolId parameter,
-                                                     std::string_view name, bool is_static);
     // The type parameter that a name in the body stands for: one of the function, or of the struct
     // that declares it.
     [[nodiscard]] std::optional<TypeRef> generic_named(Span name);
@@ -1228,8 +1200,6 @@ private:
     [[nodiscard]] std::optional<names::SymbolId> owner_of(TypeRef type) const;
     // A generic struct or enum that is not the one of its own declaration.
     [[nodiscard]] bool substitutes(TypeRef type) const;
-    [[nodiscard]] const BuiltinSignature& builtin_signature(TypeRef receiver,
-                                                            const names::BuiltinMember& member);
     // NX0301, once for each module, type and name, at the first in the source order.
     void missing_member(TypeRef type, Span name);
     // Whether this use of a missing member is the one to report. The caller then reports it at
@@ -1324,10 +1294,6 @@ private:
     void expression(const ExprWork& work, const CatchExpr& node);
     void statement(const StmtWork& work, const Throw& node);
     void statement(const StmtWork& work, const Return& value);
-    // False where every way through the block ends in return or throw: a block with such a
-    // statement, an if with an else or a match statement whose branches all do. A for can be
-    // passed. It asks nothing of the types, and is found once for each statement.
-    [[nodiscard]] bool completes_normally(names::ModuleId module, StmtId block);
     // .name, or a path whose last segment names a case, one that its enum does not have included.
     [[nodiscard]] bool writes_case(names::ModuleId module, ExprId named) const;
     // A call, through parentheses, of no case.
@@ -1359,8 +1325,6 @@ private:
     [[nodiscard]] bool is_borrowed_name(ExprId named);
 
     // The other statements (statements.cpp).
-    void statement(const StmtWork& /*work*/, const auto& /*not typed yet*/) {}
-
     void statement(const StmtWork& work, const Binding& binding);
     void statement(const StmtWork& work, const ConstStmt& constant);
     void statement(const StmtWork& work, const Discard& discard);
@@ -1381,8 +1345,10 @@ private:
     void statement(const StmtWork& work, const ComptimeAssert& asserted);
     // A let, var or const: the annotation, the initializer and the type of the binding.
     void bind(const StmtWork& work, std::optional<TypeId> written, ExprId init, bool constant);
-    // Records the type of the binding of a let, var, const or for.
-    void set_binding(StmtId stmt, TypeRef type);
+    // The variable that a let, var, const or for declares.
+    [[nodiscard]] std::optional<names::SymbolId> local_of(StmtId stmt) const;
+    // Records the type of the binding of one, whose variable is local.
+    void set_binding(StmtId stmt, std::optional<names::SymbolId> local, TypeRef type);
     // The type of the counter of a for, whose bounds are typed.
     [[nodiscard]] TypeRef counter_type(const For& loop);
 
@@ -1391,13 +1357,20 @@ private:
     std::vector<Work> work_;                        // what is left, the next one last
     std::vector<Callee> calls_;                     // of the calls under way, the innermost last
     std::vector<std::vector<SourceMark>> sources_;  // by module and ExprId
+    SourceSearch search_;
     Evaluator evaluator_;
+    HandlingChecker handling_;
+    BlockEndings endings_;
+    CopyTypes copies_;
+    MemberTables members_;
+    // Of the function that is checked, for handling_: its take parameters that hold a Result or a
+    // conditional value, and the type parameters whose values count as results, sorted.
+    std::vector<Owned> owned_;
+    std::vector<TypeRef> conditional_;
     Needs needs_;
     std::set<NeedNode> typed_;
     std::reference_wrapper<Learned> learned_;
     bool missed_{};
-    std::vector<std::optional<bool>> payload_free_;  // by SymbolId, of an enum that is printed
-    std::map<std::pair<TypeRef, std::string_view>, BuiltinSignature> signatures_;
     std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
     // The report of each missing member, by module, type and name.
     std::map<std::tuple<std::uint32_t, TypeKind, std::optional<names::SymbolId>, std::string_view>,
@@ -1443,13 +1416,6 @@ private:
     // Of case_payload. The payload of a CaseUse views it too.
     std::map<std::pair<names::SymbolId, TypeRef>, std::vector<TypeRef>> case_payloads_;
     std::map<std::pair<TypeRef, TypeRef>, bool> accepted_;  // of goes_with
-    std::map<TypeRef, bool> copy_;                          // of is_copy
-    // Of constraint_lookup: the names looked for in the constraints of a type parameter, by it,
-    // name and whether the method is static, what that has cost each, and the methods of each
-    // interface.
-    std::map<std::tuple<names::SymbolId, std::string_view, bool>, ConstraintLookup> constrained_;
-    std::map<names::SymbolId, ConstraintScans> constraint_scans_;
-    std::map<names::SymbolId, std::size_t> interface_sizes_;
     // The type parameters that generic_named looks in: those of this function or struct, by name.
     std::optional<names::SymbolId> scope_function_;
     std::map<std::string_view, TypeRef> scope_names_;
@@ -1462,8 +1428,6 @@ private:
     std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
     // The span of the throw of each call of a case that is thrown, by module and ExprId.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;
-    // By module and StmtId, of completes_normally.
-    std::vector<std::vector<std::optional<bool>>> completes_;
     TypeRef boolean_;  // the parameter list of assert
 };
 

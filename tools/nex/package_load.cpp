@@ -301,6 +301,7 @@ void load_sources(LoadedPackage& package, std::string_view root_path, const fs::
             continue;
         }
         package.modules.push_back(LoadedModule{.path = std::move(*fetched.module), .file = *id});
+        package.files.push_back((*sources)[index].file);
     }
     package.modules = in_module_order(std::move(package.modules));
 }
@@ -332,11 +333,15 @@ std::vector<LoadedModule> in_module_order(std::vector<LoadedModule> modules) {
 LoadedPackage load_directory(std::string_view argument, const fs::path& directory,
                              std::uintmax_t limit, const LoadPolicy& policy) {
     LoadedPackage package;
-    const std::expected<SourceRoot, Diagnostic> root =
+    std::expected<SourceRoot, Diagnostic> root =
         find_source_root(argument, directory, limit, package.map);
     if (!root) {
         package.diagnostics.push_back(root.error());
         return package;
+    }
+    package.name = std::move(root->name);
+    if (root->manifest) {
+        package.files.push_back(std::move(*root->manifest));
     }
     load_sources(package, root->shown, root->path, limit, policy);
     return package;
@@ -351,6 +356,7 @@ LoadedPackage load_file(std::string_view argument, std::uintmax_t limit) {
         return package;
     }
     add_standalone_module(package, argument, read_source(argument, *file, limit, package.map));
+    package.files.push_back(*file);
     return package;
 }
 

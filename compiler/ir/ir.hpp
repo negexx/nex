@@ -337,7 +337,7 @@ struct View {
     Place source;
 };
 
-// base is a view or a str, and the bounds are checked before.
+// base is a view or a str, and the bounds are checked before: of a str, also for characters.
 struct Subview {
     SlotId dst{};
     SlotId base{};
@@ -374,6 +374,14 @@ struct CheckBound {
     TrapKind kind{};
     SlotId offset{};
     SlotId length{};
+};
+
+// Traps range where the offset is inside a character of the str: unless it is the length, or the
+// byte there is not a UTF-8 continuation byte (10xxxxxx). The check_range before it has found the
+// offset not past the length, as this one reads the byte.
+struct CheckBoundary {
+    SlotId text{};
+    SlotId offset{};
 };
 
 struct CheckAssert {
@@ -462,9 +470,10 @@ struct FailTest {
     std::optional<SlotId> error = std::nullopt;  // none for an error of void
 };
 
-using InstructionData = std::variant<Const, Copy, Move, Unary, Binary, Compare, Convert, Ref, View,
-                                     Subview, Len, CheckIndex, CheckRange, CheckBound, CheckAssert,
-                                     Aggregate, Call, CallBuiltin, SetCase, Drop, FailTest>;
+using InstructionData =
+    std::variant<Const, Copy, Move, Unary, Binary, Compare, Convert, Ref, View, Subview, Len,
+                 CheckIndex, CheckRange, CheckBound, CheckBoundary, CheckAssert, Aggregate, Call,
+                 CallBuiltin, SetCase, Drop, FailTest>;
 
 struct Instruction {
     InstructionData data;
@@ -529,6 +538,8 @@ struct Module {
     std::vector<Constant> constants;
     std::vector<Global> globals;
     std::vector<Function> functions;
+    // The main of a program that is built; none in a library, and in a module made only to be read.
+    std::optional<FunctionId> entry = std::nullopt;
 };
 
 // Whether a value of a type has something to clean up: a Buffer, String or File, or a type that

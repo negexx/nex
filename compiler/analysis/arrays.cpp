@@ -3,7 +3,6 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/constants.hpp"
-#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/walker.hpp"
@@ -536,63 +535,7 @@ std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound,
     return value ? value->as_unsigned() : std::nullopt;
 }
 
-// ----- Copy types -----
-
-// What is found is kept for every part, so that a type is looked at once however many types hold
-// it.
-bool Walker::is_copy(TypeRef type) {
-    if (const auto found = copy_.find(type); found != copy_.end()) {
-        return found->second;  // before the stack, which allocates
-    }
-    std::vector<TypeRef> stack{type};
-    while (!stack.empty()) {
-        const TypeRef at = stack.back();
-        if (copy_.contains(at)) {
-            stack.pop_back();
-            continue;
-        }
-        const TypeData& data = data_of(at);
-        bool copy = true;
-        bool waits = false;
-        switch (data.kind) {
-            case TypeKind::view_mut:
-            case TypeKind::array:
-            case TypeKind::buffer:
-            case TypeKind::string:
-            case TypeKind::file:
-            case TypeKind::structure:  // no struct is Copy until @derive(Copy) exists
-                copy = false;
-                break;
-            case TypeKind::enumeration:
-                copy = data.symbol && payload_free(*data.symbol);
-                break;
-            case TypeKind::generic_param:
-                // A type parameter is Copy exactly where it declares Copy.
-                copy = data.symbol && constraints_of(context_.get(), *data.symbol).copy;
-                break;
-            case TypeKind::option:
-            case TypeKind::result:
-                // An Option and a Result have at most two.
-                for (std::size_t index = 0; index < type_table().arity(at); ++index) {
-                    const TypeRef part = type_table().argument(at, index);
-                    if (const auto found = copy_.find(part); found != copy_.end()) {
-                        copy = copy && found->second;
-                    } else {
-                        stack.push_back(part);
-                        waits = true;
-                    }
-                }
-                break;
-            default:
-                break;  // the scalars, void, str, View, the error types and what is not known
-        }
-        if (!waits) {
-            copy_.emplace(at, copy);
-            stack.pop_back();
-        }
-    }
-    return copy_.at(type);
-}
+// ----- get -----
 
 void Walker::require_copy_element(TypeRef receiver, ExprId call) {
     if (type_table().arity(receiver) == 0) {

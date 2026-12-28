@@ -276,6 +276,18 @@ TEST(IrVerify, Checks) {
     expect_instruction_fault("check_bound", [](Tiny& t) {
         return CheckBound{.kind = TrapKind::index, .offset = t.wide, .length = t.size};
     });
+    // The text is a str, not a String or a view of bytes, and the offset a usize.
+    expect_instruction_fault("check_boundary", [](Tiny& t) {
+        return CheckBoundary{.text = t.window, .offset = t.size};
+    });
+    expect_instruction_fault("check_boundary", [](Tiny& t) {
+        const SlotId owned = t.b.slot(t.f, t.b.type(TypeKind::string));
+        return CheckBoundary{.text = owned, .offset = t.size};
+    });
+    expect_instruction_fault("check_boundary", [](Tiny& t) {
+        const SlotId text = t.b.slot(t.f, t.b.type(TypeKind::str));
+        return CheckBoundary{.text = text, .offset = t.byte};
+    });
     expect_instruction_fault("check_assert",
                              [](Tiny& t) { return CheckAssert{.condition = t.byte}; });
 }

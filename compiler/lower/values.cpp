@@ -334,6 +334,8 @@ void Lowerer::length(const flow::Len& len) {
     emit(ir::Len{.dst = slot_of(len.result), .source = whole(len.base)});
 }
 
+// The one place that cuts a str, also a constant or a literal. The check_range of the graph comes
+// before it.
 void Lowerer::subview(const flow::Subview& cut) {
     const ir::SlotId dst = slot_of(cut.result);
     const ir::TypeId type = body_.slots[dst.index].type;
@@ -344,8 +346,13 @@ void Lowerer::subview(const flow::Subview& cut) {
         base = new_slot(type);
         emit(ir::View{.dst = base, .source = whole(cut.base)});
     }
-    emit(ir::Subview{
-        .dst = dst, .base = base, .lower = operand(cut.lower), .upper = operand(cut.upper)});
+    const ir::SlotId lower = operand(cut.lower);
+    const ir::SlotId upper = operand(cut.upper);
+    if (module_.types.get(type).kind == ir::TypeKind::str) {
+        emit(ir::CheckBoundary{.text = base, .offset = lower});
+        emit(ir::CheckBoundary{.text = base, .offset = upper});
+    }
+    emit(ir::Subview{.dst = dst, .base = base, .lower = lower, .upper = upper});
 }
 
 // ----- Calls -----

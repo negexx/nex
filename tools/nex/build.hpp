@@ -1,0 +1,29 @@
+// The nex build command: it checks a package as nex check does, lowers it and has the native
+// backend (backend.hpp) make a program or a library of it. Like run_check, it returns the bytes and
+// the exit status and writes nothing itself to the streams.
+#pragma once
+
+#include "nex/check.hpp"
+#include "nex/source_input.hpp"
+
+#include <cstdint>
+#include <span>
+#include <string_view>
+
+namespace nex {
+
+// Runs nex build on the arguments after the program name, so args[0] is "build". The path is a file
+// or a package directory, and limit is the largest source file that is read, as for run_check.
+//
+// A package with a main becomes an .exe, and any other a .lib. -o <path> says where. Without it
+// that is the current directory, under the name in nex.toml, else that of the directory, or of the
+// file without its extension. An earlier file there is replaced, but only when all went well.
+//
+// Returns 0 with nothing to write; 1 where a diagnostic is an error, or where the output cannot be
+// made, such as without a linker; 2 for a usage error, an output that is a file of the package, and
+// a nex without the native backend, which then reads nothing; and kInternalStatus for a fault of
+// nex.
+[[nodiscard]] CheckRun run_build(std::span<const std::string_view> args,
+                                 std::uintmax_t limit = kSourceSizeLimit);
+
+}  // namespace nex

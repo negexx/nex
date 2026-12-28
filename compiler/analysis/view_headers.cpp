@@ -19,9 +19,7 @@
 #include <format>
 #include <functional>
 #include <iterator>
-#include <map>
 #include <optional>
-#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -43,6 +41,9 @@ struct ViewFacts {
     bool misplaced{};  // has a view in an array, a Buffer or the error of a Result, at any depth
     bool refused{};    // has a type argument that is NX0602
     bool reported{};   // has a struct or an enum with a view in it, at any depth
+    // All of the above has been found: the entry of a type in the memo. A flag, and not an
+    // optional around the struct, as tidy cannot follow the checks of an optional in a vector.
+    bool found{};
 };
 
 // A view that a parameter or a receiver is, or that it holds in an Option or a Result.
@@ -100,9 +101,13 @@ private:
         std::optional<TypeRef> self;
     };
 
-    [[nodiscard]] const ViewFacts& facts(TypeRef type);
+    // Nothing is allocated for a type that was asked about before.
+    [[nodiscard]] ViewFacts facts(TypeRef type);
+    [[nodiscard]] bool is_known(TypeRef type) const noexcept;
+    // Finds the facts of the type and of each part of it that has none.
+    void find_facts(TypeRef type);
     // The facts of a type from those of its type arguments, which are found.
-    [[nodiscard]] ViewFacts facts_from_parts(TypeRef type, std::span<const TypeRef> parts);
+    [[nodiscard]] ViewFacts facts_from_parts(TypeRef type);
 
     // Whether something was reported in the span before these rules looked.
     [[nodiscard]] bool is_reported(ModuleId module, Span at) const;
@@ -151,74 +156,91 @@ private:
 
     std::reference_wrapper<Context> context_;
     StorageFacts storage_;
-    std::map<TypeRef, ViewFacts> facts_;
+    std::vector<ViewFacts> facts_;                                   // by TypeRef.index
     std::vector<std::pair<std::uint32_t, std::uint32_t>> reported_;  // module and begin, sorted
 };
 
 // ----- What a type holds -----
 
-const ViewFacts& ViewRules::facts(TypeRef type) {
+ViewFacts ViewRules::facts(TypeRef type) {
+    if (!is_known(type)) {
+        find_facts(type);
+    }
+    return facts_[type.index];
+}
+
+bool ViewRules::is_known(TypeRef type) const noexcept {
+    return type.index < facts_.size() && facts_[type.index].found;
+}
+
+void ViewRules::find_facts(TypeRef type) {
     const TypeTable& types = context_.get().result.types;
+    facts_.resize(types.size());  // every part of the type is below it
     std::vector<TypeRef> work{type};
     while (!work.empty()) {
         const TypeRef next = work.back();
-        if (facts_.contains(next)) {
+        if (is_known(next)) {
             work.pop_back();
             continue;
         }
-        const std::vector<TypeRef> parts = types.arguments(next);
         const std::size_t before = work.size();
-        std::ranges::copy_if(parts, std::back_inserter(work),
-                             [this](TypeRef part) { return !facts_.contains(part); });
+        const std::size_t arity = types.arity(next);
+        for (std::size_t at = 0; at < arity; ++at) {
+            if (const TypeRef part = types.argument(next, at); !is_known(part)) {
+                work.push_back(part);
+            }
+        }
         if (work.size() == before) {
-            facts_.emplace(next, facts_from_parts(next, parts));
+            facts_[next.index] = facts_from_parts(next);
             work.pop_back();
         }
     }
-    return facts_.at(type);
 }
 
-ViewFacts ViewRules::facts_from_parts(TypeRef type, std::span<const TypeRef> parts) {
+ViewFacts ViewRules::facts_from_parts(TypeRef type) {
     Context& context = context_;
-    const TypeData& data = context.result.types.get(type);
-    ViewFacts found;
+    const TypeTable& types = context.result.types;
+    const TypeData& data = types.get(type);
+    const std::size_t arity = types.arity(type);
+    ViewFacts whole{.found = true};
     bool view = false;  // in one of the parts
-    for (const TypeRef part : parts) {
-        const ViewFacts& held = facts_.at(part);
-        found.misplaced = found.misplaced || held.misplaced;
-        found.refused = found.refused || held.refused;
-        found.reported = found.reported || held.reported;
+    for (std::size_t at = 0; at < arity; ++at) {
+        const ViewFacts& held = facts_[types.argument(type, at).index];
+        whole.misplaced = whole.misplaced || held.misplaced;
+        whole.refused = whole.refused || held.refused;
+        whole.reported = whole.reported || held.reported;
         view = view || held.view;
     }
     switch (data.kind) {
         case TypeKind::view:
         case TypeKind::view_mut:
         case TypeKind::str:
-            found.view = true;
+            whole.view = true;
             break;
         case TypeKind::array:
         case TypeKind::buffer:
-            found.view = view;
-            found.misplaced = found.misplaced || view;
+            whole.view = view;
+            whole.misplaced = whole.misplaced || view;
             break;
         case TypeKind::option:
         case TypeKind::result:
-            found.view = view;
-            found.misplaced =
-                found.misplaced || (data.kind == TypeKind::result && facts_.at(parts.back()).view);
+            whole.view = view;
+            whole.misplaced =
+                whole.misplaced || (data.kind == TypeKind::result &&
+                                    facts_[types.argument(type, arity - 1).index].view);
             break;
         case TypeKind::structure:
         case TypeKind::enumeration:
             if (data.symbol) {
-                found.refused = found.refused || view_bearing(context, data.arguments);
-                found.reported =
-                    found.reported || context.declared.view_holders.contains(*data.symbol);
+                whole.refused = whole.refused || view_bearing(context, data.arguments);
+                whole.reported =
+                    whole.reported || context.declared.view_holders.contains(*data.symbol);
             }
             break;
         default:
             break;
     }
-    return found;
+    return whole;
 }
 
 // ----- Written types -----
@@ -295,7 +317,7 @@ void ViewRules::report_misplaced(ModuleId module, TypeId type, Placement placeme
             continue;
         }
         const TypeRef held = types.argument(*typed, is_result ? 1 : 0);
-        const ViewFacts& found = facts(held);
+        const ViewFacts found = facts(held);
         if (found.view && !found.misplaced) {
             report(context, module, kHeldView, span_of(module, part),
                    std::format("`{}` holds a view, which {} cannot", spell(held),
@@ -619,7 +641,7 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
     if (!type) {
         return;
     }
-    const ViewFacts& held = facts(*type);
+    const ViewFacts held = facts(*type);
     if (!held.view) {
         // The view of a struct or an enum is what is wrong, and is reported there.
         if (from && !held.reported) {

@@ -16,6 +16,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -465,6 +466,135 @@ TEST(LowerScalars, ARangeOfAStr) {
     EXPECT_EQ(result_of("fn f(s: str) -> str { return s[1..^1] }", "main.f", {text("nexus")}),
               "\"exu\"");
     EXPECT_EQ(result_of("fn f(s: str) -> usize { return s.len }", "main.f", {text("nexus")}), "5");
+}
+
+// Characters of 1, 2, 3, 4 and 1 bytes, which start at 0, 1, 3, 6 and 10 of the 11 bytes.
+constexpr std::string_view kWide{"aé€𝄞b"};
+constexpr std::array<std::size_t, 6> kWideBoundaries{0, 1, 3, 6, 10, 11};
+
+// Calls a function of the module with kWide and the bounds, and says how the call ended.
+[[nodiscard]] std::string end_of_wide(const Made& made, std::string_view function,
+                                      std::vector<Value> bounds) {
+    bounds.insert(bounds.begin(), text(std::string{kWide}));
+    return end_of(made, run(made, function, std::move(bounds)));
+}
+
+[[nodiscard]] std::string cut_of_wide(std::size_t from, std::size_t to) {
+    return std::format("\"{}\"", kWide.substr(from, to - from));
+}
+
+// Each form with one bound, cut at the offset `at` of kWide.
+void expect_one_bound_cuts(const Made& made, std::size_t at) {
+    const bool starts = std::ranges::contains(kWideBoundaries, at);
+    const auto expect = [&](std::string_view function, std::size_t bound, std::size_t from,
+                            std::size_t to, std::string_view trapped) {
+        const std::string expected =
+            starts ? cut_of_wide(from, to) : std::format("trap range at '{}'", trapped);
+        EXPECT_EQ(end_of_wide(made, function, {number(bound)}), expected) << function << ' ' << at;
+    };
+    expect("main.tail", at, at, 11, "s[a..]");
+    expect("main.to", at, 0, at, "s[..b]");
+    expect("main.less", 11 - at, 0, at, "s[..^n]");
+    expect("main.last", 11 - at, at, 11, "s[^n..]");
+    // The offset counts from the start of the slice, not of the text that it was cut from.
+    if (at >= 1) {
+        expect("main.inner", at - 1, at, 11, "s[1..][n..]");
+    }
+}
+
+// The empty slice at the offset `at` of kWide.
+void expect_empty_cut(const Made& made, std::size_t at) {
+    const bool starts = std::ranges::contains(kWideBoundaries, at);
+    EXPECT_EQ(end_of_wide(made, "main.f", {number(at), number(at)}),
+              starts ? "\"\"" : "trap range at 's[a..b]'")
+        << at;
+}
+
+// The reference, Strings: a str slice starts and ends on character boundaries.
+TEST(LowerScalars, ARangeOfAStrThatCutsACharacterTraps) {
+    const Made made = made_one("fn f(s: str, a: usize, b: usize) -> str { return s[a..b] }\n"
+                               "fn tail(s: str, a: usize) -> str { return s[a..] }\n"
+                               "fn to(s: str, b: usize) -> str { return s[..b] }\n"
+                               "fn less(s: str, n: usize) -> str { return s[..^n] }\n"
+                               "fn last(s: str, n: usize) -> str { return s[^n..] }\n"
+                               "fn inner(s: str, n: usize) -> str { return s[1..][n..] }\n");
+    ASSERT_EQ(reports(made), Strings{});
+    for (std::size_t at = 0; at <= 11; ++at) {
+        expect_one_bound_cuts(made, at);
+    }
+}
+
+TEST(LowerScalars, ARangeOfAStrWithTwoBoundsChecksBoth) {
+    const Made made = made_one("fn f(s: str, a: usize, b: usize) -> str { return s[a..b] }\n");
+    ASSERT_EQ(reports(made), Strings{});
+    // An empty slice inside a character is off a boundary too.
+    for (std::size_t at = 0; at <= 11; ++at) {
+        expect_empty_cut(made, at);
+    }
+
+    struct Row {
+        std::size_t from{};
+        std::size_t to{};
+        std::string_view expected;
+    };
+
+    // Past the length, the range check comes first, and nothing is read there.
+    constexpr std::array<Row, 5> kRows{{
+        {.from = 1, .to = 10, .expected = "\"é€𝄞\""},
+        {.from = 2, .to = 3, .expected = "trap range at 's[a..b]'"},
+        {.from = 3, .to = 5, .expected = "trap range at 's[a..b]'"},
+        {.from = 0, .to = 12, .expected = "trap range at 's[a..b]'"},
+        {.from = 12, .to = 12, .expected = "trap range at 's[a..b]'"},
+    }};
+    for (const Row& row : kRows) {
+        EXPECT_EQ(end_of_wide(made, "main.f", {number(row.from), number(row.to)}), row.expected)
+            << row.from << ".." << row.to;
+    }
+    EXPECT_EQ(end_of(made, run(made, "main.f", {text(""), number(0), number(0)})), "\"\"");
+}
+
+// A literal, a constant and a part of one reach the same check.
+TEST(LowerScalars, ARangeOfAnyStrIsCheckedForCharacters) {
+    const Made made = made_one("const word = \"né\"\n"
+                               "const maybe: Option<str> = .some(\"né\")\n"
+                               "fn literal(n: usize) -> str { return \"né\"[n..] }\n"
+                               "fn constant(n: usize) -> str { return word[n..] }\n"
+                               "fn part(n: usize) -> str {\n"
+                               "    return match maybe { .some(s) => s[n..], .none => \"\" }\n"
+                               "}\n"
+                               "fn fixed() -> str { return word[..^1] }\n");
+    ASSERT_EQ(reports(made), Strings{});
+    EXPECT_EQ(end_of(made, run(made, "main.literal", {number(1)})), "\"é\"");
+    EXPECT_EQ(end_of(made, run(made, "main.literal", {number(2)})), "trap range at '\"né\"[n..]'");
+    EXPECT_EQ(end_of(made, run(made, "main.constant", {number(1)})), "\"é\"");
+    EXPECT_EQ(end_of(made, run(made, "main.constant", {number(2)})), "trap range at 'word[n..]'");
+    EXPECT_EQ(end_of(made, run(made, "main.part", {number(1)})), "\"é\"");
+    EXPECT_EQ(end_of(made, run(made, "main.part", {number(2)})), "trap range at 's[n..]'");
+    EXPECT_EQ(end_of(made, run(made, "main.fixed", {})), "trap range at 'word[..^1]'");
+}
+
+// The first word of each check and subview, in order. A view of bytes has no characters.
+TEST(LowerScalars, OnlyARangeOfAStrIsCheckedForCharacters) {
+    const auto checks = [](std::string source) {
+        const Made made = made_one(std::move(source));
+        Strings words;
+        std::istringstream printed{nex::ir::print(made.lowered.module)};
+        for (std::string line; std::getline(printed, line);) {
+            for (const std::string_view word : {"check_range", "check_boundary", "subview"}) {
+                if (line.contains(word)) {
+                    words.emplace_back(word);
+                }
+            }
+        }
+        return words;
+    };
+    EXPECT_EQ(checks("fn f(s: str) -> str { return s[1..2] }"),
+              (Strings{"check_range", "check_boundary", "check_boundary", "subview"}));
+    EXPECT_EQ(checks("fn f(v: View<u8>) -> View<u8> { return v[1..2] }"),
+              (Strings{"check_range", "subview"}));
+    EXPECT_EQ(result_of("fn f(v: View<u8>) -> usize { return v[1..2].len }", "main.f",
+                        {view_of(bytes({0xC3, 0xA9, 0x80}))}),
+              "1");
 }
 
 // ----- Constants -----

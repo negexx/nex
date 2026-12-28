@@ -100,7 +100,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
 // The types of the bindings of the catch expressions of the first module, spelled.
 [[nodiscard]] std::vector<std::string> caught_types(const Typed& typed) {
     std::vector<std::string> all;
-    for (const auto& [site, type] : typed.analysis.modules.front().bindings) {
+    for (const auto& [site, type] : typed.analysis.modules.front().bindings.entries()) {
         if (std::holds_alternative<nex::ExprId>(site)) {
             all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
         }

@@ -32,6 +32,7 @@ using nex::analysis::detail::Context;
 using nex::analysis::detail::declare_types;
 using nex::analysis::detail::FnTypes;
 using nex::analysis::detail::make_context;
+using nex::analysis::detail::meets_constraints;
 using nex::analysis::detail::ParamConstraints;
 using nex::names::SymbolId;
 
@@ -148,6 +149,23 @@ TEST(AnalysisConstraints, TheConstraintsOfAParameterAreFoundOnce) {
     EXPECT_EQ(first.interfaces.size(), 2U);
 }
 
+// Only a walker knows which types are Copy: in a context that none has registered with, no type is.
+TEST(AnalysisConstraints, WithoutAWalkerNoTypeMeetsCopy) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("fn f<T: Copy, U: Ordered>(take x: T, take y: U) {}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    const auto meets = [&context](std::uint32_t index) {
+        const std::optional<SymbolId> parameter = context.queries.declared(
+            nex::names::ModuleId{.index = 0}, nex::names::SymbolKind::generic_param,
+            nex::FnId{.index = 0}, index);
+        return parameter &&
+               meets_constraints(context, context.result.types.of(TypeKind::u8), *parameter);
+    };
+    EXPECT_FALSE(meets(0));
+    EXPECT_TRUE(meets(1));
+}
+
 // The signatures of an interface are typed with its generic parameters, by method symbol, and are
 // not among the functions that a call can name.
 TEST(AnalysisConstraints, TheSignaturesOfAnInterfaceAreKept) {
@@ -164,7 +182,8 @@ TEST(AnalysisConstraints, TheSignaturesOfAnInterfaceAreKept) {
     ASSERT_TRUE(interface.has_value());
     const std::vector<SymbolId> methods = context.queries.interface_methods(*interface);
     ASSERT_EQ(methods.size(), 2U);
-    EXPECT_TRUE(context.declared.functions.empty());
+    EXPECT_FALSE(context.declared.functions.find(methods[0]).has_value());
+    EXPECT_FALSE(context.declared.functions.find(methods[1]).has_value());
     ASSERT_EQ(context.declared.interface_methods.size(), 2U);
 
     const FnTypes& a = context.declared.interface_methods.at(methods[0]);

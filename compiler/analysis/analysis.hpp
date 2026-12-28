@@ -3,6 +3,7 @@
 // The tables are keyed by syntax IDs, and the trees are not changed.
 #pragma once
 
+#include "analysis/binding_table.hpp"  // IWYU pragma: export
 #include "analysis/constant_table.hpp"
 #include "analysis/persistent_arrays.hpp"
 #include "analysis/sparse_runs.hpp"
@@ -27,7 +28,6 @@
 #include <string_view>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace nex::analysis {
@@ -74,13 +74,6 @@ enum class TypeKind : std::uint8_t {
 
 // The most bytes of a type that spell writes before it cuts the text with "...".
 inline constexpr std::size_t kMaxSpelledLength = 200;
-
-// An index into a TypeTable.
-struct TypeRef {
-    std::uint32_t index{};
-
-    friend auto operator<=>(const TypeRef&, const TypeRef&) = default;
-};
 
 // The type arguments of a type: a list in its TypeTable. Equal lists have one handle, and the
 // default is the empty one.
@@ -159,11 +152,11 @@ public:
     // Whether the type, or a type of the list, is a generic parameter or holds one. Found when it
     // is made.
     [[nodiscard]] bool mentions_generic(TypeRef type) const noexcept {
-        return generic_types_[type.index] != 0;
+        return holds(type, kGeneric);
     }
 
     [[nodiscard]] bool mentions_generic(ListRef list) const noexcept {
-        return generic_lists_[list.index] != 0;
+        return holds(list, kGeneric);
     }
 
     // Whether the two are one type, where error and handed_off stand for any type at every depth
@@ -174,7 +167,7 @@ public:
     // Whether an open length (none is made since slice 6) is in the type, at any depth. Found when
     // the type is interned.
     [[nodiscard]] bool has_open_length(TypeRef type) const noexcept {
-        return open_lengths_[type.index] != 0;
+        return holds(type, kOpenLength);
     }
 
     // type, with each open length replaced by the one that known has at the
@@ -197,35 +190,36 @@ public:
 
     // Whether handed_off is in the type, at any depth. Found when the type is interned.
     [[nodiscard]] bool has_handed_off(TypeRef type) const noexcept {
-        return handed_off_types_[type.index] != 0;
+        return holds(type, kHandedOff);
     }
 
     [[nodiscard]] bool has_handed_off(ListRef list) const noexcept {
-        return handed_off_lists_[list.index] != 0;
+        return holds(list, kHandedOff);
     }
 
     // Whether error is in the type, or in a type of the list, at any depth: what is wrong with it
     // is reported where it is written. Found when the type is interned.
-    [[nodiscard]] bool has_error(TypeRef type) const noexcept {
-        return error_types_[type.index] != 0;
-    }
+    [[nodiscard]] bool has_error(TypeRef type) const noexcept { return holds(type, kError); }
 
-    [[nodiscard]] bool has_error(ListRef list) const noexcept {
-        return error_lists_[list.index] != 0;
-    }
+    [[nodiscard]] bool has_error(ListRef list) const noexcept { return holds(list, kError); }
 
     // Whether a type that a literal has when nothing gives it one, i64, u64, f64 or an untyped
     // kind, is in the type, at any depth. Found when the type is interned.
     [[nodiscard]] bool has_literal_type(TypeRef type) const noexcept {
-        return literal_types_[type.index] != 0;
+        return holds(type, kLiteral);
     }
 
     // Found when the type is interned.
-    [[nodiscard]] Openness openness(TypeRef type) const noexcept { return openness_[type.index]; }
+    [[nodiscard]] Openness openness(TypeRef type) const noexcept {
+        if (holds(type, kMixed)) {
+            return Openness::mixed;
+        }
+        return holds(type, kAnyLength) ? Openness::hint : Openness::closed;
+    }
 
     // Whether the type is that of a constant made of literals: an untyped kind, or an array or an
     // Option of such a type. Found when the type is interned.
-    [[nodiscard]] bool is_untyped(TypeRef type) const noexcept { return untyped_[type.index] != 0; }
+    [[nodiscard]] bool is_untyped(TypeRef type) const noexcept { return holds(type, kUntyped); }
 
     // As the reference writes it, for messages, cut at kMaxSpelledLength: a type that shares its
     // parts spells each of them again, so the whole text can be exponentially long. Iterative.
@@ -248,6 +242,32 @@ private:
         bool list{};
     };
 
+    // The flags of a type, and of a list node: those of all that it holds, in one byte.
+    static constexpr std::uint32_t kGeneric = 1U << 0U;     // a generic parameter
+    static constexpr std::uint32_t kOpenLength = 1U << 1U;  // an open length
+    static constexpr std::uint32_t kHandedOff = 1U << 2U;   // handed_off
+    static constexpr std::uint32_t kError = 1U << 3U;       // error
+    static constexpr std::uint32_t kLiteral = 1U << 4U;     // a type of literals
+    static constexpr std::uint32_t kUntyped = 1U << 5U;     // as is_untyped; of a list, no meaning
+    static constexpr std::uint32_t kAnyLength = 1U << 6U;   // an array of any length: not closed
+    static constexpr std::uint32_t kMixed = 1U << 7U;       // kAnyLength, and not by a hint alone
+
+    [[nodiscard]] bool holds(TypeRef type, std::uint32_t flag) const noexcept {
+        return (type_flags_[type.index] & flag) != 0;
+    }
+
+    [[nodiscard]] bool holds(ListRef list, std::uint32_t flag) const noexcept {
+        return (list_flags_[list.index] & flag) != 0;
+    }
+
+    // The flags of a type that is being made, from those of its arguments.
+    [[nodiscard]] std::uint32_t flags_of(const TypeData& data) const noexcept;
+
+    // The slot of the table that holds the type, or else the free one where it goes. The slots are
+    // a power of two in number, and not all taken.
+    [[nodiscard]] std::size_t slot_of(const TypeData& data) const noexcept;
+    void grow_slots();
+
     // Records what each list node that has been made since the last call holds.
     void note_lists();
 
@@ -263,26 +283,14 @@ private:
 
     // A deque, so that interning a type invalidates no reference that get has given.
     std::deque<TypeData> types_;
-    std::map<TypeData, TypeRef> refs_;
-    PersistentArrays arguments_;      // of TypeRef indexes
-    std::vector<Openness> openness_;  // by TypeRef
-    // The flags are bytes: a std::vector<bool> is slow to read in a debug standard library.
-    std::vector<std::uint8_t> untyped_;           // by TypeRef
-    std::vector<std::uint8_t> generic_types_;     // by TypeRef
-    std::vector<std::uint8_t> open_lengths_;      // by TypeRef
-    std::vector<std::uint8_t> handed_off_types_;  // by TypeRef
-    std::vector<std::uint8_t> literal_types_;     // by TypeRef
-    std::vector<std::uint8_t> error_types_;       // by TypeRef
-    // By list node, that of the empty list first: whether each type in it is closed, and whether
-    // one of them mentions a generic parameter, has an open length, holds handed_off or
-    // holds a type of literals.
-    std::vector<std::uint8_t> closed_lists_{1};
-    std::vector<std::uint8_t> generic_lists_{0};
-    std::vector<std::uint8_t> open_length_lists_{0};
-    std::vector<std::uint8_t> handed_off_lists_{0};
-    TypeRef error_;  // that of closed, interned by its first call
-    std::vector<std::uint8_t> literal_lists_{0};
-    std::vector<std::uint8_t> error_lists_{0};
+    // The number of a type plus 1 in the slot that its hash probes to, or 0 where free.
+    std::vector<std::uint32_t> slots_;
+    // By TypeKind: the type that of gives, once it has given it.
+    std::array<CompactOptional<TypeRef>, std::to_underlying(TypeKind::generic_param) + 1> plain_;
+    PersistentArrays arguments_;               // of TypeRef indexes
+    std::vector<std::uint8_t> type_flags_;     // by TypeRef
+    std::vector<std::uint8_t> list_flags_{0};  // by list node, that of the empty list first
+    TypeRef error_;                            // that of closed, interned by its first call
     std::map<std::pair<ListRef, ListRef>, bool> compatible_lists_;  // of compatible
     // Of with_lengths and filled.
     std::map<std::tuple<TypeRef, TypeRef, Takes>, TypeRef> lengthened_types_;
@@ -312,15 +320,6 @@ struct Target {
     std::string_view builtin_member;          // views the built-in table
     TypeRef type;                             // of a conversion: the target type
 };
-
-struct ParameterSite {
-    FnId fn;
-    std::uint32_t index{};
-
-    friend auto operator<=>(const ParameterSite&, const ParameterSite&) = default;
-};
-
-using BindingSite = std::variant<StmtId, PatternId, ExprId, ParameterSite>;
 
 struct SegmentInfo {
     std::optional<Target> target;
@@ -372,7 +371,7 @@ struct ModuleTypes {
     TargetTable targets;                               // calls, members, cases, literals
     std::vector<std::optional<Target>> patterns;       // by PatternId.index: the case named
     SparseRuns<SegmentInfo> paths;                     // by ExprId.index of a PathExpr
-    std::map<BindingSite, TypeRef> bindings;
+    BindingTable bindings;
     // By ExprId.index: a call, a struct literal, a case.
     std::map<std::uint32_t, GenericUse> generic_uses;
     // By TypeId.index: a written type of a generic struct or enum, aliases included.

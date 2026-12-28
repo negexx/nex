@@ -21,6 +21,31 @@ target_link_libraries(check_command_test PRIVATE nex_cli nlohmann_json::nlohmann
 # check_command_test.
 nex_add_unit_test(package_command_test package_command_test.cpp)
 target_link_libraries(package_command_test PRIVATE nex_cli nlohmann_json::nlohmann_json)
+# nex build (slice 10). What it says depends on whether the native backend is built in, so CMake
+# writes that into a header for the test.
+if(NEX_ENABLE_LLVM)
+    set(nex_built_with_llvm true)
+    set(nex_build_refusal "nex: missing file")
+else()
+    set(nex_built_with_llvm false)
+    set(nex_build_refusal "nex: build needs the native backend")
+endif()
+file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/native_build_config.hpp" @ONLY CONTENT
+"#pragma once
+
+namespace nex_test {
+inline constexpr bool kBuiltWithLlvm = @nex_built_with_llvm@;
+}  // namespace nex_test
+")
+nex_add_unit_test(build_command_test build_command_test.cpp)
+target_include_directories(build_command_test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+target_link_libraries(build_command_test PRIVATE nex_cli)
+# The driver hands the build command to run_build, which only the nex binary itself shows.
+add_test(NAME BuildCommand.TheNexBinaryRunsBuild COMMAND ${CMAKE_COMMAND}
+    "-DNEX=$<TARGET_FILE:nex>" -DVALIDATOR= -DSCHEMA= -DNEX_ARGS=build -DEXPECT_STATUS=2
+    -DEXPECT_STDOUT=empty "-DEXPECT_STDERR=${nex_build_refusal}"
+    "-DOUT_PREFIX=${CMAKE_CURRENT_BINARY_DIR}/nex_build_refusal"
+    -P "${PROJECT_SOURCE_DIR}/tests/e2e/run_nex_check.cmake")
 # Reading the files of a package one by one or ahead by other threads (ADR 0016).
 nex_add_unit_test(package_load_parallel_test package_load_parallel_test.cpp)
 target_link_libraries(package_load_parallel_test PRIVATE nex_cli)
@@ -30,6 +55,8 @@ nex_add_unit_test(ir_print_test ir_print_test.cpp)
 target_link_libraries(ir_print_test PRIVATE nex_ir)
 nex_add_unit_test(ir_verify_test ir_verify_test.cpp)
 target_link_libraries(ir_verify_test PRIVATE nex_ir)
+nex_add_unit_test(ir_layout_test ir_layout_test.cpp)
+target_link_libraries(ir_layout_test PRIVATE nex_ir)
 # The test interpreter (tests/ir/). A run that did not stop would run past the timeout.
 add_executable(ir_eval_test ir_eval_test.cpp)
 target_link_libraries(ir_eval_test PRIVATE nex_ir_eval nex_options GTest::gtest_main)
@@ -51,6 +78,11 @@ add_executable(lower_builtins_test lower_builtins_test.cpp)
 target_link_libraries(lower_builtins_test PRIVATE nex_lower nex_ir_eval nex_options
     GTest::gtest_main)
 gtest_discover_tests(lower_builtins_test PROPERTIES TIMEOUT 60)
+# What a lowering for nex build does more: it finds main and leaves the test blocks out.
+add_executable(lower_entry_test lower_entry_test.cpp)
+target_link_libraries(lower_entry_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_entry_test PROPERTIES TIMEOUT 60)
 # The corpus in the IR. It links nex_cli for the package loader.
 add_executable(lower_corpus_test lower_corpus_test.cpp)
 target_link_libraries(lower_corpus_test PRIVATE nex_lower nex_ir_eval nex_cli
@@ -87,6 +119,11 @@ endfunction()
 # The declarations and the exact integers of the checker (slice 5, task 3).
 nex_add_analysis_test(analysis_declarations_test analysis_declarations_test.cpp)
 nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
+# The numbers, flags and spelling of types (slice 5 refactor, step 1).
+nex_add_analysis_test(analysis_types_test analysis_types_test.cpp)
+# The allocations of analyze (slice 5 refactor, step 1). It replaces the global allocation
+# functions, so it is its own executable, as alloc_count_test is.
+nex_add_analysis_test(analysis_alloc_test analysis_alloc_test.cpp alloc_counter.cpp)
 # Views in declarations and written types (slice 8, part 2).
 nex_add_analysis_test(analysis_view_headers_test analysis_view_headers_test.cpp)
 # Operators, conversions, conditions and for ranges (slice 5, task 5).
@@ -108,6 +145,8 @@ nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
 # The sparse tables of the checker.
 nex_add_analysis_test(sparse_runs_test sparse_runs_test.cpp)
+# The bindings of a module by their sites (slice 5 refactor, step 7).
+nex_add_analysis_test(binding_table_test binding_table_test.cpp)
 # The IDs that records keep without the room of a std::optional.
 nex_add_analysis_test(compact_optional_test compact_optional_test.cpp)
 # Many short lists that share one array.
