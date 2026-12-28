@@ -7,62 +7,146 @@
     {
       "id": "nat-build",
       "text": "Native preset finds LLVM 23.1.7 and links",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:51:08.734Z",
+        "run": "9459f53d-49cd-4e50-a2a2-400c49322710",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-free",
       "text": "LLVM-free presets build and pass without LLVM",
-      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \".\""
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \".\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:55:01.904Z",
+        "run": "a65cdb1f-7c5e-450d-b4c3-9a335c578cd8",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-add",
       "text": "Checked addition runs from a C host and traps on overflow",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:55:29.481Z",
+        "run": "0cb3f25e-9b04-4f1a-b4e9-0d56c165cb75",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-cmd",
       "text": "nex build links an exe or lib",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Build|Link)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Build|Link)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:56:04.775Z",
+        "run": "323c752f-3b9e-41f0-9010-19575802460e",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-tests",
       "text": "Package with test blocks builds",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeBuild\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeBuild\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:56:34.950Z",
+        "run": "06a05d3a-7cd1-4a37-8095-bec3a2b8a919",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-emit",
       "text": "Emit forms print deterministically",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeForms\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeForms\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:56:55.839Z",
+        "run": "c6b0bcc4-cdf5-41d6-827b-b89517bbb3aa",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-mode",
       "text": "Debug and release behave alike",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Agree|Main)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Agree|Main)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:58:28.727Z",
+        "run": "c1c60187-fce1-4762-ab04-f8409bed1493",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-layout",
       "text": "Layout matches LLVM and C",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLayout\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLayout\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T14:58:48.197Z",
+        "run": "49e1894a-1109-48c3-9d64-121784b4bdbd",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-agree",
       "text": "Native runs agree with the interpreter",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T15:00:07.230Z",
+        "run": "c46cf492-ddac-45de-ac36-26ba87c0f7cc",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-str",
       "text": "Bad str boundary traps range",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T15:01:16.998Z",
+        "run": "5da174f1-a434-4753-af30-992496807a06",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-main",
       "text": "Hosted main statuses and cleanup",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T15:01:41.291Z",
+        "run": "f7c3f198-aabc-4ebc-8c5b-081dc963b743",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-scope",
       "text": "Buffer and String reported as unsupported",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Unsupported|Build)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Unsupported|Build)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T15:02:03.684Z",
+        "run": "446468b2-078c-46cb-a540-4d13dbf7b1b7",
+        "commit": "6e9e32de8d08a91ad924d6272b821fa7a4ce98c5",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -1559,6 +1643,78 @@
       "action": "done",
       "key": "t25",
       "note": "d21f3e3 plus docs-only 98f13b3 and a follow-up; recorded check exit 0 (3161/3161 LLVM-free, 3432/3432 native, format-check, tidy, library-only build), run before the docs-only commits; doc review FAIL then PASS by ultraflow:reviewer"
+    },
+    {
+      "action": "verify",
+      "key": "nat-build",
+      "at": "2026-12-28T14:51:08.734Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T14:55:01.904Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-add",
+      "at": "2026-12-28T14:55:29.481Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-cmd",
+      "at": "2026-12-28T14:56:04.775Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-tests",
+      "at": "2026-12-28T14:56:34.950Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-emit",
+      "at": "2026-12-28T14:56:55.839Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-mode",
+      "at": "2026-12-28T14:58:28.727Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-layout",
+      "at": "2026-12-28T14:58:48.197Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-agree",
+      "at": "2026-12-28T15:00:07.230Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-str",
+      "at": "2026-12-28T15:01:16.998Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-main",
+      "at": "2026-12-28T15:01:41.291Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-scope",
+      "at": "2026-12-28T15:02:03.684Z",
+      "note": "passed"
     }
   ],
   "challengeRequired": true,
