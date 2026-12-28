@@ -2,7 +2,7 @@
 
 One row for every proposal. **Nothing here is binding** unless an [accepted decision record](../decisions) says so; what the language does today is in the [reference](../language/reference.md).
 
-> **In progress.** [Closures](language/closures.md), the [collection designs](api/collections/), [allocation](api/allocation/), [text](api/text/) and [system](api/system/) are in the new layout. The other links point to where each entry is now.
+> **In progress.** [Closures](language/closures.md), [ownership](language/ownership.md), [operators](language/operators.md), the [collection designs](api/collections/), [allocation](api/allocation/), [text](api/text/) and [system](api/system/) are in the new layout. The other links point to where each entry is now.
 
 **Keep** means the review found the language already has it, **P1** foundation work and **P2** follow-on work. **Core**, **Prototype**, **Later**, **Defer** and **Cut** are the feature catalogue's labels.
 
@@ -63,7 +63,7 @@ A `#` number marks one of the 42 rated features.
 | #36 [Equality operators](../language/feature-review.md#36-equality-operators-p2) | P2 | not built |
 | [Named float-to-integer conversions](../language/features.md) | Core | decided, not built |
 | [Trapping and named integer arithmetic](../language/features.md) | Core | decided, not built |
-| [Operators and conversions](../language/operator-reference.md) | not rated | proposed |
+| [Operators and conversions](language/operators.md) | not rated | proposed |
 
 ### Ownership and borrowing
 
@@ -77,7 +77,7 @@ A `#` number marks one of the 42 rated features.
 | [Unclosed written File is an error](../language/features.md) | Core | decided, not built |
 | [Inferred origins of borrowed results](../language/features.md) | Core | exists |
 | [Borrow elements; ViewMut as View](../language/features.md) | Core | decided, not built |
-| [Resource management](../language/resource-management-and-destructors.md) | not rated | proposed |
+| [Resource management](language/ownership.md) | not rated | proposed |
 | [Memory safety](../plans/memory-safety.md) | not rated | proposed |
 | #46 [items.swap(i, j)](../language/feature-review.md#46-itemsswapi-j-p2) | P2 | not built |
 

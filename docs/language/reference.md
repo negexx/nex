@@ -114,7 +114,7 @@ Read the column as the high hexadecimal digit and the row as the low digit. For 
 
 In `input[1..]` the missing upper bound is the length. With the proposed end-relative syntax, `input[^1]` requires a nonempty input and `^0` is the end boundary. A spread such as `[..a, ..b]` constructs storage and copies elements. **Draft.** A spread takes a fixed array and adds its length; a spread of anything else is rejected (NX0401), and so is one whose elements are not `Copy` (see [evaluation order](#evaluation-order)). See [collections](features.md#collections-and-views).
 
-**Decided, not implemented (ADR 0021).** `&`, `|`, `^`, `~`, `<<`, `>>` and their assignments become bitwise and shift operators, as in the [operator reference](operator-reference.md). `^n` still counts from the end at the start of a bound. A shift or bitwise operator needs parentheses when mixed with arithmetic or a different one.
+**Decided, not implemented (ADR 0021).** `&`, `|`, `^`, `~`, `<<`, `>>` and their assignments become bitwise and shift operators, as in the [operator reference](../proposals/language/operators.md). `^n` still counts from the end at the start of a bound. A shift or bitwise operator needs parentheses when mixed with arithmetic or a different one.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -1365,7 +1365,7 @@ If the second `open` fails, `first` is cleaned up before the error is returned. 
 
 ### The drop block
 
-**Decided, not implemented (ADR 0021).** A `drop { }` block in a struct is its cleanup hook, as [designed](resource-management-and-destructors.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. `drop` always runs, exactly once for every value: a `take fn close()` that releases the resource itself marks it released, for example by zeroing the handle, and `drop` checks that. No word switches `drop` off.
+**Decided, not implemented (ADR 0021).** A `drop { }` block in a struct is its cleanup hook, as [designed](../proposals/language/ownership.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. `drop` always runs, exactly once for every value: a `take fn close()` that releases the resource itself marks it released, for example by zeroing the handle, and `drop` checks that. No word switches `drop` off.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -3802,7 +3802,7 @@ x[1..2..3]                       // error: one .. per subscript
 x catch { fallback() } + 1        // error: catch sits above +, so its result is not an operand of +. Write (x catch { fallback() }) + 1
 ```
 
-**Decided, not implemented (ADR 0021).** A call argument may start with `edit`. `catch` next to an operator needs parentheses, so level 5 of the table no longer reads `a + b catch c` as `(a + b) catch c`. Bitwise and shift operators are added at one level between `+` and `catch`, with [parentheses where they mix](operator-reference.md#how-the-proposed-syntax-fits-nex), and `[value; count]` is an [array literal](#array-repeat).
+**Decided, not implemented (ADR 0021).** A call argument may start with `edit`. `catch` next to an operator needs parentheses, so level 5 of the table no longer reads `a + b catch c` as `(a + b) catch c`. Bitwise and shift operators are added at one level between `+` and `catch`, with [parentheses where they mix](../proposals/language/operators.md#how-the-proposed-syntax-fits-nex), and `[value; count]` is an [array literal](#array-repeat).
 
 #### Patterns
 

@@ -100,6 +100,34 @@ A closure holds borrows like any value that holds a view, so the existing loan r
 
 ### Collections that take a closure
 
+For example:
+
+```text
+// Nex (proposed)
+var total: u64 = 0
+orders.retain(o => o.paid)
+for o in orders { total += o.amount }
+counter.with_lock((edit n) => { n += total })
+```
+
+```rust
+// Rust
+let mut total = 0;
+orders.retain(|o| o.paid);
+for o in &orders { total += o.amount; }
+*counter.lock().unwrap() += total;
+```
+
+```cpp
+// C++23
+std::uint64_t total = 0;
+std::erase_if(orders, [](const Order& o) { return !o.paid; });
+for (const Order& o : orders) total += o.amount;
+{ std::scoped_lock lock(mutex); counter += total; }
+```
+
+`retain` and `sort_by` are not in the collection designs yet.
+
 The owner decided that `retain` (on `Buffer`, `Deque`, `Map` and `Set`, keeping the order of what remains) and `sort_by` (on an editable view) join the collections. `sort_by` takes a function that returns an `Order`: `sort_by((a, b) => a.price.compare(b.price))`. `for_each` does not join, since a `for` loop does that. The collection designs do not have these yet, and their speed is not measured.
 
 ## Compared

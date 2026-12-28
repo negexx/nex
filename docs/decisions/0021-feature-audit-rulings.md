@@ -9,7 +9,7 @@ The [feature audit](https://github.com/negexx/nex/blob/765a180/docs/reviews/feat
 
 ## Decision
 
-Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../language/operator-reference.md), [resource management and destructors](../language/resource-management-and-destructors.md), [text](../proposals/api/text/string.md) and [maps](../proposals/api/collections/map.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
+Numbers in the first column are those of the audit. The supporting designs are the [operator reference](../proposals/language/operators.md), [resource management and destructors](../proposals/language/ownership.md), [text](../proposals/api/text/string.md) and [maps](../proposals/api/collections/map.md). A design document binds only as far as a row here says. In the Supersedes column, "the reference" is the [language reference](../language/reference.md).
 
 ### Calls, names and control flow
 
@@ -51,7 +51,7 @@ Numbers in the first column are those of the audit. The supporting designs are t
 | # | Ruling | Supersedes |
 |---|---|---|
 | 10 | Package-level visibility waits. Fields and methods stay private to a file or `pub`. Functions and types already have a package level through `lib.nex` | Nothing |
-| 17 | A `drop { }` block in a struct is the cleanup hook, as in [the design](../language/resource-management-and-destructors.md#proposed-user-defined-cleanup). It cannot be called, returns nothing and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` or have single fields moved out | The reference's cleanup order, which has no user hook. ADR 0017 left a `@drop` hook out of slice 8; the hook is a block, not an attribute |
+| 17 | A `drop { }` block in a struct is the cleanup hook, as in [the design](../proposals/language/ownership.md#proposed-user-defined-cleanup). It cannot be called, returns nothing and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` or have single fields moved out | The reference's cleanup order, which has no user hook. ADR 0017 left a `@drop` hook out of slice 8; the hook is a block, not an attribute |
 | 18 | An `@export(C)` function may take `View<T>` and `ViewMut<T>`, written as pointer and length in a C header. Types C cannot express are rejected. `Ptr<T>`, `PtrMut<T>`, `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`; reading C headers may come later. The boundary needs its own design and ADR | The reference's "`unsafe`. Raw pointers have no syntax yet" and the list of attributes the first version knows |
 
 ### Generics, attributes, literals and modules

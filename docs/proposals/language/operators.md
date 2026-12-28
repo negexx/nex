@@ -1,10 +1,12 @@
-# Nex arithmetic, conversions, division, bitwise operations and shifts
+# Arithmetic, conversions and bit operations
 
-**Design reference for Claude · Proposal only · Based on origin/main at `7b0ecf5`.** This note records recommendations for discussion. The owner adopted its conversions and bit operations on 23 December 2026 and dropped `overflowing_*` ([decision 14](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). [ADR 0021](../decisions/0021-feature-audit-rulings.md) (accepted) records it. A reference change and checker work are still needed, and nothing here is implemented. Examples marked proposed describe future behavior.
+**Status:** conversions and bit operations accepted, not built; method spellings proposed · **Rating:** not rated · **Decided:** named conversions and bit operators, `overflowing_*` dropped ([ADR 0021](../../decisions/0021-feature-audit-rulings.md), rulings 14 and 41). Nothing here binds the project unless an accepted decision record says so.
 
-## Recommendation
+## What it is
 
-Keep ordinary integer arithmetic trapping in every build. Give wrapping, saturation and recoverable failure names on integer types. Give narrowing and sign-changing conversions names too. Give AND, OR, XOR, complement and shifts familiar operators, and require parentheses where they mix with other operators. Reserve new punctuation for operations that frequently combine in expressions.
+Keep ordinary integer arithmetic trapping in every build. Give wrapping, saturation and recoverable failure names on integer types. Give narrowing and sign-changing conversions names too. Give AND, OR, XOR, complement and shifts familiar operators, and require parentheses where they mix with other operators. Reserve new punctuation for operations that frequently combine in expressions. This note records recommendations for discussion. The owner adopted its conversions and bit operations on 23 December 2026 and dropped `overflowing_*` ([decision 14](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)). [ADR 0021](../../decisions/0021-feature-audit-rulings.md) (accepted) records it. A reference change and checker work are still needed, and nothing here is implemented. Examples marked proposed describe future behavior. This note was written against origin/main at `7b0ecf5`.
+
+## Nex
 
 ```nex
 // Proposed. All three expressions have an explicit purpose.
@@ -13,16 +15,46 @@ let next = state.wrapping_mul(multiplier).wrapping_add(increment)
 let kind = (header >> 4) & 0x0F
 ```
 
+## Rust
+
+```rust
+// state, multiplier and increment are u32; header is u16.
+fn demo(offset: usize, length: usize, state: u32, multiplier: u32, increment: u32, header: u16) -> (usize, u32, u16) {
+    let end = offset + length;  // panics in debug builds, wraps in release by default
+    let next = state.wrapping_mul(multiplier).wrapping_add(increment);
+    let kind = (header >> 4) & 0x0F;
+    (end, next, kind)
+}
+```
+
+## C++23
+
+```cpp
+#include <cstddef>
+#include <cstdint>
+#include <tuple>
+
+auto demo(std::size_t offset, std::size_t length, std::uint32_t state, std::uint32_t multiplier,
+          std::uint32_t increment, std::uint16_t header) {
+    const std::size_t end = offset + length;  // wraps silently
+    const std::uint32_t next = state * multiplier + increment;
+    const auto kind = static_cast<std::uint16_t>((header >> 4) & 0x0F);
+    return std::tuple{end, next, kind};
+}
+```
+
+## Design
+
 The first expression assumes a valid range. When a length comes from untrusted input, use a guard or `offset.checked_add(length)` and handle failure. The second expression intentionally cycles through a fixed width. The third extracts a field without changing its type.
 
-## What already exists
+### What already exists
 
-- The [language overview](../../Nex.md#data-representation-and-arithmetic) specifies trapping ordinary arithmetic in every build. The [feature catalogue](features.md#text-numbers-and-time) names four alternative policies. Their method spellings and result types below are proposals.
-- The [grammar](reference.md#expressions) accepts unary `-`, binary `+ - * / %` and the corresponding [compound assignments](reference.md#statements). The [operand checker](../../compiler/analysis/operators.cpp) requires matching numeric types. A literal can take its type from context. A typed `u8` plus a typed `u16` needs explicit widening. Negating an unsigned variable is invalid.
-- The [constant evaluator](../../compiler/analysis/constants.cpp) checks each typed integer operation. In `const n: u8 = 200 + 100 - 100`, the first addition fails with `NX0702`. A single out-of-range literal such as `256` for `u8` is `NX0403`. An untyped `const` is evaluated exactly and checked at each use, so `const c = 300` fails only where `c` is used as a `u8`. Bare literals differ. Where nothing expects a type, as in a comparison, they are `i64`, or `u64` when one does not fit (decision 23 makes the type `i64` whatever the value), so `comptime assert(9223372036854775807 + 1 > 0)` is `NX0702`. See [overflow and constants](reference.md#overflow-and-constants).
-- The [current punctuation rules](reference.md#punctuation-tokens) omit bitwise and shift operators. The checker also rejects `a +% b` and `a.wrapping_add(b)`. Acceptance of a runtime expression by `nex check` establishes no native execution behavior. The [roadmap](../roadmap.md#slice-sequence) separates checking, interpretation and native execution.
+- The [language overview](../../../Nex.md#data-representation-and-arithmetic) specifies trapping ordinary arithmetic in every build. The [feature catalogue](../../language/features.md#text-numbers-and-time) names four alternative policies. Their method spellings and result types below are proposals.
+- The [grammar](../../language/reference.md#expressions) accepts unary `-`, binary `+ - * / %` and the corresponding [compound assignments](../../language/reference.md#statements). The [operand checker](../../../compiler/analysis/operators.cpp) requires matching numeric types. A literal can take its type from context. A typed `u8` plus a typed `u16` needs explicit widening. Negating an unsigned variable is invalid.
+- The [constant evaluator](../../../compiler/analysis/constants.cpp) checks each typed integer operation. In `const n: u8 = 200 + 100 - 100`, the first addition fails with `NX0702`. A single out-of-range literal such as `256` for `u8` is `NX0403`. An untyped `const` is evaluated exactly and checked at each use, so `const c = 300` fails only where `c` is used as a `u8`. Bare literals differ. Where nothing expects a type, as in a comparison, they are `i64`, or `u64` when one does not fit (decision 23 makes the type `i64` whatever the value), so `comptime assert(9223372036854775807 + 1 > 0)` is `NX0702`. See [overflow and constants](../../language/reference.md#overflow-and-constants).
+- The [current punctuation rules](../../language/reference.md#punctuation-tokens) omit bitwise and shift operators. The checker also rejects `a +% b` and `a.wrapping_add(b)`. Acceptance of a runtime expression by `nex check` establishes no native execution behavior. The [roadmap](../../roadmap.md#slice-sequence) separates checking, interpretation and native execution.
 
-## Integer arithmetic
+### Integer arithmetic
 
 **Proposed API.** Let `T` be the receiver's integer type and `W` its target bit width. Arguments to arithmetic methods have type `T`. Keep the same literal and conversion rules as ordinary operators. Use the target width for `usize` and `isize`, even when the compiler runs on a different host.
 
@@ -37,17 +69,17 @@ The first expression assumes a valid range. When a length comes from untrusted i
 - `wrapping_*` returns the low `W` bits, interpreted as two's complement for signed types. Adding one to the largest `i8` gives `-128`. `saturating_*` clamps the mathematical result to the nearest representable value.
 - Keep unary `-` for signed integers and floats. Negating the minimum signed integer overflows. For signed integers the same policies extend naturally to `checked_neg()`, `wrapping_neg()` and `saturating_neg()`.
 
-Prefer compiler-recognized members in freestanding `core`. Nex [method lookup](reference.md#name-lookup) does not turn an imported free function into a method. A primitive member can express wrapping without evaluating a trapping addition first. Permit these pure operations in required constants once their operand widths are known.
+Prefer compiler-recognized members in freestanding `core`. Nex [method lookup](../../language/reference.md#name-lookup) does not turn an imported free function into a method. A primitive member can express wrapping without evaluating a trapping addition first. Permit these pure operations in required constants once their operand widths are known.
 
-### Why defer extra arithmetic operators?
+#### Why defer extra arithmetic operators?
 
 [Zig](https://ziglang.org/documentation/master/#Operators) makes a modular recurrence compact with `state *% factor +% delta`. [Rust's integer methods](https://doc.rust-lang.org/std/primitive.u32.html#method.wrapping_add) spell out the policy and also accommodate optional results and overflow flags. [C++](https://eel.is/c++draft/basic.fundamental) ties modular arithmetic to the unsigned operation type, which would make an accidental overflow in a Nex buffer size easy to miss.
 
 For Nex, the strongest case for `+%`, `-%` and `*%` is a long expression in which every intermediate result wraps. Revisit them if representative code repeatedly obscures grouping or duplicates a complex assignment target. Compare the same algorithm with methods, intermediate names and operators. Avoid introducing both spellings by default. An operator and a recognized method can both lower to one [LLVM integer add](https://llvm.org/docs/LangRef.html#add-instruction) without no-wrap flags. Actual Nex performance remains unmeasured.
 
-## Conversions
+### Conversions
 
-**Current rule.** `T(x)` accepts only a conversion that keeps every value on every target. A [narrowing, sign-changing or integer-to-float conversion](reference.md#narrowing-and-sign-changing-conversions) is rejected with `NX0403`. Keep that meaning for `T(x)`.
+**Current rule.** `T(x)` accepts only a conversion that keeps every value on every target. A [narrowing, sign-changing or integer-to-float conversion](../../language/reference.md#narrowing-and-sign-changing-conversions) is rejected with `NX0403`. Keep that meaning for `T(x)`.
 
 **Proposed.** Name the other conversions on the target type. Without them a program can read a big-endian number but cannot write one, because `u8(value >> 24)` narrows.
 
@@ -72,9 +104,9 @@ let mean = f64.nearest(total) / f64.nearest(length)
 - Float-to-integer conversion is by name ([decision 41](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)): `T.checked(f)` gives `.none` for a fraction, a value out of range, an infinity or NaN; `T.saturating(f)` drops the fraction, stops at the limits and gives 0 for NaN. Rounding is written first, as in `u32.checked(f.round())`. `f32.nearest(x)` narrows `f64`.
 - The constant evaluator accepts only `T(x)` calls today, so these need support in required constants.
 
-## Division and remainder
+### Division and remainder
 
-**Recommendation.** Carry the current [constant semantics](../../tests/unit/analysis_constants_test.cpp) through to execution. Integer `/` truncates toward zero. A nonzero `%` result has the dividend's sign. For a representable quotient, the mathematical identity is `a = (a / b) * b + a % b`.
+**Recommendation.** Carry the current [constant semantics](../../../tests/unit/analysis_constants_test.cpp) through to execution. Integer `/` truncates toward zero. A nonzero `%` result has the dividend's sign. For a representable quotient, the mathematical identity is `a = (a / b) * b + a % b`.
 
 | Signed inputs | `a / b` | `a % b` | `a.div_floor(b)` | `a.div_ceil(b)` | `a.rem_euclid(b)` |
 |---|---:|---:|---:|---:|---:|
@@ -93,11 +125,11 @@ let mean = f64.nearest(total) / f64.nearest(length)
 | `7` divided by `3` | `2`, remainder `1` | `checked_div` returns `.some(2)`, `checked_div_exact` returns `.none` |
 | `6` divided by `3` | `2`, remainder `0` | `checked_div_exact` returns `.some(2)` |
 
-The [exact integer evaluator](../../compiler/analysis/integer.cpp) already computes the remainder independently. For `i8`, `-128 / -1` exceeds the range while `-128 % -1` is zero. Preserve that distinction. [LLVM signed remainder](https://llvm.org/docs/LangRef.html#srem-instruction) has undefined behavior for this pair. A native implementation needs to handle it before executing that instruction. Do not copy [Rust's panic on both operations](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow) accidentally.
+The [exact integer evaluator](../../../compiler/analysis/integer.cpp) already computes the remainder independently. For `i8`, `-128 / -1` exceeds the range while `-128 % -1` is zero. Preserve that distinction. [LLVM signed remainder](https://llvm.org/docs/LangRef.html#srem-instruction) has undefined behavior for this pair. A native implementation needs to handle it before executing that instruction. Do not copy [Rust's panic on both operations](https://doc.rust-lang.org/reference/expressions/operator-expr.html#overflow) accidentally.
 
-**Floating point needs a separate rule.** The current [trap table](reference.md#traps-and-runtime-failure) says zero divisors trap without qualifying the type. The constant tests accept `1.0 / 0.0` as positive infinity and `-7.5 % 2.0` as `-1.5`. Recommend explicitly limiting the integer trap rule to integers. For floats, preserve IEEE 754 division and truncating `fmod`-style remainder, including NaN for `0.0 / 0.0` and remainder by zero. Leave NaN payload guarantees and relaxed floating-point optimizations to a separate decision.
+**Floating point needs a separate rule.** The current [trap table](../../language/reference.md#traps-and-runtime-failure) says zero divisors trap without qualifying the type. The constant tests accept `1.0 / 0.0` as positive infinity and `-7.5 % 2.0` as `-1.5`. Recommend explicitly limiting the integer trap rule to integers. For floats, preserve IEEE 754 division and truncating `fmod`-style remainder, including NaN for `0.0 / 0.0` and remainder by zero. Leave NaN payload guarantees and relaxed floating-point optimizations to a separate decision.
 
-## Bitwise operators
+### Bitwise operators
 
 **Proposed.** Operate on fixed-width integer bit patterns. Both binary operands must have the same type after contextual literal typing. Preserve width and signedness. Exclude booleans, floats, enums and pointers. For operations whose answer depends on width, require a concrete integer type from the operand or the surrounding context. Avoid guessing a width for an untyped complement.
 
@@ -118,7 +150,7 @@ flags ^= mask
 
 Evaluate both operands left to right. Keep `!`, `&&` and `||` for boolean logic. Only short-circuit boolean operators may skip the right operand here. Use named operations for rotations, population count, leading and trailing zeros, bit reversal and byte swapping. For an all-zero word, both zero counts should return its width.
 
-## Shift operators
+### Shift operators
 
 **Proposed.** Use `<<`, `>>`, `<<=` and `>>=`. The left operand determines the result type and width. A shift count measures a distance, so allow a different type from the word. Recommend `usize` for counts to match indexing and let a literal take that type. A typed `u8` count needs `usize(count)`. A negative literal cannot be a `usize`.
 
@@ -139,7 +171,7 @@ The distinction is deliberate. A shift moves bits within a word. Multiplication 
 
 Check the full count before any narrowing. For example, narrowing `256` to an eight-bit count first would incorrectly turn an invalid shift into a shift by zero. A CPU's masking behavior cannot define Nex semantics. [LLVM shifts](https://llvm.org/docs/LangRef.html#shl-instruction) also require an in-range count for a defined result.
 
-## How the proposed syntax fits Nex
+### How the proposed syntax fits Nex
 
 Preserve the relative precedence of every existing operator. Proposed binding order runs from tightest to loosest.
 
@@ -154,7 +186,7 @@ Preserve the relative precedence of every existing operator. Proposed binding or
 | 7 | `== != < <= > >=` |
 | 8–9 | `&&`, then `\|\|` |
 
-**Parentheses when mixing.** A shift or bitwise operator has no precedence against arithmetic or against a different shift or bitwise operator. Without parentheses, its operand may be a binary expression only when that expression uses the same operator. Call, subscript and prefix operators still bind first. Comparisons, `&&` and `||` bind more loosely, so they need no parentheses. An operator before `catch` needs them ([decision 6](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)); an operator after the fallback is an open point of [ADR 0021](../decisions/0021-feature-audit-rulings.md#open-points).
+**Parentheses when mixing.** A shift or bitwise operator has no precedence against arithmetic or against a different shift or bitwise operator. Without parentheses, its operand may be a binary expression only when that expression uses the same operator. Call, subscript and prefix operators still bind first. Comparisons, `&&` and `||` bind more loosely, so they need no parentheses. An operator before `catch` needs them ([decision 6](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions)); an operator after the fallback is an open point of [ADR 0021](../../decisions/0021-feature-audit-rulings.md#open-points).
 
 | Expression | Result |
 |---|---|
@@ -183,11 +215,11 @@ read_flags() catch (a | b) // grouping shown; see the open point on operators af
 
 - `data[^1]` still counts from the end. `data[i ^ j]` uses binary XOR. At the start of a bound, `^` introduces the entire bound expression. Use `data[^(i ^ j)]` for clarity.
 - `read() catch |err| fallback(err)` retains its capture. A single bar between operands means OR. Two adjacent bars retain short-circuit disjunction.
-- `Option<View<u8>>` closes two type arguments. In `let x: Option<View<u8>>= value`, the last three characters before the space close two arguments and assign. In `x >>= 1`, they shift and assign. Preserve the existing [contextual angle bracket rule](reference.md#punctuation-tokens).
-- Follow [ADR 0005](../decisions/0005-statement-continuation.md) for line breaks. A completed nested type must still end a line. As a conservative exception, keep a trailing `>>` like a trailing `>` outside parentheses and brackets. Break a long right shift inside parentheses. Keep the closing bar of a capture distinct from an infix continuation. A prefix `~` follows the rule for `!`.
-- Preserve [evaluation order](reference.md#evaluation-order). In `words[next()] <<= amount()`, evaluate and bounds-check the target once, read its value, evaluate the count, perform the checked operation, then write. A failed bounds check skips `amount()`. An invalid count prevents the write.
+- `Option<View<u8>>` closes two type arguments. In `let x: Option<View<u8>>= value`, the last three characters before the space close two arguments and assign. In `x >>= 1`, they shift and assign. Preserve the existing [contextual angle bracket rule](../../language/reference.md#punctuation-tokens).
+- Follow [ADR 0005](../../decisions/0005-statement-continuation.md) for line breaks. A completed nested type must still end a line. As a conservative exception, keep a trailing `>>` like a trailing `>` outside parentheses and brackets. Break a long right shift inside parentheses. Keep the closing bar of a capture distinct from an infix continuation. A prefix `~` follows the rule for `!`.
+- Preserve [evaluation order](../../language/reference.md#evaluation-order). In `words[next()] <<= amount()`, evaluate and bounds-check the target once, read its value, evaluate the count, perform the checked operation, then write. A failed bounds check skips `amount()`. An invalid count prevents the write.
 
-## Questions for a design review
+## Open
 
 1. Should counts use `usize` or accept any unsigned integer? Compare a byte-sized packet field, a loop index and a literal before relaxing the one-type rule.
 2. Is discarding outgoing bits the right default for left shifts? Compare packet packing with checked size computation. If both workloads need loss detection, evaluate a separately named exact operation.
@@ -195,4 +227,4 @@ read_flags() catch (a | b) // grouping shown; see the open point on operators af
 4. Is a `match` on `T.checked(x)` too heavy when the caller knows the value fits? Compare real `usize`-to-`u32` uses before adding a trapping form.
 5. Which rounding methods exist on floats? Decision 41 uses `f.round()` and settles the saturating form.
 
-The examples above are intended as review cases. For the proposed [checked guarantees](../plans/safety-and-effects.md#checked-guarantees), distinguish a potentially trapping operation from its operands. Wrapping addition itself cannot trap, but `buffer[i].wrapping_add(1)` still depends on a valid index. A proof that a shift count is below the word width removes only that count check.
+The examples above are intended as review cases. For the proposed [checked guarantees](../../plans/safety-and-effects.md#checked-guarantees), distinguish a potentially trapping operation from its operands. Wrapping addition itself cannot trap, but `buffer[i].wrapping_add(1)` still depends on a valid index. A proof that a shift count is below the word width removes only that count check.
