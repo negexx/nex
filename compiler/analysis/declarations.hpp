@@ -7,6 +7,8 @@
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -14,6 +16,7 @@
 #include <set>
 #include <span>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -36,6 +39,48 @@ struct FnTypes {
     Receiver receiver = Receiver::none;
 };
 
+// The signatures of the functions and methods with a body, sorted by symbol. The symbols are given
+// when the table is made, so a signature stays where it is while others are set.
+class FnTable {
+public:
+    FnTable() = default;
+
+    // functions: each one once, in ascending order.
+    explicit FnTable(std::vector<names::SymbolId> functions)
+        : functions_{std::move(functions)}, types_(functions_.size()) {}
+
+    // The signature, or nullopt for a symbol that has none, or none yet.
+    [[nodiscard]] auto find(this auto&& self, names::SymbolId function) noexcept {
+        using Types = std::remove_reference_t<decltype(*self.types_.front())>;
+        const std::size_t place = self.place_of(function);
+        std::optional<std::reference_wrapper<Types>> found;
+        if (place < self.types_.size()) {
+            if (auto& held = self.types_[place]) {
+                found.emplace(*held);
+            }
+        }
+        return found;
+    }
+
+    // Gives the function its signature, in place of one that it had. Throws std::out_of_range for a
+    // symbol that the table was not made for.
+    void set(names::SymbolId function, FnTypes types) {
+        types_.at(place_of(function)) = std::move(types);
+    }
+
+private:
+    // The place of the function, or the number of them where it is not one.
+    [[nodiscard]] std::size_t place_of(names::SymbolId function) const noexcept {
+        const auto found = std::ranges::lower_bound(functions_, function);
+        return found != functions_.end() && *found == function
+                   ? static_cast<std::size_t>(found - functions_.begin())
+                   : functions_.size();
+    }
+
+    std::vector<names::SymbolId> functions_;
+    std::vector<std::optional<FnTypes>> types_;  // parallel to functions_
+};
+
 // What the declarations say, for the later stages.
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map and std::deque allocate when moved
 struct DeclaredTypes {
@@ -44,7 +89,7 @@ struct DeclaredTypes {
     // By SymbolId: a parameter, a field, a self, a constant annotation, the target of a type
     // alias, and a struct or enum itself (generic ones over their own parameters).
     std::vector<std::optional<TypeRef>> symbols;
-    std::map<names::SymbolId, FnTypes> functions;              // by function or method
+    FnTable functions;
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;  // by enum case
     // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
     // are not in functions: a call of one is not a call of an implementation.

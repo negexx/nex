@@ -1,6 +1,7 @@
 #include "analysis/context.hpp"
 
 #include "analysis/analysis.hpp"
+#include "analysis/declarations.hpp"
 #include "analysis/sparse_runs.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/lexer.hpp"
@@ -15,6 +16,7 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <format>
 #include <functional>
 #include <optional>
@@ -75,6 +77,29 @@ void order_diagnostics(Context& context) {
     return context.muted != 0 ? context.held : context.reports;
 }
 
+// The symbols of the functions, and of the methods of structs and impls, in ascending order. The
+// methods of impls are numbered after every other one, so this is not the order of declaration.
+[[nodiscard]] std::vector<names::SymbolId>
+functions_with_bodies(const names::Package& package, const names::Resolution& resolution) {
+    std::vector<names::SymbolId> functions;
+    functions.reserve(std::ranges::fold_left(
+        package.modules, std::size_t{}, [](std::size_t count, const names::ParsedModule& parsed) {
+            return count + parsed.tree.fn_count();
+        }));
+    for (std::uint32_t at = 0; at < resolution.symbols.size(); ++at) {
+        const names::Symbol& symbol = resolution.symbols[at];
+        const bool function =
+            symbol.kind == names::SymbolKind::function && std::holds_alternative<FnId>(symbol.site);
+        // The site of a method of an interface is a SigId.
+        const bool method = symbol.kind == names::SymbolKind::method &&
+                            std::holds_alternative<MemberId>(symbol.site);
+        if (function || method) {
+            functions.push_back(names::SymbolId{.index = at});
+        }
+    }
+    return functions;
+}
+
 }  // namespace
 
 Context make_context(const SourceMap& map, const names::Package& package,
@@ -91,10 +116,9 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .mismatches = {},
                     .unfixed = {},
                     .uncopied = {},
-                    .computed_length = {},
+                    .walker = {},
                     .units = {},
                     .pending = {},
-                    .resolve_units = {},
                     .unreached_arms = {},
                     .mistyped_lengths = {},
                     .failed_length = {},
@@ -102,8 +126,9 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .constraints = {},
                     .conformances = {},
                     .uses = {},
-                    .copyable = {},
-                    .drops = {}};
+                    .drops = {},
+                    .type_steps = {},
+                    .type_arguments = {}};
     // Who reads the finished tables cannot intern, and may have to name a type that they leave
     // open, or that of a length, which a range with no bound has nowhere else.
     static_cast<void>(context.result.types.of(TypeKind::handed_off));
@@ -116,11 +141,14 @@ Context make_context(const SourceMap& map, const names::Package& package,
             .targets = TargetTable{parsed.tree.expr_count()},
             .patterns = std::vector<std::optional<Target>>(parsed.tree.pattern_count()),
             .paths = SparseRuns<SegmentInfo>{parsed.tree.expr_count()},
-            .bindings = {},
+            .bindings = BindingTable{{.statements = parsed.tree.stmt_count(),
+                                      .patterns = parsed.tree.pattern_count(),
+                                      .functions = parsed.tree.fn_count()}},
             .generic_uses = {},
             .generic_types = {}});
         context.declared.written.emplace_back(parsed.tree.type_count());
     }
+    context.declared.functions = FnTable{functions_with_bodies(package, resolution)};
     context.declared.symbols.resize(resolution.symbols.size());
     context.early.pending.resize(resolution.symbols.size());
     context.early.unchecked.resize(resolution.symbols.size());

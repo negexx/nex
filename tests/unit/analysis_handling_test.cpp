@@ -286,6 +286,58 @@ TEST(AnalysisHandling, ATestBlockHandlesItsResults) {
     expect_functions("test \"t\" {\nlet r = g()\nexpect.error(r, .bad)\n}", {});
 }
 
+// ----- One body after another -----
+
+// Two bodies with the same names: what one leaves behind is nothing to the next.
+TEST(AnalysisHandling, ABodyKeepsNothingOfTheBodyBeforeIt) {
+    constexpr std::string_view kHandles{"let r = g()\nvar s = g()\n_ = s\n_ = r\ns = r\n_ = s\n"};
+    constexpr std::string_view kDrops{"let r = g()\nvar s = g()\ns = g()\n_ = s\n"};
+    // kDrops: s is assigned over on its third line, and r is dropped at its first.
+    expect_functions(std::format("fn one() {{\n{}}}\nfn two() {{\n{}}}", kHandles, kDrops),
+                     {9, 11});
+    expect_functions(std::format("fn two() {{\n{}}}\nfn one() {{\n{}}}", kDrops, kHandles), {1, 3});
+}
+
+TEST(AnalysisHandling, AMemberOfAResultIsReportedInEachBody) {
+    constexpr std::string_view kReads{"let r = g()\n_ = r.value\n"};
+    constexpr std::string_view kHandles{"let r = g()\n_ = r\n"};
+    expect_functions(std::format("fn one() {{\n{0}}}\nfn two() {{\n{0}}}", kReads), {2, 6});
+    expect_functions(std::format("fn one() {{\n{}}}\nfn two() {{\n{}}}", kReads, kHandles), {2});
+    expect_functions(std::format("fn one() {{\n{}}}\nfn two() {{\n{}}}", kHandles, kReads), {6});
+}
+
+// The same with loops, branches, arms that no value reaches and members, whatever is kept of them.
+TEST(AnalysisHandling, ABodyKeepsNothingOfTheLoopsAndBranchesBeforeIt) {
+    constexpr std::string_view kHandles{"var r = g()\nfor i in 0..2 {\nfor k in 0..2 {\n_ = r\n"
+                                        "r = g()\n}\n}\n_ = r\n"
+                                        "_ = match m {\n_ => 0,\n.a => match g() { _ => 1 }\n}\n"
+                                        "if c {\nreturn\n}\n"};
+    // Reported: the assignment in the loop, the access of s, and t where a path drops it.
+    constexpr std::string_view kDrops{"var r = g()\nfor i in 0..2 {\nr = g()\n}\n_ = r\n"
+                                      "let s = g()\n_ = s.value\n"
+                                      "let t = g()\nif c {\n_ = t\n}\n"};
+    expect_functions(std::format("fn one(c: bool, m: M) {{\n{}}}\nfn two(c: bool, m: M) {{\n{}}}",
+                                 kHandles, kDrops),
+                     {20, 24, 25});
+    expect_functions(std::format("fn two(c: bool, m: M) {{\n{}}}\nfn one(c: bool, m: M) {{\n{}}}",
+                                 kDrops, kHandles),
+                     {3, 7, 8});
+}
+
+// The blocks inside a block come before the bindings that follow them, and names are found all the
+// same.
+TEST(AnalysisHandling, BindingsBeforeInAndAfterNestedBlocks) {
+    expect_rows({
+        {.lines = {"let a = g()", "if c {", "let b = g()", "_ = b", "}", "let d = g()", "if c {",
+                   "let e = g()", "}", "_ = d", "_ = a"},
+         .reported = {7}},
+        {.lines = {"let r = g()", "if c {", "let r = g()", "}", "_ = r"}, .reported = {2}},
+        {.lines = {"let r = g()", "match m {", ".a => {", "_ = r", "}", ".b => {", "let t = r", "}",
+                   "}", "let s = g()", "_ = s"},
+         .reported = {6}},
+    });
+}
+
 // ----- A member of a Result (R11) -----
 
 TEST(AnalysisHandling, AResultHasNoMember) {

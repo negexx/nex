@@ -130,7 +130,7 @@ const DeclarationPositions& positions_of(Context& context, SymbolId declaration)
 // The constraint of the parameter that the type misses, or nothing where it meets them all.
 [[nodiscard]] std::optional<std::string_view> missed(Context& context, TypeRef type,
                                                      const ParamConstraints& wanted) {
-    if (wanted.copy && !(context.copyable && context.copyable(type))) {
+    if (wanted.copy && !(context.walker && context.walker->get().copyable(type))) {
         return "Copy";
     }
     if (wanted.ordered) {

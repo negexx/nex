@@ -6,6 +6,7 @@ add_library(nex_analysis STATIC
     aggregates.cpp
     analyze.cpp
     arrays.cpp
+    block_endings.cpp
     calls.cpp
     components.cpp
     conditions.cpp
@@ -13,7 +14,9 @@ add_library(nex_analysis STATIC
     constant_table.cpp
     constants.cpp
     constraints.cpp
+    containment.cpp
     context.cpp
+    copy_types.cpp
     declarations.cpp
     exhaustiveness.cpp
     expressions.cpp
@@ -34,6 +37,7 @@ add_library(nex_analysis STATIC
     instances.cpp
     integer.cpp
     literals.cpp
+    member_tables.cpp
     needs.cpp
     operators.cpp
     ownership/cleanup.cpp
@@ -57,6 +61,7 @@ add_library(nex_analysis STATIC
     types.cpp
     units.cpp
     view_headers.cpp
-    walker.cpp)
+    walker.cpp
+    written_types.cpp)
 target_include_directories(nex_analysis PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 target_link_libraries(nex_analysis PUBLIC nex_names nex_frontend nex_support nex_options)

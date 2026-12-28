@@ -1,6 +1,6 @@
-// throws, ?, throw, catch and the return forms (slice 5 spec, Results, throw and return; R9), and
-// whether a block can complete. Which of these a body takes is in Body. ?, throw and return report
-// nothing in the initializer of a constant: what is not constant there is the mistake.
+// throws, ?, throw, catch and the return forms (slice 5 spec, Results, throw and return; R9).
+// Which of these a body takes is in Body. ?, throw and return report nothing in the initializer of
+// a constant: what is not constant there is the mistake.
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
@@ -31,29 +31,6 @@ namespace {
 
 using names::SymbolKind;
 
-// How a statement completes, by the statements that it holds.
-enum class Ending : std::uint8_t { always, never, if_all, if_any };
-
-// The value that a statement takes as it is, so that a match there is run with the statement.
-[[nodiscard]] std::optional<ExprId> value_of(const StmtData& data) noexcept {
-    if (const auto* statement = std::get_if<ExprStmt>(&data)) {
-        return statement->expr;
-    }
-    if (const auto* discard = std::get_if<Discard>(&data)) {
-        return discard->expr;
-    }
-    if (const auto* binding = std::get_if<Binding>(&data)) {
-        return binding->init;
-    }
-    if (const auto* constant = std::get_if<ConstStmt>(&data)) {
-        return constant->init;
-    }
-    if (const auto* assignment = std::get_if<Assignment>(&data)) {
-        return assignment->value;
-    }
-    return std::nullopt;
-}
-
 // A match and a catch pass a place on from their arms and from the handler: appends those, and is
 // false for any other expression. An arm or a handler that is a block is appended too, and is no
 // place.
@@ -72,101 +49,7 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
     return false;
 }
 
-// A match completes when one of its arms that a value reaches does: a block when its statements do,
-// another match when one of its arms does, and any other expression always. Appends the blocks of
-// those arms to parts.
-[[nodiscard]] Ending match_ending(const SyntaxTree& syntax, const Context& context,
-                                  names::ModuleId module, ExprId expr, std::vector<StmtId>& parts) {
-    std::vector<ExprId> stack{expr};
-    while (!stack.empty()) {
-        const ExprData& data = syntax.expr(stack.back()).data;
-        stack.pop_back();
-        if (const auto* paren = std::get_if<Paren>(&data)) {
-            stack.push_back(paren->inner);
-        } else if (const auto* match = std::get_if<Match>(&data)) {
-            for (const Arm arm : syntax.list(match->arms)) {
-                if (!context.unreached_arms.contains({module.index, arm.body.index})) {
-                    stack.push_back(arm.body);
-                }
-            }
-        } else if (const auto* block = std::get_if<BlockExpr>(&data)) {
-            parts.push_back(block->block);
-        } else {
-            return Ending::always;
-        }
-    }
-    return Ending::if_any;
-}
-
-// Appends to parts the statements that decide how this one completes.
-[[nodiscard]] Ending ending_of(const SyntaxTree& syntax, const Context& context,
-                               names::ModuleId module, StmtId at, std::vector<StmtId>& parts) {
-    const StmtData& data = syntax.stmt(at).data;
-    if (std::holds_alternative<Return>(data) || std::holds_alternative<Throw>(data)) {
-        return Ending::never;
-    }
-    if (const auto* block = std::get_if<BlockStmt>(&data)) {
-        const auto statements = syntax.list(block->statements);
-        parts.insert(parts.end(), statements.begin(), statements.end());
-        return Ending::if_all;
-    }
-    if (const auto* branch = std::get_if<If>(&data); branch != nullptr && branch->else_branch) {
-        parts.push_back(branch->then_block);
-        parts.push_back(*branch->else_branch);
-        return Ending::if_any;
-    }
-    // A match ends a path where every arm does. One inside a larger expression is not looked for:
-    // such a match has no value, which no operator or parameter of a concrete type takes.
-    if (const std::optional<ExprId> value = value_of(data)) {
-        return match_ending(syntax, context, module, *value, parts);
-    }
-    return Ending::always;
-}
-
 }  // namespace
-
-bool Walker::completes_normally(names::ModuleId module, StmtId block) {
-    const SyntaxTree& syntax_tree = tree(context_, module);
-    std::vector<std::optional<bool>>& known = completes_[module.index];
-    std::vector<StmtId> stack{block};
-    std::vector<StmtId> parts;
-    while (!stack.empty()) {
-        const StmtId at = stack.back();
-        if (known[at.index]) {
-            stack.pop_back();
-            continue;
-        }
-        parts.clear();
-        const Ending ending = ending_of(syntax_tree, context_, module, at, parts);
-        bool waits = false;
-        for (const StmtId part : parts) {
-            if (!known[part.index]) {
-                stack.push_back(part);
-                waits = true;
-            }
-        }
-        if (waits) {
-            continue;
-        }
-        const auto completes = [&known](StmtId part) { return known[part.index].value_or(true); };
-        switch (ending) {
-            case Ending::always:
-                known[at.index] = true;
-                break;
-            case Ending::never:
-                known[at.index] = false;
-                break;
-            case Ending::if_all:
-                known[at.index] = std::ranges::all_of(parts, completes);
-                break;
-            case Ending::if_any:
-                known[at.index] = std::ranges::any_of(parts, completes);
-                break;
-        }
-        stack.pop_back();
-    }
-    return known[block.index].value_or(true);
-}
 
 // ----- What is written -----
 
@@ -462,7 +345,7 @@ std::pair<TypeRef, TypeRef> Walker::caught_types(ExprId caught) {
 
 void Walker::bind_error(ExprId expr, TypeRef type) {
     Context& context = context_;
-    tables().bindings.insert_or_assign(expr, type);
+    tables().bindings.set(expr, type);
     if (const auto local = context.queries.declared(body_.module, SymbolKind::local, expr)) {
         context.declared.symbols[local->index] = type;
     }
@@ -472,7 +355,7 @@ void Walker::bind_error(ExprId expr, TypeRef type) {
 void Walker::check_handler_block(ExprId handler, StmtId block, TypeRef success) {
     const TypeKind kind = kind_of(success);
     if (is_unknown(kind) || kind == TypeKind::void_type ||
-        !completes_normally(body_.module, block)) {
+        !endings_.completes(body_.module, block)) {
         return;
     }
     // A type parameter is never void, so a block that completes gives no value of it either.
