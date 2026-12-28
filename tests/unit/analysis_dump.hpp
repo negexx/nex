@@ -250,7 +250,7 @@ namespace analysis_fixture {
                                type(segments[at].type), target(segments[at].target));
         }
     }
-    for (const auto& [site, bound] : tables.bindings) {
+    for (const auto& [site, bound] : tables.bindings.entries()) {
         if (const auto* stmt = std::get_if<nex::StmtId>(&site)) {
             out += std::format("binding stmt #{}", stmt->index);
         } else if (const auto* pattern = std::get_if<nex::PatternId>(&site)) {

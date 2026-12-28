@@ -7,7 +7,6 @@
 #include "analysis/needs.hpp"
 #include "analysis/view_headers.hpp"
 #include "analysis/walker.hpp"
-#include "frontend/syntax.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
@@ -26,12 +25,6 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
     for (;;) {
         detail::Context context = detail::make_context(map, package, resolution, options);
         detail::Walker walker{context, learned};
-        context.computed_length = [&walker](names::ModuleId module, ExprId length,
-                                            detail::Placement placement) {
-            return walker.array_length(module, length, placement);
-        };
-        context.resolve_units = [&walker] { walker.resolve_lengths(); };
-        context.copyable = [&walker](TypeRef type) { return walker.copyable(type); };
         detail::declare_types(context);
         // Plan decision D6: after a diagnostic at a signature place, no body, module constant or
         // comptime assert is checked.

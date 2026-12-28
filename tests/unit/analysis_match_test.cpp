@@ -124,7 +124,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations = k
 // The types of the pattern bindings of the first module, spelled, in PatternId order.
 [[nodiscard]] std::vector<std::string> binding_types(const Typed& typed) {
     std::vector<std::string> all;
-    for (const auto& [site, type] : typed.analysis.modules.front().bindings) {
+    for (const auto& [site, type] : typed.analysis.modules.front().bindings.entries()) {
         if (std::holds_alternative<nex::PatternId>(site)) {
             all.push_back(typed.analysis.types.spell(type, typed.checked.resolution));
         }

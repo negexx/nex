@@ -119,7 +119,7 @@ inline void scan_module(OpenScan& scan, const nex::analysis::ModuleTypes& module
             note_type(scan, segment.type, "path", at);
         }
     }
-    for (const auto& [site, bound] : module.bindings) {
+    for (const auto& [site, bound] : module.bindings.entries()) {
         note_type(scan, bound, "binding", 0);
     }
     for (const auto* table : {&module.generic_uses, &module.generic_types}) {

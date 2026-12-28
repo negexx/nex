@@ -119,6 +119,11 @@ endfunction()
 # The declarations and the exact integers of the checker (slice 5, task 3).
 nex_add_analysis_test(analysis_declarations_test analysis_declarations_test.cpp)
 nex_add_analysis_test(analysis_integer_test analysis_integer_test.cpp)
+# The numbers, flags and spelling of types (slice 5 refactor, step 1).
+nex_add_analysis_test(analysis_types_test analysis_types_test.cpp)
+# The allocations of analyze (slice 5 refactor, step 1). It replaces the global allocation
+# functions, so it is its own executable, as alloc_count_test is.
+nex_add_analysis_test(analysis_alloc_test analysis_alloc_test.cpp alloc_counter.cpp)
 # Views in declarations and written types (slice 8, part 2).
 nex_add_analysis_test(analysis_view_headers_test analysis_view_headers_test.cpp)
 # Operators, conversions, conditions and for ranges (slice 5, task 5).
@@ -140,6 +145,8 @@ nex_add_analysis_test(flat_map_test flat_map_test.cpp)
 nex_add_analysis_test(persistent_arrays_test persistent_arrays_test.cpp)
 # The sparse tables of the checker.
 nex_add_analysis_test(sparse_runs_test sparse_runs_test.cpp)
+# The bindings of a module by their sites (slice 5 refactor, step 7).
+nex_add_analysis_test(binding_table_test binding_table_test.cpp)
 # The IDs that records keep without the room of a std::optional.
 nex_add_analysis_test(compact_optional_test compact_optional_test.cpp)
 # Many short lists that share one array.

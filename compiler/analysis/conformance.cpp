@@ -117,7 +117,7 @@ struct Lookup {
 
 // The signature of a built-in member for one receiver type, in the terms of FnTypes. "T" is the
 // element of the receiver, and a result with an element is made of it (see
-// Walker::builtin_signature).
+// MemberTables::builtin_signature).
 [[nodiscard]] Method built_in_method(Context& context, TypeRef receiver,
                                      const names::BuiltinMember& member) {
     TypeTable& types = context.result.types;
@@ -179,7 +179,8 @@ struct Lookup {
         }
         // A member that gives the element out needs a Copy one (G5).
         if (built_in->element == "T" && context.result.types.arity(type) != 0 &&
-            !(context.copyable && context.copyable(context.result.types.argument(type, 0)))) {
+            !(context.walker &&
+              context.walker->get().copyable(context.result.types.argument(type, 0)))) {
             return {.method = std::nullopt, .why = "needs an element that is `Copy`"};
         }
         return {.method = built_in_method(context, type, *built_in), .why = {}};

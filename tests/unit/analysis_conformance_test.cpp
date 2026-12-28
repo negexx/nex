@@ -5,6 +5,7 @@
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis_fixture.hpp"
+#include "frontend/syntax.hpp"
 #include "names/queries.hpp"
 #include "names/resolution.hpp"
 #include "names_fixture.hpp"
@@ -516,6 +517,36 @@ TEST_F(ConformanceQueries, ABuiltInMemberImplementsAMethod) {
     EXPECT_EQ(close->kind, TargetKind::builtin_member);
     EXPECT_EQ(close->builtin_member, "close");
     EXPECT_FALSE(close->symbol.has_value());
+}
+
+// `get` of a Buffer gives a copy of an element. No type is Copy in a context that no walker has
+// registered with, so `get` implements nothing there. `clear` gives no element out and does.
+TEST(AnalysisConformance, WithoutAWalkerNoBuiltInMemberGivesAnElement) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("interface Reads {\n"
+                                 "    fn get(i: usize) -> Option<u8>\n"
+                                 "}\n"
+                                 "interface Clears {\n"
+                                 "    edit fn clear()\n"
+                                 "}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    auto& types = context.result.types;
+    const TypeRef buffer =
+        types.intern(TypeData{.kind = TypeKind::buffer,
+                              .arguments = types.list(std::array{types.of(TypeKind::u8)}),
+                              .length = {},
+                              .symbol = {}});
+    const auto implements = [&](std::uint32_t interface) {
+        const auto symbol = context.queries.declared(nex::names::ModuleId{}, SymbolKind::interface,
+                                                     nex::InterfaceId{.index = interface});
+        const std::vector<SymbolId> methods =
+            context.queries.interface_methods(symbol.value_or(SymbolId{}));
+        return methods.size() == 1 && implementation(context, buffer, methods.front()).has_value();
+    };
+    EXPECT_FALSE(implements(0));
+    EXPECT_TRUE(implements(1));
 }
 
 }  // namespace
