@@ -135,6 +135,13 @@ link_object(std::span<const std::byte> object, const fs::path& output, bool exec
     return CheckRun{.status = kFailedStatus, .out = {}, .err = std::format("nex: {}\n", line)};
 }
 
+// The bytes that the emitter gives, as the text of a run.
+[[nodiscard]] std::string text_of(std::span<const std::byte> bytes) {
+    std::string text(bytes.size(), '\0');
+    std::ranges::copy(bytes, std::as_writable_bytes(std::span{text}).begin());
+    return text;
+}
+
 }  // namespace
 
 bool backend_available() noexcept { return true; }
@@ -158,6 +165,23 @@ CheckRun build_native(const ir::Module& module, const SourceMap& map, const Nati
         return failed(linked.error());
     }
     return {};
+}
+
+CheckRun print_native(const ir::Module& module, const SourceMap& map, const PrintJob& job) {
+    if (std::vector<Diagnostic> found = native::unsupported(module); !found.empty()) {
+        return finish(map, limited(std::move(found)), false);
+    }
+    const auto text = native::emit(
+        module, map,
+        {.profile = job.release ? native::Profile::release : native::Profile::debug,
+         .form = job.form == PrintForm::assembly ? native::Form::assembly : native::Form::llvm_ir,
+         .entry = module.entry.has_value(),
+         .path_prefix = job.path_prefix,
+         .probes = {}});
+    if (!text) {
+        return internal_error(text.error());
+    }
+    return CheckRun{.status = 0, .out = text_of(*text), .err = {}};
 }
 
 }  // namespace nex

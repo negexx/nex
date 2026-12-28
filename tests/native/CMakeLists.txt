@@ -243,3 +243,11 @@ target_compile_definitions(native_build_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEA
 target_link_libraries(native_build_test PRIVATE nex_cli nex_options GTest::gtest_main)
 add_dependencies(native_build_test nex nex_rt nex_lib_host)
 gtest_discover_tests(native_build_test PROPERTIES TIMEOUT 300)
+
+# nex build --emit as a process: each form is printed, and nothing is linked or written.
+add_executable(native_forms_test emit_forms_test.cpp)
+target_include_directories(native_forms_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(native_forms_test PRIVATE "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\"")
+target_link_libraries(native_forms_test PRIVATE nex_cli nex_options GTest::gtest_main)
+add_dependencies(native_forms_test nex)
+gtest_discover_tests(native_forms_test PROPERTIES TIMEOUT 300)

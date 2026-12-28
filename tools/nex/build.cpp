@@ -1,5 +1,6 @@
 #include "nex/build.hpp"
 
+#include "ir/ir.hpp"
 #include "lower/lower.hpp"
 #include "nex/backend.hpp"
 #include "nex/check.hpp"
@@ -31,52 +32,107 @@ namespace fs = std::filesystem;
 // The exit status for what is about the command and not about the source.
 constexpr int kUsageStatus = 2;
 
-constexpr std::string_view kUsageLine{"usage: nex build [--release] [-o <path>] <path>\n"};
+constexpr std::string_view kUsageLine{
+    "usage: nex build [--release] [--emit=ir|asm|llvm-ir] [-o <path>] <path>\n"};
 constexpr std::string_view kOutputOption{"-o"};
 constexpr std::string_view kReleaseOption{"--release"};
+constexpr std::string_view kEmitOption{"--emit="};
+
+// The forms that --emit prints in place of a file: the Nex IR, and the assembly or the LLVM IR.
+enum class Emit : std::uint8_t {
+    ir,
+    assembly,
+    llvm_ir,
+};
+
+// The value of --emit: the name of a form.
+[[nodiscard]] constexpr std::optional<Emit> emit_of(std::string_view text) noexcept {
+    if (text == "ir") {
+        return Emit::ir;
+    }
+    if (text == "asm") {
+        return Emit::assembly;
+    }
+    if (text == "llvm-ir") {
+        return Emit::llvm_ir;
+    }
+    return std::nullopt;
+}
 
 // The arguments of one build. The paths are views of the arguments that they were parsed from.
 struct Request {
     std::string_view path;
     std::optional<std::string_view> output;
     bool release{};
+    std::optional<Emit> emit;
 };
 
-// Parses the arguments after build: at most one --release and one -o with its path, in any order,
-// then the file. Any other arrangement fails with the reason, as one sentence.
+// Takes the option at args[at] into the request, with the value after it for -o, or gives the
+// reason it cannot be taken where it stands, as one sentence. after_file says whether the file came
+// first.
+[[nodiscard]] std::expected<void, std::string> take_option(std::span<const std::string_view> args,
+                                                           std::size_t& at, bool after_file,
+                                                           Request& request) {
+    const std::string_view argument = args[at];
+    if (argument == kOutputOption) {
+        if (request.output) {
+            return std::unexpected("-o given more than once");
+        }
+        if (after_file) {
+            return std::unexpected("-o must come before the file");
+        }
+        ++at;
+        if (at == args.size() || args[at].empty()) {
+            return std::unexpected("missing value for -o");
+        }
+        request.output = args[at];
+    } else if (argument == kReleaseOption) {
+        if (request.release) {
+            return std::unexpected("--release given more than once");
+        }
+        if (after_file) {
+            return std::unexpected("--release must come before the file");
+        }
+        request.release = true;
+    } else if (argument.starts_with(kEmitOption)) {
+        if (request.emit) {
+            return std::unexpected("--emit given more than once");
+        }
+        if (after_file) {
+            return std::unexpected("--emit must come before the file");
+        }
+        const std::string_view value = argument.substr(kEmitOption.size());
+        request.emit = emit_of(value);
+        if (!request.emit) {
+            return std::unexpected(std::format("invalid value for --emit: '{}'", value));
+        }
+    } else {
+        return std::unexpected(std::format("unknown option '{}'", argument));
+    }
+    return {};
+}
+
+// Parses the arguments after build: at most one --release, one -o with its path and one
+// --emit=<form>, in any order, then the file. --emit and -o exclude each other. Any other
+// arrangement fails with the reason, as one sentence.
 [[nodiscard]] std::expected<Request, std::string>
 parse_request(std::span<const std::string_view> args) {
     Request request;
     std::optional<std::string_view> path;
     for (std::size_t at = 0; at < args.size(); ++at) {
         const std::string_view argument = args[at];
-        if (argument == kOutputOption) {
-            if (request.output) {
-                return std::unexpected("-o given more than once");
+        if (argument.starts_with('-')) {
+            if (auto taken = take_option(args, at, path.has_value(), request); !taken) {
+                return std::unexpected(std::move(taken.error()));
             }
-            if (path) {
-                return std::unexpected("-o must come before the file");
-            }
-            ++at;
-            if (at == args.size() || args[at].empty()) {
-                return std::unexpected("missing value for -o");
-            }
-            request.output = args[at];
-        } else if (argument == kReleaseOption) {
-            if (request.release) {
-                return std::unexpected("--release given more than once");
-            }
-            if (path) {
-                return std::unexpected("--release must come before the file");
-            }
-            request.release = true;
-        } else if (argument.starts_with('-')) {
-            return std::unexpected(std::format("unknown option '{}'", argument));
         } else if (path) {
             return std::unexpected("more than one file given");
         } else {
             path = argument;
         }
+    }
+    if (request.emit && request.output) {
+        return std::unexpected("--emit cannot be used with -o");
     }
     if (!path) {
         return std::unexpected("missing file");
@@ -87,6 +143,11 @@ parse_request(std::span<const std::string_view> args) {
 
 [[nodiscard]] CheckRun refused(std::string_view reason) {
     return CheckRun{.status = kUsageStatus, .out = {}, .err = std::format("nex: {}\n", reason)};
+}
+
+// A run that prints a form and has no error.
+[[nodiscard]] CheckRun printed(std::string text) {
+    return CheckRun{.status = 0, .out = std::move(text), .err = {}};
 }
 
 // The name of the directory that the path leads to, also for "." and "pkg/". Empty for the root of
@@ -156,6 +217,16 @@ parse_request(std::span<const std::string_view> args) {
     }
     if (!lowered->diagnostics.empty()) {
         return finish(map, lowered->diagnostics, false);
+    }
+    if (request.emit == Emit::ir) {
+        return printed(ir::print(lowered->module));
+    }
+    if (request.emit) {
+        return print_native(
+            lowered->module, map,
+            {.path_prefix = path_prefix(request.path, checked.loaded.standalone),
+             .form = *request.emit == Emit::assembly ? PrintForm::assembly : PrintForm::llvm_ir,
+             .release = request.release});
     }
     // The package was read from there, so the path is one.
     const fs::path source = native_path(request.path).value_or(fs::path{});
