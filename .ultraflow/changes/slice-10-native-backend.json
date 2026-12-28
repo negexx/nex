@@ -743,14 +743,15 @@
         "tests/native/main_test.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "high",
-      "startedAt": "2026-12-27T23:28:55.806Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "fdbfa108-8c78-4af0-870a-d9b6d967d228",
+      "evidence": "9e8b262 plus review fixes; ctest Native(Agree|Main|Codegen)|BuildCommand 99/99, format-check clean; worker: LLVM-free build and 78/78, tidy clean; ultraflow:reviewer PASS, minors 1,2,3,5 fixed, 4 (untraced release trap cases) open for T24"
     },
     {
       "id": "t22",
@@ -1468,6 +1469,12 @@
       "at": "2026-12-28T00:17:44.266Z",
       "key": "t21",
       "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T00:19:43.393Z",
+      "action": "done",
+      "key": "t21",
+      "note": "9e8b262 plus review fixes; ctest Native(Agree|Main|Codegen)|BuildCommand 99/99, format-check clean; worker: LLVM-free build and 78/78, tidy clean; ultraflow:reviewer PASS, minors 1,2,3,5 fixed, 4 (untraced release trap cases) open for T24"
     }
   ],
   "challengeRequired": true,
