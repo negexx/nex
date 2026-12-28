@@ -21,11 +21,11 @@
       "text": "LLVM-free presets build and pass without LLVM",
       "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \".\"",
       "result": {
-        "status": "failed",
-        "at": "2026-12-28T20:17:31.962Z",
-        "run": "7339ecba-d413-4876-ab9d-c6c57cd6aa6d",
-        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
-        "exit": 8
+        "status": "passed",
+        "at": "2026-12-28T20:33:30.215Z",
+        "run": "6f3c6827-9b9b-43a6-bdd3-e24b1b831460",
+        "commit": "fca80cc00145827f185425610ea243bf1cf2ffd3",
+        "exit": 0
       }
     },
     {
@@ -1863,6 +1863,12 @@
       "action": "verify",
       "key": "nat-scope",
       "at": "2026-12-28T20:29:17.236Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T20:33:30.215Z",
       "note": "passed"
     }
   ],
