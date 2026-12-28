@@ -182,6 +182,20 @@ TEST_F(NativeBuild, LargeLocalsRunInBothProfiles) {
     expect_end(work() / "release.exe", {}, 3, "");
 }
 
+// The program above runs on less than the 8 MiB that nex reserves, so the header is read too.
+TEST_F(NativeBuild, AProgramReserves8MiBOfStack) {
+    write_text(work() / "small.nex", kProgram);
+    expect_built({L"-o", L"debug.exe", L"small.nex"});
+    expect_built({L"--release", L"-o", L"release.exe", L"small.nex"});
+    for (const wchar_t* const program : {L"debug.exe", L"release.exe"}) {
+        const auto read =
+            run_process(NEX_NATIVE_READOBJ, Arguments{L"--file-headers", program}, work());
+        ASSERT_TRUE(read.has_value()) << read.error();
+        EXPECT_EQ(read->status, 0U);
+        EXPECT_TRUE(read->output.contains("SizeOfStackReserve: 8388608")) << read->output;
+    }
+}
+
 TEST_F(NativeBuild, AnExportForCIsReported) {
     write_text(work() / "lib.nex", "@export(C)\npub fn size(x: u32) -> u32 { return x }\n");
     expect_refused({L"lib.nex"}, "error[NX1001]: @export is not lowered yet");

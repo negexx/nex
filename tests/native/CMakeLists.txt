@@ -253,7 +253,8 @@ target_compile_options(native_build_test PRIVATE /FIwindows.h)
 target_compile_definitions(native_build_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
     "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\""
-    "NEX_NATIVE_LIB_HOST=\"$<TARGET_OBJECTS:nex_lib_host>\"")
+    "NEX_NATIVE_LIB_HOST=\"$<TARGET_OBJECTS:nex_lib_host>\""
+    "NEX_NATIVE_READOBJ=\"${NEX_READOBJ_PROGRAM}\"")
 target_link_libraries(native_build_test PRIVATE nex_cli nex_options GTest::gtest_main)
 add_dependencies(native_build_test nex nex_rt nex_lib_host)
 gtest_discover_tests(native_build_test PROPERTIES TIMEOUT 300)
