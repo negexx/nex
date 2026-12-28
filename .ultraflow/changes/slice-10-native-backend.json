@@ -1870,8 +1870,17 @@
       "key": "nat-free",
       "at": "2026-12-28T20:33:30.215Z",
       "note": "passed"
+    },
+    {
+      "at": "2026-12-28T20:33:55.595Z",
+      "action": "review",
+      "note": "branch-reviewer (opus) on full merge-base diff at 2b3e6b6: PASS, 3 minors fixed in 33b488d; reviewer passed that commit (1 minor left: stack test matches a number prefix). Gate at 33b488d under RemoteSigned, excluding NexFrontendMeasure.WrapperPassesAPathWithSpaces: LLVM-free 3161/3161, native 3435/3435 (some skipped), format-check, tidy both builds, library-only build. 11 criteria verified under that policy; nat-free verified with owner approval in the PowerShell tool, whose process has Bypass (fails on that test under RemoteSigned). Risks: ADRs 0027-0029 proposed; kill during replacement can leave mismatched pair and .old; huge local arrays can exceed 8 MiB and are slow under --release; -o can write a .nex-named file into the source root. Rollback: revert the merge; nex check does not use the native backend."
     }
   ],
   "challengeRequired": true,
-  "approved": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26"
+  "approved": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26",
+  "branchReview": "PASS",
+  "counterexamples": "About 200 programs by an independent reviewer before the final fixes: no miscompilation, wrong trap, wrong cleanup order or source overwrite. Found: about 1 MB of locals crashed a debug build (fixed, 8 MiB reserve) and @export was ignored (fixed, NX1001 in a build), both with tests that failed first. Not re-run after those fixes.",
+  "reviewedCommit": "76371e010aae9e9730be1f478605fd56506c82bd",
+  "review": "branch-reviewer (opus) on full merge-base diff at 2b3e6b6: PASS, 3 minors fixed in 33b488d; reviewer passed that commit (1 minor left: stack test matches a number prefix). Gate at 33b488d under RemoteSigned, excluding NexFrontendMeasure.WrapperPassesAPathWithSpaces: LLVM-free 3161/3161, native 3435/3435 (some skipped), format-check, tidy both builds, library-only build. 11 criteria verified under that policy; nat-free verified with owner approval in the PowerShell tool, whose process has Bypass (fails on that test under RemoteSigned). Risks: ADRs 0027-0029 proposed; kill during replacement can leave mismatched pair and .old; huge local arrays can exceed 8 MiB and are slow under --release; -o can write a .nex-named file into the source root. Rollback: revert the merge; nex check does not use the native backend."
 }
