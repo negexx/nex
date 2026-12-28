@@ -383,7 +383,7 @@ TEST(NativeImage, RelocationWritesTheAddress) {
     EXPECT_EQ(image.bytes, bytes_of({0, 0x09, 0x07, 0x06, 0x05, 0x04, 0x03, 0x02, 0x01, 0}));
 }
 
-// ----- NativeAgreement: cases that must agree -----
+// ----- NativeAgree: cases that must agree -----
 
 // Without its tests, which use expect.
 [[nodiscard]] std::string decoder() {
@@ -553,13 +553,19 @@ constexpr std::array kGroups{
     Group{
         .name = "module_cases", .count = 1, .cases = slice9::module_cases, .lowering = with_math}};
 
-class NativeAgreement : public testing::TestWithParam<Group> {};
+[[nodiscard]] std::string test_of(const Group& group) {
+    return std::format("EveryCaseAgrees/{}", group.name);
+}
 
-TEST_P(NativeAgreement, EveryCaseAgrees) {
+// One fixture for the groups and for the tests without a group, which TEST_F declares, so that all
+// are in one suite.
+class NativeAgree : public testing::TestWithParam<Group> {};
+
+TEST_P(NativeAgree, EveryCaseAgrees) {
     EXPECT_EQ(expect_agreement(GetParam().cases(), GetParam().lowering), GetParam().count);
 }
 
-INSTANTIATE_TEST_SUITE_P(, NativeAgreement, testing::ValuesIn(kGroups),
+INSTANTIATE_TEST_SUITE_P(, NativeAgree, testing::ValuesIn(kGroups),
                          [](const auto& group) { return std::string{group.param.name}; });
 
 // ----- NativeAgree: nothing is left out of the groups -----
@@ -591,8 +597,22 @@ INSTANTIATE_TEST_SUITE_P(, NativeAgreement, testing::ValuesIn(kGroups),
     return lists;
 }
 
+// The checks of the slice run the tests of the suites NativeAgree and NativeCorpus by name, so a
+// group in another suite would be left out of them.
+TEST_F(NativeAgree, EveryGroupIsATestOfThisSuite) {
+    const testing::TestSuite* const suite = testing::UnitTest::GetInstance()->current_test_suite();
+    ASSERT_NE(suite, nullptr);
+    Strings tests;
+    for (int at = 0; at < suite->total_test_count(); ++at) {
+        tests.emplace_back(suite->GetTestInfo(at)->name());
+    }
+    for (const Group& group : kGroups) {
+        EXPECT_EQ(std::ranges::count(tests, test_of(group)), 1) << group;
+    }
+}
+
 // A function that gives cases and is in no group would run nowhere.
-TEST(NativeAgree, EveryListOfCasesIsAGroup) {
+TEST_F(NativeAgree, EveryListOfCasesIsAGroup) {
     const std::string tests = source_of_test("native/agree_test.cpp");
     Strings lists = lists_in("native/agree_cases.hpp");
     lists.append_range(lists_in("native/slice9_list.hpp"));
@@ -605,7 +625,7 @@ TEST(NativeAgree, EveryListOfCasesIsAGroup) {
 
 // Cases that another test compares would not be counted. The words are not whole here, as this
 // file is read too.
-TEST(NativeAgree, OnlyTheCountedTestsCompareCases) {
+TEST_F(NativeAgree, OnlyTheCountedTestsCompareCases) {
     for (const std::string_view file : {"native/agree_test.cpp", "native/corpus_test.cpp"}) {
         const std::string tests = source_of_test(file);
         EXPECT_EQ(times(tests, std::format("expect{}agreement(", '_')), 1U) << file;
@@ -708,14 +728,14 @@ struct FoundTest {
     return faults;
 }
 
-TEST(NativeAgree, EveryTestOfTheLoweringIsListedOnce) {
+TEST_F(NativeAgree, EveryTestOfTheLoweringIsListedOnce) {
     const std::vector<FoundTest> found = lowering_tests();
     EXPECT_GE(found.size(), 167U);
     EXPECT_EQ(faults_of(slice9::tests(), found, named_cases()), Strings{});
 }
 
 // A copy that no entry names would be of a test that is gone.
-TEST(NativeAgree, EveryCopiedProgramIsListed) {
+TEST_F(NativeAgree, EveryCopiedProgramIsListed) {
     const std::vector<slice9::Listed> list = slice9::tests();
     for (const std::string& name : named_cases()) {
         if (name.contains(": Lower")) {
@@ -739,11 +759,11 @@ constexpr std::string_view kTwoTests{"TEST(Lower, Runs) {\n    run(made);\n}\n\n
     return faults_of(list, tests_in(std::string{source}), {"some_cases", "some_cases: one"});
 }
 
-TEST(NativeAgree, AListOfTestsThatIsRightHasNoFaults) {
+TEST_F(NativeAgree, AListOfTestsThatIsRightHasNoFaults) {
     EXPECT_EQ(faults_with(two_listed(), kTwoTests), Strings{});
 }
 
-TEST(NativeAgree, FindsATestThatIsNotListedOrTwice) {
+TEST_F(NativeAgree, FindsATestThatIsNotListedOrTwice) {
     EXPECT_EQ(faults_with(two_listed(),
                           std::format("{}TEST(Lower, More) {{\n    run(made);\n}}\n", kTwoTests)),
               Strings{"Lower.More is listed 0 times"});
@@ -752,13 +772,13 @@ TEST(NativeAgree, FindsATestThatIsNotListedOrTwice) {
     EXPECT_EQ(faults_with(twice, kTwoTests), Strings{"Lower.Runs is listed 2 times"});
 }
 
-TEST(NativeAgree, FindsAnEntryOfNoTest) {
+TEST_F(NativeAgree, FindsAnEntryOfNoTest) {
     std::vector<slice9::Listed> stale = two_listed();
     stale.push_back({.test = "Lower.Gone", .native = {}, .why_not = slice9::kBuffer});
     EXPECT_EQ(faults_with(stale, kTwoTests), Strings{"Lower.Gone is no test"});
 }
 
-TEST(NativeAgree, FindsAnEntryWithoutItsCaseOrReason) {
+TEST_F(NativeAgree, FindsAnEntryWithoutItsCaseOrReason) {
     std::vector<slice9::Listed> list = two_listed();
     list.front().native = {"some_cases: another"};
     EXPECT_EQ(faults_with(list, kTwoTests),
@@ -767,7 +787,7 @@ TEST(NativeAgree, FindsAnEntryWithoutItsCaseOrReason) {
     EXPECT_EQ(faults_with(list, kTwoTests), Strings{"Lower.Runs has no case and no reason"});
 }
 
-TEST(NativeAgree, FindsATestThatRunsAProgramAfterAll) {
+TEST_F(NativeAgree, FindsATestThatRunsAProgramAfterAll) {
     std::vector<slice9::Listed> list = two_listed();
     list.front() = {.test = "Lower.Runs", .native = {}, .why_not = slice9::kNoRun};
     EXPECT_EQ(faults_with(list, kTwoTests),
@@ -790,11 +810,11 @@ constexpr std::array kProfiles{Profile::debug, Profile::release};
     return found;
 }
 
-TEST(NativeAgree, FindsNothingBetweenOneSourceAndItself) {
+TEST_F(NativeAgree, FindsNothingBetweenOneSourceAndItself) {
     EXPECT_EQ(found_between(cases::kControl, cases::kControl), Strings{});
 }
 
-TEST(NativeAgree, FindsAWrongResult) {
+TEST_F(NativeAgree, FindsAWrongResult) {
     EXPECT_EQ(found_between("fn a(n: u8) -> u8 { return n }\n"
                             "fn b(n: u8) -> u8 { return n / 3 }\n"
                             "fn f(n: u8) -> u8 { return a(n) - b(n) }\n",
@@ -803,7 +823,7 @@ TEST(NativeAgree, FindsAWrongResult) {
                        "end: native code gives 6, expected 3"}));
 }
 
-TEST(NativeAgree, FindsAWrongOrderOfEvents) {
+TEST_F(NativeAgree, FindsAWrongOrderOfEvents) {
     EXPECT_EQ(found_between("fn a(n: u8) -> u8 { return n }\n"
                             "fn b(n: u8) -> u8 { return n / 3 }\n"
                             "fn f(n: u8) -> u8 { return 9 / (b(n) * a(n) / 9) }\n",
@@ -815,7 +835,7 @@ TEST(NativeAgree, FindsAWrongOrderOfEvents) {
 }
 
 // The kind of a trap and each end of its range count.
-TEST(NativeAgree, FindsAWrongTrap) {
+TEST_F(NativeAgree, FindsAWrongTrap) {
     const auto expecting = [](std::string_view end) {
         return cases::leaf_case("control", cases::kControlTrap, "main.g", {number(9)}, end);
     };
@@ -836,7 +856,7 @@ TEST(NativeAgree, FindsAWrongTrap) {
     EXPECT_EQ(disagreements(expecting(right), other, interpreted).size(), 2U);
 }
 
-TEST(NativeAgree, FindsAWrongStorage) {
+TEST_F(NativeAgree, FindsAWrongStorage) {
     const Case of = cases::leaf_case("control", cases::kControl, "main.a", {number(9)}, "9");
     const NativeOutcome right{.end = "9", .events = {"called main.a"}, .storage = {}};
     NativeOutcome wrong = right;
@@ -850,7 +870,7 @@ TEST(NativeAgree, FindsAWrongStorage) {
 
 // The files of a program that still runs cannot be removed. Release code finds the result without
 // the loop, so only debug code runs on.
-TEST(NativeAgree, ARunPastItsLimitLeavesNoProcess) {
+TEST_F(NativeAgree, ARunPastItsLimitLeavesNoProcess) {
     const std::string_view source{"fn f(n: u64) -> u64 {\n"
                                   "    var all: u64 = 0\n"
                                   "    for i in 0..n { all = i }\n"
@@ -870,7 +890,7 @@ TEST(NativeAgree, ARunPastItsLimitLeavesNoProcess) {
 }
 
 // Endless recursion ends in the system's stack overflow, which is no trap of Nex.
-TEST(NativeAgree, ACrashIsNotATrap) {
+TEST_F(NativeAgree, ACrashIsNotATrap) {
     const std::string_view source{"fn f(n: u64) -> u64 { return f(n) + 1 }\n"};
     const Case of = cases::leaf_case("deep", source, "main.f", {number(1)}, "");
     const Made made = lower_fixture::made_one(std::string{source});
@@ -880,7 +900,7 @@ TEST(NativeAgree, ACrashIsNotATrap) {
 }
 
 // A probe that is wrong is a fault that emit names, not a symbol that is quietly renamed.
-TEST(NativeAgree, AProbeNeedsAFunctionAndASymbolOfItsOwn) {
+TEST_F(NativeAgree, AProbeNeedsAFunctionAndASymbolOfItsOwn) {
     const Made made = lower_fixture::made_one("fn f() -> u8 { return 1 }\n");
     const auto error_of = [&made](std::uint32_t function, std::string symbol) {
         return emit(made.lowered.module, made.typed.checked.map,
@@ -911,7 +931,7 @@ void set_environment(const char* name, const std::string& value) {
 
 // Opens and closes are counted from 0, also those that fail. An open that fails is no event and
 // takes no number, and a close that fails is one.
-TEST(NativeAgree, TheScriptedRuntimeRecordsFilesAndFailsWhatTheScriptSays) {
+TEST_F(NativeAgree, TheScriptedRuntimeRecordsFilesAndFailsWhatTheScriptSays) {
     const nex_test::TempDirectory directory;
     const std::string events = directory.file("events.txt");
     set_environment(kEventsVariable, events);
