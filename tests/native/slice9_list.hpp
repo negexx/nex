@@ -1404,14 +1404,14 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
                                "TheTextIsTheSameEveryTime", "ModuleOrderDoesNotChangeTheText"}));
     all.append_range(
         left_out("LowerEntry", kNoRun,
-                 {"TheThreeSignatures", "AnAliasOfI32IsAStatus", "MainMayBeInAnyModule",
-                  "APackageWithoutMainIsALibrary", "AWrittenVoidIsNoResult",
-                  "AnErrorTypeWithNoIrLeavesNoEntry", "AMethodNamedMainIsNoMain",
-                  "AnotherSignatureIsRejected", "AGenericMainIsRejected",
-                  "ASecondMainIsRejectedAndNamesTheFirst", "MainBesideALibraryModuleIsRejected",
-                  "TheLimitCountsEveryKindOfReport", "TestBlocksAreLeftOut",
-                  "ThePayloadDecoderHasNoTestFunction", "OnlyABuildLooksForMain",
-                  "TheVerifierChecksTheEntry"}));
+                 {"EachExportIsReportedForABuildOnly", "TheThreeSignatures",
+                  "AnAliasOfI32IsAStatus", "MainMayBeInAnyModule", "APackageWithoutMainIsALibrary",
+                  "AWrittenVoidIsNoResult", "AnErrorTypeWithNoIrLeavesNoEntry",
+                  "AMethodNamedMainIsNoMain", "AnotherSignatureIsRejected",
+                  "AGenericMainIsRejected", "ASecondMainIsRejectedAndNamesTheFirst",
+                  "MainBesideALibraryModuleIsRejected", "TheLimitCountsEveryKindOfReport",
+                  "TestBlocksAreLeftOut", "ThePayloadDecoderHasNoTestFunction",
+                  "OnlyABuildLooksForMain", "TheVerifierChecksTheEntry"}));
     return all;
 }
 
