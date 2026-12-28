@@ -772,14 +772,15 @@
         "tests/unit/build_command_test.cpp"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
       "failureCost": "low",
-      "startedAt": "2026-12-28T06:28:39.233Z",
       "lastCheck": "passed",
-      "failures": 0
+      "failures": 0,
+      "revision": "4ed4e3c8-4b44-4da0-ad67-1b97f7a7e749",
+      "evidence": "ec1a6da plus review tests; ctest NativeForms|BuildCommand 20/20, format-check clean, tidy clean on the changed test; worker: LLVM-free BuildCommand passed; ultraflow:reviewer PASS, both minor test gaps closed"
     },
     {
       "id": "t23",
@@ -1489,6 +1490,12 @@
       "at": "2026-12-28T07:09:22.699Z",
       "key": "t22",
       "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T07:10:31.379Z",
+      "action": "done",
+      "key": "t22",
+      "note": "ec1a6da plus review tests; ctest NativeForms|BuildCommand 20/20, format-check clean, tidy clean on the changed test; worker: LLVM-free BuildCommand passed; ultraflow:reviewer PASS, both minor test gaps closed"
     }
   ],
   "challengeRequired": true,
