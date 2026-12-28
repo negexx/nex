@@ -92,6 +92,8 @@ private:
         bool lowerable{true};  // whether each parameter has a type of the IR
     };
 
+    // Reports each @export of the item and of its members, for a build.
+    void report_exports(names::ModuleId module, DeclId item);
     void declare_item(names::ModuleId module, DeclId id);
     void declare_members(names::ModuleId module, const std::vector<MemberId>& members,
                          bool generic_owner);
@@ -386,7 +388,7 @@ private:
     std::vector<OmittedCall> omitted_calls_;
     std::size_t visited_{};                     // how many graphs
     std::map<std::size_t, Unlowered> reports_;  // by the number of the graph
-    std::vector<Diagnostic> main_reports_;
+    std::vector<Diagnostic> build_reports_;
     std::optional<std::string> fault_;
 
     // Of the body that is being lowered.

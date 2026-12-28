@@ -74,9 +74,10 @@ void Lowerer::find_entry() {
     if (found.empty()) {
         return;
     }
+    const std::size_t earlier = build_reports_.size();
     const auto invalid = [this](Span at, std::string message,
                                 std::vector<RelatedLocation> related) {
-        main_reports_.push_back({.code = kInvalidMain,
+        build_reports_.push_back({.code = kInvalidMain,
                                  .severity = Severity::error,
                                  .message = std::move(message),
                                  .primary = at,
@@ -97,7 +98,7 @@ void Lowerer::find_entry() {
                 "`main` must be `fn main()`, `fn main() -> i32` or `fn main() throws(E)`", {});
     }
     const auto declared = declared_.find({first.module, first.fn});
-    if (main_reports_.empty() && declared != declared_.end()) {
+    if (build_reports_.size() == earlier && declared != declared_.end()) {
         // None where the error has a type with no IR, which the lowering of the body reports.
         module_.entry = declared->second.function;
     }

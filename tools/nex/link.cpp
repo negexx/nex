@@ -140,10 +140,11 @@ private:
                                       L".\\" + job.object.filename().native()};
     if (job.executable) {
         // The C runtime brings its own parts, the entry point among them. /Brepro puts a hash
-        // where the time of the link would be; a library has no time in it.
-        options.append_range(
-            std::array<std::wstring, 6>{L"/Brepro", L"/machine:x64", L"/subsystem:console",
-                                        job.runtime.native(), L"libcmt.lib", L"kernel32.lib"});
+        // where the time of the link would be; a library has no time in it. The stack is 8 MiB
+        // in place of 1 MiB, as large local values are kept on it, above all in a debug build.
+        options.append_range(std::array<std::wstring, 7>{
+            L"/Brepro", L"/machine:x64", L"/subsystem:console", L"/stack:8388608",
+            job.runtime.native(), L"libcmt.lib", L"kernel32.lib"});
     }
     if (!pdb.empty()) {
         // The program names its PDB without a folder. Unused code is left out as without a PDB,

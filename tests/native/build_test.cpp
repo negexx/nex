@@ -164,6 +164,28 @@ TEST_F(NativeBuild, TheCounterProgramRuns) {
     expect_end(work() / "counter_main.exe", {}, 0, "");
 }
 
+// About 1 MiB of local arrays, which is more than the stack that Windows gives by default.
+[[nodiscard]] std::string large_locals() {
+    std::string source{"fn main() -> i32 {\n    let a0: [u64; 8] = [1, 1, 1, 1, 1, 1, 1, 1]\n"};
+    for (int at = 1; at <= 13; ++at) {
+        source += std::format("    let a{} = [..a{}, ..a{}]\n", at, at - 1, at - 1);
+    }
+    return source + "    if a13[65535] != 1 { return 1 }\n    return 3\n}\n";
+}
+
+TEST_F(NativeBuild, LargeLocalsRunInBothProfiles) {
+    write_text(work() / "big.nex", large_locals());
+    expect_built({L"-o", L"debug.exe", L"big.nex"});
+    expect_end(work() / "debug.exe", {}, 3, "");
+    expect_built({L"--release", L"-o", L"release.exe", L"big.nex"});
+    expect_end(work() / "release.exe", {}, 3, "");
+}
+
+TEST_F(NativeBuild, AnExportForCIsReported) {
+    write_text(work() / "lib.nex", "@export(C)\npub fn size(x: u32) -> u32 { return x }\n");
+    expect_refused({L"lib.nex"}, "error[NX1001]: an @export(C) function is not lowered yet");
+}
+
 // The file has test blocks, whose built-ins have no native code.
 TEST_F(NativeBuild, ACProgramCallsThePayloadDecoder) {
     fs::copy_file(corpus_file("payload_decoder.nex"), work() / "payload_decoder.nex");

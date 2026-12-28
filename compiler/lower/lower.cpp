@@ -136,10 +136,40 @@ void Lowerer::declare_functions() {
         const names::ModuleId module{.index = at};
         for (const DeclId item : tree(module).items()) {
             const DeclId id = tree(module).declaration_of(item);
+            if (for_build_) {
+                report_exports(module, item);
+            }
             if (for_build_ && std::holds_alternative<TestDecl>(tree(module).decl(id).data)) {
                 continue;
             }
             declare_item(module, id);
+        }
+    }
+}
+
+// An export has no C symbol yet, so a build that passed one over could not be linked against.
+void Lowerer::report_exports(names::ModuleId module, DeclId item) {
+    const SyntaxTree& syntax = tree(module);
+    const auto look = [&](const auto& attributes) {
+        for (const auto& attribute : attributes) {
+            if (spelled(attribute.name) != "export") {
+                continue;
+            }
+            build_reports_.push_back(
+                {.code = kNotLowered,
+                 .severity = Severity::error,
+                 .message = "an @export(C) function is not lowered yet: a limit of this compiler, "
+                            "not a rule of the language",
+                 .primary = attribute.span,
+                 .related = {},
+                 .help = std::nullopt});
+        }
+    };
+    look(syntax.attributes_of(item));
+    if (const auto* structure =
+            std::get_if<StructId>(&syntax.decl(syntax.declaration_of(item)).data)) {
+        for (const MemberId member : syntax.list(syntax.struct_decl(*structure).members)) {
+            look(syntax.list(syntax.member(member).attributes));
         }
     }
 }
@@ -340,7 +370,7 @@ std::expected<Lowered, std::string> Lowerer::finish(std::size_t max_diagnostics)
     if (fault_) {
         return std::unexpected{std::move(*fault_)};
     }
-    std::vector<Diagnostic> found = std::move(main_reports_);
+    std::vector<Diagnostic> found = std::move(build_reports_);
     for (const Unlowered& unlowered : reports_ | std::views::values) {
         found.push_back(
             {.code = kNotLowered,

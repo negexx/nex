@@ -58,7 +58,7 @@ Mode: critical. Status: spec approved by the owner on 26 December 2026; plan app
 | The backend and the interpreter share a lowering mistake | Expected values and event orders written by hand from the reference |
 | Aliasing through result pointers | Temporaries first; cases such as `x = f(x)` in both modes |
 | Moving the load-to-lower path out of `check.cpp` changes `nex check` | Existing command and golden tests; its own commit |
-| Native stack overflow is a crash, not a Nex trap | Stated as a limit |
+| Native stack overflow is a crash, not a Nex trap | Stated as a limit. A program reserves 8 MiB (owner, 28 December 2026), and large local values can still pass it |
 | No LLVM assertions, so API misuse can be silent | Verify before and after the passes; differential tests |
 
 **Test seams.** The `nex` command, `nex::native::emit` and `unsupported`, the layout interface of `nex_ir`, the runtime's functions, and linked programs run as processes.
