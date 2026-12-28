@@ -157,7 +157,8 @@ private:
 TEST_F(NativeBuild, TheCounterProgramRuns) {
     fs::copy_file(corpus_file("counter_main.nex"), work() / "counter_main.nex");
     expect_built({L"counter_main.nex"});
-    EXPECT_EQ(names_in(work()), (Names{"counter_main.nex", "counter_main.exe"}));
+    EXPECT_EQ(names_in(work()),
+              (Names{"counter_main.nex", "counter_main.exe", "counter_main.pdb"}));
     expect_end(work() / "counter_main.exe", {}, 1, "nex: error: IoError.failed\n");
     write_text(work() / "records.bin", "record");
     expect_end(work() / "counter_main.exe", {}, 0, "");
@@ -208,9 +209,13 @@ TEST_F(NativeBuild, TheSameSourceGivesTheSameBytes) {
         const std::string extension = executable ? ".exe" : ".lib";
         write_text(work() / "a" / "src" / "one.nex", text);
         write_text(work() / "b c" / "src" / "one.nex", text);
+        // The same name in another folder, as a program names its PDB.
+        fs::create_directory(work() / "other");
         expect_built({L"a"});
-        expect_built({L"-o", L"other.out", L"b c"});
-        EXPECT_TRUE(read_text(work() / ("a" + extension)) == read_text(work() / "other.out"));
+        expect_built({L"-o", L"other/" + std::wstring{executable ? L"a.exe" : L"a.lib"}, L"b c"});
+        EXPECT_TRUE(read_text(work() / ("a" + extension)) ==
+                    read_text(work() / "other" / ("a" + extension)));
+        fs::remove_all(work() / "other");
     }
 }
 
@@ -238,8 +243,12 @@ TEST_F(NativeBuild, TheOutputIsNamedAfterThePackage) {
     };
     for (const auto& [argument, output] : kRows) {
         expect_built({std::wstring{argument}});
-        EXPECT_EQ(names_in(work()), Names{output});
+        // A program comes with its PDB.
+        const fs::path pdb = fs::path{output}.replace_extension(".pdb");
+        const bool is_program = fs::path{output}.extension() == ".exe";
+        EXPECT_EQ(names_in(work()), is_program ? (Names{output, pdb}) : Names{output});
         fs::remove(work() / output);
+        fs::remove(work() / pdb);
     }
 }
 
@@ -261,7 +270,7 @@ TEST_F(NativeBuild, AnArgumentMayHaveSpacesAndLetters) {
     expect_end(work() / (name + L".exe"), {}, 7, "");
     fs::create_directory(work() / name);
     expect_built({L"-o", name + L"/" + name, name + L".nex"});
-    EXPECT_EQ(names_in(work() / name), Names{name});
+    EXPECT_EQ(names_in(work() / name), (Names{name, name + L".pdb"}));
 }
 
 // Windows gives nex its arguments in the code page, and would put a like letter for one that the
@@ -286,7 +295,7 @@ TEST_F(NativeBuild, AnEarlierOutputIsReplaced) {
     write_text(work() / "a.nex", kProgram);
     write_text(work() / "-o.lib", "before");
     expect_built({L"-o", L"-o.lib", L"a.nex"});
-    EXPECT_EQ(names_in(work()), (Names{"a.nex", "-o.lib"}));
+    EXPECT_EQ(names_in(work()), (Names{"a.nex", "-o.lib", "-o.pdb"}));
     EXPECT_TRUE(read_text(work() / "-o.lib").starts_with("MZ"));
 }
 

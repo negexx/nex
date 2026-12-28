@@ -30,6 +30,12 @@ namespace fs = std::filesystem;
 using Fault = std::unexpected<std::string>;
 
 constexpr std::string_view kLinkerName{"lld-link.exe"};
+// The folder that a PDB names in place of the one that lld-link ran in, which is new each time.
+constexpr std::wstring_view kRecordedFolder{LR"(C:\nex)"};
+// The folder, in that of the object, where a program and its PDB are linked under their names.
+constexpr std::string_view kLinkedFolder{"linked"};
+// The first bytes of a PDB.
+constexpr std::string_view kPdbStart{"Microsoft C/C++ MSF 7.00\r\n"};
 constexpr std::wstring_view kLinkerVariable{L"NEX_LINKER"};
 // What lld-link reads besides its arguments and LIB. Options from there could change the output.
 constexpr std::array<std::wstring_view, 3> kOptionVariables{L"LINK", L"_LINK_", L"LLD_REPRODUCE"};
@@ -74,9 +80,94 @@ private:
     return job;
 }
 
+// Whether nothing is at the path, or a file that starts as a PDB does.
+[[nodiscard]] bool may_become_pdb(const fs::path& path) {
+    std::error_code ignored;
+    if (!fs::exists(path, ignored)) {
+        return true;
+    }
+    if (!is_file(path)) {
+        return false;
+    }
+    std::string start(kPdbStart.size(), '\0');
+    std::ifstream file(path, std::ios::binary);
+    file.read(start.data(), static_cast<std::streamsize>(start.size()));
+    return file.good() && start == kPdbStart;
+}
+
+// A new folder that is gone when this is, with the files that it was asked for.
+class LinkedFolder {
+public:
+    explicit LinkedFolder(fs::path path) : path_{std::move(path)} {}
+
+    ~LinkedFolder() {
+        std::error_code ignored;
+        for (const fs::path& file : files_) {
+            fs::remove(file, ignored);
+        }
+        if (made_) {
+            fs::remove(path_, ignored);
+        }
+    }
+
+    LinkedFolder(const LinkedFolder&) = delete;
+    LinkedFolder& operator=(const LinkedFolder&) = delete;
+    LinkedFolder(LinkedFolder&&) = delete;
+    LinkedFolder& operator=(LinkedFolder&&) = delete;
+
+    [[nodiscard]] bool make() {
+        std::error_code ignored;
+        made_ = fs::create_directory(path_, ignored);
+        return made_;
+    }
+
+    [[nodiscard]] fs::path file(const fs::path& name) {
+        files_.push_back(path_ / name);
+        return files_.back();
+    }
+
+private:
+    fs::path path_;
+    std::vector<fs::path> files_;
+    bool made_{};
+};
+
+// Puts a new program and its PDB in their places. Where one of the two does not go there, what was
+// at the path of the PDB is put back. The old one waits under its name, which is free.
+[[nodiscard]] std::error_code replace_both(const fs::path& staged_program, const fs::path& program,
+                                           const fs::path& staged_pdb, const fs::path& pdb,
+                                           const fs::path& aside) {
+    std::error_code error;
+    const bool had_pdb = fs::exists(pdb, error);
+    if (had_pdb) {
+        fs::rename(pdb, aside, error);
+        if (error) {
+            return error;
+        }
+    }
+    fs::rename(staged_pdb, pdb, error);
+    const bool placed = !error;
+    if (placed) {
+        fs::rename(staged_program, program, error);
+    }
+    std::error_code ignored;
+    if (!error) {
+        fs::remove(aside, ignored);
+        return error;
+    }
+    if (placed) {
+        fs::remove(pdb, ignored);
+    }
+    if (had_pdb) {
+        fs::rename(aside, pdb, ignored);
+    }
+    return error;
+}
+
 // What lld-link reads after its first argument. The object is named without its folder, which is
 // the directory of the process, because a library records the name as it is given.
-[[nodiscard]] std::vector<std::wstring> options_of(const LinkJob& job, const fs::path& output) {
+[[nodiscard]] std::vector<std::wstring> options_of(const LinkJob& job, const fs::path& output,
+                                                   const fs::path& pdb) {
     std::vector<std::wstring> options{L"/nologo", L"/out:" + output.native(),
                                       L".\\" + job.object.filename().native()};
     if (job.executable) {
@@ -85,6 +176,13 @@ private:
         options.append_range(
             std::array<std::wstring, 6>{L"/Brepro", L"/machine:x64", L"/subsystem:console",
                                         job.runtime.native(), L"libcmt.lib", L"kernel32.lib"});
+    }
+    if (!pdb.empty()) {
+        // The program names its PDB without a folder. Unused code is left out as without a PDB,
+        // and two functions with the same code stay two, so that each has its own lines.
+        options.append_range(std::array<std::wstring, 6>{
+            L"/debug", L"/pdb:" + pdb.native(), L"/pdbaltpath:%_PDB%",
+            L"/pdbsourcepath:" + std::wstring{kRecordedFolder}, L"/opt:ref", L"/opt:noicf"});
     }
     return options;
 }
@@ -125,6 +223,76 @@ write_response(const fs::path& path, std::span<const std::wstring> options) {
     return is_missing ? "a program needs the x64 libraries of the Visual Studio C++ tools and of "
                         "the Windows SDK: install both, and set LIB to their folders or unset it"
                       : "";
+}
+
+// Writes the options to the response file, and has lld-link read them as the argument names it, in
+// the directory. shown is the output, for the error.
+[[nodiscard]] std::expected<void, std::string>
+run_linker(const fs::path& linker, const LinkJob& job, std::span<const std::wstring> options,
+           const fs::path& response, const fs::path& argument, const std::string& shown) {
+    if (const auto written = write_response(response, options); !written) {
+        return Fault(std::format("{} cannot be written: its folder takes no file: {}", shown,
+                                 written.error().message()));
+    }
+    std::vector<std::wstring> arguments;
+    if (!job.executable) {
+        arguments.emplace_back(L"/lib");
+    }
+    arguments.push_back(L"@" + argument.native());
+    const std::expected<Ended, std::string> ended =
+        run_process(linker, arguments, job.object.parent_path(), kOptionVariables);
+    if (!ended) {
+        return Fault(ended.error());
+    }
+    if (ended->status != 0) {
+        return Fault(std::format("{} does not link (status {}):\n{}{}", shown, ended->status,
+                                 ended->output, help_for(ended->output)));
+    }
+    return {};
+}
+
+// A program and its PDB. A PDB records the command line and the folder of the linker, so both are
+// linked in the folder of the object under names that are the same in every build, and then copied
+// to the folder of the output.
+[[nodiscard]] std::expected<void, std::string>
+link_with_pdb(const fs::path& linker, const LinkJob& job, const std::string& name) {
+    const std::string shown = utf8_path_text(job.output);
+    const fs::path pdb = fs::path{job.output}.replace_extension(".pdb");
+    if (!may_become_pdb(pdb)) {
+        return Fault(std::format("{} is no PDB and is not replaced", utf8_path_text(pdb)));
+    }
+    const fs::path folder = job.object.parent_path();
+    LinkedFolder linked{folder / kLinkedFolder};
+    if (!linked.make()) {
+        return Fault(std::format("{} cannot be written: no folder to link in", shown));
+    }
+    const fs::path program_name = job.output.filename();
+    const fs::path pdb_name = pdb.filename();
+    const fs::path linked_program = linked.file(program_name);
+    const fs::path linked_pdb = linked.file(pdb_name);
+    const fs::path here = fs::path{"."} / kLinkedFolder;
+    const TemporaryFile response{folder / "link.rsp"};
+    if (auto done = run_linker(linker, job, options_of(job, here / program_name, here / pdb_name),
+                               response.path(), response.path().filename(), shown);
+        !done) {
+        return done;
+    }
+    const fs::path out = job.output.parent_path();
+    const TemporaryFile staged_program{out / (name + ".tmp")};
+    const TemporaryFile staged_pdb{out / (name + ".pdbtmp")};
+    std::error_code error;
+    fs::copy_file(linked_program, staged_program.path(), error);
+    if (!error) {
+        fs::copy_file(linked_pdb, staged_pdb.path(), error);
+    }
+    if (!error) {
+        error = replace_both(staged_program.path(), job.output, staged_pdb.path(), pdb,
+                             out / (name + ".old"));
+    }
+    if (error) {
+        return Fault(std::format("{} cannot be written: {}", shown, error.message()));
+    }
+    return {};
 }
 
 }  // namespace
@@ -171,32 +339,21 @@ std::expected<void, std::string> link(const LinkJob& job) {
     if (full->executable && !is_file(full->runtime)) {
         return Fault("the runtime library was not found: " + utf8_path_text(full->runtime));
     }
-    // Both are in the folder of the output, so that the second is on its volume and a rename puts
-    // it in place whole.
     std::random_device random;
     const std::string name = std::format("nex-{:08x}{:08x}", random(), random());
+    if (full->executable && full->lines) {
+        return link_with_pdb(*linker, *full, name);
+    }
+    // Both are in the folder of the output, so that the second is on its volume and a rename puts
+    // it in place whole.
     const fs::path folder = full->output.parent_path();
     const TemporaryFile response{folder / (name + ".rsp")};
     const TemporaryFile output{folder / (name + ".tmp")};
     const std::string shown = utf8_path_text(full->output);
-    if (const auto written = write_response(response.path(), options_of(*full, output.path()));
-        !written) {
-        return Fault(std::format("{} cannot be written: its folder takes no file: {}", shown,
-                                 written.error().message()));
-    }
-    std::vector<std::wstring> arguments;
-    if (!full->executable) {
-        arguments.emplace_back(L"/lib");
-    }
-    arguments.push_back(L"@" + response.path().native());
-    const std::expected<Ended, std::string> ended =
-        run_process(*linker, arguments, full->object.parent_path(), kOptionVariables);
-    if (!ended) {
-        return Fault(ended.error());
-    }
-    if (ended->status != 0) {
-        return Fault(std::format("{} does not link (status {}):\n{}{}", shown, ended->status,
-                                 ended->output, help_for(ended->output)));
+    if (auto done = run_linker(*linker, *full, options_of(*full, output.path(), {}),
+                               response.path(), response.path(), shown);
+        !done) {
+        return done;
     }
     std::error_code error;
     fs::rename(output.path(), full->output, error);

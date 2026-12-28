@@ -251,3 +251,20 @@ target_compile_definitions(native_forms_test PRIVATE "NEX_NATIVE_NEX=\"$<TARGET_
 target_link_libraries(native_forms_test PRIVATE nex_cli nex_options GTest::gtest_main)
 add_dependencies(native_forms_test nex)
 gtest_discover_tests(native_forms_test PROPERTIES TIMEOUT 300)
+
+# The line tables and the PDB of a debug build, read with the tools of the pinned LLVM.
+unset(NEX_PDBUTIL_PROGRAM CACHE)
+find_program(NEX_PDBUTIL_PROGRAM NAMES llvm-pdbutil PATHS "${LLVM_TOOLS_BINARY_DIR}"
+    NO_DEFAULT_PATH REQUIRED)
+add_executable(native_lines_test lines_test.cpp)
+target_include_directories(native_lines_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_lines_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_lines_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\""
+    "NEX_NATIVE_PDBUTIL=\"${NEX_PDBUTIL_PROGRAM}\""
+    "NEX_NATIVE_READOBJ=\"${NEX_READOBJ_PROGRAM}\"")
+target_link_libraries(native_lines_test PRIVATE nex_cli nex_options GTest::gtest_main)
+add_dependencies(native_lines_test nex nex_rt)
+gtest_discover_tests(native_lines_test PROPERTIES TIMEOUT 300)

@@ -4,7 +4,7 @@
 add_library(nex_llvm STATIC
     target.cpp symbols.cpp function.cpp values.cpp aggregates.cpp builtins.cpp
     cleanup.cpp constants.cpp traps.cpp unsupported.cpp entry.cpp optimize.cpp
-    emit.cpp)
+    lines.cpp emit.cpp)
 target_include_directories(nex_llvm PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/..")
 # The runtime's contract is included as "runtime/nex_rt.hpp".
 target_include_directories(nex_llvm PRIVATE "${PROJECT_SOURCE_DIR}")

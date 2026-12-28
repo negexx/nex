@@ -1,6 +1,7 @@
 #include "ir/ir.hpp"
 #include "ir/layout.hpp"
 #include "llvm/function.hpp"
+#include "llvm/lines.hpp"
 #include "llvm/native.hpp"
 #include "llvm/optimize.hpp"
 #include "llvm/target.hpp"
@@ -32,6 +33,7 @@
 #include <cstdlib>
 #include <expected>
 #include <memory>
+#include <optional>
 #include <ranges>
 #include <span>
 #include <string>
@@ -222,11 +224,18 @@ emit(const ir::Module& module, const SourceMap& sources, const Options& options)
                     .cleanup = ir::CleanupMemo{module},
                     .drops = {},
                     .undefined_drops = {}};
+    std::optional<LineTables> lines;
+    if (options.profile == Profile::debug) {
+        program.lines = &lines.emplace(out, sources, options.path_prefix);
+    }
     if (const Done built = build(program, options.entry); !built) {
         return std::unexpected(built.error());
     }
     if (const Done added = add_test_code(program, options); !added) {
         return std::unexpected(added.error());
+    }
+    if (lines) {
+        lines->finish();
     }
     if (const Done verified = verify(out); !verified) {
         return std::unexpected(verified.error());

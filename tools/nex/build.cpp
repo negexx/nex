@@ -187,6 +187,38 @@ parse_request(std::span<const std::string_view> args) {
            });
 }
 
+// Whether the path is that of a PDB, by its extension. Windows does not look at case, and drops the
+// dots and spaces at the end of a name.
+[[nodiscard]] bool is_named_pdb(const fs::path& path) {
+    std::string name = utf8_path_text(path);
+    name.erase(name.find_last_not_of(". ") + 1);
+    std::ranges::transform(name, name.begin(), [](char letter) {
+        return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+    });
+    return name.ends_with(".pdb");
+}
+
+// Why the output, or the PDB that comes beside a program without --release, cannot be written where
+// it would go.
+[[nodiscard]] std::optional<std::string> refusal_of(std::span<const fs::path> files,
+                                                    const fs::path& output, bool with_pdb) {
+    if (is_one_of(files, output)) {
+        return std::format("the output would replace a source: {}", utf8_path_text(output));
+    }
+    if (!with_pdb) {
+        return std::nullopt;
+    }
+    if (is_named_pdb(output)) {
+        return std::format("the program would be its own PDB, so name it without .pdb: {}",
+                           utf8_path_text(output));
+    }
+    const fs::path pdb = fs::path{output}.replace_extension(".pdb");
+    if (is_one_of(files, pdb)) {
+        return std::format("the PDB would replace a source: {}", utf8_path_text(pdb));
+    }
+    return std::nullopt;
+}
+
 // What stands before the paths inside the package in those of its sources: the directory of the
 // package, or that of a file on its own.
 [[nodiscard]] std::string path_prefix(std::string_view path, bool standalone) {
@@ -230,14 +262,15 @@ parse_request(std::span<const std::string_view> args) {
     }
     // The package was read from there, so the path is one.
     const fs::path source = native_path(request.path).value_or(fs::path{});
+    const bool executable = lowered->module.entry.has_value();
     std::expected<fs::path, std::string> output =
-        output_of(request, source, checked.loaded, lowered->module.entry.has_value());
+        output_of(request, source, checked.loaded, executable);
     if (!output) {
         return refused(output.error());
     }
-    if (is_one_of(checked.loaded.files, *output)) {
-        return refused(
-            std::format("the output would replace a source: {}", utf8_path_text(*output)));
+    if (const auto reason =
+            refusal_of(checked.loaded.files, *output, executable && !request.release)) {
+        return refused(*reason);
     }
     return build_native(lowered->module, map,
                         {.path_prefix = path_prefix(request.path, checked.loaded.standalone),

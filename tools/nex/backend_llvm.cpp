@@ -114,8 +114,9 @@ private:
     return {};
 }
 
-[[nodiscard]] std::expected<void, std::string>
-link_object(std::span<const std::byte> object, const fs::path& output, bool executable) {
+[[nodiscard]] std::expected<void, std::string> link_object(std::span<const std::byte> object,
+                                                           const fs::path& output, bool executable,
+                                                           bool lines) {
     std::expected<fs::path, std::string> made = make_folder();
     if (!made) {
         return std::unexpected(std::move(made.error()));
@@ -124,7 +125,8 @@ link_object(std::span<const std::byte> object, const fs::path& output, bool exec
     const LinkJob job{.object = file.path(),
                       .runtime = program_folder() / kRuntimeName,
                       .output = output,
-                      .executable = executable};
+                      .executable = executable,
+                      .lines = lines};
     return write_object(job.object, object).and_then([&job] { return link(job); });
 }
 
@@ -161,7 +163,7 @@ CheckRun build_native(const ir::Module& module, const SourceMap& map, const Nati
     if (!object) {
         return internal_error(object.error());
     }
-    if (const auto linked = link_object(*object, job.output, executable); !linked) {
+    if (const auto linked = link_object(*object, job.output, executable, !job.release); !linked) {
         return failed(linked.error());
     }
     return {};
