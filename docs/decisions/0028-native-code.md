@@ -1,6 +1,6 @@
 # 0028. Native code: layout, calls, traps and cleanup
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-26
 
 ## Context

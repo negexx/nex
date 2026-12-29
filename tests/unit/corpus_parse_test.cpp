@@ -9,7 +9,7 @@
 //     parser is silent on all of its files;
 //   - a fail/ case that expects NX0101 to NX0103 is a syntax program: its named file gives exactly
 //     one diagnostic, with that code, on that line, and its other files give none.
-// The corpus has 158 cases in 174 files.
+// The corpus has 159 cases in 175 files.
 #include "file_text.hpp"
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
@@ -342,15 +342,15 @@ named_file_problems(const CorpusCase& program, std::string_view text,
 
 // ----- The corpus -----
 
-TEST(Corpus, HasOneHundredFiftyEightCasesInOneHundredSeventyFourFiles) {
+TEST(Corpus, HasOneHundredFiftyNineCasesInOneHundredSeventyFiveFiles) {
     const std::vector<CorpusCase> corpus = load_corpus();
     std::size_t files = 0;
     for (const CorpusCase& program : corpus) {
         files += program.files.size();
     }
-    EXPECT_EQ(corpus.size(), 158U);
-    EXPECT_EQ(files, 174U);
-    EXPECT_EQ(std::ranges::count_if(corpus, [](const CorpusCase& c) { return c.pass; }), 50);
+    EXPECT_EQ(corpus.size(), 159U);
+    EXPECT_EQ(files, 175U);
+    EXPECT_EQ(std::ranges::count_if(corpus, [](const CorpusCase& c) { return c.pass; }), 51);
     EXPECT_EQ(std::ranges::count_if(corpus, [](const CorpusCase& c) { return !c.pass; }), 108);
 }
 

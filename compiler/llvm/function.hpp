@@ -1,8 +1,8 @@
 // The LLVM IR of the functions of a module: function.cpp has their signatures, slots, blocks and
 // calls, values.cpp the instructions that compute, aggregates.cpp places, structs, arrays, enums
 // and views, builtins.cpp the calls of built-ins, cleanup.cpp drops, constants.cpp the read-only
-// data, traps.cpp the checks and the calls of the runtime's trap, and entry.cpp the C main of a
-// program. Internal to nex_llvm and its tests.
+// data, traps.cpp the checks and the calls of the runtime's trap, entry.cpp the C main of a
+// program, and exports.cpp what C calls in a library. Internal to nex_llvm and its tests.
 //
 // Where a part of a value is comes from ir::Layouts alone. LLVM sees a value of more than two
 // scalars as bytes, so no offset or size is ever that of an LLVM struct.
@@ -138,6 +138,14 @@ void define_globals(Program& program);
 // function internal. An error that the entry gives is cleaned up and then reported by its name, and
 // the status is 1. It drops, so it comes before define_drops.
 [[nodiscard]] Done define_main(Program& program);
+
+// ----- Exports: exports.cpp -----
+
+// Defines the C function of each export of the module, which calls the Nex function. The symbol is
+// the name of the export. It comes after declare_functions and before everything else that makes a
+// symbol: LLVM renames the later one of two that have a name, and the constants, which are private,
+// have names that an export may have too.
+[[nodiscard]] Done define_exports(Program& program);
 
 // ----- Functions -----
 

@@ -1,5 +1,6 @@
 // The checks of a module, in three stages: the types, declarations and globals; the slots and
 // signatures of the functions; and their blocks. Each stage reads what the one before found sound.
+#include "ir/c_signature.hpp"
 #include "ir/ir.hpp"
 
 #include <algorithm>
@@ -362,6 +363,38 @@ void check_entry(const Module& module, std::vector<Problem>& problems) {
     if (result.kind != TypeKind::void_type && result.kind != TypeKind::i32 &&
         (result.kind != TypeKind::enumeration || !no_value(result.enumeration))) {
         fail("the entry gives no status");
+    }
+}
+
+// C calls a function by a name that it can take and by a signature that it has. The signatures of
+// the functions must be sound.
+void check_exports(const Module& module, std::vector<Problem>& problems) {
+    if (module.entry && !module.exports.empty()) {
+        problems.push_back({.message = "a module with an entry has exports"});
+    }
+    const auto is_c_name = [](std::string_view name) {
+        constexpr std::string_view kDigits{"0123456789"};
+        constexpr std::string_view kLetters{"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"};
+        return !is_reserved_c_name(name) && !kDigits.contains(name.front()) &&
+               std::ranges::all_of(name, [&](char c) {
+                   return c == '_' || kDigits.contains(c) || kLetters.contains(c);
+               });
+    };
+    std::set<std::string_view> names;
+    for (const Export& one : module.exports) {
+        const auto fail = [&](std::string_view why) {
+            problems.push_back({.message = std::format("the export {}: {}", one.name, why)});
+        };
+        if (!is_c_name(one.name)) {
+            fail("C cannot call a function by the name");
+        } else if (!names.insert(one.name).second) {
+            fail("another export has the name");
+        }
+        if (const auto signature = c_signature(module, one); !signature) {
+            fail(signature.error());
+        } else if (module.functions[one.function.index].test) {
+            fail("the function is a test");
+        }
     }
 }
 
@@ -900,6 +933,7 @@ std::vector<Problem> verify(const Module& module) {
     }
     if (problems.empty()) {
         check_entry(module, problems);
+        check_exports(module, problems);
     }
     if (!problems.empty()) {
         return problems;

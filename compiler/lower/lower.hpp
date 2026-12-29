@@ -20,7 +20,7 @@ namespace nex::lower {
 struct Options {
     std::size_t max_diagnostics{kDefaultMaxDiagnostics};  // kNoDiagnosticLimit keeps all
     // Lowers what nex build makes code of: the test blocks are left out, and main is found and
-    // checked.
+    // checked, as are the exports for C.
     bool for_build{};
 };
 
@@ -28,10 +28,12 @@ struct Options {
 struct Lowered {
     // Every function whose signature has an IR type, those that are not lowered without a body.
     ir::Module module;
-    // With for_build, first a kNotLowered for each @export, then the kInvalidMain reports: each
-    // main after the first, a main beside a library module, or else a wrong signature. Then
-    // module.entry is not set. One kNotLowered for each function with a construct that is not
-    // lowered yet, at the first one in the source, and a note where the limit left some out.
+    // With for_build, first the reports of each @export in the source: a kInvalidExport where it
+    // breaks a rule, or a kNotLowered for what is not built yet. The others are in module.exports.
+    // Then the kInvalidMain reports: each main after the first, a main beside a library module, or
+    // else a wrong signature. Then module.entry is not set. One kNotLowered for each function with
+    // a construct that is not lowered yet, at the first one in the source, and a note where the
+    // limit left some out.
     std::vector<Diagnostic> diagnostics;
 };
 

@@ -892,5 +892,124 @@ TEST(IrVerify, ADeepTypeIsAnswered) {
     EXPECT_FALSE(needs_cleanup(b.module(), plain));
 }
 
+// ----- Exports -----
+
+// Adds m.f, which takes a byte and a View<u8>, and exports it.
+[[nodiscard]] FunctionId exported_function(Builder& b, TypeId byte, TypeId result) {
+    const FunctionId f = b.function("m.f", result);
+    const SlotId x = b.slot(f, byte, "x");
+    const SlotId input = b.slot(f, b.view(byte), "input");
+    b.get(f).parameters = {x, input};
+    b.module().exports = {{.function = f, .name = "size"}};
+    return f;
+}
+
+// A module that exports m.f, which takes a byte and a View<u8> and gives a Result<usize, E>.
+struct Exported {
+    Builder b;
+    TypeId byte = b.type(TypeKind::u8);
+    TypeId usize = b.type(TypeKind::usize);
+    TypeId error =
+        b.enumeration("m.E", {{.name = "bad", .payloads = {}}, {.name = "worse", .payloads = {}}});
+    TypeId result = b.enumeration("Result<usize, m.E>", {{.name = "ok", .payloads = {usize}},
+                                                         {.name = "err", .payloads = {error}}});
+    FunctionId f = exported_function(b, byte, result);
+};
+
+// The one problem of the module; "none" without one.
+[[nodiscard]] std::string problem_of(Exported& made) {
+    const std::vector<Problem> found = verify(made.b.module());
+    EXPECT_LE(found.size(), 1U) << all(found);
+    return found.empty() ? "none" : found.front().message;
+}
+
+TEST(IrVerify, AnExportWithACSignature) {
+    Exported throwing;
+    EXPECT_EQ(problem_of(throwing), "none");
+
+    Exported plain;
+    plain.b.get(plain.f).result_type = plain.usize;
+    plain.b.get(plain.f).parameters.pop_back();
+    EXPECT_EQ(problem_of(plain), "none");
+}
+
+TEST(IrVerify, WhatIsExported) {
+    Exported absent;
+    absent.b.module().exports[0].function = {7};
+    EXPECT_EQ(problem_of(absent), "the export size: the function is not there");
+
+    Exported test;
+    test.b.get(test.f).test = true;
+    EXPECT_EQ(problem_of(test), "the export size: the function is a test");
+
+    Exported beside;
+    beside.b.module().entry = beside.b.function("m.main", beside.b.type(TypeKind::void_type));
+    EXPECT_EQ(problem_of(beside), "a module with an entry has exports");
+}
+
+TEST(IrVerify, TheNamesOfExports) {
+    for (const std::string_view name : {"", "9a", "a.b", "a b", "int", "_a", "free"}) {
+        Exported made;
+        made.b.module().exports[0].name = name;
+        EXPECT_EQ(problem_of(made),
+                  std::format("the export {}: C cannot call a function by the name", name));
+    }
+    Exported twice;
+    twice.b.module().exports.push_back({.function = twice.f, .name = "size"});
+    EXPECT_EQ(problem_of(twice), "the export size: another export has the name");
+}
+
+TEST(IrVerify, AnExportOfWhatCDoesNotHave) {
+    for (const TypeKind kind : {TypeKind::boolean, TypeKind::str, TypeKind::file}) {
+        Exported parameter;
+        parameter.b.get(parameter.f).slots[0].type = parameter.b.type(kind);
+        EXPECT_EQ(problem_of(parameter), "the export size: parameter 0 has no C type");
+
+        Exported result;
+        result.b.get(result.f).result_type = result.b.type(kind);
+        EXPECT_EQ(problem_of(result), "the export size: the result has no C type");
+    }
+    Exported wide;
+    wide.b.get(wide.f).slots[1].type = wide.b.view(wide.usize);
+    EXPECT_EQ(problem_of(wide), "the export size: parameter 1 has no C type");
+
+    Exported exclusive;
+    exclusive.b.get(exclusive.f).slots[1].type = exclusive.b.view_mut(exclusive.byte);
+    EXPECT_EQ(problem_of(exclusive), "the export size: parameter 1 has no C type");
+
+    Exported silent;
+    silent.b.get(silent.f).result_type = silent.usize;
+    EXPECT_EQ(problem_of(silent), "the export size: a view needs a status");
+}
+
+// A Result is known by its shape: ok with an integer or nothing, and err with an enum of cases
+// without payloads.
+TEST(IrVerify, AnExportWithAnotherResult) {
+    const std::string none = "the export size: the result has no C type";
+    Exported payload;
+    payload.b.module().enums[0].cases[1].payloads = {payload.byte};
+    EXPECT_EQ(problem_of(payload), none);
+
+    Exported boolean;
+    boolean.b.module().enums[1].cases[0].payloads = {boolean.b.type(TypeKind::boolean)};
+    EXPECT_EQ(problem_of(boolean), none);
+
+    Exported number;
+    number.b.module().enums[1].cases[1].payloads = {number.byte};
+    EXPECT_EQ(problem_of(number), none);
+
+    Exported empty;
+    empty.b.module().enums[1].cases[1].payloads = {};
+    EXPECT_EQ(problem_of(empty), none);
+
+    Exported bare;
+    bare.b.get(bare.f).result_type = bare.error;
+    EXPECT_EQ(problem_of(bare), none);
+
+    Exported nothing;
+    nothing.b.module().enums[1].cases[0].payloads = {};
+    EXPECT_EQ(problem_of(nothing), "none");
+}
+
 }  // namespace
 }  // namespace nex::ir::fixture

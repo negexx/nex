@@ -1,5 +1,6 @@
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/syntax_codes.hpp"
+#include "ir/c_header.hpp"
 #include "ir/ir.hpp"
 #include "llvm/native.hpp"
 #include "nex/backend.hpp"
@@ -114,19 +115,16 @@ private:
     return {};
 }
 
+// Links the object as the job says, which names neither the object nor the runtime.
 [[nodiscard]] std::expected<void, std::string> link_object(std::span<const std::byte> object,
-                                                           const fs::path& output, bool executable,
-                                                           bool lines, std::string& warning) {
+                                                           LinkJob job, std::string& warning) {
     std::expected<fs::path, std::string> made = make_folder();
     if (!made) {
         return std::unexpected(std::move(made.error()));
     }
     const TemporaryObject file{std::move(*made)};
-    const LinkJob job{.object = file.path(),
-                      .runtime = program_folder() / kRuntimeName,
-                      .output = output,
-                      .executable = executable,
-                      .lines = lines};
+    job.object = file.path();
+    job.runtime = program_folder() / kRuntimeName;
     return write_object(job.object, object).and_then([&job, &warning] {
         return link(job, &warning);
     });
@@ -165,9 +163,16 @@ CheckRun build_native(const ir::Module& module, const SourceMap& map, const Nati
     if (!object) {
         return internal_error(object.error());
     }
+    LinkJob link_job{.object = {},
+                     .runtime = {},
+                     .output = job.output,
+                     .executable = executable,
+                     .lines = !job.release};
+    if (!module.exports.empty()) {
+        link_job.header = ir::c_header(module);
+    }
     std::string warning;
-    if (const auto linked = link_object(*object, job.output, executable, !job.release, warning);
-        !linked) {
+    if (const auto linked = link_object(*object, std::move(link_job), warning); !linked) {
         return failed(linked.error());
     }
     if (!warning.empty()) {

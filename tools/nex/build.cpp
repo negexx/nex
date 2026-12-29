@@ -187,32 +187,58 @@ parse_request(std::span<const std::string_view> args) {
            });
 }
 
-// Whether the path is that of a PDB, by its extension. Windows does not look at case.
-[[nodiscard]] bool is_named_pdb(const fs::path& path) {
-    std::string name = utf8_path_text(path);
-    std::ranges::transform(name, name.begin(), [](char letter) {
+// The text of a path with the letters of ASCII in lower case: Windows does not look at case.
+[[nodiscard]] std::string lowercase_text(const fs::path& path) {
+    std::string text = utf8_path_text(path);
+    std::ranges::transform(text, text.begin(), [](char letter) {
         return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
     });
-    return name.ends_with(".pdb");
+    return text;
 }
 
-// Why the output, or the PDB that comes beside a program without --release, cannot be written where
-// it would go.
+// The file that is written beside an output, under its name with another extension.
+struct Companion {
+    std::string_view output;  // what the messages call the output
+    std::string_view name;    // and the file beside it
+    std::string_view extension;
+};
+
+constexpr Companion kPdb{.output = "program", .name = "PDB", .extension = ".pdb"};
+constexpr Companion kHeader{.output = "library", .name = "header", .extension = ".h"};
+
+// What a build of the module writes beside its output. A program without --release has a PDB, and
+// a library with exports has its C header.
+[[nodiscard]] std::optional<Companion> companion_of(const ir::Module& module, bool release) {
+    if (module.entry) {
+        return release ? std::nullopt : std::optional{kPdb};
+    }
+    return module.exports.empty() ? std::nullopt : std::optional{kHeader};
+}
+
+// Why the output, or the file that comes beside it, cannot be written where it would go.
 [[nodiscard]] std::optional<std::string> refusal_of(std::span<const fs::path> files,
-                                                    const fs::path& output, bool with_pdb) {
+                                                    const fs::path& output,
+                                                    const std::optional<Companion>& companion) {
     if (is_one_of(files, output)) {
         return std::format("the output would replace a source: {}", utf8_path_text(output));
     }
-    if (!with_pdb) {
+    if (!companion) {
         return std::nullopt;
     }
-    if (is_named_pdb(output)) {
-        return std::format("the program would be its own PDB, so name it without .pdb: {}",
+    if (lowercase_text(output).ends_with(companion->extension)) {
+        return std::format("the {} would be its own {}, so name it without {}: {}",
+                           companion->output, companion->name, companion->extension,
                            utf8_path_text(output));
     }
-    const fs::path pdb = fs::path{output}.replace_extension(".pdb");
-    if (is_one_of(files, pdb)) {
-        return std::format("the PDB would replace a source: {}", utf8_path_text(pdb));
+    const fs::path beside = fs::path{output}.replace_extension(companion->extension);
+    if (is_one_of(files, beside)) {
+        return std::format("the {} would replace a source: {}", companion->name,
+                           utf8_path_text(beside));
+    }
+    // The header includes both, so a host that looks in its folder first would not get those of C.
+    if (const std::string name = lowercase_text(beside.filename());
+        name == "stdint.h" || name == "stddef.h") {
+        return std::format("the header would hide one of C: {}", utf8_path_text(beside));
     }
     return std::nullopt;
 }
@@ -273,8 +299,8 @@ parse_request(std::span<const std::string_view> args) {
     if (error) {
         return refused(std::format("the output is no path: {}", error.message()));
     }
-    if (const auto reason =
-            refusal_of(checked.loaded.files, *output, executable && !request.release)) {
+    if (const auto reason = refusal_of(checked.loaded.files, *output,
+                                       companion_of(lowered->module, request.release))) {
         return refused(*reason);
     }
     return build_native(lowered->module, map,

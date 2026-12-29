@@ -9,7 +9,7 @@ A `struct` or `enum` declaration creates a distinct nominal type. Two identical 
 
 A `match` looks at an enum value and picks one arm. It must cover every case.
 
-The layout of a type in memory is not specified beyond that the native representation must never be treated as a portable wire layout. `@repr(C)` is the Prototype attribute for a C layout, and `nex build` does not support a C export yet.
+The layout of a type in memory is not specified beyond that the native representation must never be treated as a portable wire layout. `@repr(C)` is the Prototype attribute for a C layout, and `nex build` does not support it in a C export yet.
 
 ## Fundamental types
 

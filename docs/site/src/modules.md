@@ -343,7 +343,7 @@ pub fn double(n: u32) -> u32 {
 ```
 An attribute comes before an item or a struct member, and only `@repr(C)` and `@export(C)` are known.
 
-Any other name is `NX0301`, including `@derive`. Where a known attribute may appear and what argument it takes is not specified for this version. Ruling 27 decides fixed places for `@repr`, `@derive`, `@export` and `@extern`.
+Any other name is `NX0301`, including `@derive`. `nex build` takes `@export(C)` on a `pub` top-level function of a library and reports any other place or argument as `NX1004`; `nex check` does not check them yet. Where `@repr(C)` may appear is not specified for this version. Ruling 27 decides fixed places for `@repr`, `@derive`, `@export` and `@extern`.
 
 ### Errors
 - `NX0301`: an unknown attribute.
@@ -353,8 +353,8 @@ Any other name is `NX0301`, including `@derive`. Where a known attribute may app
 @repr(C)
 struct Header { length: u8 }
 
-@export(C) pub fn size(input: View<u8>) -> usize {
-    return input.len
+@export(C) pub fn twice(x: u32) -> u32 {
+    return x + x
 }
 ```
 
@@ -366,4 +366,4 @@ struct Header { length: u8 }
 ### In Rust and C++
 | Rust | C++23 | Difference |
 |---|---|---|
-| `#[repr(C)]`, `#[no_mangle]` | `[[...]]`, `extern "C"` | No native export is generated yet |
+| `#[repr(C)]`, `#[no_mangle]` | `[[...]]`, `extern "C"` | `nex build` exports `@export(C)` for integers and `View<u8>` only, and a view needs `throws`; `@repr(C)` is not built |

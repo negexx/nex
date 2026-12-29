@@ -229,6 +229,17 @@ using ir::eval::parts;
                    {"[3, 78, 101]"})};
 }
 
+// The decoder above, through the function that C calls.
+[[nodiscard]] inline std::vector<Case> payload_export() {
+    constexpr std::string_view kSize{"payload_export.nex_payload_size"};
+    constexpr std::string_view kPayload{"payload_export.payload"};
+    return {run_of("no input", bytes({}), "case 1(case 0)", {kSize, kPayload}, {"[]"}),
+            run_of("a body and more", bytes({3, 78, 101, 120, 255}), "case 0(3)", {kSize, kPayload},
+                   {"[3, 78, 101, 120, 255]"}),
+            run_of("a body cut short", bytes({3, 78, 101}), "case 1(case 1)", {kSize, kPayload},
+                   {"[3, 78, 101]"})};
+}
+
 [[nodiscard]] inline std::vector<Case> static_data_views() {
     constexpr std::string_view kFirst{"static_data_views.first_or_empty"};
     constexpr std::string_view kName{"static_data_views.name"};
@@ -343,6 +354,7 @@ inline constexpr std::array kPrograms{
     out_of_scope("pass/nested_read_call.nex", kNotSupported),
     built("pass/option_view_result.nex", option_view_result),
     built("pass/payload_decoder.nex", payload_decoder),
+    built("pass/payload_export.nex", payload_export),
     out_of_scope("pass/pub_import_reexport", kNotLowered),
     out_of_scope("pass/row5_try_push_fails_midway.nex", kNotSupported),
     out_of_scope("pass/row6_try_reserve_beyond_capacity.nex", kNotSupported),
