@@ -10,9 +10,9 @@
       "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:01:33.764Z",
-        "run": "7de4fbc6-83e1-4d15-810a-1bad76ffd86b",
-        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "at": "2026-12-29T19:03:30.256Z",
+        "run": "7953cd93-fb56-434b-9a89-2698ec4e3fd1",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
         "exit": 0
       }
     },
@@ -22,9 +22,9 @@
       "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:01:36.307Z",
-        "run": "66e4c35f-47cc-4ce8-b906-d36f6744313f",
-        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "at": "2026-12-29T19:03:32.368Z",
+        "run": "f7ec2362-1a04-44b5-96c0-3930f2408084",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
         "exit": 0
       }
     },
@@ -34,9 +34,9 @@
       "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:01:38.251Z",
-        "run": "3d1e8fca-5a5f-4824-ab5a-5da3a68f07cf",
-        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "at": "2026-12-29T19:03:35.063Z",
+        "run": "9f3c83e5-2b77-402e-9294-f1bd92a1b887",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
         "exit": 0
       }
     },
@@ -46,9 +46,9 @@
       "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:01:40.270Z",
-        "run": "19386721-a9ac-484d-85bd-2d5ec0dc8593",
-        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "at": "2026-12-29T19:03:38.446Z",
+        "run": "4cc4448d-6d4e-47a3-b329-577e54319146",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
         "exit": 0
       }
     },
@@ -58,9 +58,9 @@
       "check": "ctest --preset clang-cl-release -j 2 -R nex_corpus --no-tests=error",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:01:58.192Z",
-        "run": "76969edd-a6a4-4aa2-89c3-b39fe6825f8f",
-        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "at": "2026-12-29T19:04:01.560Z",
+        "run": "1b37198f-69fe-432c-814c-ab553e998e31",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
         "exit": 0
       }
     },
@@ -70,9 +70,9 @@
       "check": "ctest --preset clang-cl-native -j 2 -R \"LowerExports|NativeBuild\" --no-tests=error",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:02:11.620Z",
-        "run": "36ad4262-493a-43e4-bc7c-a1b1ba22bb87",
-        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "at": "2026-12-29T19:04:15.885Z",
+        "run": "afe0be14-8bba-451f-a047-63956e785d1f",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
         "exit": 0
       }
     },
@@ -81,10 +81,11 @@
       "text": "Format, tidy once, full suite in both configurations",
       "check": "ctest --preset clang-cl-native -j 2",
       "result": {
-        "status": "pending",
-        "at": "2026-12-29T19:02:12.006Z",
-        "run": "1b59d566-f515-4e70-bef2-ce28a2806df1",
-        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa"
+        "status": "passed",
+        "at": "2026-12-29T19:11:08.808Z",
+        "run": "402d0a0b-9b93-462e-bc08-cedd0e8f4405",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
       }
     }
   ],
@@ -615,6 +616,53 @@
       "key": "build",
       "at": "2026-12-29T19:02:11.620Z",
       "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "c-host",
+      "at": "2026-12-29T19:03:30.256Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "view-identity",
+      "at": "2026-12-29T19:03:32.368Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "zero-copy",
+      "at": "2026-12-29T19:03:35.063Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "no-alloc",
+      "at": "2026-12-29T19:03:38.446Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "rejected",
+      "at": "2026-12-29T19:04:01.560Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "build",
+      "at": "2026-12-29T19:04:15.885Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "gate",
+      "at": "2026-12-29T19:11:08.808Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-29T19:11:16.119Z",
+      "action": "review",
+      "note": "Fresh ultraflow:branch-reviewer on f64c46b: PASS, no blocker or major; its three stale-text findings fixed in cb223d6 (documents only, not re-reviewed). Criteria verified on cb223d6. Full gate on the code: format-check, whole tidy, ctest 3506/3506 clang-cl-native, 3192/3192 clang-cl-release. Risks: exports checked only by nex build; View<u8> only; C hosts built by clang-cl only; a dangling symlink at the header path is not restored on rollback. Rollback: revert the two commits; no published interface or stored data depends on them."
     }
   ],
   "challengeRequired": true,
@@ -630,5 +678,9 @@
       "note": "Owner, same reply: status codes 0/1/2/3."
     }
   ],
-  "approved": "Owner: 'Approve as recommended' to spec and plan; then 'Yes, fix them' to correcting the CTest filters and recording approval again. No commit, push or PR authority."
+  "approved": "Owner: 'Approve as recommended' to spec and plan; then 'Yes, fix them' to correcting the CTest filters and recording approval again. No commit, push or PR authority.",
+  "branchReview": "PASS",
+  "counterexamples": "By reading: null out and null view, PTRDIFF_MAX boundaries, error enums with 0, 1, 200 and 257 cases, colliding parameter names, backend-constant export names, header/library rename rollback, refused -o paths, stale marked header; none broke an invariant.",
+  "reviewedCommit": "cb223d692e3c83817103437877572dc095e985b9",
+  "review": "Fresh ultraflow:branch-reviewer on f64c46b: PASS, no blocker or major; its three stale-text findings fixed in cb223d6 (documents only, not re-reviewed). Criteria verified on cb223d6. Full gate on the code: format-check, whole tidy, ctest 3506/3506 clang-cl-native, 3192/3192 clang-cl-release. Risks: exports checked only by nex build; View<u8> only; C hosts built by clang-cl only; a dangling symlink at the header path is not restored on rollback. Rollback: revert the two commits; no published interface or stored data depends on them."
 }
