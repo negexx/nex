@@ -3,7 +3,9 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/flow/graph.hpp"
 #include "analysis/flow/modes.hpp"
+#include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -11,6 +13,7 @@
 #include <functional>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
@@ -62,6 +65,13 @@ inline void leave_out(Findings& findings, Span at) {
     if (!findings.first_left_out || at.begin < findings.first_left_out->begin) {
         findings.first_left_out = at;
     }
+}
+
+// The name of what a call calls, as the source has it.
+[[nodiscard]] inline std::string_view callee_name(const flow::Callee& callee,
+                                                  const names::Resolution& resolution) {
+    return callee.symbol ? std::string_view{names::symbol(resolution, *callee.symbol).name}
+                         : callee.name;
 }
 
 // What the types say of views, for NX0208. The arguments must outlive it.

@@ -62,12 +62,6 @@ using flow::TempId;
 
 using Events = std::span<const ValueEvent>;  // of one value, in block order
 
-[[nodiscard]] std::string_view callee_name(const flow::Callee& callee,
-                                           const names::Resolution& resolution) {
-    return callee.symbol ? std::string_view{names::symbol(resolution, *callee.symbol).name}
-                         : callee.name;
-}
-
 // Whether a move of the value may reach a use of it. Most temporaries are made and consumed once in
 // one block, and need no analysis.
 [[nodiscard]] bool may_be_misused(Events events) {
@@ -95,15 +89,13 @@ struct Misused {
 // what a batch wrote is cleared.
 class MovedAnalysis {
 public:
-    static constexpr std::size_t kBatch = 64;
-
     explicit MovedAnalysis(const Edges& edges) : edges_{edges}, blocks_(edges.successors.size()) {}
 
     // At most kBatch values; the bad uses of each, none for most.
     [[nodiscard]] std::vector<std::vector<std::size_t>> run(std::span<const Events> batch) {
         std::vector<std::uint32_t> written;
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            const std::uint64_t bit = std::uint64_t{1} << at;
+            const std::uint64_t bit = bit_of(at);
             for (const ValueEvent& event : batch[at]) {
                 if (!decides(event)) {
                     continue;
@@ -128,7 +120,7 @@ public:
 
         std::vector<std::vector<std::size_t>> found(batch.size());
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            found[at] = bad_uses(batch[at], std::uint64_t{1} << at);
+            found[at] = bad_uses(batch[at], bit_of(at));
         }
         for (const std::uint32_t block : written) {
             blocks_[block] = {};
@@ -427,7 +419,7 @@ private:
         const std::size_t use = first[move].value_or(move);
         const bool repeated = is_repeated(move, use);
         const Span at = span_at(graph, events[repeated ? move : use].point);
-        if (!said.emplace(at.begin, at.end).second) {
+        if (!said.insert(span_key(at)).second) {
             continue;
         }
         RelatedLocation related = reasons.of(events[move].point, value.item);
@@ -451,9 +443,9 @@ private:
                                                   std::span<const std::size_t> items) {
     std::vector<Misused> misused;
     MovedAnalysis analysis{edges};
-    for (std::size_t from = 0; from < items.size(); from += MovedAnalysis::kBatch) {
+    for (std::size_t from = 0; from < items.size(); from += kBatch) {
         const std::span<const std::size_t> batch =
-            items.subspan(from, std::min(MovedAnalysis::kBatch, items.size() - from));
+            items.subspan(from, std::min(kBatch, items.size() - from));
         const std::vector<std::vector<std::size_t>> found = analysis.run(
             batch | std::views::transform([&log](std::size_t item) { return log[item]; }) |
             std::ranges::to<std::vector>());

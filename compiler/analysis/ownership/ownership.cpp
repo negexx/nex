@@ -11,6 +11,7 @@
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/mutability.hpp"
 #include "analysis/ownership/roots.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
@@ -35,11 +36,9 @@ namespace {
 
 using Place = std::pair<std::uint32_t, std::uint32_t>;
 
-[[nodiscard]] constexpr Place place(Span at) noexcept { return {at.begin, at.end}; }
-
 // Where the access is that the violation refuses, which it may report at the operand around it.
 [[nodiscard]] Place access_of(const detail::Violation& violation) {
-    return place(violation.access.value_or(violation.at));
+    return detail::span_key(violation.access.value_or(violation.at));
 }
 
 // Drops the violations whose access is one of the places.
@@ -89,7 +88,7 @@ constexpr std::size_t kMovesPastLimit = 256;
     // From the first in rank to the last. What is refused for itself is known past the limit too,
     // so none of it is counted beside another report of its access. The loans have one report for
     // each access already.
-    std::set<Place> taken{std::from_range, found.refused | std::views::transform(place)};
+    std::set<Place> taken{std::from_range, found.refused | std::views::transform(detail::span_key)};
     drop_at(mutations, taken);
     drop_at(loans, taken);
     taken = {std::from_range, mutations | std::views::transform(access_of)};

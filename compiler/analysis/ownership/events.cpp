@@ -48,13 +48,12 @@ std::vector<Violation> ValueEvents::rejected() const {
     };
     std::vector<Violation> moves = rejected_;
     std::ranges::stable_sort(moves, {}, [&held](const Violation& violation) {
-        return std::tuple{violation.at.begin, violation.at.end, held(violation), violation.code};
+        return std::tuple{span_key(violation.at), held(violation), violation.code};
     });
-    const auto repeated =
-        std::ranges::unique(moves, [&held](const Violation& first, const Violation& next) {
-            return first.at.begin == next.at.begin && first.at.end == next.at.end &&
-                   (first.code == next.code || held(next));
-        });
+    const auto repeated = std::ranges::unique(moves, [&held](const Violation& first,
+                                                             const Violation& next) {
+        return span_key(first.at) == span_key(next.at) && (first.code == next.code || held(next));
+    });
     moves.erase(repeated.begin(), repeated.end());
     return moves;
 }

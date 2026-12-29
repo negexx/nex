@@ -10,6 +10,8 @@
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/roots.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "frontend/syntax.hpp"
 #include "support/source_map.hpp"
 
@@ -20,7 +22,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -45,10 +46,6 @@ constexpr std::string_view kPart{
 using Refusal = std::optional<std::string>;
 
 [[nodiscard]] Refusal refused(std::string_view why) { return std::string{why}; }
-
-[[nodiscard]] bool through_element(const Place& place) noexcept {
-    return !place.projections.empty() && place.projections.front().kind == ProjectionKind::element;
-}
 
 // What is done with a part of a ViewMut: something that is allowed, and something that is not.
 struct Uses {
@@ -94,9 +91,7 @@ public:
             }
         }
         report_parts();
-        const auto at = [](const Violation& violation) {
-            return std::tuple{violation.at.begin, violation.at.end};
-        };
+        const auto at = [](const Violation& violation) { return span_key(violation.at); };
         std::ranges::stable_sort(found_, {}, at);
         const auto repeated = std::ranges::unique(found_, {}, at);
         found_.erase(repeated.begin(), repeated.end());
@@ -116,9 +111,7 @@ private:
         return analysis_.get().types.get(type).kind;
     }
 
-    [[nodiscard]] bool is_shared(TypeRef type) const {
-        return kind_of(type) == TypeKind::view || kind_of(type) == TypeKind::str;
-    }
+    [[nodiscard]] bool is_shared(TypeRef type) const { return is_shared_view(kind_of(type)); }
 
     // The read that made a loan.
     [[nodiscard]] const flow::Read* loan(TempId id) const {

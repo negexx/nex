@@ -95,10 +95,6 @@ void note_passed(Passed& passed, const Paths& paths, PathId path) {
     }
 }
 
-[[nodiscard]] constexpr std::pair<std::uint32_t, std::uint32_t> place(Span at) noexcept {
-    return {at.begin, at.end};
-}
-
 [[nodiscard]] constexpr bool contains(Span outer, Span inner) noexcept {
     return outer.begin <= inner.begin && inner.end <= outer.end;
 }
@@ -168,12 +164,10 @@ public:
     // The same, with the reads of the locals and the ends of those that end with a block. The
     // reads and the ends are kept no longer, so it is asked for once.
     [[nodiscard]] std::vector<Access> take_all_accesses() {
-        const auto order = [](const Access& access) {
-            return std::pair{access.point.block, access.point.at};
-        };
         std::vector<Access> all;
         all.reserve(accesses_.size() + reads_.size());
-        std::ranges::merge(accesses_, reads_, std::back_inserter(all), {}, order, order);
+        std::ranges::merge(accesses_, reads_, std::back_inserter(all), {}, &Access::point,
+                           &Access::point);
         std::vector<Access>{}.swap(reads_);
         return all;
     }
@@ -486,8 +480,6 @@ private:
 // only what a batch wrote is cleared. Each loan of a batch has one bit.
 class Cover {
 public:
-    static constexpr std::size_t kBatch = 64;
-
     Cover(const Edges& edges, const Scan& scan, const Roots& roots)
         : edges_{edges}, scan_{scan}, roots_{roots}, blocks_(edges.successors.size()),
           lent_(roots.count()), under_(scan.accesses().size()),
@@ -496,12 +488,12 @@ public:
     // At most kBatch loans, none of which starts before one of an earlier batch.
     void run(std::span<const Loan> batch) {
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            state_of(batch[at].from.block).starts |= bit(at);
-            state_of(batch[at].to.block).ends |= bit(at);
+            state_of(batch[at].from.block).starts |= bit_of(at);
+            state_of(batch[at].to.block).ends |= bit_of(at);
         }
         for (std::size_t at = 0; at < batch.size(); ++at) {
             if (batch[at].from.block != batch[at].to.block) {
-                spread(batch[at].to.block, bit(at));
+                spread(batch[at].to.block, bit_of(at));
             }
         }
         // The last blocks first, so that a block waits for what is after it and is mostly visited
@@ -538,10 +530,6 @@ private:
         std::uint64_t fresh{};   // of these, the ones that are not spread yet
     };
 
-    [[nodiscard]] static constexpr std::uint64_t bit(std::size_t at) noexcept {
-        return std::uint64_t{1} << at;
-    }
-
     [[nodiscard]] State& state_of(std::uint32_t block) {
         State& state = blocks_[block];
         if ((state.starts | state.ends | state.passed) == 0) {
@@ -569,8 +557,8 @@ private:
         std::map<HoldSet, std::uint64_t> sets;
         for (std::size_t at = 0; at < batch.size(); ++at) {
             const Held held = roots_.get().held(batch[at].value);
-            sets[held.views] |= bit(at);
-            sets[held.lends] |= bit(at);
+            sets[held.views] |= bit_of(at);
+            sets[held.lends] |= bit_of(at);
         }
         std::vector<RootId> lent;
         for (const auto& [set, loans] : sets) {
@@ -597,10 +585,10 @@ private:
             to = std::numeric_limits<std::uint32_t>::max();
         }
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            if ((state.starts & bit(at)) != 0) {
+            if ((state.starts & bit_of(at)) != 0) {
                 from = std::min(from, batch[at].from.at + 1);
             }
-            if ((state.ends & bit(at)) != 0) {
+            if ((state.ends & bit_of(at)) != 0) {
                 to = std::max(to, batch[at].to.at);
             }
         }
@@ -644,7 +632,7 @@ private:
                     return true;
                 }
             }
-            loans &= bit(*loan) - 1;
+            loans &= bit_of(*loan) - 1;
         }
         return false;
     }
@@ -655,12 +643,12 @@ private:
                                                               std::span<const Loan> batch) {
         while (loans != 0) {
             const auto last = static_cast<std::size_t>(std::bit_width(loans)) - 1;
-            const bool made = (state.starts & bit(last)) == 0 || batch[last].from.at < at;
-            const bool lasts = (state.passed & bit(last)) != 0 || at < batch[last].to.at;
+            const bool made = (state.starts & bit_of(last)) == 0 || batch[last].from.at < at;
+            const bool lasts = (state.passed & bit_of(last)) != 0 || at < batch[last].to.at;
             if (made && lasts) {
                 return last;
             }
-            loans &= ~bit(last);
+            loans &= ~bit_of(last);
         }
         return std::nullopt;
     }
@@ -696,7 +684,7 @@ private:
             operands.push_back(at);
         }
     }
-    std::ranges::sort(operands, {}, place);
+    std::ranges::sort(operands, {}, span_key);
     return operands;
 }
 
@@ -729,9 +717,7 @@ struct Nested {
                               .conservative = access.path != PathId{} && !cover.overlapped(at)});
         }
     }
-    std::ranges::stable_sort(nested, {}, [](const Nested& conflict) {
-        return std::pair{conflict.loan.to.block, conflict.loan.to.at};
-    });
+    std::ranges::stable_sort(nested, {}, [](const Nested& conflict) { return conflict.loan.to; });
     for (const auto group : nested | std::views::chunk_by([](const Nested& a, const Nested& b) {
                                 return a.loan.to == b.loan.to;
                             })) {
@@ -826,7 +812,7 @@ public:
         // the instruction needs it.
         const bool takes_operands = callee || std::holds_alternative<flow::Aggregate>(
                                                   instruction_at(graph_, nested.loan.to).data);
-        const bool argument = takes_operands && place(nested.operand) == place(access.span);
+        const bool argument = takes_operands && span_key(nested.operand) == span_key(access.span);
         const bool takes = access.kind == AccessKind::take;
         const std::string_view done = takes ? "moved" : "edited";
         Violation violation{
@@ -840,7 +826,7 @@ public:
                                            : std::string{"lent here"}}},
             .access = access.span,
             .conservative = nested.conservative};
-        if (place(nested.operand) != place(access.span)) {
+        if (span_key(nested.operand) != span_key(access.span)) {
             violation.related.push_back(
                 {.span = access.span, .message = std::format("{} here", done)});
         }
@@ -854,12 +840,11 @@ public:
         std::ranges::stable_sort(
             found_, {}, [](const Report& report) { return rank_of(report.violation.code); });
         keep_one_for_each([](const Report& report) {
-            return place(report.violation.access.value_or(report.violation.at));
+            return span_key(report.violation.access.value_or(report.violation.at));
         });
         drop_old_values();
         keep_one_for_each([](const Report& report) {
-            return std::tuple{report.violation.at.begin, report.violation.at.end,
-                              report.violation.code, report.root};
+            return std::tuple{span_key(report.violation.at), report.violation.code, report.root};
         });
         std::vector<Violation> violations;
         std::ranges::move(found_ | std::views::transform(&Report::violation),
@@ -907,10 +892,7 @@ private:
             return std::nullopt;
         }
         const flow::Callee& callee = graph_.get().callees[call->callee.index];
-        return std::format(
-            "`{}`", callee.symbol
-                        ? std::string_view{names::symbol(resolution_.get(), *callee.symbol).name}
-                        : callee.name);
+        return std::format("`{}`", callee_name(callee, resolution_.get()));
     }
 
     std::reference_wrapper<const Graph> graph_;
@@ -1117,7 +1099,7 @@ std::vector<Violation> Loans::conflicts() {
     if (!loans.empty() && !scan.accesses().empty()) {
         Cover cover{edges_, scan, roots_};
         for (std::span<const Loan> left{loans}; !left.empty();) {
-            const std::size_t size = std::min(left.size(), Cover::kBatch);
+            const std::size_t size = std::min(left.size(), kBatch);
             cover.run(left.first(size));
             left = left.subspan(size);
         }
@@ -1141,14 +1123,14 @@ void Loans::drop_moved(std::vector<Violation>& violations, std::span<const Span>
         return;
     }
     const std::set<std::pair<std::uint32_t, std::uint32_t>> uses{
-        std::from_range, moved | std::views::transform(place)};
+        std::from_range, moved | std::views::transform(span_key)};
     // Where each local is read by one of them.
     std::set<std::pair<LocalId, std::uint32_t>> begins;
     for (const flow::BlockId block : edges_.blocks) {
         for (const Instruction& instruction : graph_.get().blocks[block.index].instructions) {
             const auto* read = std::get_if<flow::Read>(&instruction.data);
             const auto* local = read != nullptr ? std::get_if<LocalId>(&read->place.root) : nullptr;
-            if (local != nullptr && uses.contains(place(instruction.span))) {
+            if (local != nullptr && uses.contains(span_key(instruction.span))) {
                 begins.emplace(*local, instruction.span.begin);
             }
         }

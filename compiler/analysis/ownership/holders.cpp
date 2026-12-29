@@ -59,16 +59,6 @@ using flow::LocalId;
 using flow::LocalKind;
 using flow::TempId;
 
-constexpr std::size_t kBatch = 64;
-
-[[nodiscard]] constexpr std::uint64_t bit(std::size_t at) noexcept {
-    return std::uint64_t{1} << at;
-}
-
-[[nodiscard]] constexpr std::pair<std::uint32_t, std::uint32_t> order_of(Point point) noexcept {
-    return {point.block, point.at};
-}
-
 // The point of a track for that of an instruction or a terminator.
 [[nodiscard]] constexpr Point in_track(Point point) noexcept {
     return {.block = point.block, .at = point.at + 1};
@@ -99,7 +89,7 @@ public:
         touched_.clear();
         for (std::size_t at = 0; at < batch.size(); ++at) {
             for (const Point def : batch[at].defs) {
-                state_of(def.block).defines |= bit(at);
+                state_of(def.block).defines |= bit_of(at);
             }
         }
         for (std::size_t at = 0; at < batch.size(); ++at) {
@@ -107,7 +97,7 @@ public:
             for (const Point use : track.uses) {
                 const std::span<const Point> before = in_block(track.defs, use.block);
                 if (before.empty() || before.front().at >= use.at) {
-                    enter(use.block, bit(at));
+                    enter(use.block, bit_of(at));
                 }
             }
         }
@@ -446,7 +436,7 @@ private:
                          std::ranges::to<std::vector>());
             for (std::size_t at = 0; at < batch.size(); ++at) {
                 place_meetings(batch[at], frontiers, placed, [&liveness, at](BlockId block) {
-                    return (liveness.entering(block.index) & bit(at)) != 0;
+                    return (liveness.entering(block.index) & bit_of(at)) != 0;
                 });
             }
         }
@@ -885,7 +875,7 @@ private:
         }
         uses_ = {holders_.size(), used_};
         for (std::size_t at = 0; at < uses_.size(); ++at) {
-            std::ranges::sort(uses_[at], {}, order_of);
+            std::ranges::sort(uses_[at]);
         }
         defs_ = {holders_.size(), defined_};
     }
@@ -1199,8 +1189,9 @@ private:
     void find_roots(std::span<const std::uint32_t> batch) {
         std::vector<std::uint32_t> reached;
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            const Reach itself{
-                .named = {}, .plain = {.all = bit(at), .exclusive = bit(at)}, .direct = bit(at)};
+            const Reach itself{.named = {},
+                               .plain = {.all = bit_of(at), .exclusive = bit_of(at)},
+                               .direct = bit_of(at)};
             reach(batch[at], itself, reached);
         }
         while (!order_.empty()) {
@@ -1296,13 +1287,13 @@ private:
         for (std::size_t at = 0; at < batch.size(); ++at) {
             const Track track = track_in(nodes_.get(), batch[at]);
             for (const Point use : track.uses) {
-                events.push_back({.point = use, .uses = bit(at)});
+                events.push_back({.point = use, .uses = bit_of(at)});
             }
             for (const Point def : track.defs) {
-                events.push_back({.point = def, .defs = bit(at)});
+                events.push_back({.point = def, .defs = bit_of(at)});
             }
         }
-        std::ranges::sort(events, {}, [](const Event& event) { return order_of(event.point); });
+        std::ranges::sort(events, {}, &Event::point);
         std::vector<Event> joined;
         for (const Event& event : events) {
             if (joined.empty() || joined.back().point != event.point) {
@@ -1428,9 +1419,9 @@ public:
             const auto& [from, track] = batch[at];
             const std::optional<Point> use = first_use(track, from);
             if (use) {
-                found.push_back({.use = *use, .starts = bit(at)});
+                found.push_back({.use = *use, .starts = bit_of(at)});
             } else if (!has_def_after(track, from)) {
-                leave(from.block, bit(at));
+                leave(from.block, bit_of(at));
             }
         }
         while (!waiting_.empty()) {
@@ -1469,7 +1460,7 @@ private:
             if (groups.empty() || !is_same(groups.back().track, track)) {
                 groups.push_back({.track = track});
             }
-            groups.back().starts |= bit(at);
+            groups.back().starts |= bit_of(at);
         }
         return groups;
     }
@@ -1673,14 +1664,14 @@ private:
     void spread(std::span<const Formed> batch) {
         temporaries_ = 0;
         for (std::size_t at = 0; at < owners_.size(); ++at) {
-            temporaries_ |= roots_.get().is_temporary(owners_[at]) ? bit(at) : 0;
+            temporaries_ |= roots_.get().is_temporary(owners_[at]) ? bit_of(at) : 0;
         }
         std::size_t owner = 0;
         for (const Formed& view : batch) {
             while (owners_[owner] != view.owner) {
                 ++owner;
             }
-            arrive(view.holder, bit(owner));
+            arrive(view.holder, bit_of(owner));
         }
         while (!order_.empty()) {
             const std::uint32_t holder = order_.pop();
