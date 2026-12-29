@@ -2986,6 +2986,155 @@ TEST(OwnershipLoans, TheLimitCountsWhatIsLeftUnderLiveViews) {
     }
 }
 
+// The moves are worked out up to 256 past the limit. One past that is counted beside the report
+// that would have replaced it, so here the note has 342 errors and not the 299 that are left out.
+TEST(OwnershipLoans, TheNoteCountsAMovePast256ConflictsBesideItsReport) {
+    constexpr std::size_t kOwners = 300;
+    std::string parameters = "n: usize, edit q: Buffer<u8>";
+    std::string views;
+    std::string moves;
+    std::string used;
+    std::string conflicts;
+    for (std::size_t at = 0; at < kOwners; ++at) {
+        std::format_to(std::back_inserter(parameters), ", take b{}: Buffer<u8>", at);
+        std::format_to(std::back_inserter(views), "    let v{0}: View<u8> = b{0}\n", at);
+        std::format_to(std::back_inserter(moves),
+                       "        _ = consume_len(b{0})\n        _ = v{0}.len\n", at);
+        std::format_to(std::back_inserter(used),
+                       "    _ = consume_len(b{0})\n    _ = consume_len(b{0})\n", at);
+        conflicts += "    exchange(q, q)\n";
+    }
+    const std::string apart = std::format("fn f({}) {{\n{}{}}}\n", parameters, used, conflicts);
+    const std::string replaced = std::format("fn f({}) {{\n{}    for _ in 0..n {{\n{}    }}\n}}\n",
+                                             parameters, views, moves);
+    for (const auto& [text, note] : {std::pair{apart, "599 further errors were not reported"},
+                                     std::pair{replaced, "342 further errors were not reported"}}) {
+        const Checked limited = check(text, 1);
+        ASSERT_EQ(limited.diagnostics.size(), 2U);
+        EXPECT_EQ(limited.diagnostics.back().code.text(), "NX0105");
+        EXPECT_EQ(limited.diagnostics.back().message, note);
+    }
+}
+
+// ----- With the order and the limit of a whole check -----
+
+// The modules are checked in the order of the package, and each has a checker of its own here. The
+// note counts what both left out, and stands at the first of those.
+TEST(OwnershipLoans, TheLimitCountsAcrossModulesAndCheckers) {
+    const analysis_fixture::Typed typed =
+        analysis_fixture::type_check({{.path = "main",
+                                       .text = "import util\n"
+                                               "fn f(edit p: Buffer<u8>) -> usize {\n"
+                                               "    let v = p[..2]\n"
+                                               "    p.clear()\n"
+                                               "    return v.len\n"
+                                               "}\n"
+                                               "fn g() {\n"
+                                               "    let n: usize = 0\n"
+                                               "    n = 1\n"
+                                               "}\n"},
+                                      {.path = "util",
+                                       .text = "pub fn eat(take a: Buffer<u8>) {}\n"
+                                               "pub fn h(take a: Buffer<u8>) {\n"
+                                               "    eat(a)\n"
+                                               "    eat(a)\n"
+                                               "}\n"}});
+    ASSERT_TRUE(typed.checked.resolution.diagnostics.empty() && typed.analysis.diagnostics.empty());
+
+    struct Limited {
+        std::size_t limit{};
+        std::vector<names_fixture::Reported> found;
+        std::string note;
+    };
+
+    const names_fixture::Reported viewed{.code = "NX0201", .module = "main", .line = 4};
+    const names_fixture::Reported fixed{.code = "NX0207", .module = "main", .line = 9};
+    const names_fixture::Reported moved{.code = "NX0203", .module = "util", .line = 4};
+    const auto note_at = [](std::string module, std::uint64_t line) {
+        return names_fixture::Reported{.code = "NX0105", .module = std::move(module), .line = line};
+    };
+    for (const auto& [limit, expected, note] :
+         {Limited{.limit = 1,
+                  .found = {viewed, note_at("main", 9)},
+                  .note = "2 further errors were not reported"},
+          Limited{.limit = 2,
+                  .found = {viewed, fixed, note_at("util", 4)},
+                  .note = "1 further error was not reported"},
+          Limited{.limit = nex::kNoDiagnosticLimit, .found = {viewed, fixed, moved}, .note = {}}}) {
+        const auto found = ownership::check(typed.checked.map, typed.checked.package,
+                                            typed.checked.resolution, typed.analysis, limit);
+        ASSERT_TRUE(found) << found.error();
+        EXPECT_EQ(names_fixture::reported_of(typed.checked, *found), expected) << limit;
+        if (!note.empty()) {
+            ASSERT_FALSE(found->empty());
+            EXPECT_EQ(found->back().message, note) << limit;
+        }
+    }
+}
+
+// Each report has its own places, and the limit cuts between two that are explained.
+TEST(OwnershipLoans, OneFunctionExplainsEveryKindOfLiveAndLateView) {
+    constexpr std::string_view kProgram{
+        "fn f(a: View<u8>, b: View<u8>, edit p: Buffer<u8>, edit q: Buffer<u8>)"
+        " -> View<u8> from a {\n"
+        "    if a.len == 0 {\n"
+        "        return b[1..]\n"
+        "    }\n"
+        "    let v = p[..2]\n"
+        "    p.clear()\n"
+        "    _ = v.len\n"
+        "    var x = a\n"
+        "    {\n"
+        "        let t: [u8; 1] = [1]\n"
+        "        x = t[..]\n"
+        "    }\n"
+        "    _ = x.len\n"
+        "    let w: ViewMut<u8> = q\n"
+        "    _ = q.len\n"
+        "    w[0] = 1\n"
+        "    return a\n"
+        "}\n"};
+    const Saids first_two{
+        {.at = "return b[1..]", .message = "the result holds a view of `b`, but its origin is `a`"},
+        {.at = "b", .message = "`b` is declared here"},
+        {.at = "p.clear", .message = "`p` is edited while `v` holds a view of it"},
+        {.at = "p[..2]", .message = "the view starts here"},
+        {.at = "v.len", .message = "`v` is last used here"}};
+    Saids all = first_two;
+    all.append_range(
+        Saids{{.at = "x.len", .message = "`x` holds a view of `t`, which ended with its block"},
+              {.at = "t", .message = "`t` is declared here"},
+              {.at = "t[..]", .message = "the view starts here"},
+              {.at = "q.len", .message = "`q` is read while `w` holds an exclusive view of it"},
+              {.at = "q", .message = "the view starts here"},
+              {.at = "w", .message = "`w` is last used here"}});
+    EXPECT_EQ(all_said(check(kProgram, nex::kNoDiagnosticLimit)), all);
+    Saids cut = first_two;
+    cut.push_back({.at = "x.len", .message = "2 further errors were not reported"});
+    EXPECT_EQ(all_said(check(kProgram, 2)), cut);
+    EXPECT_EQ(found_in(kProgram), (Founds{{.line = 3, .at = "return b[1..]", .code = "NX0205"},
+                                          {.line = 6, .at = "p.clear", .code = "NX0201"},
+                                          {.line = 13, .at = "x.len", .code = "NX0202"},
+                                          {.line = 15, .at = "q.len", .code = "NX0209"}}));
+}
+
+// A move and a conflict begin at one byte and end apart. The move comes first, and the note has the
+// whole span of the first that is left out.
+TEST(OwnershipLoans, TheNoteHasTheSpanOfTheFirstOfTwoThatBeginTogether) {
+    constexpr std::string_view kProgram{"fn f(take p: Buffer<u8>, edit q: Buffer<u8>) {\n"
+                                        "    exchange(q, q)\n"
+                                        "    _ = consume_len(p)\n"
+                                        "    put(q[0], p.len + empty_out(q))\n"
+                                        "}\n"};
+    const Found first{.line = 2, .at = "q", .code = "NX0204"};
+    const Found moved{.line = 4, .at = "p.len", .code = "NX0203"};
+    const Found lent{.line = 4, .at = "p.len + empty_out(q)", .code = "NX0204"};
+    EXPECT_EQ(found_in(kProgram), (Founds{first, moved, lent}));
+    EXPECT_EQ(found_in(kProgram, 1), (Founds{first, {.line = 4, .at = "p.len", .code = "NX0105"}}));
+    EXPECT_EQ(found_in(kProgram, 2),
+              (Founds{first, moved, {.line = 4, .at = "p.len + empty_out(q)", .code = "NX0105"}}));
+}
+
 TEST(OwnershipLoans, WhatIsNotMutableComesBeforeAConflict) {
     expect_rejected({
         {.text = "fn f(p: Buffer<u8>) {\n    exchange(p, p)\n}\n",
