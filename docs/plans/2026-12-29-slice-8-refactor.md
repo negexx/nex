@@ -81,6 +81,12 @@ Costs are relative: S, M, L. Unless a step says otherwise, its check is B, D and
 
   Where a fault survives, add an input before the step that touches that code.
 - **Stop:** if a control or a planted fault is missed, no later step starts.
+- **Result (29 December 2026):** every comparer control was caught. Inputs: 1,417, of which 1,351 packages reach `ownership::check`. Four planted faults are caught by nothing, and are judged, by reading the code and without proof, to give the same output for every source program:
+  - `Liveness` with `>` for `>=`: in the tracks of a local, a use and a definition are never at one point.
+  - `has_def_after` false, or with `>=`: a view that is live at an access has no new value before its next use.
+  - `DropOrder` without `+ joined`: the drop that the tie concerns is empty, and left out of the plan.
+
+  A stronger fault at each of the three places is caught, so this does not stop the plan. `has_def_after`, the comparison in `Liveness` and `made_by` are moved unchanged or not touched, which review checks. D also needs the parser, name resolution and the package loader; B runs the unit programs through `nex::run_check`. The baseline of M is recorded in step 8, on a quiet machine.
 
 ### 2. Pin the thin behaviour · M
 
