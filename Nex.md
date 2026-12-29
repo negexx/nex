@@ -190,7 +190,7 @@ If decoding fails, `?` propagates the error before the clear. On success, the bo
 | `View<T>` | Read-only access to a contiguous range | Storage and contents remain valid for the view |
 | `ViewMut<T>` | Exclusive access to a range | Cannot be copied into a second active mutable view |
 
-Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes nothing for reading, such as `inspect(packet)`, for a method receiver or for `take`. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `try_clone(alloc)` remains explicit. A `ViewMut` parameter without `edit` is rejected. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
+Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes nothing for reading, such as `inspect(packet)`, for a method receiver or for `take`. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `clone(alloc)` remains explicit. A `ViewMut` parameter without `edit` is rejected. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
 
 A move transfers responsibility. Large inline values may still require moving bytes. The compiler should report expensive copies and moves it can identify. Construct same-type fresh results directly in their destination. Treat eliminating relocation of a named local as a separate optimization.
 
@@ -313,12 +313,12 @@ A borrowed view, a fixed array and a growable buffer serve different purposes. T
 
 ```text
 fn append_marker(edit bytes: Buffer<u8>) throws(AllocError) {
-    bytes.try_reserve(1)?
+    bytes.reserve(1)?
     bytes.push_reserved(0xFF)
 }
 ```
 
-Here `try_reserve(1)` requests space for one **additional** byte. It may grow the allocation and must leave the original buffer intact on failure. `push_reserved` uses existing capacity and traps if the caller violated its precondition. A normal convenience operation such as `try_push` can combine both steps.
+Here `reserve(1)` requests space for one **additional** byte. It may grow the allocation and must leave the original buffer intact on failure. `push_reserved` uses existing capacity and traps if the caller violated its precondition. A normal convenience operation such as `push` can combine both steps.
 
 A growable container needs access to a compatible allocator when it reallocates and when it is destroyed. For the prototype, store a stable allocator handle in the owning container and restrict these handles to implementations that outlive the container. Measure the extra space and indirect calls. Caller-owned fixed storage suits contexts that cannot pay those costs. Scoped arena handles need an explicit lifetime rule before they can safely escape.
 
@@ -547,7 +547,7 @@ The estimates below assume a small team reusing a native backend. **Low** means 
 
 A zero-allocation function can still copy a megabyte. A constant-time operation can block on a lock. A generic abstraction with no indirect calls can cause instruction-cache misses. A function that merely returns can trigger a chain of destructors.
 
-For that reason, library documentation should describe the dimensions that matter for each operation. For `buffer.try_reserve`, document when it allocates, how many elements might move, which views it invalidates and what remains true after failure. For `payload`, document the returned view's source, length validation and absence of copying.
+For that reason, library documentation should describe the dimensions that matter for each operation. For `buffer.reserve`, document when it allocates, how many elements might move, which views it invalidates and what remains true after failure. For `payload`, document the returned view's source, length validation and absence of copying.
 
 ### Where a small team should spend its time
 
