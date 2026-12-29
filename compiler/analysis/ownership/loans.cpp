@@ -209,7 +209,7 @@ std::vector<Violation> Loans::conflicts() {
         reports.add_other(span_at(graph_, scan.handed_at(other.borrowed.handover)),
                           graph_.get().temps[handover.value.index].span, owner, late_.size(),
                           other.conservative);
-        late_.push_back({.owner = owner, .handover = handover});
+        late_.push_back({.owner = owner, .at = handover});
     }
     std::vector<Ended> ended;
     for (const auto [view, use] : std::views::zip(ends, holders_.next_uses(accesses, ends))) {
@@ -224,13 +224,13 @@ std::vector<Violation> Loans::conflicts() {
         const bool stored = std::holds_alternative<flow::Store>(instruction_at(graph_, point).data);
         reports.add_late(at, stored ? at : graph_.get().temps[handover.value.index].span,
                          late.owner, late_.size());
-        late_.push_back({.owner = late.owner, .handover = handover});
+        late_.push_back({.owner = late.owner, .at = handover});
     }
     for (const Ended& end : ended) {
         reports.add_late(end.use, end.use, end.owner, late_.size());
         late_.push_back(
             {.owner = end.owner,
-             .end = Blocked{.access = accesses[end.view.access], .holder = end.view.holder}});
+             .at = Blocked{.access = accesses[end.view.access], .holder = end.view.holder}});
     }
 
     for (const Clash& clash : scan.clashes()) {
@@ -282,10 +282,11 @@ void Loans::drop_moved(std::vector<Violation>& violations, std::span<const Span>
         }
         const Late& late = late_[*violation.live_view];
         const std::optional<LocalId> owner = owner_of(late.owner);
-        if (!owner || !late.handover) {
+        const auto* handover = std::get_if<Handover>(&late.at);
+        if (!owner || handover == nullptr) {
             return false;
         }
-        const Span value = graph_.get().temps[late.handover->value.index].span;
+        const Span value = graph_.get().temps[handover->value.index].span;
         const auto use = begins.lower_bound({*owner, value.begin});
         return use != begins.end() && use->first == *owner && use->second < value.end;
     });
@@ -297,13 +298,13 @@ void Loans::explain_late(Violation& violation, const Late& late) const {
     const std::string_view name =
         owner ? graph_.get().locals[owner->index].name : std::string_view{};
     std::optional<Span> formed;
-    if (late.end) {
-        const Evidence evidence = holders_.evidence(late.end->access, late.end->holder);
+    if (const auto* end = std::get_if<Blocked>(&late.at)) {
+        const Evidence evidence = holders_.evidence(end->access, end->holder);
         formed = evidence.formed;
         violation.message = std::format(
             "{} holds a view of `{}`, which ended with its block",
             evidence.name.empty() ? "this value" : std::format("`{}`", evidence.name), name);
-    } else if (const std::optional<Handover>& handover = late.handover) {
+    } else if (const auto* handover = std::get_if<Handover>(&late.at)) {
         // What is late without the end of a block is handed over.
         formed = holders_.formed_at(*handover, late.owner);
         if (const std::optional<LocalId> into = handover->into) {
@@ -345,8 +346,9 @@ void Loans::explain_other(Violation& violation, const Late& late) const {
                               named(lent));
     violation.related.push_back({.span = graph_.get().locals[lent.index].span,
                                  .message = std::format("`{}` is declared here", named(lent))});
+    const auto* handover = std::get_if<Handover>(&late.at);
     const std::optional<Span> formed =
-        late.handover ? holders_.formed_at(*late.handover, late.owner) : std::nullopt;
+        handover != nullptr ? holders_.formed_at(*handover, late.owner) : std::nullopt;
     if (formed) {
         violation.related.push_back({.span = *formed, .message = "the view starts here"});
     }

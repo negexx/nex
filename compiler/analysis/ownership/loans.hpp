@@ -18,6 +18,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
@@ -68,8 +69,7 @@ private:
     // a returned view, and as the owner a parameter that is not its origin.
     struct Late {
         RootId owner;
-        std::optional<Handover> handover = std::nullopt;
-        std::optional<Blocked> end = std::nullopt;
+        std::variant<Handover, Blocked> at;  // the handover, or the block that ended
     };
 
     // The local that a report names as the owner; none for a temporary.
