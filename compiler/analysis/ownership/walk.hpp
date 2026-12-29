@@ -1,5 +1,8 @@
-// The positions of a graph that the ownership walks share: a point of a block, the edges between
-// the blocks that are reached, and the order of the source. Internal to nex_analysis.
+// What the ownership walks share of a graph and of its source: a point of a block, how many values
+// are taken at a time and the bit of each (kBatch, bit_of), the key of a span (span_key), whether a
+// place goes through an element (through_element), the edges between the blocks that are reached,
+// the facts of a graph that its checkers all read (GraphFacts), and the order of the source.
+// Internal to nex_analysis.
 #pragma once
 
 #include "analysis/flow/graph.hpp"
@@ -38,7 +41,7 @@ inline constexpr std::size_t kBatch = 64;
 }
 
 // Whether the path of the place starts at an element of its root.
-[[nodiscard]] inline bool through_element(const flow::Place& place) noexcept {
+[[nodiscard]] constexpr bool through_element(const flow::Place& place) noexcept {
     return !place.projections.empty() &&
            place.projections.front().kind == flow::ProjectionKind::element;
 }
