@@ -123,7 +123,7 @@ Earlier rounds compared 3,521 runs and 592 over ownership programs ([performance
 ## Requirements
 
 - R1. Output and library results as above.
-- R2. No slice 6 type or data member is declared in `walker.hpp`, except one member each for `Signatures`, `BindingEngine` and `InferenceState`, the requirement set `typed_`, and the three members of the constraint lookup that `aggregates.cpp` uses (`constrained_`, `constraint_scans_`, `interface_sizes_`).
+- R2. No slice 6 type or data member is declared in `walker.hpp`, except one member each for `Signatures`, `BindingEngine` and `InferenceState`, the requirement set `typed_`, the type parameters in scope (`scope_function_`, `scope_names_`, `conditional_`), the search over requirements (`needs_`, `learned_`, `missed_`), and `case_payloads_`. Amended by the project owner on 29 December 2026, after the branch review: the first wording did not list these members.
 - R3. `signatures.hpp` and `bindings.hpp` do not include `walker.hpp`.
 - R4. At the end, in both timing passes, no baseline program is slower by more than its time limit (the larger of 2% and its measured noise floor) or uses more than 1% more peak working set.
 - R5. Each optimization meets its own threshold or is removed.

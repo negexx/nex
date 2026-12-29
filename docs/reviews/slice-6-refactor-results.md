@@ -529,7 +529,7 @@ Check **C** passes with the same one failing test. `compare.mjs full` against `b
 
 **Output.** `compare.mjs full`: no difference. `full --control`: exactly the one flipped run. `full --dump` with `nex_dump`: no difference.
 
-**Speed and memory.** `bench.py` twice, two passes each. The changes are the smallest and largest of the four passes.
+**Speed and memory.** `bench.py` twice, two passes each, at a load of 9 to 11% and with no BUSY line. The changes are the smallest and largest of the four passes.
 
 | Program | Time | Peak working set | Allocation calls |
 |---|---|---|---|
@@ -555,8 +555,8 @@ Check **C** passes with the same one failing test. `compare.mjs full` against `b
 
 **Branch review.** No code defect found by reading. Its findings on the record:
 
-- **R2 is not met as written.** `walker.hpp` still declares `scope_function_`, `scope_names_` (the lookup of type parameters) and `conditional_`, and arguably `case_payloads_`, none of which R2 lists as an exception; the three constraint members that it lists are now in `member_tables.hpp`. Step 13 checked types, not data members. The owner has not decided whether to change R2 or move them.
-- **Below the plan's expectations:** receivers about -10% of time (expected -15 to -25%), impls about -1% (-3 to -6%), generic_chain under -1% (-4 to -7%).
+- **R2 was not met as first written**: `walker.hpp` declares `scope_function_`, `scope_names_`, `conditional_`, `needs_`, `learned_`, `missed_` and `case_payloads_`. On 29 December 2026 the owner amended R2 to list them. The three constraint members that the first wording listed are in `member_tables.hpp`. Step 13 had checked types, not data members.
+- **Below the plan's expectations:** receivers about -10% of time (expected -15 to -25%), impls about -1% (-3 to -6%), generic_chain under -1% (-4 to -7%), gmix about -2% and instances_2500 -1.5 to -2% (-3 to -6%), gresults about -1% and gtypes about -3% (-4 to -7%), instances_each about -3.5% (-5 to -10%), gbodies under -2% (-2 to -4%).
 - **Rollback:** steps 3 to 14 are one change, so the way back is the whole of it, not one step.
 
 **Final comparisons**, on `build/slice6-final/`, built after the last edits:
@@ -565,6 +565,8 @@ Check **C** passes with the same one failing test. `compare.mjs full` against `b
 |---|---|---|
 | `compare.mjs full` | `build/slice6-reference/nex.exe` (765a180), SHA-256 `6669729e...d88c58d` | 3,576 runs, 0 different |
 | `compare.mjs full --control` | the same | only the flipped run reported |
-| `compare.mjs full --dump` | `build/slice6-base/nex_dump.exe`, SHA-256 `2765e18f...924e52a` | 510 runs, 0 different |
+| `compare.mjs full --dump` | `build/slice6-base/nex_dump.exe`, SHA-256 `2765e18f90714f0fd8bb06359e1da6aede6f791549fcd185416215392924e52a` | 510 runs, 0 different |
 
 SHA-256 of the final build: `nex.exe` `005aafddbebca77b001f628df107a2abf7ae1eb5cdf4004cf2ca76b5f9af43bc`, `nex_dump.exe` `064370db5446b2563dd12fd52c32534bd8390413968421ab4c7c38e86ab95313`.
+
+**Checks on the committed sources.** On the sources of `51c6715`, with only documents and the ledger changed on top: the build, `format-check` and `tidy` pass, and of 3,178 tests only `NexFrontendMeasure.WrapperPassesAPathWithSpaces` fails (PowerShell policy).

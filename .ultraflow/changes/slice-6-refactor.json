@@ -823,8 +823,27 @@
       "action": "done",
       "key": "s14",
       "note": "Uncommitted tree on 04ce241. Full ctest 3177/3178 (PowerShell only), format-check, tidy (last file rerun), compare full/control/dump equal, bench twice vs slice6-base all faster and within guard G. Counterexample review: no difference in 47,400 programs."
+    },
+    {
+      "action": "verify",
+      "key": "harness",
+      "at": "2026-12-29T08:03:39.095Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-29T19:02:21.329Z",
+      "action": "decision",
+      "key": "r2-walker-members",
+      "note": "Owner, 29 December 2026: amend R2 to list the remaining Walker members instead of moving them.",
+      "status": "accepted"
     }
   ],
   "challengeRequired": true,
-  "approved": "Project owner: 'yes, commit, merge main and continue'. Step 8 ordered before 6-7, which wait for ADR 0033."
+  "decisions": [
+    {
+      "id": "r2-walker-members",
+      "status": "accepted",
+      "note": "Owner, 29 December 2026: amend R2 to list the remaining Walker members instead of moving them."
+    }
+  ]
 }
