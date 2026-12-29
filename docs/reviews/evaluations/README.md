@@ -100,3 +100,10 @@ Run on 29 December 2026. Nothing was built or measured. Decisions taken from the
 1. Schedule rulings 1, 12, 13, 24 and 35.
 2. Decide how enums get methods and interfaces before ruling 37.
 3. Decide how errors convert between types.
+
+## Lower-friction proposals, 30 December 2026
+
+Proposals only; no decision record has changed, and neither report has had an adversarial review.
+
+- [Closures and view structs](friction-closures-and-view-structs.md) (ADRs 0043 and 0045)
+- [Modules and receivers](friction-modules-and-receivers.md) (ADRs 0041 and 0038)
