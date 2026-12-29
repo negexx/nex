@@ -2,6 +2,8 @@
 
 **Accepted** · 13 December 2026 · Nex Draft 0.2
 
+Amended by [ADR 0021](0021-feature-audit-rulings.md), rulings 1 and 2. Not implemented.
+
 ## Context
 
 The original decoder spelled out result wrappers and left several call forms unspecified. Explicit move markers duplicated signature information. The revised language keeps ownership and error types in the declaration and makes common calls shorter.

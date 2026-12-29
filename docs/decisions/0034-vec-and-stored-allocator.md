@@ -47,4 +47,4 @@ The owner accepted these as proposed.
 - The lowering must let the native backend see that a provider call cannot change the locals a loop depends on, or reserved loops lose vectorization.
 - Only `Vec<u32>` stand-ins were measured. Maps, sets, pools and deques were not. Revisit the layout for each when it is built.
 - The rename touches the compiler, tests, examples, benchmarks and documents, listed in the [design](../proposals/api/collections/vec.md#scope-and-migration). Historical records stay as written.
-- ADR numbers 0027 to 0033 are in use on other branches.
+- ADR numbers 0027 to 0033 were in use on other branches when this was written. They are merged now.

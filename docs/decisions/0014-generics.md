@@ -2,7 +2,8 @@
 
 - Status: accepted (by the owner on 22 December 2026)
 - Date: 2026-12-20
-- Since [ADR 0022](0022-view-cuts.md) (proposed) no `impl` has a target with type arguments or an array (NX0606). What this record says of such an `impl`, S6 included, is history.
+- Amended by [ADR 0021](0021-feature-audit-rulings.md), rulings 15, 16, 24, 25 and 36. Not implemented.
+- Since [ADR 0022](0022-view-cuts.md) no `impl` has a target with type arguments or an array (NX0606). What this record says of such an `impl`, S6 included, is history.
 
 ## Context
 
@@ -49,7 +50,7 @@ The invariant is checked by the tests: in every checked program, no expression, 
 
 ### S6. Methods of an impl for an exact type
 
-Superseded by [ADR 0022](0022-view-cuts.md) (proposed): such an `impl` is NX0606, and the lookup described here is deleted.
+Superseded by [ADR 0022](0022-view-cuts.md): such an `impl` is NX0606, and the lookup described here is deleted.
 
 A method of an impl whose target has type arguments or is an array lives in `DeclaredTypes::exact_methods`, keyed by the exact target type (the interned `TypeRef`) and the name. It is found on that type only. Names keeps these methods out of the members of the type.
 
@@ -84,7 +85,7 @@ A call `x.f()` or `T.f()` through a constraint records `GenericUse{declaration =
 
 ### S13. Receiver and parameter modes in comparisons
 
-A receiver `none` equals `read`, and a parameter mode `implicit_read` equals `read`, when signatures are compared (conformance, `same_signature` for two constraints). Built-in members have the receiver and parameter modes of the reference (task 1): `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, `File.open` is `static`. Conformance (`conformance.cpp`) builds one table of declared conformances lazily, in module and source order, with maps by (interface, base symbol) and (interface, exact type); the later declaration of an interface for one type is NX0303 whichever kind comes first (`owners`), a missing or different method is NX0603 once for each method at the interface name, and a matching method that the declaring module cannot see is NX0302. `implementation` looks in `exact_methods`, then in the members of the type, is memoized by (type, interface method), and gives none for a field, a case, and a built-in `get` whose element is not `Copy` (G5). Types are compared by an iterative pair walk with a visited set, since types share parts; a generic parameter of the interface method stands for the parameter of the same index of the method.
+A receiver `none` equals `read`, and a parameter mode `implicit_read` equals `read`, when signatures are compared (conformance, `same_signature` for two constraints). Built-in members have the receiver and parameter modes of the reference (task 1): `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, `File.open` is `static`. Conformance (`conformance.cpp`) builds one table of declared conformances lazily, in module and source order, with maps by (interface, base symbol) and (interface, exact type); the later declaration of an interface for one type is NX0303 whichever kind comes first (`owners`), a missing or different method is NX0603 once for each method at the interface name, and a matching method that the declaring module cannot see is NX0302. `implementation` looks in `exact_methods`, then in the members of the type, is memoized by (type, interface method), and gives none for a field, a case, and a built-in `get` whose element is not `Copy` (G5). Types are compared by an iterative pair walk with a visited set, since types share parts; a generic parameter of the interface method stands for the parameter of the same index of the method. (`exact_methods` has since been removed, see S6.)
 
 ### Rulings and deviations from the plan
 

@@ -2,7 +2,7 @@
 
 **Accepted** by the owner on 22 December 2026 · Slice 8, pull request 1.
 
-This record fixes the decisions that the move checker took inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-22-slice-8-ownership.md) and [ADR 0017](0017-slice-8-rulings.md). The code is in `compiler/analysis/ownership/`. It reports NX0203, NX0210 and NX0211 and tracks no loans. There is no code generation, and nothing here is a benchmark.
+This record fixes the decisions that the move checker took inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-22-slice-8-ownership.md) and [ADR 0017](0017-slice-8-rulings.md). The code is in `compiler/analysis/ownership/`. It reports NX0203, NX0210 and NX0211 and tracks no loans. At that time there was no code generation. Nothing here is a benchmark.
 
 ## Context
 
@@ -38,4 +38,4 @@ The owner can veto these.
 ## Open points
 
 - A spread is allowed only when its elements are `Copy` ([ADR 0017](0017-slice-8-rulings.md), clarification 10). The type checker enforces this (NX0401), so the graph, which borrows the source of a spread, never gives an element a second owner.
-- Without loans, a move of a value while it is lent is not reported: a nested move, an index or right side that moves the base of a pending access, or a move while a named view of the value is still used later (`let v: View<u8> = p`, then `consume(p)`, then `v.len`). Pull request 2 adds loans.
+- Without loans, a move of a value while it is lent is not reported: a nested move, an index or right side that moves the base of a pending access, or a move while a named view of the value is still used later (`let v: View<u8> = p`, then `consume(p)`, then `v.len`). Pull request 2 added loans ([ADR 0020](0020-loan-checking.md)).

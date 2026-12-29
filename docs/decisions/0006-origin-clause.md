@@ -2,6 +2,8 @@
 
 **Accepted** · 13 December 2026 · Nex Draft 0.2
 
+Amended by [ADR 0021](0021-feature-audit-rulings.md), ruling 9 (implemented, [ADR 0023](0023-call-loans.md)), and by [ADR 0038](0038-static-origin-and-receiver-borrows.md) (not implemented). ADR 0038 makes a `read` or `edit` receiver a possible origin whatever its type holds. It also adds `from static`, which may be written where no parameter is eligible, so `from` is then no longer always an error there. See the rows on eligible parameters below.
+
 ## Context
 
 `Nex.md` proposes that a returned view inherits its source when a function takes one eligible borrowed input. With several plausible sources, "a public signature can identify one", which `select_field` does with `from input`. The text leaves several points open: what makes an input eligible, what happens with no source or with two, whether several sources are allowed, and how the clause interacts with `Option` and `Result`. Slice 8 builds the check and the conformance corpus needs rejected programs, so the rules are fixed here. The [grammar](../reference.md#functions-and-methods) already contains the clause: `-> T from name`, after the result type and before `throws`.
@@ -45,7 +47,7 @@ In slice 8, check that `payload` is accepted without a clause and that `select_f
 
 The branch review found that the reference's "Views stored in structs" section lets a struct that is not `pub` declare a view field, while the decision above treats a struct that stores a view as an arbitrary stored borrow outside the first safe subset. The two are reconciled as follows. The decision stands for the first safe subset and for `pub` types. The reference keeps the narrow *view holder* form (a non-`pub` struct, a local binding created in the same function by a struct literal, which cannot be returned, passed, moved or stored) as a **Prototype** extension beyond `Nex.md`, labelled as such in the reference, with no corpus program. A later slice decides whether to keep it, once a checker can prove the narrow form, or to remove it. Nothing in the first safe subset depends on it.
 
-The view holder amendments here are superseded by [ADR 0022](0022-view-cuts.md) (proposed): no struct holds a view. Under it, the storage of a named constant is static data too.
+The view holder amendments here are superseded by [ADR 0022](0022-view-cuts.md): no struct holds a view. Under it, the storage of a named constant is static data too.
 
 ## Amendment 15 December 2026
 

@@ -3891,7 +3891,7 @@ struct Header { length: u8 }
 #### Rules the productions do not state
 
 1. **Head restriction.** Directly in an `if`, `for` or `match` head, `path {` is the head followed by its body. Inside any `(`, `[` or `{` nested in the head, and everywhere outside a head, `path {` is a struct literal (see Statements).
-2. **Contextual words.** `read`, `edit` and `take` are modes when another name or `fn` follows them. `test` starts an item only before a string. `assert` is special only after `comptime`.
+2. **Contextual words.** `read`, `edit` and `take` are modes when another name or `fn` follows them. Decided, not implemented ([ADR 0021](decisions/0021-feature-audit-rulings.md), ruling 1): at the start of an argument, `edit` is also a mode when `self` follows. `test` starts an item only before a string. `assert` is special only after `comptime`.
 3. **Greedy paths.** A `path` takes every `.name` it can. `import` paths stop before `.{`.
 4. **Statement forms.** A statement that begins with a postfix expression is an assignment when an assignment operator follows it, and an expression statement otherwise.
 5. **Closing angle brackets.** Two `>` close two type argument lists, and `>=` after type arguments is split (see Punctuation).

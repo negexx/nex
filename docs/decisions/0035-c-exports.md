@@ -5,7 +5,7 @@
 
 ## Context
 
-Slice 11 lets a C host call checked Nex code. [ADR 0021](0021-feature-audit-rulings.md) ruled where `@export(C)` goes and that views are written as pointer and length; the checks on views built from C input were left open. The owner approved this record with the [slice 11 spec](../changes/slice-11-c-exports.md) on 29 December 2026. Numbers 0032 and 0033 are used on other branches.
+Slice 11 lets a C host call checked Nex code. [ADR 0021](0021-feature-audit-rulings.md) ruled where `@export(C)` goes and that views are written as pointer and length; the checks on views built from C input were left open. The owner approved this record with the [slice 11 spec](../changes/slice-11-c-exports.md) on 29 December 2026. Numbers 0032 and 0033 belong to the slice 6 records.
 
 ## Decision
 

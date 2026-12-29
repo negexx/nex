@@ -1,6 +1,6 @@
 # 0022 · View cuts: readings of rulings 32 and 36
 
-**Proposed** · 23 December 2026. Rows marked "owner" were answered by the owner on that date.
+**Accepted** by the owner on 29 December 2026 · 23 December 2026. Rows marked "owner" were answered by the owner on that date. The acceptance covers the rows marked "proposed" too.
 
 ## Context
 
@@ -23,6 +23,7 @@ Rulings 32 and 36 of ADR 0021 (feature audit, accepted 23 December 2026, on `mai
 - ADR 0006: the amendment on view holders.
 - ADR 0014: S6, the methods of an impl for an exact type.
 - ADR 0009: the rows that let a struct with a view field be a local holder.
+- ADR 0011: ruling E4c, and what decision 5 says of an `impl` whose target has type arguments or is an array.
 - ADR 0015: a view of a named constant array is a view of a temporary.
 - ADR 0017: the rows on named constant arrays, `take` view parameters, assigning a field of a holder, and view field defaults.
 - ADR 0019: the rows on holders not bound from a literal and on struct literals that hold views, the `take w` half of the last row, and the half of the `take` parameter row about a view (the half about owners stays).

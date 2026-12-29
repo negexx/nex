@@ -27,7 +27,7 @@ A native backend (slice 10) needs a form of each body in which checks, moves and
 
 ### NX1001
 
-Group 10, "lowering", has `NX1001`, "not lowered yet": a limit of this compiler and not a rule of the language ([registry](../contracts.md#diagnostic-codes)). It is reported once for each function, at the first construct that has no IR, or at the name of a generic function. Among them are floating point, generic bodies and calls of them, instances of generic types of the package, built-ins outside the [scope](https://github.com/negexx/nex/blob/765a180/docs/changes/slice-9-lowering.md#spec), a constant of a type with cleanup, a view of a constant that leaves out a field default, a constant whose omitted default leads back to it, and `expect.error` where the error type is `void`. Only `nex check --emit=ir` lowers, so `nex check` alone never reports it.
+Group 10, "lowering", has `NX1001`, "not lowered yet": a limit of this compiler and not a rule of the language ([registry](../contracts.md#diagnostic-codes)). It is reported once for each function, at the first construct that has no IR, or at the name of a generic function. Among them are floating point, generic bodies and calls of them, instances of generic types of the package, built-ins outside the [scope](https://github.com/negexx/nex/blob/765a180/docs/changes/slice-9-lowering.md#spec), a constant of a type with cleanup, a view of a constant that leaves out a field default, a constant whose omitted default leads back to it, and `expect.error` where the error type is `void`. Only `nex check --emit=ir` and `nex build` lower, so `nex check` alone never reports it.
 
 ### The test interpreter
 
