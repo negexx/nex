@@ -7,12 +7,26 @@
     {
       "id": "harness",
       "text": "The compare tool passes the reference against itself and detects the flipped byte",
-      "check": "node bench/compiler/compare.mjs build/slice6-reference/nex.exe build/slice6-reference/nex.exe small --control"
+      "check": "node bench/compiler/compare.mjs build/slice6-reference/nex.exe build/slice6-reference/nex.exe small --control",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:04:10.118Z",
+        "run": "9c0191c6-d956-42b0-bbfa-824a030a0a99",
+        "commit": "a11ba9b37d3cb63d74c90cabdfefa95932ddb867",
+        "exit": 0
+      }
     },
     {
       "id": "worst",
       "text": "The largest scaling test passes with its bounds unchanged",
-      "check": "ctest --preset clang-cl-release -j 2 -R ManyCallsThatUseInstancesWithManyArguments"
+      "check": "ctest --preset clang-cl-release -j 2 -R ManyCallsThatUseInstancesWithManyArguments",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:04:26.811Z",
+        "run": "e5d3a1e3-3955-416c-8619-6590c7fbf7c7",
+        "commit": "a11ba9b37d3cb63d74c90cabdfefa95932ddb867",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -836,6 +850,18 @@
       "key": "r2-walker-members",
       "note": "Owner, 29 December 2026: amend R2 to list the remaining Walker members instead of moving them.",
       "status": "accepted"
+    },
+    {
+      "action": "verify",
+      "key": "harness",
+      "at": "2026-12-29T19:04:10.118Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "worst",
+      "at": "2026-12-29T19:04:26.811Z",
+      "note": "passed"
     }
   ],
   "challengeRequired": true,

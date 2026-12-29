@@ -1,6 +1,6 @@
 # 0033. The nodes of persistent arrays lie in chunks
 
-- Status: accepted (project owner, 28 December 2026). After measurement the chunks and the stored hash were not kept, under R5 and guard G of the plan; only the numbering and the pinned node counts are in force. See [Outcome](#outcome)
+- Status: accepted (project owner, 28 December 2026). After measurement the chunks and the stored hash were not kept, under R5 of the spec and guard G of the plan; only the numbering and the pinned node counts are in force. See [Outcome](#outcome)
 - Date: 2026-12-26
 
 ## Context
