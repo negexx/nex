@@ -1,6 +1,7 @@
 #include "analysis/ownership/walk.hpp"
 
 #include "analysis/flow/dominators.hpp"
+#include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "support/source_map.hpp"
 
@@ -79,6 +80,12 @@ Edges edges_of(const flow::Graph& graph, const std::vector<bool>& reached) {
         edges.order[edges.blocks[at].index] = at;
     }
     return edges;
+}
+
+GraphFacts facts_of(const flow::Graph& graph) {
+    std::vector<bool> reached = flow::reachable(graph);
+    Edges edges = edges_of(graph, reached);
+    return {.reached = std::move(reached), .edges = std::move(edges)};
 }
 
 Span span_at(const flow::Graph& graph, Point point) {

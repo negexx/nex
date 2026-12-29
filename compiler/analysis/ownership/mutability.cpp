@@ -6,7 +6,6 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
-#include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/findings.hpp"
@@ -55,15 +54,15 @@ struct Uses {
 
 class Checker {
 public:
-    Checker(const flow::Graph& graph, const Analysis& analysis)
+    Checker(const flow::Graph& graph, const Analysis& analysis, const GraphFacts& facts)
         : graph_{graph}, analysis_{analysis}, reads_(graph.temps.size()),
-          ranges_(graph.temps.size()), uses_(graph.temps.size()), reached_{flow::reachable(graph)},
+          ranges_(graph.temps.size()), uses_(graph.temps.size()), reached_{facts.reached},
           joined_(graph.locals.size()) {
         for (std::size_t block = 0; block < graph.blocks.size(); ++block) {
             for (const flow::Instruction& instruction : graph.blocks[block].instructions) {
                 const auto* init = std::get_if<flow::Init>(&instruction.data);
                 // What an arm that is reached gives to a join.
-                if (init != nullptr && init->value && reached_[block] &&
+                if (init != nullptr && init->value && reached_.get()[block] &&
                     graph.locals[init->local.index].kind == LocalKind::join) {
                     joined_[init->local.index].push_back(*init->value);
                 }
@@ -79,7 +78,7 @@ public:
     [[nodiscard]] std::vector<Violation> run() {
         const std::vector<flow::Block>& blocks = graph_.get().blocks;
         for (std::size_t block = 0; block < blocks.size(); ++block) {
-            if (!reached_[block]) {
+            if (!reached_.get()[block]) {
                 continue;
             }
             for (const flow::Instruction& instruction : blocks[block].instructions) {
@@ -432,7 +431,7 @@ private:
     void report_parts() {
         const std::vector<flow::Block>& blocks = graph_.get().blocks;
         for (std::size_t block = 0; block < blocks.size(); ++block) {
-            if (!reached_[block]) {
+            if (!reached_.get()[block]) {
                 continue;
             }
             for (const flow::Instruction& instruction : blocks[block].instructions) {
@@ -453,15 +452,16 @@ private:
     std::vector<const flow::Read*> reads_;      // by TempId: the read that defines it
     std::vector<const flow::Subview*> ranges_;  // by TempId: the range that defines it
     std::vector<Uses> uses_;                    // by TempId of a part
-    std::vector<bool> reached_;                 // by block
-    std::vector<std::vector<TempId>> joined_;   // by LocalId of a join: what is given to it
+    std::reference_wrapper<const std::vector<bool>> reached_;  // by block
+    std::vector<std::vector<TempId>> joined_;  // by LocalId of a join: what is given to it
     std::vector<Violation> found_;
 };
 
 }  // namespace
 
-std::vector<Violation> check_mutability(const flow::Graph& graph, const Analysis& analysis) {
-    return Checker{graph, analysis}.run();
+std::vector<Violation> check_mutability(const flow::Graph& graph, const Analysis& analysis,
+                                        const GraphFacts& facts) {
+    return Checker{graph, analysis, facts}.run();
 }
 
 }  // namespace nex::analysis::ownership::detail

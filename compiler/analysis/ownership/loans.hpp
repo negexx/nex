@@ -34,9 +34,9 @@ namespace nex::analysis::ownership::detail {
 // NX0205 is at a return, as an NX0202 is, and not where that return has an NX0202.
 class Loans {
 public:
-    // The arguments must outlive it.
+    // The arguments must outlive it. The facts are those of the graph.
     Loans(const flow::Graph& graph, const Analysis& analysis, const names::Resolution& resolution,
-          Classify classify);
+          const GraphFacts& facts, Classify classify);
 
     // Its parts refer to one another.
     Loans(const Loans&) = delete;
@@ -91,8 +91,7 @@ private:
     std::reference_wrapper<const Analysis> analysis_;
     std::reference_wrapper<const names::Resolution> resolution_;
     std::optional<flow::LocalId> origin_;  // the parameter that the result is borrowed from
-    std::vector<bool> reached_;            // by BlockId
-    Edges edges_;
+    std::reference_wrapper<const GraphFacts> facts_;
     Roots roots_;
     Holders holders_;
     // What live_view of a violation is a place in: of an NX0202 and an NX0205 the second.

@@ -481,14 +481,19 @@ private:
 
 Findings check_moves(const Graph& graph, const names::Resolution& resolution, std::size_t limit,
                      std::optional<ViewTypes> views) {
-    const std::vector<bool> reached = flow::reachable(graph);
-    const ValueEvents log{graph, reached, views};
+    return check_moves(graph, facts_of(graph), resolution, limit, views);
+}
+
+Findings check_moves(const Graph& graph, const GraphFacts& facts,
+                     const names::Resolution& resolution, std::size_t limit,
+                     std::optional<ViewTypes> views) {
+    const ValueEvents log{graph, facts.reached, views};
     const std::vector<std::size_t> items = items_to_check(log.all());
     const std::vector<Violation> rejected = log.rejected();
     if (items.empty() && rejected.empty()) {
         return {};
     }
-    const Edges edges = edges_of(graph, reached);
+    const Edges& edges = facts.edges;
     const std::vector<Misused> misused = misused_values(graph, edges, log.all(), items);
 
     Findings findings;

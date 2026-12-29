@@ -72,6 +72,15 @@ struct Edges {
 
 [[nodiscard]] Edges edges_of(const flow::Graph& graph, const std::vector<bool>& reached);
 
+// What the checkers of one graph all read of it, found once for them. They refer to it, so it
+// outlives them.
+struct GraphFacts {
+    std::vector<bool> reached;  // by BlockId
+    Edges edges;                // between the blocks that are reached
+};
+
+[[nodiscard]] GraphFacts facts_of(const flow::Graph& graph);
+
 // The source span of the instruction at a point, or of the terminator of its block.
 [[nodiscard]] Span span_at(const flow::Graph& graph, Point point);
 

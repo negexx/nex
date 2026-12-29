@@ -5,6 +5,7 @@
 
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 
 #include <cstddef>
@@ -23,5 +24,10 @@ namespace nex::analysis::ownership::detail {
 [[nodiscard]] Findings check_moves(const flow::Graph& graph, const names::Resolution& resolution,
                                    std::size_t limit,
                                    std::optional<ViewTypes> views = std::nullopt);
+
+// The same, with the facts of the graph already found.
+[[nodiscard]] Findings check_moves(const flow::Graph& graph, const GraphFacts& facts,
+                                   const names::Resolution& resolution, std::size_t limit,
+                                   std::optional<ViewTypes> views);
 
 }  // namespace nex::analysis::ownership::detail

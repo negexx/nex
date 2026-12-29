@@ -8,7 +8,6 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
-#include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/findings.hpp"
@@ -1009,11 +1008,10 @@ void keep_one_for_each_owner(const Graph& graph, const Scan& scan, std::vector<O
 }  // namespace
 
 Loans::Loans(const Graph& graph, const Analysis& analysis, const names::Resolution& resolution,
-             Classify classify)
+             const GraphFacts& facts, Classify classify)
     : graph_{graph}, analysis_{analysis}, resolution_{resolution},
-      origin_{origin_of(graph, analysis)}, reached_{flow::reachable(graph)},
-      edges_{edges_of(graph, reached_)}, roots_{graph, analysis, edges_, classify},
-      holders_{graph, roots_, edges_} {}
+      origin_{origin_of(graph, analysis)}, facts_{facts},
+      roots_{graph, analysis, facts.edges, classify}, holders_{graph, roots_, facts.edges} {}
 
 std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
                                            std::span<const Outlived> outlived) const {
@@ -1045,7 +1043,7 @@ std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
 }
 
 std::vector<Violation> Loans::conflicts() {
-    Scan scan{graph_, roots_, reached_};
+    Scan scan{graph_, roots_, facts_.get().reached};
     Reports reports{graph_, resolution_, roots_};
     blocked_.clear();
     late_.clear();
@@ -1097,7 +1095,7 @@ std::vector<Violation> Loans::conflicts() {
     }
     const std::vector<Loan> loans = scan.loans();
     if (!loans.empty() && !scan.accesses().empty()) {
-        Cover cover{edges_, scan, roots_};
+        Cover cover{facts_.get().edges, scan, roots_};
         for (std::span<const Loan> left{loans}; !left.empty();) {
             const std::size_t size = std::min(left.size(), kBatch);
             cover.run(left.first(size));
@@ -1126,7 +1124,7 @@ void Loans::drop_moved(std::vector<Violation>& violations, std::span<const Span>
         std::from_range, moved | std::views::transform(span_key)};
     // Where each local is read by one of them.
     std::set<std::pair<LocalId, std::uint32_t>> begins;
-    for (const flow::BlockId block : edges_.blocks) {
+    for (const flow::BlockId block : facts_.get().edges.blocks) {
         for (const Instruction& instruction : graph_.get().blocks[block.index].instructions) {
             const auto* read = std::get_if<flow::Read>(&instruction.data);
             const auto* local = read != nullptr ? std::get_if<LocalId>(&read->place.root) : nullptr;
