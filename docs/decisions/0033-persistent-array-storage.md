@@ -1,6 +1,6 @@
 # 0033. The nodes of persistent arrays lie in chunks
 
-- Status: proposed
+- Status: accepted (project owner, 28 December 2026) for the numbering of nodes and the pinned node counts only. The chunks and the stored hash are not in force: they were measured and not kept, see [Outcome](#outcome)
 - Date: 2026-12-26
 
 ## Context
@@ -20,3 +20,7 @@ The type arguments of instances and the binding states of inference are hash-con
 - The last chunk has unused room, at most one chunk for each store.
 - A stored hash costs 8 to 16 bytes for each node, and about 16 more for a moment while the table grows. It is refused if it takes back the memory that the chunks save.
 - To revisit: nodes of variable length, if a profile of ordinary programs asks for them.
+
+## Outcome
+
+The code has neither chunks nor a stored hash: the nodes stay in one vector, and a reference to a node is valid only until the next call that adds one. Step 6 (chunks) met its own thresholds but failed the time guard. Step 7 (stored hash) was removed on working set, and its time was not measured. The numbering of nodes and the number of nodes that an operation makes are still as the decision says. The numbers are in the [results of the refactor](../reviews/slice-6-refactor-results.md).

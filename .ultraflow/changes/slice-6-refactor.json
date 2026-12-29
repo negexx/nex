@@ -62,12 +62,380 @@
         "docs/reviews/slice-6-refactor-results.md"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
       "failureCost": "medium",
-      "startedAt": "2026-12-26T23:29:04.140Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "f7f61261-924a-4393-b8fd-c46f1224c9f5",
+      "evidence": "04ce241: guard test 3/3, mutation-checked; step 2 numbers in docs/reviews; scaling test passed; independent review at final branch review"
+    },
+    {
+      "id": "s3",
+      "title": "Step 3: requirements one-node component",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "t2"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/requirements.cpp",
+        "tests/unit/analysis_constants_test.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6b85c1db-8559-44bc-b364-1c57b8dbf8b2",
+      "evidence": "uncommitted on 04ce241: accepted: constants_10000 -17%, array_lengths -11%; reviewer pass; check ctest passed"
+    },
+    {
+      "id": "s4",
+      "title": "Step 4: needs lookup before building",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "t2"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/needs.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "efead256-7c48-45a9-92c0-9fcf31a7ea59",
+      "evidence": "uncommitted on 04ce241: rejected and removed: gneeds_3000 allocations -0.42% against 1%; check ctest passed"
+    },
+    {
+      "id": "s5",
+      "title": "Step 5: conformance without copies",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "t2"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/conformance.cpp",
+        "tests/unit/analysis_conformance_test.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3caaca4b-1ccc-4517-b76c-88966eec208a",
+      "evidence": "uncommitted on 04ce241: accepted: gconform_2500 allocations -7.0%; reviewer pass; check ctest passed"
+    },
+    {
+      "id": "s6",
+      "title": "Step 6: PersistentArrays chunks",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "t2"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/chunks.hpp",
+        "compiler/analysis/persistent_arrays.hpp",
+        "compiler/analysis/persistent_arrays.cpp",
+        "tests/unit/chunks_test.cpp",
+        "tests/unit/persistent_arrays_test.cpp",
+        "tests/unit/CMakeLists.txt",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "95e93cd2-faf9-4fe0-bd32-4f2a2af8508f",
+      "evidence": "uncommitted on 04ce241: rejected and removed: instances_each +3.9% and uses +4.2% in the quiet pass, over the 2% limit of guard G; check ctest passed"
+    },
+    {
+      "id": "s7",
+      "title": "Step 7: hash in the slot",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/persistent_arrays.hpp",
+        "compiler/analysis/persistent_arrays.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4688d546-3c94-4a57-a987-458b7840d2ce",
+      "evidence": "rejected and removed: working set of the large programs +3.3% to +6.3%, over guard G; receivers not timed; check ctest passed"
+    },
+    {
+      "id": "s8",
+      "title": "Step 8: fixed-size paths",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s7"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/persistent_arrays.hpp",
+        "compiler/analysis/persistent_arrays.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "acdfa332-7130-4bfe-8817-0b7829311374",
+      "evidence": "uncommitted on 04ce241: accepted: receivers allocations -70%, time -8.7%; compare full 3576 and dump 510 equal; reviewer pass; check ctest passed"
+    },
+    {
+      "id": "s9",
+      "title": "Step 9: substitution looks before building",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s8"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/substitution.cpp",
+        "compiler/analysis/generics.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "103462bd-da12-4fec-a647-6dd484dd23fb",
+      "evidence": "uncommitted on 04ce241: accepted: uses allocations -17.5%, gtypes -4.8%; compare full 3576 and dump 510 equal; reviewer pass; check ctest passed"
+    },
+    {
+      "id": "s10",
+      "title": "Step 10: Signatures out of Walker",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s3",
+        "s4",
+        "s5",
+        "s9"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/signatures.hpp",
+        "compiler/analysis/signatures.cpp",
+        "compiler/analysis/generics.cpp",
+        "compiler/analysis/instances.cpp",
+        "compiler/analysis/substitution.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/calls.cpp",
+        "compiler/analysis/sources.cpp",
+        "compiler/analysis/aggregates.cpp",
+        "compiler/analysis/CMakeLists.txt",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6b4dd993-99fb-4906-9b84-c1c1b5825b05",
+      "evidence": "uncommitted on 04ce241: move of Signatures kept, FlatMap store rejected (gmix_1000 peak -2.3% against -3%); compare full 3576 and dump 510 equal; reviewer pass; check ctest passed"
+    },
+    {
+      "id": "s11",
+      "title": "Step 11: BindingEngine and Bindings out of Walker",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s10"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/bindings.hpp",
+        "compiler/analysis/instances.hpp",
+        "compiler/analysis/substitution.cpp",
+        "compiler/analysis/generics.cpp",
+        "compiler/analysis/instances.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/walker.cpp",
+        "compiler/analysis/calls.cpp",
+        "compiler/analysis/aggregates.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "94f57a69-295c-4c52-abde-04592113ea16",
+      "evidence": "uncommitted on 04ce241: BindingEngine out of Walker; compare full 3576 and dump 510 equal; guard G held; reviewer pass, minors fixed; check ctest passed"
+    },
+    {
+      "id": "s12",
+      "title": "Step 12: engine memos",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s11"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/bindings.hpp",
+        "compiler/analysis/substitution.cpp",
+        "compiler/analysis/generics.cpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "f582f6b3-ff92-4129-a8c8-57aa2137b618",
+      "evidence": "uncommitted on 04ce241: packed tally kept (receivers peak -2.6%), FlatMap memos rejected (allocations -1.3% against -3%); compare full 3576 and dump 510 equal; reviewer pass, minors fixed; check ctest passed"
+    },
+    {
+      "id": "s13",
+      "title": "Step 13: InferenceState and requirement types",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s12"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/inference.hpp",
+        "compiler/analysis/requirements.hpp",
+        "compiler/analysis/generics.cpp",
+        "compiler/analysis/requirements.cpp",
+        "compiler/analysis/walker.hpp",
+        "compiler/analysis/aggregates.cpp",
+        "compiler/analysis/results.cpp",
+        "compiler/analysis/work.hpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "dd514926-0338-4b49-a7cd-31bd2f0f474b",
+      "evidence": "Uncommitted tree on 04ce241. Check passed; format-check passed; clang-tidy clean on requirements.cpp, generics.cpp, results.cpp. Implementer timings met guard G and compare/dump equal (before the two review fixes). ultraflow:reviewer pass, two minors fixed."
+    },
+    {
+      "id": "s14",
+      "title": "Step 14: close",
+      "check": "ctest --preset clang-cl-release -j 2 -LE slow -E NexFrontendMeasure",
+      "after": [
+        "s13"
+      ],
+      "covers": [
+        "worst"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "compiler/analysis/walker.hpp",
+        "docs/reviews/slice-6-refactor-results.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "2cf83ceb-d7bf-4b67-a476-9d36fc5fae38",
+      "evidence": "Uncommitted tree on 04ce241. Full ctest 3177/3178 (PowerShell only), format-check, tidy (last file rerun), compare full/control/dump equal, bench twice vs slice6-base all faster and within guard G. Counterexample review: no difference in 47,400 programs."
     }
   ],
   "events": [
@@ -137,8 +505,326 @@
       "at": "2026-12-27T00:37:57.480Z",
       "action": "decision",
       "note": "Owner 27 Dec 2026: accepted new targets for steps 6, 7, 9 (commit peak for 6/7; step 9 narrowed, measured after 8)."
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T08:05:24.293Z",
+      "key": "t2",
+      "note": "failed (ENOENT)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T08:05:41.450Z",
+      "key": "t2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T08:05:41.683Z",
+      "action": "done",
+      "key": "t2",
+      "note": "04ce241: guard test 3/3, mutation-checked; step 2 numbers in docs/reviews; scaling test passed; independent review at final branch review"
+    },
+    {
+      "at": "2026-12-28T08:06:01.159Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-28T08:06:01.160Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-28T08:06:01.161Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-28T08:06:01.161Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-28T08:06:01.163Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-28T08:06:01.163Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-28T08:06:01.163Z",
+      "action": "task",
+      "key": "s9"
+    },
+    {
+      "at": "2026-12-28T08:06:01.164Z",
+      "action": "task",
+      "key": "s10"
+    },
+    {
+      "at": "2026-12-28T08:06:01.164Z",
+      "action": "task",
+      "key": "s11"
+    },
+    {
+      "at": "2026-12-28T08:06:01.165Z",
+      "action": "task",
+      "key": "s12"
+    },
+    {
+      "at": "2026-12-28T08:06:01.166Z",
+      "action": "task",
+      "key": "s13"
+    },
+    {
+      "at": "2026-12-28T08:06:01.166Z",
+      "action": "task",
+      "key": "s14"
+    },
+    {
+      "at": "2026-12-28T08:06:01.350Z",
+      "action": "approve",
+      "note": "Project owner, in chat: 'Approve the plan', then 'yes, commit, merge main and continue' (continue with the rest of the plan, no push)."
+    },
+    {
+      "at": "2026-12-28T08:28:46.684Z",
+      "action": "start",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-28T10:03:34.324Z",
+      "action": "approve",
+      "note": "Project owner: 'yes, commit, merge main and continue'. Step 8 ordered before 6-7, which wait for ADR 0033."
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T10:04:36.772Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T10:04:37.037Z",
+      "action": "done",
+      "key": "s3",
+      "note": "uncommitted on 04ce241: accepted: constants_10000 -17%, array_lengths -11%; reviewer pass; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T10:04:37.331Z",
+      "action": "start",
+      "key": "s4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T10:05:36.968Z",
+      "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T10:05:37.223Z",
+      "action": "done",
+      "key": "s4",
+      "note": "uncommitted on 04ce241: rejected and removed: gneeds_3000 allocations -0.42% against 1%; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T10:05:37.490Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T10:06:32.985Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T10:06:33.233Z",
+      "action": "done",
+      "key": "s5",
+      "note": "uncommitted on 04ce241: accepted: gconform_2500 allocations -7.0%; reviewer pass; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T10:17:38.910Z",
+      "action": "approve",
+      "note": "Project owner: 'yes, commit, merge main and continue'. Step 8 ordered before 6-7, which wait for ADR 0033."
+    },
+    {
+      "at": "2026-12-28T10:20:37.271Z",
+      "action": "approve",
+      "note": "Project owner: 'yes, commit, merge main and continue'. Step 8 ordered before 6-7, which wait for ADR 0033."
+    },
+    {
+      "at": "2026-12-28T10:20:43.184Z",
+      "action": "decision",
+      "note": "Steps 8 and 9 are accepted and verified (ctest, compare, reviewer) before 6-7, which wait for ADR 0033; the ledger order keeps s8/s9 open until s6/s7 are decided."
+    },
+    {
+      "at": "2026-12-28T10:34:10.277Z",
+      "action": "decision",
+      "note": "Owner 28 Dec 2026 accepted ADRs 0032 and 0033."
+    },
+    {
+      "at": "2026-12-28T10:34:10.553Z",
+      "action": "start",
+      "key": "s6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T20:55:12.627Z",
+      "key": "s6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T20:55:12.909Z",
+      "action": "done",
+      "key": "s6",
+      "note": "uncommitted on 04ce241: rejected and removed: instances_each +3.9% and uses +4.2% in the quiet pass, over the 2% limit of guard G; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T20:55:13.260Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T20:56:38.103Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T20:56:38.277Z",
+      "action": "done",
+      "key": "s7",
+      "note": "rejected and removed: working set of the large programs +3.3% to +6.3%, over guard G; receivers not timed; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T20:56:38.549Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T20:57:39.124Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T20:57:39.308Z",
+      "action": "done",
+      "key": "s8",
+      "note": "uncommitted on 04ce241: accepted: receivers allocations -70%, time -8.7%; compare full 3576 and dump 510 equal; reviewer pass; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T20:57:39.597Z",
+      "action": "start",
+      "key": "s9"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T20:58:39.659Z",
+      "key": "s9",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T20:58:39.830Z",
+      "action": "done",
+      "key": "s9",
+      "note": "uncommitted on 04ce241: accepted: uses allocations -17.5%, gtypes -4.8%; compare full 3576 and dump 510 equal; reviewer pass; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T20:58:44.513Z",
+      "action": "start",
+      "key": "s10"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T22:04:58.234Z",
+      "key": "s10",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T22:04:58.429Z",
+      "action": "done",
+      "key": "s10",
+      "note": "uncommitted on 04ce241: move of Signatures kept, FlatMap store rejected (gmix_1000 peak -2.3% against -3%); compare full 3576 and dump 510 equal; reviewer pass; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T22:04:58.711Z",
+      "action": "start",
+      "key": "s11"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T22:58:47.442Z",
+      "key": "s11",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T22:58:47.642Z",
+      "action": "done",
+      "key": "s11",
+      "note": "uncommitted on 04ce241: BindingEngine out of Walker; compare full 3576 and dump 510 equal; guard G held; reviewer pass, minors fixed; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T22:58:47.930Z",
+      "action": "start",
+      "key": "s12"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T23:56:32.165Z",
+      "key": "s12",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T23:56:32.375Z",
+      "action": "done",
+      "key": "s12",
+      "note": "uncommitted on 04ce241: packed tally kept (receivers peak -2.6%), FlatMap memos rejected (allocations -1.3% against -3%); compare full 3576 and dump 510 equal; reviewer pass, minors fixed; check ctest passed"
+    },
+    {
+      "at": "2026-12-28T23:56:32.668Z",
+      "action": "start",
+      "key": "s13"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T02:03:03.465Z",
+      "key": "s13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T02:11:08.685Z",
+      "key": "s13",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T02:11:09.000Z",
+      "action": "done",
+      "key": "s13",
+      "note": "Uncommitted tree on 04ce241. Check passed; format-check passed; clang-tidy clean on requirements.cpp, generics.cpp, results.cpp. Implementer timings met guard G and compare/dump equal (before the two review fixes). ultraflow:reviewer pass, two minors fixed."
+    },
+    {
+      "at": "2026-12-29T02:11:09.446Z",
+      "action": "start",
+      "key": "s14"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T07:27:56.159Z",
+      "key": "s14",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T07:27:56.417Z",
+      "action": "done",
+      "key": "s14",
+      "note": "Uncommitted tree on 04ce241. Full ctest 3177/3178 (PowerShell only), format-check, tidy (last file rerun), compare full/control/dump equal, bench twice vs slice6-base all faster and within guard G. Counterexample review: no difference in 47,400 programs."
     }
   ],
   "challengeRequired": true,
-  "approved": "Project owner, in chat: 'Approve the plan' (spec, plan, listed choices), then 'yes, commit the docs and start steps 1 and 2'. ADRs 0032-0033 not accepted."
+  "approved": "Project owner: 'yes, commit, merge main and continue'. Step 8 ordered before 6-7, which wait for ADR 0033."
 }

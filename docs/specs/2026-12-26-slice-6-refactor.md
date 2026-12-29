@@ -1,6 +1,6 @@
 # Slice 6 refactor: generics with constraints
 
-**Status** · Approved by the project owner, 26 December 2026. ADRs 0032 and 0033 stay proposed. Mode critical. Baseline: `main` at 765a180. Plan: [slice-6-refactor](../plans/slice-6-refactor.md). Decisions: [ADR 0032](../decisions/0032-generic-inference-boundary.md), [ADR 0033](../decisions/0033-persistent-array-storage.md).
+**Status** · Approved by the project owner, 26 December 2026. ADRs 0032 and 0033 accepted 28 December 2026. Mode critical. Baseline: `main` at 765a180. Plan: [slice-6-refactor](../plans/slice-6-refactor.md). Decisions: [ADR 0032](../decisions/0032-generic-inference-boundary.md), [ADR 0033](../decisions/0033-persistent-array-storage.md).
 
 ## Goal
 
@@ -77,7 +77,7 @@ Walker (generics.cpp: the steps of a call, fill)
   -> InferenceState (inference.hpp)      calls under way, suspended uses, solutions
   -> BindingEngine (bindings.hpp)        states, bounds and every memo keyed by a state
        -> Signatures (signatures.hpp)    what a declaration says of its parameters
-       -> PersistentArrays               -> Chunks (chunks.hpp)
+       -> PersistentArrays
   -> list_instances (instances.hpp)      a free function over Signatures and BindingEngine
   -> NeedSearch, NeedGroup (requirements.hpp)
 ```
@@ -85,7 +85,7 @@ Walker (generics.cpp: the steps of a call, fill)
 - `Signatures` owns `GenericSignature`, `Constructor` and the parameters that a type mentions. It is built from a `Context`.
 - `BindingEngine` owns the binding states and every memo keyed by one. It works on a small value, `Bindings { signature, state, unbound }`. `Inference` holds one. A caller that only substitutes makes no `Inference`.
 - The steps of a call (`begin_`, `continue_`, `finish_generic_call`, `conclude`, `resume_use`, `fill_*`) stay `Walker` members: they push work and write tables. Only their state gets its own type.
-- `match_start` stays in `Walker`, since it needs `ViewSite`.
+- `match_start` needs `ViewSite`, which `work.hpp` gives to `bindings.cpp`, where it is.
 - `conditions.cpp` and the algorithm of `Learned` retries do not change: no measurement asks for it, and the order in both can be observed.
 
 ## What must stay the same

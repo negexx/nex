@@ -1,6 +1,6 @@
 # 0032. The state of generic inference has its own modules
 
-- Status: proposed
+- Status: accepted (project owner, 28 December 2026)
 - Date: 2026-12-26
 
 ## Context
@@ -22,4 +22,4 @@
 - `walker.hpp` is shorter, but `Walker` remains the engine of the walk, and `generics.cpp` still needs it.
 - References to signatures are held for the whole analysis, so their store must never move them.
 - `Callee`, `ExprWork` and `ViewSite` need a header of their own, since the state of a suspended use holds them.
-- To revisit: the lookup of methods through constraints, which stays with members in `aggregates.cpp`.
+- To revisit: the lookup of methods through constraints, which is in `member_tables.cpp`.

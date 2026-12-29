@@ -8,6 +8,7 @@
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/handling.hpp"
+#include "analysis/instances.hpp"
 #include "analysis/literals.hpp"
 #include "analysis/member_tables.hpp"
 #include "analysis/needs.hpp"
@@ -44,6 +45,7 @@ using names::SymbolKind;
 Walker::Walker(Context& context, Learned& learned)
     : context_{context}, evaluator_{context}, handling_{context}, endings_{context},
       copies_{context}, members_{context}, needs_{context}, learned_{learned},
+      generic_signatures_{context}, engine_{context, generic_signatures_},
       boolean_{context.result.types.of(TypeKind::boolean)} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         sources_.emplace_back(parsed.tree.expr_count());
@@ -81,6 +83,8 @@ void Walker::check_bodies() {
         }
     }
 }
+
+void Walker::list_instances() { detail::list_instances(context_, generic_signatures_, engine_); }
 
 void Walker::check_item(ModuleId module, DeclId id) {
     const Context& context = context_;
@@ -147,7 +151,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
     // The type parameters of the function and of its struct that count as results: a value of one
     // is handled as a Result, and what that would report is a condition on it (S9).
     conditional_.clear();
-    if (const auto generic = generic_signature(signature->symbol)) {
+    if (const auto generic = generic_signatures_.of(signature->symbol)) {
         const auto add = [this](const GenericSignature& from) {
             std::ranges::copy_if(
                 from.own, std::back_inserter(conditional_),

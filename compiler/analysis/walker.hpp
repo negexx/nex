@@ -6,18 +6,20 @@
 // walker.cpp has the stack, the bodies and the shared checks, requirements.cpp the constants in
 // the order that they need each other, array lengths and comptime assert, sources.cpp synthesizes,
 // expressions.cpp the literals and names, operators.cpp the operators and conditions, calls.cpp
-// the calls and conversions, generics.cpp the inference of generic calls, substitution.cpp its
-// walks over the parts of types, aggregates.cpp members, cases and struct literals, arrays.cpp
-// array literals, indexes and the forming of views, patterns.cpp match and its patterns,
-// results.cpp ?, catch, throw and return, statements.cpp the other statements, and instances.cpp
-// the instance step that follows the bodies. Every node kind has an overload of expression() or
-// statement(), so a new kind does not compile until it has one. Once a body is typed, handling.cpp
-// checks that its results are handled. work.hpp has the items of the stack that stand for a node.
-// The rules that need no walk keep their own answers: block_endings.hpp, copy_types.hpp and
-// member_tables.hpp. Internal to nex_analysis.
+// the calls and conversions, generics.cpp the steps of generic calls, aggregates.cpp members, cases
+// and struct literals, arrays.cpp array literals, indexes and the forming of views, patterns.cpp
+// match and its patterns, results.cpp ?, catch, throw and return, and statements.cpp the other
+// statements. Every node kind has an overload of expression() or statement(), so a new kind does
+// not compile until it has one. Once a body is typed, handling.cpp checks that its results are
+// handled. work.hpp has the items of the stack that stand for a node. The rules that need no walk
+// keep their own answers: block_endings.hpp, copy_types.hpp, member_tables.hpp, signatures.hpp and
+// bindings.hpp, which binds and substitutes type parameters. inference.hpp has the state of the
+// generic calls under way, and requirements.hpp that of the search over what constants need. The
+// instance step that follows the bodies is instances.hpp. Internal to nex_analysis.
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/bindings.hpp"  // IWYU pragma: export
 #include "analysis/block_endings.hpp"
 #include "analysis/constant_table.hpp"
 #include "analysis/constants.hpp"
@@ -26,19 +28,18 @@
 #include "analysis/exhaustiveness.hpp"
 #include "analysis/flat_map.hpp"
 #include "analysis/handling.hpp"
+#include "analysis/inference.hpp"  // IWYU pragma: export
 #include "analysis/member_tables.hpp"
 #include "analysis/needs.hpp"
-#include "analysis/persistent_arrays.hpp"
-#include "analysis/work.hpp"  // IWYU pragma: export
+#include "analysis/requirements.hpp"
+#include "analysis/signatures.hpp"  // IWYU pragma: export
+#include "analysis/work.hpp"        // IWYU pragma: export
 #include "frontend/syntax.hpp"
 #include "frontend/token.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
-#include <algorithm>
-#include <array>
-#include <compare>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -50,7 +51,6 @@
 #include <string>
 #include <string_view>
 #include <tuple>
-#include <type_traits>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -86,23 +86,6 @@ struct Body {
 // type from a generic call, or the scrutinee of a match, whose bindings are needed in its arms.
 struct SourcesWork {
     std::vector<ExprRef> stack;  // what is left to look at
-};
-
-// Checks a case that was typed again with the type that its use has solved, and fills its parts.
-// With no expression, what no fill has reached in a generic use is finished as deferred.
-struct FillWork {
-    std::optional<ExprId> expr;
-    TypeRef target;
-    ViewSite site{ViewSite::none};
-    // The reports before the case was typed again, or before the generic use; with the latter, the
-    // expressions recorded before it.
-    std::size_t reports{};
-    std::size_t records{};
-    bool rejoin{};  // the expression is an array literal that is typed again from its parts
-    // Of the net that runs again after handlers are typed again: what was reported when they were
-    // typed first, which is kept unless it is reported again, and the reports before they were.
-    std::vector<Report> held;
-    std::size_t held_from{};
 };
 
 using Work = std::variant<ExprWork, StmtWork, SourcesWork, LengthWork, FillWork>;
@@ -260,224 +243,6 @@ struct ValueHead {
     names::SymbolId symbol;
 };
 
-// What the signature of a generic function or method says of the type parameters that a use of it
-// binds, what a struct or enum says of its own, and what a struct literal or an enum case says of
-// those of its struct or enum. Found once for each.
-//
-// The parameters have positions in a binding state: the first owner_count are those of the struct
-// or enum that declares the method, and then come those of the declaration itself. A method of a
-// generic struct does not copy the parameters of the struct: it refers to its signature.
-struct GenericSignature {
-    names::SymbolId symbol;
-    // Of a method that is declared in the body of a generic struct: the signature of the struct.
-    std::optional<std::reference_wrapper<const GenericSignature>> owner = std::nullopt;
-    std::vector<TypeRef> own;  // the generic_param types that it declares, sorted
-    // By own: its place in the <...> of the declaration.
-    std::vector<std::uint32_t> index;
-    // The parameters as two lists, those of the owner and the declaration's own, so that no use
-    // has to split one. For a struct or enum, declared_owner holds its parameters.
-    std::uint32_t owner_count{};
-    ListRef declared_owner;
-    ListRef declared;
-    // The rest is of a function or method. Where the receiver or an alias gives the arguments of
-    // the owner, the parameters of the owner are not counted among those that are inferred.
-    std::vector<bool> generic;  // by parameter: its type mentions one that is inferred
-    bool in_result{};           // the result mentions one that is inferred
-    // For each of those, the positions of the parameters that mention it: each set once.
-    std::vector<std::vector<std::uint32_t>> groups;
-    bool result_unfixed{};  // one that the result mentions is mentioned by no parameter
-    bool wraps{};           // the result is no parameter of its own, but puts them into a type
-    // Of a constructor or a case: a use of it is one of the struct or enum, its owner.
-    bool of_type{};
-    // Of a constructor: its number, which tells its solutions from those for another order of
-    // the fields.
-    std::uint32_t variant{};
-};
-
-// A struct literal as a call: its parameters are the types of the fields that it gives, in the
-// order it gives them, and its result is the struct over its own parameters.
-struct Constructor {
-    GenericSignature signature;
-    std::vector<TypeRef> params;
-    TypeRef result;
-};
-
-// The number of positions of a binding state of the signature.
-[[nodiscard]] inline std::size_t parameters_of(const GenericSignature& signature) noexcept {
-    return signature.owner ? signature.owner_count + signature.own.size() : signature.own.size();
-}
-
-// Whether the parameter is one that the signature binds: one that it declares, or one of its owner.
-[[nodiscard]] inline bool is_own(const GenericSignature& signature, TypeRef type) noexcept {
-    return std::ranges::binary_search(signature.own, type) ||
-           (signature.owner && std::ranges::binary_search(signature.owner->get().own, type));
-}
-
-// The position in a state of a parameter that the signature binds.
-[[nodiscard]] inline std::size_t position_of(const GenericSignature& signature,
-                                             TypeRef parameter) noexcept {
-    const auto found = std::ranges::lower_bound(signature.own, parameter);
-    if (found != signature.own.end() && *found == parameter) {
-        const std::size_t before = signature.owner ? signature.owner_count : 0;
-        return before + signature.index[static_cast<std::size_t>(found - signature.own.begin())];
-    }
-    if (!signature.owner) {
-        return 0;  // not reached: the caller has checked that the signature binds the parameter
-    }
-    const GenericSignature& owner = signature.owner->get();
-    const auto at = std::ranges::lower_bound(owner.own, parameter) - owner.own.begin();
-    return owner.index[static_cast<std::size_t>(at)];
-}
-
-// A type or a list of types: a part of what inference walks.
-struct Part {
-    bool list{};  // the index is that of a ListRef, else of a TypeRef
-    std::uint32_t index{};
-
-    friend auto operator<=>(const Part&, const Part&) = default;
-};
-
-[[nodiscard]] constexpr Part part_of(TypeRef type) noexcept {
-    return Part{.list = false, .index = type.index};
-}
-
-[[nodiscard]] constexpr Part part_of(ListRef list) noexcept {
-    return Part{.list = true, .index = list.index};
-}
-
-// The part at a place of a node of a list.
-[[nodiscard]] inline Part part_at(const ListNode& node, std::size_t at) noexcept {
-    return node.height == 0 ? part_of(value_at(node, at)) : part_of(child_at(node, at));
-}
-
-// The parameters of a signature that a part mentions: 1 at the position of each, and 0 elsewhere.
-struct Mentions {
-    ArrayRef positions;
-    bool linear{};  // none is mentioned twice
-};
-
-// The bindings that matching a part of a parameter type against a part of a value type alone would
-// add, by position, and whether the value can be of that part.
-struct Fragment {
-    ArrayRef bound;
-    bool fits{};
-};
-
-// What a type parameter is bound to. One that the expected result alone gives is tentative: an
-// argument that does not fit it replaces it, so that the call gives what its argument is and the
-// place that expects something else reports that.
-struct Bound {
-    TypeRef type;
-    bool tentative{};
-
-    friend auto operator<=>(const Bound&, const Bound&) = default;
-};
-
-// What a node of a binding state holds.
-struct Tally {
-    std::uint32_t fixed{};  // the parameters that are bound to a known type
-    bool failed{};          // one is bound to error
-};
-
-// The state after a value is matched against a parameter type, and whether it fits.
-struct Matched {
-    ArrayRef state;
-    bool fits{};
-};
-
-// What is asked of an argument of a parameter type.
-struct Asked {
-    bool fixed{};  // every parameter that the type mentions is bound
-    TypeRef type;  // with what is unbound as handed_off
-};
-
-// What the arguments that have a type of their own and the expected result give, found once for
-// each set of them: a call costs no more for long types.
-struct Solution {
-    ArrayRef state;                         // what they bind
-    std::vector<std::uint32_t> mismatched;  // the positions of the arguments that do not fit
-    bool expected_refused{};                // the result cannot be of the expected type
-};
-
-// What a solution is found for: the function, and what the call gives it before the literals.
-struct SolutionKey {
-    names::SymbolId callee;
-    std::uint32_t variant{};  // of GenericSignature
-    ArrayRef state;           // what is bound before the arguments: what the receiver gives
-    std::optional<TypeRef> expected;
-    // The position and type of each argument that has a type of its own and fixes a parameter.
-    std::vector<std::pair<std::uint32_t, TypeRef>> arguments;
-
-    friend auto operator<=>(const SolutionKey&, const SolutionKey&) = default;
-};
-
-// What substitute writes for a parameter of the function that is not bound. A binding to an array
-// of any length, which only the expected result gives, stands only for hinted: else it is
-// written as no binding is. failed is of a use at which nothing fixes it, which makes it error.
-enum class Unbound : std::uint8_t { handed_off, kept, hinted, failed };
-
-// The inference of one call. The arguments that have no type of their own are typed one at a time,
-// so that each is asked for what the ones before it have fixed.
-struct Inference {
-    std::reference_wrapper<const GenericSignature> signature;
-    // The type arguments that the receiver or an alias gives the owner; unset where they are
-    // inferred.
-    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
-    std::optional<ListRef> receiver{};
-    bool arranged{};  // the pending arguments are in order and the others pushed
-    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
-    std::vector<std::uint32_t> pending{};  // those arguments, in the order they are typed
-    std::size_t typed{};                   // of pending, those that are pushed
-    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
-    std::optional<std::reference_wrapper<Solution>> solution{};  // once the others are typed
-    // What is bound so far: by position of the parameter, 0 where it is unbound and else the number
-    // of its bound. Equal bindings are one state, whatever the function.
-    ArrayRef state{};
-    bool mismatched{};  // a pending argument does not fit
-    // Of a struct literal: the values of its known fields, which are the arguments.
-    // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
-    std::vector<ExprId> values{};
-    // Of a literal with a missing, unknown or repeated field, which is its mistake: nothing is
-    // then reported as unfixed.
-    bool incomplete{};
-    // What a parameter that nothing binds is written as, once the arguments are typed: failed
-    // where one of them is unfixed. The state is left as sparse as the arguments made it, so that
-    // what a list costs does not grow.
-    Unbound unbound{};
-    // The reports and recorded expressions before the arguments were typed.
-    std::size_t reports{};
-    std::size_t records{};
-    // Of a call through a constraint: the type parameter that it is made on.
-    std::optional<TypeRef> constrained = std::nullopt;
-};
-
-// A span into the values of one stays valid when inferences_ grows, which moves the elements.
-static_assert(std::is_nothrow_move_constructible_v<Inference>);
-
-// Which side of a call a type is matched for: an argument against its parameter, or the expected
-// type against the result.
-enum class Side : std::uint8_t { argument, result };
-
-// A part of a parameter type and the part of a value type that fragment matches against it.
-struct PartPair {
-    Part wanted;
-    Part found;
-};
-
-// A part, and what a state binds of the parameters that it mentions.
-struct BoundPart {
-    Part part;
-    ArrayRef bound;
-};
-
-// What one substitution is made for: the call, how the unbound are written, and the bindings of
-// no parameter.
-struct Substitution {
-    std::reference_wrapper<const Inference> from;
-    Unbound unbound{};
-    ArrayRef none;
-};
-
 // The number of arguments that the callee takes.
 [[nodiscard]] inline std::size_t arity_of(const Callee& callee) noexcept {
     if (callee.form == CallForm::parameters) {
@@ -494,34 +259,6 @@ struct FoundMember {
     bool method{};
 };
 
-// What the fill of a solved use takes to an expression: the type that it has there.
-struct Filling {
-    ExprId expr;
-    TypeRef target;
-    ViewSite site{ViewSite::none};
-    bool check{};  // what it was compared with held what was not solved yet
-    bool quiet{};  // the use has a report, so nothing more is compared
-};
-
-// A generic use inside another whose type is not solved yet: it is finished when the fill of the
-// other reaches it with that type, so that it is checked once, against what is solved.
-struct Suspended {
-    Inference inference;
-    Callee callee;
-    std::span<const ExprId> arguments;  // of the syntax tree, or of the inference
-    TypeRef expected;                   // what it was typed with, which has what is not solved
-};
-
-// A catch with a name for the error, typed inside a use whose failure type is not solved yet. Its
-// handler is typed with its reports held and the name an error, and typed again, with what the use
-// has solved, at the end of the use (retype_catches).
-struct PendingCatch {
-    ExprWork work;   // the catch, as it stood when the handler was pushed
-    ExprId operand;  // what is caught: the handler's expressions come after it
-    ExprId handler;  // its expressions end with it
-    bool muted{};    // the handler is being typed
-};
-
 // A case that an expression names, with the type that it makes and the types of its payload.
 struct CaseUse {
     names::SymbolId symbol;
@@ -531,31 +268,6 @@ struct CaseUse {
     // Of a case of a generic enum with no type arguments to take, which the use infers: type and
     // payload are then as declared.
     std::optional<std::reference_wrapper<const GenericSignature>> generic = std::nullopt;
-};
-
-// A part of a component of needs that is typed together: a member, or those on a cycle of what
-// typing needs, which is then broken.
-struct NeedGroup {
-    std::vector<NeedNode> members;
-    bool broken{};
-};
-
-// What was read before it was typed, each with the node whose typing or evaluation read it.
-using Misses = std::vector<std::pair<NeedNode, NeedNode>>;
-
-// Tarjan's stacks over the graph of needs: the nodes in the order reached, which numbers them.
-struct NeedSearch {
-    struct Reached {
-        std::vector<NeedArc> arcs;
-        std::size_t next{};
-        std::uint32_t lowest{};
-    };
-
-    std::vector<NeedNode> nodes;
-    std::vector<Reached> reached;
-    std::map<NeedNode, std::uint32_t> numbers;
-    std::vector<std::uint32_t> open;  // Tarjan's stack, in number order
-    std::vector<std::uint32_t> path;  // the calls
 };
 
 class Walker final : public LengthsAndCopies {
@@ -579,9 +291,7 @@ public:
     // is then to be typed again, with what has been learnt.
     [[nodiscard]] bool missed_a_need() const noexcept { return missed_; }
 
-    // The instance step, after check_bodies (instances.cpp): the generic declarations that the
-    // roots reach, from what the checker recorded. NX0605 past kMaxInstances. It lists nothing
-    // where a diagnostic has been reported already.
+    // The instance step, after check_bodies (instances.hpp).
     void list_instances();
 
     // Types the lengths of Context::units, each after what it needs (requirements.cpp).
@@ -926,126 +636,13 @@ private:
     [[nodiscard]] bool printable(TypeRef type);
 
     // Generic calls (generics.cpp).
-    // The generic parameters that a type mentions, sorted. Found once for each type.
-    [[nodiscard]] const std::vector<TypeRef>& mentioned(TypeRef type);
-    // Of a function, method, struct, enum or enum case; nullopt for one that declares no type
-    // parameters and has no generic owner. owner_fixed: an alias gives the arguments of the owner,
-    // as a receiver does for every method that has one.
-    [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
-    generic_signature(names::SymbolId declared, bool owner_fixed = false);
-    // The signature of a struct or enum: its parameters.
-    [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
-    nominal_signature(names::SymbolId nominal);
-    // Sets the list and the sorted parameters that the declaration at the site declares.
-    void declare_parameters(GenericSignature& signature, names::ModuleId module,
-                            names::SymbolSite site, std::size_t count);
-    // Sets which parameters the arguments mention (generic, groups) and whether the result takes
-    // part (in_result, wraps, result_unfixed). fixed: the owner's parameters are not inferred.
-    void classify_parameters(GenericSignature& signature, std::span<const TypeRef> params,
-                             TypeRef result, bool fixed);
-    // Of the literals of the struct that give these fields, in this order. Found once for each.
-    [[nodiscard]] const Constructor& constructor(names::SymbolId structure,
-                                                 std::span<const names::SymbolId> fields);
     // The source of a use of a generic declaration, where the arguments decide it.
     static void generic_shape(Shape& shape, const GenericSignature& signature,
                               names::ModuleId module, std::span<const ExprId> arguments);
-    // The binding state that binds each position to the type of the list at it. Found once for
-    // each node of a list. Iterative.
-    [[nodiscard]] ArrayRef state_of(ListRef arguments);
-    // The state that a use of the signature starts from, on a receiver of that instance of the
-    // owner: the parameters of the owner bound to its type arguments, and no other. For the
-    // signature of a struct or enum, the instance is one of it.
-    [[nodiscard]] ArrayRef receiver_state(const GenericSignature& signature, TypeRef receiver);
-    // What substitutes the parameters of a generic struct or enum in the declared types of its
-    // members with the type arguments of the instance; nullopt for any other type.
-    [[nodiscard]] std::optional<Inference> of_instance(TypeRef instance);
     // The declared type of the field, with the type arguments of the receiver.
     [[nodiscard]] TypeRef member_type(TypeRef receiver, names::SymbolId field);
-    // The declared type with what the inference binds: error where it mentions a parameter that is
-    // bound to error, and handed_off where it mentions one that nothing has bound.
-    [[nodiscard]] TypeRef instantiated(const Inference& from, TypeRef declared);
     // The type of the parameter of a call, with what the inference binds.
-    [[nodiscard]] TypeRef parameter_type(const Inference& from, TypeRef parameter);
-    // The number of a bound in a state, from 1, and the bound that a number names; none for 0.
-    [[nodiscard]] std::uint32_t element_of(Bound bound);
-    [[nodiscard]] std::optional<Bound> bound_of(std::uint32_t element) const;
-    [[nodiscard]] std::optional<Bound> bound_to(const Inference& inference,
-                                                TypeRef parameter) const;
-    // What the state holds, found once for each of its nodes. Iterative.
-    [[nodiscard]] Tally tally(ArrayRef state);
-    // Binds the parameters that pattern mentions to what stands at their places in value. False
-    // where value cannot be of pattern. error and handed_off go with every type.
-    // site is where the argument stands, which decides whether a view may be formed from it.
-    // A pattern that names no parameter twice is matched by fragment(), whose bindings are merged
-    // into those of the inference. Another is matched leaf by leaf, at its written size each time.
-    [[nodiscard]] bool unify(Inference& into, TypeRef pattern, TypeRef value, Side side,
-                             ViewSite site = ViewSite::none);
-    [[nodiscard]] bool unify_leaves(Inference& into, TypeRef pattern, TypeRef value, Side side);
-    [[nodiscard]] bool bind(Inference& into, TypeRef parameter, TypeRef value, Side side);
-    // What is bound at a place that holds bound and is given added, both of them numbers of
-    // bounds or 0, and whether the two go together.
-    [[nodiscard]] Combined combine(std::uint32_t bound, std::uint32_t added, Side side);
-    // What unify matches first. A view that is formed where the whole argument or the whole result
-    // stands: the elements are matched. An argument forms one only at a site of a view.
-    [[nodiscard]] std::pair<TypeRef, TypeRef> match_start(TypeRef pattern, TypeRef value, Side side,
-                                                          ViewSite site);
-    // Binds each parameter of the function that wanted mentions to what is not known.
-    [[nodiscard]] bool bind_mentioned(Inference& into, TypeRef wanted, TypeRef value, Side side);
-    // Over the parts of types (substitution.cpp).
-    [[nodiscard]] bool mentions_generic(Part part) const noexcept;
-    // The parameters of the signature that the part mentions, found once for each. Iterative.
-    [[nodiscard]] Mentions mentions(const GenericSignature& signature, Part part);
-    // What mentions gives for a part without a walk, and for a type or a list node from what is
-    // under it; where something under it is not known yet, that is added to waiting.
-    [[nodiscard]] std::optional<Mentions> known_mentions(const GenericSignature& signature,
-                                                         Part part);
-    [[nodiscard]] std::optional<Mentions> type_mentions(const GenericSignature& signature,
-                                                        TypeRef type, std::vector<Part>& waiting);
-    [[nodiscard]] std::optional<Mentions> list_mentions(const GenericSignature& signature,
-                                                        ListRef list, std::vector<Part>& waiting);
-    // The positions that each item of a node of a declared list mentions, found once for it.
-    [[nodiscard]] const std::vector<ArrayRef>& item_positions(const GenericSignature& signature,
-                                                              ListRef list);
-    // What a parameter is written as, where bound holds what the state binds at its position.
-    [[nodiscard]] TypeRef substituted_parameter(const Inference& from, TypeRef parameter,
-                                                ArrayRef bound, Unbound unbound);
-    // For a pattern that names no parameter twice: what matching it against the value alone would
-    // bind, found once for each pair of parts. Iterative (substitution.cpp).
-    [[nodiscard]] Fragment fragment(const Inference& into, TypeRef pattern, TypeRef value,
-                                    Side side);
-    // What fragment gives for a pair without a walk, and for two types or two list nodes from
-    // what is under them; where a pair under it is not matched yet, that is added to waiting.
-    [[nodiscard]] std::optional<Fragment> known_fragment(const Inference& into,
-                                                         const PartPair& pair, Side side);
-    [[nodiscard]] std::optional<Fragment> pair_fragment(const Inference& into, const PartPair& pair,
-                                                        Side side, std::vector<PartPair>& waiting);
-    [[nodiscard]] std::optional<Fragment> list_fragment(const Inference& into, const PartPair& pair,
-                                                        Side side, std::vector<PartPair>& waiting);
-    // The fragment of two types where their argument lists do not decide it; else nullopt.
-    [[nodiscard]] std::optional<Fragment> type_fragment(const Inference& into, TypeRef pattern,
-                                                        TypeRef value, Side side);
-    // The type with what is bound in the place of each parameter. A part is rebuilt once for what
-    // is bound of the parameters that it mentions. Iterative.
-    [[nodiscard]] TypeRef substitute(const Inference& from, TypeRef type, Unbound unbound);
-    // The same for each type of a list.
-    [[nodiscard]] ListRef substitute(const Inference& from, ListRef list, Unbound unbound);
-    // substitute() of a type or a list: the index of what is made.
-    [[nodiscard]] std::uint32_t substitute_part(const Inference& from, Part part, Unbound unbound);
-    [[nodiscard]] bool is_parameter(Part part) const noexcept;
-    // The part under one whose bindings are bound, with what of them it mentions. A parameter
-    // reads them as they are.
-    [[nodiscard]] BoundPart bound_under(const Substitution& by, Part part, ArrayRef bound);
-    // The index of what stands for the item where no walk is needed for it, and for a type or a
-    // list node from what is under it; where something under it is not made yet, that is added to
-    // waiting.
-    [[nodiscard]] std::optional<std::uint32_t> known_substitution(const Substitution& by,
-                                                                  const BoundPart& item);
-    [[nodiscard]] std::optional<std::uint32_t>
-    substitute_type(const Substitution& by, const BoundPart& item, std::vector<BoundPart>& waiting);
-    [[nodiscard]] std::optional<std::uint32_t>
-    substitute_list(const Substitution& by, const BoundPart& item, std::vector<BoundPart>& waiting);
-    // Whether the part, under these bindings, binds nothing of what it mentions.
-    [[nodiscard]] bool binds_nothing(const Substitution& by, const BoundPart& item) const;
+    [[nodiscard]] TypeRef parameter_type(const Bindings& from, TypeRef parameter);
     [[nodiscard]] ViewSite view_parameter_site(const Callee& callee, std::size_t at) const noexcept;
     // The arguments of a call, the values of a struct literal or the payload of a case.
     void begin_generic_call(const ExprWork& work, std::span<const ExprId> arguments,
@@ -1074,14 +671,9 @@ private:
     // mistake already. What is bound to a type that is deferred elsewhere is left as it is.
     void close_unfixed(const ExprWork& work, std::span<const ExprId> arguments,
                        Inference& inference);
-    // The NX0405 of a use for the first parameter of wanted that held does not fix.
-    void report_unfixed(const ExprWork& work, const GenericSignature& signature, ArrayRef held,
-                        ArrayRef wanted, bool deferred);
-    // The first position at which wanted has an element and held no bound that counts: any bound
-    // where deferred, and else one that is fixed. O(kFanout * height).
-    [[nodiscard]] std::size_t first_unfixed(ArrayRef held, ArrayRef wanted, bool deferred);
-    // Whether a bound is to a known type.
-    [[nodiscard]] bool is_fixed(const Bound& bound) const noexcept;
+    // The NX0405 of a use for the parameter at the position.
+    void report_unfixed(const ExprWork& work, const GenericSignature& signature,
+                        std::size_t position);
     // poisoned: an argument or the expected type is error, so what depends on it is.
     [[nodiscard]] TypeRef generic_result(Inference& inference, TypeRef declared, bool poisoned);
     // Whether the expected type has parts that the use around may still solve.
@@ -1153,17 +745,6 @@ private:
     // or by an expected type that has them, so that they are checked where that is written.
     [[nodiscard]] bool owner_is_given(const ExprWork& use, const Inference& inference,
                                       const GenericUse& recorded) const;
-
-    // The instance step (instances.cpp).
-    // The instance that a use names where its arguments are concrete. A use of an interface method
-    // names the method that implements it for the receiver type; nullopt for a use that holds
-    // error, handed_off or a type parameter, and for one that names no generic declaration.
-    [[nodiscard]] std::optional<Instance> instance_of(const GenericUse& use);
-    // What the instance binds, for the substitution of the uses in its declaration: the type
-    // arguments of its owner and then its own, by position. nullopt where the lists have not the
-    // sizes of the parameters.
-    [[nodiscard]] std::optional<ArrayRef> instance_state(const GenericSignature& signature,
-                                                         const Instance& instance);
 
     // Members, cases and struct literals (aggregates.cpp).
     void expression(const ExprWork& work, const Member& access);
@@ -1368,7 +949,7 @@ private:
     std::vector<Owned> owned_;
     std::vector<TypeRef> conditional_;
     Needs needs_;
-    std::set<NeedNode> typed_;
+    FlatMap<3, bool> typed_;  // the nodes that are typed, by need_key
     std::reference_wrapper<Learned> learned_;
     bool missed_{};
     std::map<names::SymbolId, std::vector<names::SymbolId>> required_;  // by struct
@@ -1376,40 +957,9 @@ private:
     std::map<std::tuple<std::uint32_t, TypeKind, std::optional<names::SymbolId>, std::string_view>,
              std::size_t>
         missing_;
-    std::map<TypeRef, std::vector<TypeRef>> mentioned_;
-    // By symbol, and by whether the arguments of its owner are given.
-    std::map<std::pair<names::SymbolId, bool>, std::optional<GenericSignature>> generics_;
-    std::map<SolutionKey, Solution> solutions_;
-    // By struct and the fields that a literal gives, in its order.
-    std::map<std::pair<names::SymbolId, std::vector<names::SymbolId>>, Constructor> constructors_;
-    // Of the merges of close_unfixed.
-    MergeMemo closing_;
-    // Of the generic use that is under way, by ExprId of the body's module: the uses inside it that
-    // wait for its solved types, those that are concluded, and the cases that could not be named.
-    std::map<std::uint32_t, Suspended> suspended_;
-    std::set<std::uint32_t> concluded_;
-    std::set<std::uint32_t> unnamed_;
-    // The catches of the use that is under way whose handler is typed again, by ExprId.
-    std::map<std::uint32_t, PendingCatch> catches_;
-    PersistentArrays bindings_;  // the states of the inferences, and the masks of the signatures
-    std::vector<Bound> bounds_;  // by number, from 1
-    std::map<Bound, std::uint32_t> bound_numbers_;
-    std::vector<std::optional<Tally>> tallies_;  // by node of bindings_
-    std::map<ListRef, ArrayRef> states_;         // of state_of, by node of a list of types
-    // Equal bindings are one state whatever the function, so what is found for a state is kept by
-    // the function too. By function, state, parameter, value and whether a view may be formed
-    // there.
-    std::map<std::tuple<names::SymbolId, ArrayRef, TypeRef, TypeRef, ViewSite>, Matched> matched_;
-    // By function, state and parameter.
-    std::map<std::tuple<names::SymbolId, ArrayRef, TypeRef>, Asked> asked_;
-    std::map<std::pair<names::SymbolId, Part>, Mentions> mentions_;
-    std::map<std::pair<names::SymbolId, ListRef>, std::vector<ArrayRef>> item_positions_;
-    // By function, side, part of the pattern and part of the value.
-    FlatMap<4, Fragment> fragments_;
-    std::array<MergeMemo, 2> merged_;  // by Side, of the fragments that are merged into a state
-    // By function, how the unbound are written, part and what is bound of the parameters that it
-    // mentions: the index of the type or list that is made.
-    FlatMap<4, std::uint32_t> substitutions_;
+    Signatures generic_signatures_;
+    BindingEngine engine_;
+    InferenceState inference_;
     // The argument that some, ok or err holds, by the type and whether it is the last one. The
     // payload of a CaseUse views it.
     std::map<std::pair<TypeRef, bool>, TypeRef> case_arguments_;
@@ -1424,8 +974,7 @@ private:
     std::map<std::pair<names::SymbolId, std::size_t>, Agreement> assigned_;
     // Of said_of, by module and expression: where it is not the recorded type.
     std::map<std::pair<std::uint32_t, std::uint32_t>, TypeRef> said_;
-    TypedParts typed_parts_;             // of typed_as
-    std::vector<Inference> inferences_;  // of the generic calls under way, the innermost last
+    TypedParts typed_parts_;  // of typed_as
     // The span of the throw of each call of a case that is thrown, by module and ExprId.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;
     TypeRef boolean_;  // the parameter list of assert

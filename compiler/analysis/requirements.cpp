@@ -5,6 +5,8 @@
 // typed in the order of its hard arcs, and its constants are evaluated afterwards, so that only an
 // evaluation that reads itself is a cycle there. The walk of the graph of needs is iterative, so a
 // chain of constants costs no depth.
+#include "analysis/requirements.hpp"
+
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/components.hpp"
@@ -31,6 +33,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <stdexcept>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -163,15 +166,18 @@ void add_field_defaults(const Context& context, ModuleId module, StructId struct
 [[nodiscard]] Graph graph_of(std::span<const NeedNode> members,
                              std::span<const std::vector<NeedArc>* const> arcs,
                              std::span<const std::uint32_t> order, bool hard) {
-    std::map<NeedNode, std::uint32_t> numbers;
+    using Numbered = std::pair<NeedNode, std::uint32_t>;
+    std::vector<Numbered> numbers;  // sorted by node
+    numbers.reserve(order.size());
     for (std::uint32_t at = 0; at < order.size(); ++at) {
-        numbers.emplace(members[order[at]], at);
+        numbers.emplace_back(members[order[at]], at);
     }
+    std::ranges::sort(numbers);
     Graph graph(order.size());
     for (std::uint32_t at = 0; at < order.size(); ++at) {
         for (const NeedArc& arc : *arcs[order[at]]) {
-            if (const auto found = numbers.find(arc.to);
-                found != numbers.end() && !(hard && arc.soft)) {
+            if (const auto found = std::ranges::lower_bound(numbers, arc.to, {}, &Numbered::first);
+                found != numbers.end() && found->first == arc.to && !(hard && arc.soft)) {
                 graph[at].push_back(found->second);
             }
         }
@@ -185,6 +191,16 @@ void add_field_defaults(const Context& context, ModuleId module, StructId struct
 [[nodiscard]] std::vector<NeedGroup>
 typing_order(const Context& context, std::span<const NeedNode> members,
              std::span<const std::vector<NeedArc>* const> arcs) {
+    // One member is a group by itself, broken where it has a hard arc to itself: there is nothing
+    // to order.
+    if (members.size() == 1) {
+        const NeedNode node = members.front();
+        std::vector<NeedGroup> alone(1);
+        alone.front().members.push_back(node);
+        alone.front().broken = std::ranges::any_of(
+            *arcs.front(), [node](const NeedArc& arc) { return !arc.soft && arc.to == node; });
+        return alone;
+    }
     const std::vector<std::uint32_t> preferred = preferred_order(context, members);
     std::vector<std::uint32_t> order;
     order.reserve(members.size());
@@ -212,7 +228,7 @@ typing_order(const Context& context, std::span<const NeedNode> members,
 // Numbers the node and puts it on both stacks.
 void enter(NeedSearch& search, NeedNode node, std::vector<NeedArc> arcs) {
     const auto number = static_cast<std::uint32_t>(search.nodes.size());
-    search.numbers.emplace(node, number);
+    search.numbers.insert(need_key(node), number);
     search.nodes.push_back(node);
     search.reached.push_back(
         NeedSearch::Reached{.arcs = std::move(arcs), .next = 0, .lowest = number});
@@ -241,7 +257,11 @@ void leave(NeedSearch& search) {
     std::map<std::uint32_t, std::set<NeedNode>> hard;  // of each reader, by its number
     bool added = false;
     for (const auto& [reader, node] : missed) {
-        const std::uint32_t at = search.numbers.at(reader);
+        const std::optional<std::uint32_t> number = search.numbers.find(need_key(reader));
+        if (!number) {
+            throw std::logic_error{"a node of a component has no number"};
+        }
+        const std::uint32_t at = *number;
         const auto [known, fresh] = hard.try_emplace(at);
         if (fresh) {
             for (const NeedArc& arc : search.reached[at].arcs) {
@@ -358,7 +378,7 @@ void Walker::require_needs(std::span<const NeedNode> roots) {
 
     NeedSearch search;
     for (const NeedNode root : roots) {
-        if (!typed_.contains(root)) {
+        if (!typed_.find(need_key(root))) {
             enter(search, root, arcs_of(root));
         }
         while (!search.path.empty()) {
@@ -366,11 +386,11 @@ void Walker::require_needs(std::span<const NeedNode> roots) {
             NeedSearch::Reached& top = search.reached[at];
             if (top.next < top.arcs.size()) {
                 const NeedNode needed = top.arcs[top.next++].to;
-                if (typed_.contains(needed)) {
+                if (typed_.find(need_key(needed))) {
                     continue;
                 }
-                if (const auto found = search.numbers.find(needed); found != search.numbers.end()) {
-                    lower(search, at, found->second);
+                if (const auto found = search.numbers.find(need_key(needed))) {
+                    lower(search, at, *found);
                 } else {
                     enter(search, needed, arcs_of(needed));
                 }
@@ -397,7 +417,10 @@ bool Walker::type_component(NeedSearch& search, std::uint32_t at) {
         missed_ = true;  // and the try is dropped, with all that it reported
         return false;
     }
-    typed_.insert(members.begin(), members.end());
+    // A node is searched only while it is not typed, so none is kept twice.
+    for (const NeedNode node : members) {
+        typed_.insert(need_key(node), true);
+    }
     search.open.erase(first, search.open.end());
     return true;
 }
@@ -429,7 +452,8 @@ Misses Walker::process_component(std::span<const NeedGroup> groups) {
     }
     // A cycle of lengths and defaults alone is said at a constant of the component where it has
     // one: that constant is what reads them.
-    std::optional<CyclePlace> reader = cycle_places(context, members, true).constant;
+    std::optional<CyclePlace> reader =
+        cycle.empty() ? std::nullopt : cycle_places(context, members, true).constant;
     for (const NeedGroup& group : groups) {
         if (group.broken) {
             CyclePlaces places = cycle_places(context, group.members, true);
@@ -563,12 +587,12 @@ void Walker::forget(std::span<const NeedNode> members) {
     for (const NeedNode node : members) {
         if (node.kind == NeedKind::constant) {
             // The type that the annotation gives stays where it was typed apart.
-            if (!typed_.contains(NeedNode{.kind = NeedKind::constant_type, .id = node.id})) {
+            if (!typed_.find(need_key({.kind = NeedKind::constant_type, .id = node.id}))) {
                 context.declared.symbols[node.id].reset();
             }
             evaluator_.forget(SymbolId{.index = node.id});
         } else if (node.kind == NeedKind::constant_type &&
-                   !typed_.contains(NeedNode{.kind = NeedKind::constant, .id = node.id})) {
+                   !typed_.find(need_key({.kind = NeedKind::constant, .id = node.id}))) {
             context.declared.symbols[node.id].reset();
         }
     }
@@ -603,7 +627,7 @@ void Walker::note_missed(NeedNode reader, const std::set<NeedNode>& cycle, Misse
     early.values.clear();
     for (const NeedNode node : read) {
         // One that is typed already was not missed. The next try has the arc from the start.
-        if (!typed_.contains(node) && !cycle.contains(node)) {
+        if (!typed_.find(need_key(node)) && !cycle.contains(node)) {
             learned_.get().emplace(reader, node);
             missed.emplace_back(reader, node);
         }

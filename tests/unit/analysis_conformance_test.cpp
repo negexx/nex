@@ -32,6 +32,7 @@ using nex::analysis::TargetKind;
 using nex::analysis::TypeData;
 using nex::analysis::TypeKind;
 using nex::analysis::TypeRef;
+using nex::analysis::detail::check_conformances;
 using nex::analysis::detail::conforms;
 using nex::analysis::detail::Context;
 using nex::analysis::detail::declare_types;
@@ -517,6 +518,57 @@ TEST_F(ConformanceQueries, ABuiltInMemberImplementsAMethod) {
     EXPECT_EQ(close->kind, TargetKind::builtin_member);
     EXPECT_EQ(close->builtin_member, "close");
     EXPECT_FALSE(close->symbol.has_value());
+}
+
+// What is wrong with a part of the target is said where it is written, and not again as a method
+// that the type lacks. A check of a package with such a name stops before the conformances, so the
+// check is asked for here.
+TEST(AnalysisConformance, ATargetWithAnErrorPartLacksNoMethod) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("interface I { fn a() }\n"
+                                 "impl I for Option<Option<Nope>> {}\n");
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    check_conformances(context);
+    EXPECT_TRUE(context.reports.empty());
+}
+
+// The parameters of a built-in method, their modes and its `throws` are compared as those of a
+// declared one are.
+TEST(AnalysisConformance, TheSignatureOfABuiltInMethodIsCompared) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("interface Same {\n"
+                                 "    edit fn try_reserve(n: usize) throws(AllocError)\n"
+                                 "}\n"
+                                 "interface AnotherType {\n"
+                                 "    edit fn try_reserve(n: u8) throws(AllocError)\n"
+                                 "}\n"
+                                 "interface AnotherMode {\n"
+                                 "    edit fn try_reserve(take n: usize) throws(AllocError)\n"
+                                 "}\n"
+                                 "interface NoThrows {\n"
+                                 "    edit fn try_reserve(n: usize)\n"
+                                 "}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    auto& types = context.result.types;
+    const TypeRef buffer =
+        types.intern(TypeData{.kind = TypeKind::buffer,
+                              .arguments = types.list(std::array{types.of(TypeKind::u8)}),
+                              .length = {},
+                              .symbol = {}});
+    const auto implements = [&](std::uint32_t interface) {
+        const auto symbol = context.queries.declared(nex::names::ModuleId{}, SymbolKind::interface,
+                                                     nex::InterfaceId{.index = interface});
+        const std::vector<SymbolId> methods =
+            context.queries.interface_methods(symbol.value_or(SymbolId{}));
+        return methods.size() == 1 && implementation(context, buffer, methods.front()).has_value();
+    };
+    EXPECT_TRUE(implements(0));
+    EXPECT_FALSE(implements(1));
+    EXPECT_FALSE(implements(2));
+    EXPECT_FALSE(implements(3));
 }
 
 // `get` of a Buffer gives a copy of an element. No type is Copy in a context that no walker has

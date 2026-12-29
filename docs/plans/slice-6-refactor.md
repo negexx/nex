@@ -1,6 +1,6 @@
 # Slice 6 refactor plan
 
-**Status** · Approved by the project owner, 26 December 2026. Not started: no compiler code has changed. Spec: [slice 6 refactor](../specs/2026-12-26-slice-6-refactor.md). ADRs 0032 and 0033 (proposed). Line numbers are those of 765a180 and will move when slice 5 lands.
+**Status** · Approved by the project owner, 26 December 2026. Steps run; the outcome of each is in the [execution record](../reviews/slice-6-refactor-results.md). Spec: [slice 6 refactor](../specs/2026-12-26-slice-6-refactor.md). ADRs 0032 and 0033 (accepted 28 December 2026). Line numbers are those of 765a180 and will move when slice 5 lands.
 
 ## Approach
 

@@ -10,8 +10,9 @@
   --raw FILE    append every time, as one JSON line for each program and pass
 
 The two builds may be the same file: the difference is then the noise floor. Each line gives the
-medians of the wall time of `check <file>`, their difference, the ranges and the median peak working
-set, and the load of the whole machine meanwhile (the timed program alone is one CPU of them all).
+medians of the wall time of `check <file>`, their difference, the ranges, the median peak working
+set and the median peak committed memory (PeakPagefileUsage), and the load of the whole machine
+meanwhile (the timed program alone is one CPU of them all).
 BUSY marks a line that is not to be used: a build tool was running just before or just after the
 runs of the program, or the load was over LOAD_LIMIT. The names of the tools are read only at those
 two moments, so a short build between them shows in the load alone, or not at all.
@@ -71,7 +72,7 @@ def system_times():
 
 
 def run(exe, file):
-    """The wall time in ms and the peak working set in MiB of one check, and what it gave."""
+    """One check: its wall time in ms, its peak working set and peak commit in MiB, its result."""
     start = time.perf_counter()
     process = subprocess.Popen([exe, "check", file], stdout=subprocess.PIPE,
                                stderr=subprocess.PIPE)
@@ -83,7 +84,8 @@ def run(exe, file):
     counters.cb = ctypes.sizeof(counters)
     if not psapi.GetProcessMemoryInfo(int(process._handle), ctypes.byref(counters), counters.cb):
         raise ctypes.WinError(ctypes.get_last_error())
-    return ms, counters.peak_working_set / 1048576, (process.returncode, err)
+    peaks = (counters.peak_working_set / 1048576, counters.peak_pagefile / 1048576)
+    return ms, peaks, (process.returncode, err)
 
 
 def measure(exes, file, reps):
@@ -95,12 +97,12 @@ def measure(exes, file, reps):
     runs = ([], [])
     for at in range(reps):
         for side in ((0, 1) if at % 2 == 0 else (1, 0)):
-            ms, mib, result = run(exes[side], file)
+            ms, peaks, result = run(exes[side], file)
             if result != given:
                 raise SystemExit(f"{file}: {exes[side]} gave exit {result[0]} and"
                                  f" {len(result[1])} bytes of standard error, not exit {given[0]}"
                                  f" and {len(given[1])} bytes: the output differs")
-            runs[side].append((ms, mib))
+            runs[side].append((ms, peaks))
     return runs
 
 
@@ -162,18 +164,22 @@ def main():
             runs, load, others = quiet_measure(exes, file, options, deadline)
             name = os.path.splitext(os.path.basename(file))[0]
             times = [[ms for ms, _ in side] for side in runs]
-            sets = [statistics.median([ws for _, ws in side]) for side in runs]
+            sets = [statistics.median([ws for _, (ws, _) in side]) for side in runs]
+            commits = [statistics.median([commit for _, (_, commit) in side]) for side in runs]
             medians = [statistics.median(side) for side in times]
             change = (medians[1] / medians[0] - 1) * 100
             ranges = "  ".join(f"{min(side):.0f}..{max(side):.0f}" for side in times)
             print(f"pass {number} {name:20} ms {medians[0]:8.1f} {medians[1]:8.1f} {change:+6.2f}%"
                   f"  [{ranges}]  MiB {sets[0]:6.1f} {sets[1]:6.1f}"
-                  f" {(sets[1] / sets[0] - 1) * 100:+5.2f}%  load {load:.0f}%"
+                  f" {(sets[1] / sets[0] - 1) * 100:+5.2f}%"
+                  f"  commit {commits[0]:6.1f} {commits[1]:6.1f}"
+                  f" {(commits[1] / commits[0] - 1) * 100:+5.2f}%  load {load:.0f}%"
                   + (f"  BUSY {','.join(others)}" if others else ""), flush=True)
             if options.raw:
                 with open(options.raw, "a", encoding="utf-8") as raw:
                     raw.write(json.dumps({"pass": number, "program": name, "busy": others,
-                                          "load": load, "ms": times, "mib": sets}) + "\n")
+                                          "load": load, "ms": times, "mib": sets,
+                                          "commit": commits}) + "\n")
     if options.count:
         for file in files:
             print(f"{os.path.basename(file):24} {allocations(os.path.abspath(options.count), file)}")

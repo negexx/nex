@@ -89,7 +89,7 @@ std::optional<TypeRef> Walker::generic_named(Span name) {
         scope_function_ = scope;
         scope_names_.clear();
         // The parameters of the struct first, so that those of the function hide them.
-        if (const auto signature = generic_signature(*scope)) {
+        if (const auto signature = generic_signatures_.of(*scope)) {
             const auto add = [this, &context](TypeRef parameter) {
                 if (const std::optional<SymbolId> symbol = data_of(parameter).symbol) {
                     scope_names_.insert_or_assign(names::symbol(context.resolution, *symbol).name,
@@ -151,10 +151,10 @@ std::optional<FoundMember> Walker::member(TypeRef receiver, std::string_view nam
         if (callee->generic && callee->generic->get().owner &&
             type_table().mentions_generic(type)) {
             const GenericSignature& signature = callee->generic->get();
-            const Inference of_receiver{.signature = signature,
-                                        .state = receiver_state(signature, receiver)};
+            const Bindings of_receiver{.signature = signature,
+                                       .state = engine_.receiver_state(signature, receiver)};
             // The method's own parameters stay as they are: no call has inferred them.
-            type = substitute(of_receiver, type, Unbound::kept);
+            type = engine_.substitute(of_receiver, type, Unbound::kept);
         }
     }
     return FoundMember{.target = Target{.kind = method ? TargetKind::method : TargetKind::field,
@@ -302,12 +302,12 @@ std::span<const TypeRef> Walker::case_payload(TypeRef type, SymbolId name, std::
         return at->second;
     }
     // Only a handed-off type is no instance of an enum.
-    const std::optional<Inference> from = unknown ? std::nullopt : of_instance(type);
+    const std::optional<Bindings> from = unknown ? std::nullopt : engine_.of_instance(type);
     at->second.reserve(declared.size());
     for (const TypeRef part : declared) {
         TypeRef made = part;
         if (from) {
-            made = instantiated(*from, part);
+            made = engine_.instantiated(*from, part);
         } else if (type_table().mentions_generic(part)) {
             made = of(TypeKind::handed_off);
         }
@@ -342,7 +342,7 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
     }
     // Inside a use, the case waits for the type that the use solves, and is typed again then
     // (note_unnamed). With no use around there is nothing to wait for: it is as with no type.
-    if (expected && kind_of(*expected) == TypeKind::handed_off && !inferences_.empty()) {
+    if (expected && kind_of(*expected) == TypeKind::handed_off && under_way(inference_)) {
         return std::unexpected{of(TypeKind::handed_off)};
     }
     if (!expected || !has_cases(kind_of(*expected))) {
@@ -367,14 +367,14 @@ std::expected<CaseUse, TypeRef> Walker::context_case(std::optional<TypeRef> expe
 }
 
 TypeRef Walker::unsolved() {
-    return of(inferences_.empty() ? TypeKind::error : TypeKind::handed_off);
+    return of(under_way(inference_) ? TypeKind::handed_off : TypeKind::error);
 }
 
 // Inside a generic use, a case that is handed off is one that the use has not solved: the fill
 // types it again with what it solves.
 void Walker::note_unnamed(ExprId expr, TypeRef type) {
-    if (!inferences_.empty() && kind_of(type) == TypeKind::handed_off) {
-        unnamed_.insert(expr.index);
+    if (under_way(inference_) && kind_of(type) == TypeKind::handed_off) {
+        inference_.unnamed.insert(expr.index);
     }
 }
 
@@ -382,7 +382,7 @@ void Walker::note_unnamed(ExprId expr, TypeRef type) {
 // arguments solved: its own are inferred, so that its values fix what they can.
 bool Walker::awaits_inference(TypeRef expected, SymbolId name) const {
     const Context& context = context_;
-    return !inferences_.empty() && type_table().has_handed_off(expected) &&
+    return under_way(inference_) && type_table().has_handed_off(expected) &&
            names::symbol(context.resolution, name).module.has_value();
 }
 
@@ -395,7 +395,7 @@ CaseUse Walker::generic_case(SymbolId name) {
                    .type = own.value_or(of(TypeKind::error)),
                    .payload = payload_types(context_, name),
                    .wraps = false,
-                   .generic = generic_signature(name)};
+                   .generic = generic_signatures_.of(name)};
 }
 
 // The type arguments come from an alias before the case, else from the expected type, else, for
@@ -435,7 +435,7 @@ std::expected<CaseUse, TypeRef> Walker::path_case(std::optional<TypeRef> expecte
     if (named.module) {
         return generic_case(name);  // a generic enum with no type arguments to take
     }
-    if (wanted == TypeKind::handed_off && !inferences_.empty()) {
+    if (wanted == TypeKind::handed_off && under_way(inference_)) {
         return std::unexpected{of(TypeKind::handed_off)};  // as in context_case
     }
     if (named.name == "some") {
@@ -562,7 +562,7 @@ void Walker::expression(const ExprWork& work, const StructLiteral& literal) {
     if (work.step == 0) {
         begin_literal(work, literal);
     } else if (inferred_struct(body_.module, literal)) {
-        continue_generic_call(work, inferences_.back().values);
+        continue_generic_call(work, inference_.inferences.back().values);
     } else {
         finish_literal(work, literal);
     }
@@ -659,7 +659,7 @@ void Walker::infer_literal(const ExprWork& work, SymbolId structure, const Field
             unknown.push_back(value);
         }
     }
-    const Constructor& made = constructor(structure, given);
+    const Constructor& made = generic_signatures_.constructor(structure, given);
     begin_generic_call(work, values,
                        Callee{.form = CallForm::parameters,
                               .params = made.params,
@@ -667,8 +667,8 @@ void Walker::infer_literal(const ExprWork& work, SymbolId structure, const Field
                               .result = made.result,
                               .generic = made.signature},
                        made.signature);
-    inferences_.back().values = std::move(values);
-    inferences_.back().incomplete = !complete;
+    inference_.inferences.back().values = std::move(values);
+    inference_.inferences.back().incomplete = !complete;
     for (const ExprId value : unknown | std::views::reverse) {
         push(value, of(TypeKind::error));
     }
