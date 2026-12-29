@@ -131,8 +131,8 @@ void Cover::match(std::uint32_t block, std::span<const Loan> batch) {
     const State& state = blocks_[block];
     const auto [from, to] = range_of(state, batch);
     const std::span<const Access> accesses = scan_.get().accesses().subspan(first, count);
-    const auto in_block = [](const Access& access) { return access.point.at; };
-    const auto start = std::ranges::lower_bound(accesses, from, {}, in_block);
+    const auto place_in_block = [](const Access& access) { return access.point.at; };
+    const auto start = std::ranges::lower_bound(accesses, from, {}, place_in_block);
     for (auto access = start; access != accesses.end() && access->point.at < to; ++access) {
         const std::uint64_t loans = lent_[access->root.index] & (state.passed | state.ends);
         if (const auto loan = innermost(loans, state, access->point.at, batch)) {
@@ -211,8 +211,7 @@ namespace {
 
 }  // namespace
 
-[[nodiscard]] std::vector<Nested> nested_in(const Graph& graph, const Scan& scan,
-                                            const Cover& cover) {
+std::vector<Nested> nested_in(const Graph& graph, const Scan& scan, const Cover& cover) {
     std::vector<Nested> nested;
     for (std::size_t at = 0; at < cover.found().size(); ++at) {
         if (const std::optional<Loan>& loan = cover.found()[at]) {

@@ -10,13 +10,11 @@
 #include "support/source_map.hpp"
 
 #include <algorithm>
-#include <cstddef>
 #include <cstdint>
 #include <iterator>
 #include <map>
 #include <optional>
 #include <ranges>
-#include <span>
 #include <utility>
 #include <variant>
 #include <vector>

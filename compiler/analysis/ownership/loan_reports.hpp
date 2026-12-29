@@ -8,6 +8,7 @@
 #include "analysis/ownership/loan_cover.hpp"
 #include "analysis/ownership/loan_scan.hpp"
 #include "analysis/ownership/roots.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 

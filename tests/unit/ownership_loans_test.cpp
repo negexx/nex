@@ -248,7 +248,8 @@ using Position = std::pair<std::int64_t, std::int64_t>;
     const auto position = [program](nex::Span span) {
         const std::string_view before = program.substr(0, span.begin - kHelpers.size());
         const std::size_t line_end = before.rfind('\n');
-        const std::size_t column = before.size() - (line_end == before.npos ? 0 : line_end + 1);
+        const std::size_t column =
+            before.size() - (line_end == std::string_view::npos ? 0 : line_end + 1);
         return Position{std::ranges::count(before, '\n') + 1,
                         static_cast<std::int64_t>(column) + 1};
     };
@@ -3057,6 +3058,19 @@ TEST(OwnershipLoans, TheNoteCountsAMovePast256ConflictsBesideItsReport) {
 
 // ----- With the order and the limit of a whole check -----
 
+// The reports of a check at a limit, and the last message where that is the note.
+void expect_limited(const analysis_fixture::Typed& typed, std::size_t limit,
+                    const std::vector<names_fixture::Reported>& expected, std::string_view note) {
+    const auto found = ownership::check(typed.checked.map, typed.checked.package,
+                                        typed.checked.resolution, typed.analysis, limit);
+    ASSERT_TRUE(found) << found.error();
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, *found), expected) << limit;
+    if (!note.empty()) {
+        ASSERT_FALSE(found->empty());
+        EXPECT_EQ(found->back().message, note) << limit;
+    }
+}
+
 // The modules are checked in the order of the package, and each has a checker of its own here. The
 // note counts what both left out, and stands at the first of those.
 TEST(OwnershipLoans, TheLimitCountsAcrossModulesAndCheckers) {
@@ -3100,14 +3114,7 @@ TEST(OwnershipLoans, TheLimitCountsAcrossModulesAndCheckers) {
                   .found = {viewed, fixed, note_at("util", 4)},
                   .note = "1 further error was not reported"},
           Limited{.limit = nex::kNoDiagnosticLimit, .found = {viewed, fixed, moved}, .note = {}}}) {
-        const auto found = ownership::check(typed.checked.map, typed.checked.package,
-                                            typed.checked.resolution, typed.analysis, limit);
-        ASSERT_TRUE(found) << found.error();
-        EXPECT_EQ(names_fixture::reported_of(typed.checked, *found), expected) << limit;
-        if (!note.empty()) {
-            ASSERT_FALSE(found->empty());
-            EXPECT_EQ(found->back().message, note) << limit;
-        }
+        expect_limited(typed, limit, expected, note);
     }
 }
 

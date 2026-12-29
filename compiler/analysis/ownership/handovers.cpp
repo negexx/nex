@@ -18,7 +18,6 @@
 #include <span>
 #include <tuple>
 #include <utility>
-#include <variant>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
