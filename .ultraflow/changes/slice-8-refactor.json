@@ -1,0 +1,282 @@
+{
+  "schema": 1,
+  "id": "slice-8-refactor",
+  "title": "Slice 8 refactor: ownership and borrow checking",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "same-output",
+      "text": "Same bytes and same dump as the baseline",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py compare"
+    },
+    {
+      "id": "gate",
+      "text": "Release build, tests and format-check",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow"
+    },
+    {
+      "id": "no-loss",
+      "text": "No loss above 2% by contract M",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py measure"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s2",
+      "title": "Pin the thin behaviour with tests",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [],
+      "covers": [
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_loans_test.cpp",
+        "tests/unit/ownership_places_test.cpp",
+        "tests/unit/ownership_cleanup_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s1",
+      "title": "Freeze baseline, build comparison tools, plant faults",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py selfcheck",
+      "after": [
+        "s2"
+      ],
+      "covers": [
+        "same-output",
+        "no-loss"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "s3",
+      "title": "Shared types in findings.hpp",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "tests/unit/ownership_moves_test.cpp",
+        "tests/unit/ownership_places_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "s4",
+      "title": "Small rules, once",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s3"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s5",
+      "title": "Facts of a graph, once",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s4"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s6",
+      "title": "Split holders.cpp",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s5"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s7",
+      "title": "Split loans.cpp and type Late",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "s8",
+      "title": "Close: ADR, docs, tidy, full suite, measurement, branch review",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py compare",
+      "after": [
+        "s7"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "no-loss"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "docs/decisions",
+        "docs/changes/slice-8-refactor.md",
+        "docs/plans/2026-12-29-slice-8-refactor.md"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-29T07:44:02.432Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-29T07:44:02.434Z",
+      "action": "criterion",
+      "key": "same-output"
+    },
+    {
+      "at": "2026-12-29T07:44:02.435Z",
+      "action": "criterion",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-29T07:44:02.435Z",
+      "action": "criterion",
+      "key": "no-loss"
+    },
+    {
+      "at": "2026-12-29T07:44:02.437Z",
+      "action": "task",
+      "key": "s2"
+    },
+    {
+      "at": "2026-12-29T07:44:02.437Z",
+      "action": "task",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-29T07:44:02.438Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-29T07:44:02.439Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-29T07:44:02.439Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-29T07:44:02.440Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-29T07:44:02.441Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-29T07:44:02.441Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-29T07:44:02.735Z",
+      "action": "approve",
+      "note": "User in chat on 2026-12-29: 'accpet automatically the plan and spec'. Recorded after an independent design review (REVISE) whose findings were applied to the spec and plan."
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "User in chat on 2026-12-29: 'accpet automatically the plan and spec'. Recorded after an independent design review (REVISE) whose findings were applied to the spec and plan."
+}
