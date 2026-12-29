@@ -10,9 +10,9 @@
       "check": "node bench/compiler/compare.mjs build/slice6-reference/nex.exe build/slice6-reference/nex.exe small --control",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:04:10.118Z",
-        "run": "9c0191c6-d956-42b0-bbfa-824a030a0a99",
-        "commit": "a11ba9b37d3cb63d74c90cabdfefa95932ddb867",
+        "at": "2026-12-29T19:27:02.264Z",
+        "run": "30283548-adfd-4b63-8b48-299d05e58e27",
+        "commit": "e2a55553eb80e3c58f0af2861d7c2f765a8c7a91",
         "exit": 0
       }
     },
@@ -22,9 +22,9 @@
       "check": "ctest --preset clang-cl-release -j 2 -R ManyCallsThatUseInstancesWithManyArguments",
       "result": {
         "status": "passed",
-        "at": "2026-12-29T19:04:26.811Z",
-        "run": "e5d3a1e3-3955-416c-8619-6590c7fbf7c7",
-        "commit": "a11ba9b37d3cb63d74c90cabdfefa95932ddb867",
+        "at": "2026-12-29T19:27:10.761Z",
+        "run": "05dab409-97f1-4894-ab5b-596bac2170b7",
+        "commit": "e2a55553eb80e3c58f0af2861d7c2f765a8c7a91",
         "exit": 0
       }
     }
@@ -862,6 +862,47 @@
       "key": "worst",
       "at": "2026-12-29T19:04:26.811Z",
       "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "harness",
+      "at": "2026-12-29T19:21:46.786Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "worst",
+      "at": "2026-12-29T19:21:56.315Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-29T19:25:38.927Z",
+      "action": "decision",
+      "key": "r2-walker-members",
+      "note": "Owner, 29 December 2026: amend R2 to list the remaining Walker members instead of moving them; then approved adding Agreement, assigned_ and said_ to that list (commit e2a5555).",
+      "status": "accepted"
+    },
+    {
+      "action": "verify",
+      "key": "harness",
+      "at": "2026-12-29T19:27:02.264Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "worst",
+      "at": "2026-12-29T19:27:10.761Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-29T19:27:58.461Z",
+      "action": "approve",
+      "note": "Project owner, 29 December 2026, in chat: 'Approve amended plan', the slice 6 plan with R2 amended to list the remaining Walker members (commit e2a5555)."
+    },
+    {
+      "at": "2026-12-29T19:27:59.071Z",
+      "action": "review",
+      "note": "Fresh ultraflow branch-reviewer (opus): APPROVE of the record at e2a5555, no blocking or major finding; an earlier fresh review of 51c6715 found no code defect. Checks on the sources of 51c6715 (only documents and ledger changed since): build, format-check and tidy pass; ctest 3177/3178, the one failure NexFrontendMeasure.WrapperPassesAPathWithSpaces from the machine PowerShell policy; 8 tests skipped. The committed build's nex.exe equals build/slice6-final/nex.exe (SHA-256 005aafdd...af43bc); compare.mjs full against 765a180: 3576 runs, 0 different. full --dump against slice6-base: 510 runs, 0 different. Timing and memory in docs/reviews/slice-6-refactor-results.md. Risks: some hypothesis gains fell short; rollback of steps 3-14 is one change. Note: that file says the final build came after the last edits; one cast in a test file came later and does not affect nex.exe. Rollback: revert the refactor commits as a whole."
     }
   ],
   "challengeRequired": true,
@@ -869,7 +910,12 @@
     {
       "id": "r2-walker-members",
       "status": "accepted",
-      "note": "Owner, 29 December 2026: amend R2 to list the remaining Walker members instead of moving them."
+      "note": "Owner, 29 December 2026: amend R2 to list the remaining Walker members instead of moving them; then approved adding Agreement, assigned_ and said_ to that list (commit e2a5555)."
     }
-  ]
+  ],
+  "approved": "Project owner, 29 December 2026, in chat: 'Approve amended plan', the slice 6 plan with R2 amended to list the remaining Walker members (commit e2a5555).",
+  "branchReview": "APPROVE",
+  "counterexamples": "Independent counterexample review: about 47,400 programs and 103,000 runs, no difference and no crash. Not covered: lists over 4,113 parameters, packages of more than two modules.",
+  "reviewedCommit": "e2a55553eb80e3c58f0af2861d7c2f765a8c7a91",
+  "review": "Fresh ultraflow branch-reviewer (opus): APPROVE of the record at e2a5555, no blocking or major finding; an earlier fresh review of 51c6715 found no code defect. Checks on the sources of 51c6715 (only documents and ledger changed since): build, format-check and tidy pass; ctest 3177/3178, the one failure NexFrontendMeasure.WrapperPassesAPathWithSpaces from the machine PowerShell policy; 8 tests skipped. The committed build's nex.exe equals build/slice6-final/nex.exe (SHA-256 005aafdd...af43bc); compare.mjs full against 765a180: 3576 runs, 0 different. full --dump against slice6-base: 510 runs, 0 different. Timing and memory in docs/reviews/slice-6-refactor-results.md. Risks: some hypothesis gains fell short; rollback of steps 3-14 is one change. Note: that file says the final build came after the last edits; one cast in a test file came later and does not affect nex.exe. Rollback: revert the refactor commits as a whole."
 }
