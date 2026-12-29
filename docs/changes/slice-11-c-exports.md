@@ -1,6 +1,6 @@
 # slice-11-c-exports
 
-Mode: critical. Status: approved by the owner on 29 December 2026 (spec, plan, ADRs 0027 to 0029 and status codes 0/1/2/3); no commit, push or PR without a new yes. Implemented, not merged; see [Results](#results). Roadmap: [slice 11](../roadmap.md). Master plan: [section 11](../specs/2026-12-12-nex-master-plan.md). Base: `a0de373`.
+Mode: critical. Status: approved by the owner on 29 December 2026 (spec, plan, ADRs 0027 to 0029 and status codes 0/1/2/3); committed on the owner's yes, no push or PR without a new one. Implemented, not merged; see [Results](#results). Roadmap: [slice 11](../roadmap.md). Master plan: [section 11](../specs/2026-12-12-nex-master-plan.md). Base: `a0de373`.
 
 ## Spec
 
@@ -100,7 +100,7 @@ The decision record will be `docs/decisions/0035-c-exports.md` (0032 and 0033 ar
 
 Environment: Windows 11 x86-64, clang-cl and LLVM 23.1.7, presets `clang-cl-native` and `clang-cl-release`. No speed was measured.
 
-Gate, on the finished uncommitted tree: `format-check` and a whole-project `tidy` run passed; `ctest` passed 3506 of 3506 (native) and 3192 of 3192 (release), with a few skipped: the symbolic-link tests, and in release one test that needs an emit form. The first full run failed two tests that this change had not updated: the list of lowering tests that the native agreement check keeps, and the recorded digest of the recovery fuzz inputs, which includes the conformance corpus. Debug, GCC and MSVC presets were not run.
+Gate, on the code of commit `f64c46b`: `format-check` and a whole-project `tidy` run passed; `ctest` passed 3506 of 3506 (native) and 3192 of 3192 (release), with a few skipped: the symbolic-link tests, and in release one test that needs an emit form. The first full run failed two tests that this change had not updated: the list of lowering tests that the native agreement check keeps, and the recorded digest of the recovery fuzz inputs, which includes the conformance corpus. Debug, GCC and MSVC presets were not run.
 
 What the tests check ([`export_test.cpp`](../../tests/native/export_test.cpp) with its C hosts, in debug and release unless said):
 

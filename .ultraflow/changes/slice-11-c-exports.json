@@ -7,37 +7,85 @@
     {
       "id": "c-host",
       "text": "C hosts on the generated header cover codes, nulls, sizes and argument passing in debug and release",
-      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error"
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:01:33.764Z",
+        "run": "7de4fbc6-83e1-4d15-810a-1bad76ffd86b",
+        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "exit": 0
+      }
     },
     {
       "id": "view-identity",
       "text": "Returned view is input+1 with the right length",
-      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error"
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:01:36.307Z",
+        "run": "66e4c35f-47cc-4ce8-b906-d36f6744313f",
+        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "exit": 0
+      }
     },
     {
       "id": "zero-copy",
       "text": "Body on a no-access page decodes and truncates; no large copies in LLVM IR",
-      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error"
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:01:38.251Z",
+        "run": "3d1e8fca-5a5f-4824-ab5a-5da3a68f07cf",
+        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "exit": 0
+      }
     },
     {
       "id": "no-alloc",
       "text": "No allocator symbol in the lib and a zero hook count with a positive control",
-      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error"
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:01:40.270Z",
+        "run": "19386721-a9ac-484d-85bd-2d5ec0dc8593",
+        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "exit": 0
+      }
     },
     {
       "id": "rejected",
       "text": "The live-view program gives its full NX0201 diagnostic",
-      "check": "ctest --preset clang-cl-release -j 2 -R nex_corpus --no-tests=error"
+      "check": "ctest --preset clang-cl-release -j 2 -R nex_corpus --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:01:58.192Z",
+        "run": "76969edd-a6a4-4aa2-89c3-b39fe6825f8f",
+        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "exit": 0
+      }
     },
     {
       "id": "build",
       "text": "lib and header rules, and every export rejection with code and span",
-      "check": "ctest --preset clang-cl-native -j 2 -R \"LowerExports|NativeBuild\" --no-tests=error"
+      "check": "ctest --preset clang-cl-native -j 2 -R \"LowerExports|NativeBuild\" --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:02:11.620Z",
+        "run": "36ad4262-493a-43e4-bc7c-a1b1ba22bb87",
+        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa",
+        "exit": 0
+      }
     },
     {
       "id": "gate",
       "text": "Format, tidy once, full suite in both configurations",
-      "check": "ctest --preset clang-cl-native -j 2"
+      "check": "ctest --preset clang-cl-native -j 2",
+      "result": {
+        "status": "pending",
+        "at": "2026-12-29T19:02:12.006Z",
+        "run": "1b59d566-f515-4e70-bef2-ce28a2806df1",
+        "commit": "f64c46b915888209d7d2f5285f088d78a740d9fa"
+      }
     }
   ],
   "tasks": [
@@ -531,6 +579,42 @@
       "action": "done",
       "key": "docs",
       "note": "Uncommitted tree on a0de373: format-check and full tidy passed; ctest 3506/3506 clang-cl-native and 3192/3192 clang-cl-release; doc site rebuilt. Final branch review said REVISE for missing gate evidence and stale reference text, both since fixed; low findings fixed (startup names) or written as limits."
+    },
+    {
+      "action": "verify",
+      "key": "c-host",
+      "at": "2026-12-29T19:01:33.764Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "view-identity",
+      "at": "2026-12-29T19:01:36.307Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "zero-copy",
+      "at": "2026-12-29T19:01:38.251Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "no-alloc",
+      "at": "2026-12-29T19:01:40.270Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "rejected",
+      "at": "2026-12-29T19:01:58.192Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "build",
+      "at": "2026-12-29T19:02:11.620Z",
+      "note": "passed"
     }
   ],
   "challengeRequired": true,

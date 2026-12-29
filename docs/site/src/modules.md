@@ -343,7 +343,7 @@ pub fn double(n: u32) -> u32 {
 ```
 An attribute comes before an item or a struct member, and only `@repr(C)` and `@export(C)` are known.
 
-Any other name is `NX0301`, including `@derive`. `nex build` takes `@export(C)` on a `pub` top-level function of a library and reports any other place or argument as `NX1004`; `nex check` does not check them yet. Where `@repr(C)` may appear is not specified for this version. Ruling 27 decides fixed places for `@repr`, `@derive`, `@export` and `@extern`.
+Any other name is `NX0301`, including `@derive`. `nex build` takes `@export(C)` on a `pub` top-level function of a library and reports any other place or argument as `NX1004`, and an export in a package with `main` as `NX1001`; `nex check` does not check them yet. Where `@repr(C)` may appear is not specified for this version. Ruling 27 decides fixed places for `@repr`, `@derive`, `@export` and `@extern`.
 
 ### Errors
 - `NX0301`: an unknown attribute.
