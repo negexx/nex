@@ -181,9 +181,7 @@ public:
                 all.push_back({.point = ending.point, .slot = slot});
             }
         }
-        std::ranges::stable_sort(all, {}, [](const Candidate& candidate) {
-            return std::pair{candidate.point.block, candidate.point.at};
-        });
+        std::ranges::stable_sort(all, {}, &Candidate::point);
         return all;
     }
 
@@ -371,7 +369,7 @@ private:
 
     // The items with cleanup of the run from the point on, the last made first. Sorted once.
     [[nodiscard]] const std::vector<std::uint32_t>& latest_first(Point top) {
-        const auto [found, added] = runs_.try_emplace(std::pair{top.block, top.at});
+        const auto [found, added] = runs_.try_emplace(top);
         std::vector<std::uint32_t>& slots = found->second;
         if (added) {
             for (std::optional<Point> at = top; at; at = next_in_run(*at)) {
@@ -407,8 +405,7 @@ private:
         if (drops.empty()) {
             return;
         }
-        const auto [found, added] =
-            noted_.try_emplace(std::pair{point.block, point.at}, endings_.size());
+        const auto [found, added] = noted_.try_emplace(point, endings_.size());
         const Ending ending{.point = point, .first = slots_.size(), .size = drops.size()};
         if (added) {
             endings_.push_back(ending);
@@ -434,9 +431,9 @@ private:
     std::vector<Ending> endings_;
     std::vector<std::uint32_t> slots_;
     // The scope ends of runs that have drops, by their place in endings_.
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> noted_;
+    std::map<Point, std::size_t> noted_;
     // The items of each run that was asked for, by the point of its first scope end.
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> runs_;
+    std::map<Point, std::vector<std::uint32_t>> runs_;
 };
 
 // ----- What is held -----
@@ -456,15 +453,13 @@ using Steps = std::span<const Step>;  // of one value, in block order
 // wrote is cleared.
 class HeldAnalysis {
 public:
-    static constexpr std::size_t kBatch = 64;
-
     explicit HeldAnalysis(const Edges& edges) : edges_{edges}, blocks_(edges.successors.size()) {}
 
-    // At most kBatch values; answers has a place for each question.
+    // At most detail::kBatch values; answers has a place for each question.
     void run(std::span<const Steps> batch, std::span<Held> answers) {
         std::vector<std::uint32_t> written;
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            const std::uint64_t bit = std::uint64_t{1} << at;
+            const std::uint64_t bit = detail::bit_of(at);
             for (const Step& step : batch[at]) {
                 // The last step of the block decides what leaves it.
                 State& state = blocks_[step.point.block];
@@ -476,7 +471,7 @@ public:
         find_held(written);
         find_empty();
         for (std::size_t at = 0; at < batch.size(); ++at) {
-            answer(batch[at], std::uint64_t{1} << at, answers);
+            answer(batch[at], detail::bit_of(at), answers);
         }
         for (const std::uint32_t block : written) {
             blocks_[block] = {};
@@ -659,9 +654,7 @@ struct Questions {
     }
     Questions questions{.steps = {items.count(), found}, .stores = std::move(stores)};
     for (std::size_t slot = 0; slot < items.count(); ++slot) {
-        std::ranges::stable_sort(questions.steps[slot], {}, [](const Step& step) {
-            return std::pair{step.point.block, step.point.at};
-        });
+        std::ranges::stable_sort(questions.steps[slot], {}, &Step::point);
     }
     return questions;
 }
@@ -693,16 +686,12 @@ struct Questions {
             continue;
         }
         batch.push_back(steps);
-        if (batch.size() == HeldAnalysis::kBatch) {
+        if (batch.size() == detail::kBatch) {
             run();
         }
     }
     run();
     return answers;
-}
-
-[[nodiscard]] constexpr std::pair<std::uint32_t, std::uint32_t> place_of(Point point) noexcept {
-    return {point.block, point.at};
 }
 
 }  // namespace
@@ -806,8 +795,7 @@ bool CleanupTypes::needs(TypeRef type) {
 // ----- The plan -----
 
 std::span<const PlannedDrop> CleanupPlan::before(Point point) const noexcept {
-    const auto found = std::ranges::lower_bound(
-        endings_, place_of(point), {}, [](const Ending& ending) { return place_of(ending.point); });
+    const auto found = std::ranges::lower_bound(endings_, point, {}, &Ending::point);
     if (found == endings_.end() || found->point != point) {
         return {};
     }
@@ -815,9 +803,7 @@ std::span<const PlannedDrop> CleanupPlan::before(Point point) const noexcept {
 }
 
 Held CleanupPlan::old_value(Point point) const noexcept {
-    const auto found = std::ranges::lower_bound(
-        stores_, place_of(point), {},
-        [](const std::pair<Point, Held>& store) { return place_of(store.first); });
+    const auto found = std::ranges::lower_bound(stores_, point, {}, &std::pair<Point, Held>::first);
     return found == stores_.end() || found->first != point ? Held::empty : found->second;
 }
 
@@ -856,8 +842,7 @@ CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types) {
         plan.stores_.emplace_back(store.point, held);
         flagged[store.slot] = flagged[store.slot] || held == Held::maybe;
     }
-    std::ranges::sort(plan.stores_, {},
-                      [](const std::pair<Point, Held>& store) { return place_of(store.first); });
+    std::ranges::sort(plan.stores_, {}, &std::pair<Point, Held>::first);
     for (const std::size_t slot : slots) {
         if (flagged[slot]) {
             plan.flagged_.push_back(items.item(slot));

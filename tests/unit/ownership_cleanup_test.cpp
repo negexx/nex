@@ -747,6 +747,90 @@ TEST(OwnershipCleanup, AStoreOfNoCleanupReplacesNothing) {
     }
 }
 
+// ----- More values than one batch of the plan takes -----
+
+// The names of the locals dropped, along the way that takes no branch, which passes every scope end
+// in the order they run.
+[[nodiscard]] std::vector<std::pair<std::string, Held>>
+drops_without_branches(const Planned& planned) {
+    const flow::Graph& graph = *planned.graph();
+    std::vector<std::pair<std::string, Held>> found;
+    for (std::uint32_t block = 0;;) {
+        const flow::Block& passed = graph.blocks[block];
+        for (std::uint32_t at = 0; at < passed.instructions.size(); ++at) {
+            for (const ownership::PlannedDrop& drop :
+                 planned.plan().before({.block = block, .at = at})) {
+                const auto* local = std::get_if<flow::LocalId>(&drop.item);
+                if (local == nullptr) {
+                    ADD_FAILURE() << "a drop of what is no local, in block " << block;
+                    return found;
+                }
+                found.emplace_back(graph.locals[local->index].name, drop.held);
+            }
+        }
+        if (const auto* jump = std::get_if<flow::Jump>(&passed.terminator)) {
+            block = jump->target.index;
+        } else if (const auto* branch = std::get_if<flow::Branch>(&passed.terminator)) {
+            block = branch->on_false.index;
+        } else {
+            return found;
+        }
+    }
+}
+
+// How many drops all blocks plan.
+[[nodiscard]] std::size_t planned_drops(const Planned& planned) {
+    const flow::Graph& graph = *planned.graph();
+    std::size_t count = 0;
+    for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
+        for (std::uint32_t at = 0; at < graph.blocks[block].instructions.size(); ++at) {
+            count += planned.plan().before({.block = block, .at = at}).size();
+        }
+    }
+    return count;
+}
+
+// A function of that many parameters: every third is held at the end, moved on one way, or moved on
+// every way.
+[[nodiscard]] std::string every_third(std::size_t values) {
+    std::string parameters = "flag: bool";
+    std::string body;
+    for (std::size_t at = 0; at < values; ++at) {
+        parameters += std::format(", take p{}: File", at);
+        if (at % 3 == 1) {
+            body += std::format("    if flag {{\n        keep(p{})\n    }}\n", at);
+        } else if (at % 3 == 2) {
+            body += std::format("    keep(p{})\n", at);
+        }
+    }
+    return std::format("fn f({}) {{\n{}}}\n", parameters, body);
+}
+
+// Every third parameter is held at the end, moved on one way, or moved on every way, so each kind
+// stands on both sides of the 64th and of the 128th value.
+TEST(OwnershipCleanup, ThePlanOfManyValuesTellsEachFromTheOthers) {
+    constexpr std::size_t kValues = 130;
+    // The last made is dropped first, and what is empty on every way is not dropped.
+    std::vector<std::pair<std::string, Held>> drops;
+    Events flagged;
+    for (std::size_t at = kValues; at-- > 0;) {
+        if (at % 3 != 2) {
+            drops.emplace_back(std::format("p{}", at), at % 3 == 0 ? Held::held : Held::maybe);
+        }
+    }
+    for (std::size_t at = 1; at < kValues; at += 3) {
+        flagged.push_back(std::format("p{}", at));
+    }
+
+    const std::string program = every_third(kValues);
+    const Planned planned{program};
+    ASSERT_NE(planned.graph(), nullptr);
+    EXPECT_EQ(drops_without_branches(planned), drops);
+    // The blocks off that way plan none.
+    EXPECT_EQ(planned_drops(planned), drops.size());
+    EXPECT_EQ(planned.flagged(), flagged);
+}
+
 // ----- Graphs that no source text lowers to -----
 
 // Two ways into one run of scope ends, one of them past its first. The joined value j is made

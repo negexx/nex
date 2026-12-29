@@ -1,0 +1,462 @@
+{
+  "schema": 1,
+  "id": "slice-8-refactor",
+  "title": "Slice 8 refactor: ownership and borrow checking",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "same-output",
+      "text": "Same bytes and same dump as the baseline",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py compare"
+    },
+    {
+      "id": "gate",
+      "text": "Release build, tests and format-check",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow"
+    },
+    {
+      "id": "no-loss",
+      "text": "No loss above 2% by contract M",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py measure"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s2",
+      "title": "Pin the thin behaviour with tests",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [],
+      "covers": [
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_loans_test.cpp",
+        "tests/unit/ownership_places_test.cpp",
+        "tests/unit/ownership_cleanup_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "5dece045-9e47-470f-8ddc-4e2a9d2ebf15",
+      "evidence": "65cfb39; ctest clang-cl-release -j 2 -LE slow passed; reviewer (sonnet) findings applied, Ownership tests 238/238 with slow ones"
+    },
+    {
+      "id": "s1",
+      "title": "Freeze baseline, build comparison tools, plant faults",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py selfcheck",
+      "after": [
+        "s2"
+      ],
+      "covers": [
+        "same-output",
+        "no-loss"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "381d4b1e-8ebb-46fe-b2b0-866f53cec6dc",
+      "evidence": "harness.py selfcheck passed at f11c6e6 (baseline a0de373); comparer controls caught; planted faults in slice8-tools/faults.md, four judged equivalent by reading (recorded in the plan)"
+    },
+    {
+      "id": "s3",
+      "title": "Shared types in findings.hpp",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "tests/unit/ownership_moves_test.cpp",
+        "tests/unit/ownership_places_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3d70d6b1-6eef-426a-83b0-e17d7ac46551",
+      "evidence": "52d7f20: gate passed; harness compare D 1417 packages and B 18421 runs, 0 different (implementer); reviewer passed"
+    },
+    {
+      "id": "s4",
+      "title": "Small rules, once",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s3"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "79ff7425-89a5-4484-92f7-3aedb9457f41",
+      "evidence": "b9d243d: gate passed at HEAD 220c0d3; harness compare D and B 0 different (implementer); reviewer passed; OwnershipScaling 31/31 after s5"
+    },
+    {
+      "id": "s5",
+      "title": "Facts of a graph, once",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s4"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b346fb5a-58ae-438c-9b8b-3af4b3adbebb",
+      "evidence": "220c0d3: gate passed at HEAD 220c0d3; harness compare D and B 0 different (implementer); reviewer passed; OwnershipScaling 31/31 after s5"
+    },
+    {
+      "id": "s6",
+      "title": "Split holders.cpp",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s5"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6486b6b6-d8d9-4c9e-bf03-24d5839b401e",
+      "evidence": "567614c: gate passed at HEAD b8d3a92; harness compare D and B 0 different (implementer)"
+    },
+    {
+      "id": "s7",
+      "title": "Split loans.cpp and type Late",
+      "check": "C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/env.cmd ctest --preset clang-cl-release -j 2 -LE slow",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "same-output",
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "760e387b-59ad-4bf1-ab0d-1b4cd74cd8d5",
+      "evidence": "6ef0122, b8d3a92: gate passed; harness compare D and B 0 different (implementer); reviewer passed"
+    },
+    {
+      "id": "s8",
+      "title": "Close: ADR, docs, tidy, full suite, measurement, branch review",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice8-tools/harness.py compare",
+      "after": [
+        "s7"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "no-loss"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "docs/decisions",
+        "docs/changes/slice-8-refactor.md",
+        "docs/plans/2026-12-29-slice-8-refactor.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "566e4e4d-d61b-4e38-bebf-f31960ab64d6",
+      "evidence": "a054739/6e149ec: harness compare passed; ctest full and tidy per plan Results; branch review found no code defect; 13 probes identical and as expected; timing in the change record"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-29T07:44:02.432Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-29T07:44:02.434Z",
+      "action": "criterion",
+      "key": "same-output"
+    },
+    {
+      "at": "2026-12-29T07:44:02.435Z",
+      "action": "criterion",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-29T07:44:02.435Z",
+      "action": "criterion",
+      "key": "no-loss"
+    },
+    {
+      "at": "2026-12-29T07:44:02.437Z",
+      "action": "task",
+      "key": "s2"
+    },
+    {
+      "at": "2026-12-29T07:44:02.437Z",
+      "action": "task",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-29T07:44:02.438Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-29T07:44:02.439Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-29T07:44:02.439Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-29T07:44:02.440Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-29T07:44:02.441Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-29T07:44:02.441Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-29T07:44:02.735Z",
+      "action": "approve",
+      "note": "User in chat on 2026-12-29: 'accpet automatically the plan and spec'. Recorded after an independent design review (REVISE) whose findings were applied to the spec and plan."
+    },
+    {
+      "at": "2026-12-29T08:29:01.336Z",
+      "action": "start",
+      "key": "s2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T08:29:07.306Z",
+      "key": "s2",
+      "note": "failed (EINVAL)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T08:31:48.015Z",
+      "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T08:42:32.447Z",
+      "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T08:42:37.627Z",
+      "action": "done",
+      "key": "s2",
+      "note": "65cfb39; ctest clang-cl-release -j 2 -LE slow passed; reviewer (sonnet) findings applied, Ownership tests 238/238 with slow ones"
+    },
+    {
+      "at": "2026-12-29T08:42:41.461Z",
+      "action": "start",
+      "key": "s1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T13:27:01.868Z",
+      "key": "s1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T13:27:11.245Z",
+      "action": "done",
+      "key": "s1",
+      "note": "harness.py selfcheck passed at f11c6e6 (baseline a0de373); comparer controls caught; planted faults in slice8-tools/faults.md, four judged equivalent by reading (recorded in the plan)"
+    },
+    {
+      "at": "2026-12-29T14:38:59.076Z",
+      "action": "start",
+      "key": "s3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T14:41:02.336Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T14:41:11.275Z",
+      "action": "done",
+      "key": "s3",
+      "note": "52d7f20: gate passed; harness compare D 1417 packages and B 18421 runs, 0 different (implementer); reviewer passed"
+    },
+    {
+      "at": "2026-12-29T14:41:11.649Z",
+      "action": "start",
+      "key": "s4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T14:42:48.058Z",
+      "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T14:42:48.358Z",
+      "action": "done",
+      "key": "s4",
+      "note": "b9d243d: gate passed at HEAD 220c0d3; harness compare D and B 0 different (implementer); reviewer passed; OwnershipScaling 31/31 after s5"
+    },
+    {
+      "at": "2026-12-29T14:42:48.868Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T14:44:38.617Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T14:44:38.970Z",
+      "action": "done",
+      "key": "s5",
+      "note": "220c0d3: gate passed at HEAD 220c0d3; harness compare D and B 0 different (implementer); reviewer passed; OwnershipScaling 31/31 after s5"
+    },
+    {
+      "at": "2026-12-29T14:44:53.019Z",
+      "action": "start",
+      "key": "s6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T15:50:49.098Z",
+      "key": "s6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T15:50:49.280Z",
+      "action": "done",
+      "key": "s6",
+      "note": "567614c: gate passed at HEAD b8d3a92; harness compare D and B 0 different (implementer)"
+    },
+    {
+      "at": "2026-12-29T15:50:49.646Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T15:52:32.355Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T15:52:37.362Z",
+      "action": "done",
+      "key": "s7",
+      "note": "6ef0122, b8d3a92: gate passed; harness compare D and B 0 different (implementer); reviewer passed"
+    },
+    {
+      "at": "2026-12-29T15:52:37.691Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T21:57:03.443Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T21:57:10.382Z",
+      "action": "done",
+      "key": "s8",
+      "note": "a054739/6e149ec: harness compare passed; ctest full and tidy per plan Results; branch review found no code defect; 13 probes identical and as expected; timing in the change record"
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "User in chat on 2026-12-29: 'accpet automatically the plan and spec'. Recorded after an independent design review (REVISE) whose findings were applied to the spec and plan."
+}

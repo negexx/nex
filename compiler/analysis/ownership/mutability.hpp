@@ -5,7 +5,8 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
-#include "analysis/ownership/moves.hpp"
+#include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/walk.hpp"
 
 #include <vector>
 
@@ -14,7 +15,7 @@ namespace nex::analysis::ownership::detail {
 // The violations of a graph that verifies, in the blocks that are reached, in source order and one
 // for each place in the source. The analysis is that of the graph: it gives the types, and the
 // declared type of a field, which the graph does not have where a ViewMut is formed of one.
-[[nodiscard]] std::vector<Violation> check_mutability(const flow::Graph& graph,
-                                                      const Analysis& analysis);
+[[nodiscard]] std::vector<Violation>
+check_mutability(const flow::Graph& graph, const Analysis& analysis, const GraphFacts& facts);
 
 }  // namespace nex::analysis::ownership::detail

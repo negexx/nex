@@ -10,6 +10,7 @@
 #include "support/rows.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -17,6 +18,7 @@
 #include <span>
 #include <string_view>
 #include <utility>
+#include <variant>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
@@ -41,6 +43,22 @@ struct Track {
     std::span<const Point> uses;
     std::span<const Point> defs;
 };
+
+// The point of a track for that of an instruction or a terminator.
+[[nodiscard]] constexpr Point in_track(Point point) noexcept {
+    return {.block = point.block, .at = point.at + 1};
+}
+
+[[nodiscard]] inline bool is_exit(const flow::Block& block) noexcept {
+    return std::holds_alternative<flow::ReturnTerminator>(block.terminator);
+}
+
+// The points that are in the block, of points in order.
+[[nodiscard]] inline std::span<const Point> in_block(std::span<const Point> points,
+                                                     std::uint32_t block) {
+    const auto found = std::ranges::equal_range(points, block, {}, &Point::block);
+    return {found.begin(), found.end()};
+}
 
 // What may hold views: a temporary, a local that passes the value of an expression on, or one
 // version of a binding. A temporary is one too where it is no view and only borrows what a view
