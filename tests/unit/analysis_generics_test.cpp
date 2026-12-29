@@ -1,18 +1,28 @@
 // Generic calls: what their arguments and the expected type fix, and what nothing fixes.
 #include "analysis/analysis.hpp"
+#include "analysis/bindings.hpp"
+#include "analysis/context.hpp"
+#include "analysis/declarations.hpp"
+#include "analysis/signatures.hpp"
+#include "analysis/work.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/syntax.hpp"
+#include "names/resolution.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
 #include <iterator>
 #include <optional>
+#include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -26,7 +36,23 @@ using analysis_fixture::type_check;
 using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
+using nex::analysis::TypeData;
 using nex::analysis::TypeKind;
+using nex::analysis::TypeRef;
+using nex::analysis::TypeTable;
+using nex::analysis::detail::BindingEngine;
+using nex::analysis::detail::Bindings;
+using nex::analysis::detail::Constructor;
+using nex::analysis::detail::Context;
+using nex::analysis::detail::declare_types;
+using nex::analysis::detail::declared_type;
+using nex::analysis::detail::GenericSignature;
+using nex::analysis::detail::make_context;
+using nex::analysis::detail::Side;
+using nex::analysis::detail::Signatures;
+using nex::analysis::detail::Unbound;
+using nex::analysis::detail::ViewSite;
+using nex::names::SymbolId;
 
 struct Row {
     std::string_view statements;
@@ -804,6 +830,327 @@ TEST(AnalysisGenerics, BindingsOfManyParametersAreMergedByTheirPlaces) {
             list("T"), bytes_but(kParameters, "u8"), bytes_but(20, "i32"), bytes_but(33, "u16"))),
         (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 5},
                                {.code = "NX0401", .module = "main", .line = 6}}));
+}
+
+// The declared symbol of the name; the first one, where the package has two.
+[[nodiscard]] SymbolId symbol_named(const names_fixture::Checked& checked, std::string_view name) {
+    const auto& symbols = checked.resolution.symbols;
+    for (std::uint32_t index = 0; index < symbols.size(); ++index) {
+        if (symbols[index].name == name && symbols[index].module) {
+            return SymbolId{.index = index};
+        }
+    }
+    ADD_FAILURE() << "no symbol " << name;
+    return {};
+}
+
+// The functions prefix0, prefix1 and so on.
+[[nodiscard]] std::vector<SymbolId> functions_named(const names_fixture::Checked& checked,
+                                                    std::string_view prefix, std::size_t count) {
+    std::vector<SymbolId> functions;
+    functions.reserve(count);
+    for (std::size_t at = 0; at < count; ++at) {
+        functions.push_back(symbol_named(checked, std::format("{}{}", prefix, at)));
+    }
+    return functions;
+}
+
+// Where the signature of each function is; null for a function that is not generic.
+[[nodiscard]] std::vector<const GenericSignature*> found(Signatures& signatures,
+                                                         const std::vector<SymbolId>& functions) {
+    std::vector<const GenericSignature*> each;
+    each.reserve(functions.size());
+    for (const SymbolId function : functions) {
+        const auto signature = signatures.of(function);
+        each.push_back(signature ? &signature->get() : nullptr);
+    }
+    return each;
+}
+
+// A signature is found once and stays where it is, as the calls under way refer to it, and every
+// declaration gives its own.
+TEST(AnalysisGenerics, ASignatureStaysWhereItIsWhileOthersAreFound) {
+    constexpr std::size_t kFunctions = 300;
+    std::string text;
+    for (std::size_t at = 0; at < kFunctions; ++at) {
+        std::format_to(std::back_inserter(text), "fn g{0}<T>(x: T) {{}}\nfn p{0}() {{}}\n", at);
+    }
+    const names_fixture::Checked checked = names_fixture::check_one(text);
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+
+    const std::vector<SymbolId> generic = functions_named(checked, "g", kFunctions);
+    const std::vector<SymbolId> plain = functions_named(checked, "p", kFunctions);
+    const std::vector<const GenericSignature*> none(kFunctions, nullptr);
+    const std::vector<const GenericSignature*> first = found(signatures, generic);
+    ASSERT_FALSE(std::ranges::contains(first, nullptr));
+    EXPECT_EQ(found(signatures, plain), none);
+    EXPECT_EQ(found(signatures, generic), first);
+    EXPECT_EQ(found(signatures, plain), none);
+    EXPECT_TRUE(std::ranges::equal(first, generic, {}, &GenericSignature::symbol));
+}
+
+// Where an alias gives the arguments of the enum, a use of its case infers none, so a case has a
+// signature for each of the two.
+TEST(AnalysisGenerics, ACaseInfersNothingWhereItsOwnerIsGiven) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("enum Slot<T> { empty, full(T) }\nenum Bare { one(u8) }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+
+    const SymbolId full = symbol_named(checked, "full");
+    const auto inferred = signatures.of(full);
+    const auto given = signatures.of(full, true);
+    const auto owner = signatures.of_nominal(symbol_named(checked, "Slot"));
+    ASSERT_TRUE(inferred && given && owner);
+    EXPECT_EQ(inferred->get().generic, std::vector<bool>{true});
+    EXPECT_TRUE(inferred->get().in_result);
+    EXPECT_EQ(given->get().generic, std::vector<bool>{false});
+    EXPECT_FALSE(given->get().in_result);
+    ASSERT_TRUE(inferred->get().owner.has_value());
+    EXPECT_EQ(&inferred->get().owner->get(), &owner->get());
+    EXPECT_EQ(owner->get().owner_count, 1U);
+    EXPECT_FALSE(signatures.of(symbol_named(checked, "one")).has_value());
+    EXPECT_FALSE(signatures.of_nominal(symbol_named(checked, "Bare")).has_value());
+}
+
+// The literals of a struct that give the same fields in the same order share one constructor, whose
+// number tells it from the one for another order.
+TEST(AnalysisGenerics, AConstructorIsFoundByTheOrderOfItsFields) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("struct Pair<T> { left: T, right: u8 }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+
+    const SymbolId pair = symbol_named(checked, "Pair");
+    const std::array fields{symbol_named(checked, "left"), symbol_named(checked, "right")};
+    const std::array swapped{fields[1], fields[0]};
+    const Constructor& made = signatures.constructor(pair, fields);
+    const Constructor& other = signatures.constructor(pair, swapped);
+    EXPECT_EQ(&signatures.constructor(pair, fields), &made);
+    EXPECT_EQ(made.signature.generic, (std::vector<bool>{true, false}));
+    EXPECT_EQ(other.signature.generic, (std::vector<bool>{false, true}));
+    EXPECT_EQ(made.signature.variant, 1U);
+    EXPECT_EQ(other.signature.variant, 2U);
+}
+
+// A struct or enum of the context with these type arguments.
+[[nodiscard]] TypeRef instance_of(Context& context, SymbolId nominal,
+                                  std::span<const TypeRef> arguments) {
+    TypeTable& types = context.result.types;
+    return types.intern(TypeData{.kind = TypeKind::structure,
+                                 .arguments = types.list(arguments),
+                                 .length = {},
+                                 .symbol = nominal});
+}
+
+// The type of a field with what the instance of its struct binds. The engine needs no walk: the
+// declared types and the signatures are enough.
+TEST(AnalysisGenerics, AnInstanceBindsTheParametersOfItsStruct) {
+    const names_fixture::Checked checked = names_fixture::check_one(
+        "struct Pair<A, B> { left: A, right: Option<B>, plain: u8 }\nstruct Bare { x: u8 }\n");
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+    BindingEngine engine{context, signatures};
+    TypeTable& types = context.result.types;
+    const TypeRef i32 = types.of(TypeKind::i32);
+    const TypeRef error = types.of(TypeKind::error);
+
+    const SymbolId pair = symbol_named(checked, "Pair");
+    const auto from = engine.of_instance(instance_of(context, pair, std::array{i32, error}));
+    ASSERT_TRUE(from.has_value());
+    std::vector<TypeRef> fields;
+    for (const std::string_view name : {"left", "right", "plain"}) {
+        const auto declared = declared_type(context, symbol_named(checked, name));
+        fields.push_back(engine.instantiated(*from, declared.value_or(TypeRef{})));
+    }
+    EXPECT_EQ(fields, (std::vector<TypeRef>{i32, error, types.of(TypeKind::u8)}));
+    EXPECT_FALSE(engine.of_instance(i32).has_value());
+    const TypeRef bare = instance_of(context, symbol_named(checked, "Bare"), {});
+    EXPECT_FALSE(engine.of_instance(bare).has_value());
+}
+
+// What the expected result alone binds gives way to an argument, and what an argument binds does
+// not give way to another.
+TEST(AnalysisGenerics, AnArgumentReplacesWhatTheResultAloneBinds) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("fn same<T>(take a: T, b: T) -> T { return a }\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+    BindingEngine engine{context, signatures};
+    const TypeRef i32 = context.result.types.of(TypeKind::i32);
+    const TypeRef u8 = context.result.types.of(TypeKind::u8);
+
+    const auto signature = signatures.of(symbol_named(checked, "same"));
+    ASSERT_TRUE(signature.has_value());
+    const TypeRef parameter = signature->get().own.front();
+    Bindings bindings{.signature = *signature, .state = engine.empty_state(*signature)};
+    Bindings again = bindings;
+    EXPECT_TRUE(engine.unify(again, parameter, u8, Side::result));
+    EXPECT_EQ(engine.substitute(bindings, parameter, Unbound::kept), parameter);
+    EXPECT_TRUE(engine.unify(bindings, parameter, u8, Side::result));
+    EXPECT_EQ(engine.substitute(bindings, parameter, Unbound::kept), u8);
+    EXPECT_TRUE(engine.unify_argument(bindings, parameter, i32, ViewSite::none));
+    EXPECT_EQ(engine.substitute(bindings, parameter, Unbound::kept), i32);
+    EXPECT_FALSE(engine.unify_argument(bindings, parameter, u8, ViewSite::none));
+    EXPECT_EQ(engine.substitute(bindings, parameter, Unbound::kept), i32);
+    // The same match from the same state is kept, and binds as it did.
+    EXPECT_TRUE(engine.unify_argument(again, parameter, i32, ViewSite::none));
+    EXPECT_EQ(engine.substitute(again, parameter, Unbound::kept), i32);
+}
+
+// A function with so many type parameters, more than one node of a state holds.
+[[nodiscard]] std::string many_parameters(std::size_t count) {
+    std::string names;
+    std::string params;
+    for (std::size_t at = 0; at < count; ++at) {
+        std::format_to(std::back_inserter(names), "T{}, ", at);
+        std::format_to(std::back_inserter(params), "p{0}: T{0}, ", at);
+    }
+    return std::format("fn many<{}>({}) {{}}\n", names.substr(0, names.size() - 2),
+                       params.substr(0, params.size() - 2));
+}
+
+// One argument that is error makes a type that mentions all of them error, in whatever node of the
+// state it lies; with none, the type stays what it is.
+TEST(AnalysisGenerics, AnErrorAmongManyArgumentsMakesTheTypeError) {
+    constexpr std::size_t kCount = 40;
+    std::string names;
+    for (std::size_t at = 0; at < kCount; ++at) {
+        std::format_to(std::back_inserter(names), "{}T{}", at == 0 ? "" : ", ", at);
+    }
+    const names_fixture::Checked checked = names_fixture::check_one(std::format(
+        "struct Inner<{0}> {{ x: u8 }}\nstruct Outer<{0}> {{ all: Inner<{0}> }}\n", names));
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+    BindingEngine engine{context, signatures};
+    const TypeRef error = context.result.types.of(TypeKind::error);
+    const auto field = declared_type(context, symbol_named(checked, "all"));
+    ASSERT_TRUE(field.has_value());
+
+    const std::vector<TypeRef> known(kCount, context.result.types.of(TypeKind::u8));
+    const auto field_of = [&](std::span<const TypeRef> arguments) {
+        const TypeRef outer = instance_of(context, symbol_named(checked, "Outer"), arguments);
+        const auto from = engine.of_instance(outer);
+        return from ? engine.instantiated(*from, *field) : TypeRef{};
+    };
+    EXPECT_EQ(field_of(known), instance_of(context, symbol_named(checked, "Inner"), known));
+    for (const std::size_t at : {std::size_t{0}, std::size_t{20}, kCount - 1}) {
+        SCOPED_TRACE(at);
+        std::vector<TypeRef> arguments = known;
+        arguments[at] = error;
+        EXPECT_EQ(field_of(arguments), error);
+    }
+}
+
+// The parameters that the signature declares itself, in their order.
+[[nodiscard]] std::vector<TypeRef> declared_by(const TypeTable& types,
+                                               const GenericSignature& signature) {
+    std::vector<TypeRef> declared;
+    declared.reserve(signature.own.size());
+    for (std::size_t at = 0; at < signature.own.size(); ++at) {
+        declared.push_back(types.element(signature.declared, at));
+    }
+    return declared;
+}
+
+// Binds the parameters to the values at their places, as far as there are values.
+void bind_in_order(BindingEngine& engine, Bindings& bindings, std::span<const TypeRef> parameters,
+                   std::span<const TypeRef> values) {
+    for (const auto& [parameter, value] : std::views::zip(parameters, values)) {
+        EXPECT_TRUE(engine.unify(bindings, parameter, value, Side::argument));
+    }
+}
+
+// What is bound to what is not solved counts only where the use is deferred.
+TEST(AnalysisGenerics, TheFirstParameterThatNothingFixesIsFound) {
+    const names_fixture::Checked checked = names_fixture::check_one(many_parameters(40));
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+    BindingEngine engine{context, signatures};
+    TypeTable& types = context.result.types;
+    const auto signature = signatures.of(symbol_named(checked, "many"));
+    ASSERT_TRUE(signature.has_value());
+
+    std::vector<TypeRef> values(39, types.of(TypeKind::u8));  // none for the last parameter
+    values[20] = types.of(TypeKind::handed_off);
+    Bindings bindings{.signature = *signature, .state = engine.empty_state(*signature)};
+    EXPECT_EQ(engine.first_unfixed(bindings, false, false), 0U);
+    bind_in_order(engine, bindings, declared_by(types, *signature), values);
+    EXPECT_EQ(engine.first_unfixed(bindings, false, false), 20U);
+    EXPECT_EQ(engine.first_unfixed(bindings, false, true), 39U);
+}
+
+// The parameters that nothing fixes are error, and what is not solved only where the use is not
+// deferred.
+TEST(AnalysisGenerics, WhatNothingFixesIsClosed) {
+    const names_fixture::Checked checked = names_fixture::check_one("fn f<A, B, C>(a: A, b: B) {}");
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+    BindingEngine engine{context, signatures};
+    TypeTable& types = context.result.types;
+    const auto signature = signatures.of(symbol_named(checked, "f"));
+    ASSERT_TRUE(signature.has_value());
+    const TypeRef u8 = types.of(TypeKind::u8);
+    const TypeRef unsolved = types.of(TypeKind::handed_off);
+    const TypeRef error = types.of(TypeKind::error);
+
+    const std::vector<TypeRef> parameters = declared_by(types, *signature);
+    Bindings bindings{.signature = *signature, .state = engine.empty_state(*signature)};
+    bind_in_order(engine, bindings, parameters, std::array{u8, unsolved});
+    const auto closed = [&](bool deferred) {
+        Bindings made = bindings;
+        engine.close_unfixed(made, false, deferred);
+        return std::vector<TypeRef>{engine.instantiated(made, parameters[0]),
+                                    engine.instantiated(made, parameters[1]),
+                                    engine.instantiated(made, parameters[2])};
+    };
+    EXPECT_EQ(closed(true), (std::vector<TypeRef>{u8, unsolved, error}));
+    EXPECT_EQ(closed(false), (std::vector<TypeRef>{u8, error, error}));
+}
+
+// On a receiver, only the parameters of the method itself are for the use to fix.
+TEST(AnalysisGenerics, AUseOnAReceiverFixesTheParametersOfTheMethodOnly) {
+    const names_fixture::Checked checked = names_fixture::check_one(
+        "struct Box<T> {\n    x: T\n    fn put<U>(take u: U) -> U { return u }\n}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    Signatures signatures{context};
+    BindingEngine engine{context, signatures};
+    TypeTable& types = context.result.types;
+    // A receiver with an unsolved argument, which is not for the use to fix.
+    const std::array arguments{types.of(TypeKind::handed_off)};
+    const TypeRef box = instance_of(context, symbol_named(checked, "Box"), arguments);
+
+    const auto signature = signatures.of(symbol_named(checked, "put"));
+    ASSERT_TRUE(signature.has_value());
+    const TypeRef parameter = signature->get().own.front();
+    Bindings bindings{.signature = *signature, .state = engine.receiver_state(*signature, box)};
+    EXPECT_EQ(engine.first_unfixed(bindings, true, false), 1U);
+    EXPECT_EQ(engine.first_unfixed(bindings, false, false), 0U);
+    EXPECT_TRUE(engine.unify(bindings, parameter, types.of(TypeKind::u8), Side::argument));
+    EXPECT_EQ(engine.first_unfixed(bindings, true, false), std::nullopt);
+    EXPECT_EQ(engine.owner_arguments(bindings), types.list(arguments));
+    // A known argument of the receiver is kept, which an empty state would not give.
+    const std::array known{types.of(TypeKind::u8)};
+    const TypeRef of_u8 = instance_of(context, symbol_named(checked, "Box"), known);
+    const Bindings on_u8{.signature = *signature,
+                         .state = engine.receiver_state(*signature, of_u8)};
+    EXPECT_EQ(engine.owner_arguments(on_u8), types.list(known));
 }
 
 }  // namespace

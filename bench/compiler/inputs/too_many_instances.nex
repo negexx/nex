@@ -1,0 +1,18 @@
+// NX0605: two uses reach instances without end, so the order in which instances are reached decides
+// which of them reports.
+struct Holder<T> {
+    value: T,
+}
+
+fn grow<T>(take x: T) {
+    grow(Option.some(x))
+}
+
+fn widen<T>(take x: T) {
+    widen(Holder { value: x })
+}
+
+fn start(a: u8, b: u16) {
+    grow(a)
+    widen(b)
+}

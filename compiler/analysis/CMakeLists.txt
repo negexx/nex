@@ -6,6 +6,7 @@ add_library(nex_analysis STATIC
     aggregates.cpp
     analyze.cpp
     arrays.cpp
+    bindings.cpp
     block_endings.cpp
     calls.cpp
     components.cpp
@@ -54,6 +55,7 @@ add_library(nex_analysis STATIC
     persistent_arrays.cpp
     requirements.cpp
     results.cpp
+    signatures.cpp
     sources.cpp
     statements.cpp
     storage.cpp

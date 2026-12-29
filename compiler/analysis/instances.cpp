@@ -3,12 +3,15 @@
 // it reaches them with, and the listing of them. Nothing is generated and nothing is checked
 // again: the step reads the uses that the checker recorded and substitutes the arguments of the
 // uses inside an instance with what the instance binds.
+#include "analysis/instances.hpp"
+
 #include "analysis/analysis.hpp"
+#include "analysis/bindings.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/conformance.hpp"
 #include "analysis/context.hpp"
 #include "analysis/persistent_arrays.hpp"
-#include "analysis/walker.hpp"
+#include "analysis/signatures.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
@@ -179,10 +182,12 @@ void add_item_regions(RegionScan& scan, const DeclNode& node) {
     return regions;
 }
 
-}  // namespace
-
-std::optional<Instance> Walker::instance_of(const GenericUse& use) {
-    const TypeTable& types = type_table();
+// The instance that a use names where its arguments are concrete. A use of an interface method
+// names the method that implements it for the receiver type; nullopt for a use that holds error,
+// handed_off or a type parameter, and for one that names no generic declaration.
+[[nodiscard]] std::optional<Instance> instance_of(Context& context, Signatures& signatures,
+                                                  const GenericUse& use) {
+    const TypeTable& types = context.result.types;
     const auto concrete = [&types](ListRef list) {
         return !types.has_error(list) && !types.has_handed_off(list) &&
                !types.mentions_generic(list);
@@ -190,7 +195,6 @@ std::optional<Instance> Walker::instance_of(const GenericUse& use) {
     if (!concrete(use.type_arguments) || !concrete(use.arguments)) {
         return std::nullopt;
     }
-    Context& context = context_;
     if (!context.declared.interface_methods.contains(use.declaration)) {
         return Instance{.declaration = use.declaration,
                         .type_arguments = use.type_arguments,
@@ -205,13 +209,13 @@ std::optional<Instance> Walker::instance_of(const GenericUse& use) {
     if (!found || found->kind != TargetKind::method || !found->symbol) {
         return std::nullopt;  // built in, or not found
     }
-    const auto signature = generic_signature(*found->symbol);
+    const auto signature = signatures.of(*found->symbol);
     if (!signature) {
         return std::nullopt;  // not generic: no instance of its own
     }
     ListRef owner_arguments;
     if (signature->get().owner) {
-        const TypeData& data = data_of(receiver);
+        const TypeData& data = types.get(receiver);
         if (data.symbol != signature->get().owner->get().symbol) {
             return std::nullopt;
         }
@@ -221,35 +225,6 @@ std::optional<Instance> Walker::instance_of(const GenericUse& use) {
                     .type_arguments = owner_arguments,
                     .arguments = use.arguments};
 }
-
-std::optional<ArrayRef> Walker::instance_state(const GenericSignature& signature,
-                                               const Instance& instance) {
-    const TypeTable& types = type_table();
-    const std::size_t given = types.list_node(instance.type_arguments).size;
-    const std::size_t own = types.list_node(instance.arguments).size;
-    if (!signature.owner) {
-        // A struct or an enum has its parameters as those of an owner, and a function its own.
-        if (signature.owner_count > 0) {
-            return given == signature.owner_count && own == 0
-                       ? std::optional{state_of(instance.type_arguments)}
-                       : std::nullopt;
-        }
-        return given == 0 && own == signature.own.size()
-                   ? std::optional{state_of(instance.arguments)}
-                   : std::nullopt;
-    }
-    if (given != signature.owner_count || own != signature.own.size()) {
-        return std::nullopt;
-    }
-    ArrayRef state = bindings_.resized(state_of(instance.type_arguments), parameters_of(signature));
-    for (std::size_t at = 0; at < own; ++at) {
-        const Bound bound{.type = types.element(instance.arguments, at), .tentative = false};
-        state = bindings_.set(state, signature.owner_count + at, element_of(bound));
-    }
-    return state;
-}
-
-namespace {
 
 // Whether there is nothing to list: an error has been reported, so nothing is printed, or no use of
 // a generic was recorded.
@@ -324,8 +299,7 @@ void reach_instance(Context& context, Reached& reached, const Located& at,
 
 }  // namespace
 
-void Walker::list_instances() {
-    Context& context = context_;
+void list_instances(Context& context, Signatures& signatures, BindingEngine& engine) {
     if (nothing_to_list(context)) {
         return;
     }
@@ -338,11 +312,11 @@ void Walker::list_instances() {
         place_uses(context, ModuleId{.index = index}, roots, inside);
     }
 
-    TypeTable& types = type_table();
+    const TypeTable& types = context.result.types;
     const std::vector<Instance>& instances = context.result.instances;
     Reached reached;
     for (const Located& root : roots) {
-        reach_instance(context, reached, root, instance_of(root.use));
+        reach_instance(context, reached, root, instance_of(context, signatures, root.use));
     }
     // First in, first out: an instance gives the instances that its own uses reach, and those are
     // reached after the ones that are already waiting.
@@ -351,15 +325,15 @@ void Walker::list_instances() {
         const Instance instance = instances[next++];  // the vector grows below
         const auto region = inside.find(instance.declaration);
         const auto signature =
-            region != inside.end() ? generic_signature(instance.declaration) : std::nullopt;
+            region != inside.end() ? signatures.of(instance.declaration) : std::nullopt;
         const std::optional<ArrayRef> state =
-            signature ? instance_state(*signature, instance) : std::nullopt;
+            signature ? engine.instance_state(*signature, instance) : std::nullopt;
         if (!state) {
             continue;
         }
-        const Inference from{.signature = *signature, .state = *state};
+        const Bindings from{.signature = *signature, .state = *state};
         const auto inside_instance = [&](ListRef list) {
-            return types.mentions_generic(list) ? substitute(from, list, Unbound::handed_off)
+            return types.mentions_generic(list) ? engine.substitute(from, list, Unbound::handed_off)
                                                 : list;
         };
         // What the uses that mention no type parameter reach is the same for every instance.
@@ -370,7 +344,7 @@ void Walker::list_instances() {
                 const GenericUse use{.declaration = at.use.declaration,
                                      .type_arguments = inside_instance(at.use.type_arguments),
                                      .arguments = inside_instance(at.use.arguments)};
-                reach_instance(context, reached, at, instance_of(use));
+                reach_instance(context, reached, at, instance_of(context, signatures, use));
             }
         }
     }

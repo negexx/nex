@@ -1,0 +1,21 @@
+// NX0403 in generic code: literals that do not fit the type that a parameter is bound to.
+struct Box<T> {
+    value: T,
+}
+
+fn same<T: Copy>(a: T, b: T) -> T {
+    return a
+}
+
+fn first<T: Copy>(xs: [T; 2]) -> T {
+    return xs[0]
+}
+
+fn calls(small: u8, signed: i8) {
+    let a = same(small, 256)
+    let b = same(300, small)
+    let c: Box<u8> = Box { value: 1000 }
+    let d = first([small, 999])
+    let e = same(signed, 200)
+    let f: u8 = same(small, small) + 256
+}
