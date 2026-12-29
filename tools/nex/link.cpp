@@ -1,5 +1,6 @@
 #include "nex/link.hpp"
 
+#include "ir/c_header.hpp"
 #include "nex/native_path.hpp"
 #include "nex/process.hpp"
 
@@ -80,19 +81,21 @@ private:
     return job;
 }
 
-// Whether nothing is at the path, or a file that starts as a PDB does.
-[[nodiscard]] bool may_become_pdb(const fs::path& path) {
-    std::error_code ignored;
-    if (!fs::exists(path, ignored)) {
-        return true;
-    }
+// Whether a file is at the path that can be read and starts with these bytes.
+[[nodiscard]] bool is_file_with(const fs::path& path, std::string_view start) {
     if (!is_file(path)) {
         return false;
     }
-    std::string start(kPdbStart.size(), '\0');
+    std::string read(start.size(), '\0');
     std::ifstream file(path, std::ios::binary);
-    file.read(start.data(), static_cast<std::streamsize>(start.size()));
-    return file.good() && start == kPdbStart;
+    file.read(read.data(), static_cast<std::streamsize>(read.size()));
+    return file.good() && read == start;
+}
+
+// Whether nothing is at the path, or a file that starts with these bytes.
+[[nodiscard]] bool may_replace(const fs::path& path, std::string_view start) {
+    std::error_code ignored;
+    return !fs::exists(path, ignored) || is_file_with(path, start);
 }
 
 // A new folder that is gone when this is, with the files that it was asked for.
@@ -227,7 +230,7 @@ run_linker(const fs::path& linker, const LinkJob& job, std::span<const std::wstr
 link_with_pdb(const fs::path& linker, const LinkJob& job, const std::string& name) {
     const std::string shown = utf8_path_text(job.output);
     const fs::path pdb = fs::path{job.output}.replace_extension(".pdb");
-    if (!may_become_pdb(pdb)) {
+    if (!may_replace(pdb, kPdbStart)) {
         return Fault(std::format("{} is no PDB and is not replaced", utf8_path_text(pdb)));
     }
     const fs::path folder = job.object.parent_path();
@@ -257,11 +260,33 @@ link_with_pdb(const fs::path& linker, const LinkJob& job, const std::string& nam
     if (error) {
         return Fault(std::format("{} cannot be written: {}", shown, error.message()));
     }
-    return replace_with_pdb({.staged_program = staged_program.path(),
-                             .program = job.output,
-                             .staged_pdb = staged_pdb.path(),
-                             .pdb = pdb,
-                             .aside = out / (name + ".old")},
+    return replace_together({.staged_output = staged_program.path(),
+                             .output = job.output,
+                             .staged_companion = staged_pdb.path(),
+                             .companion = pdb,
+                             .aside = out / (name + ".old"),
+                             .kind = "PDB"},
+                            file_actions());
+}
+
+// Puts a linked library in its place, with its header, which is written here.
+[[nodiscard]] std::expected<std::string, std::string>
+place_with_header(const fs::path& staged_library, const fs::path& library, std::string_view text,
+                  const fs::path& header, const std::string& name) {
+    const fs::path folder = library.parent_path();
+    const TemporaryFile staged_header{folder / (name + ".htmp")};
+    std::ofstream file(staged_header.path(), std::ios::binary);
+    file << text;
+    file.close();
+    if (file.fail()) {
+        return Fault(std::format("{} cannot be written", utf8_path_text(header)));
+    }
+    return replace_together({.staged_output = staged_library,
+                             .output = library,
+                             .staged_companion = staged_header.path(),
+                             .companion = header,
+                             .aside = folder / (name + ".old"),
+                             .kind = "header"},
                             file_actions());
 }
 
@@ -282,39 +307,41 @@ FileActions file_actions() {
                 }};
 }
 
-std::expected<std::string, std::string> replace_with_pdb(const Replacement& files,
+std::expected<std::string, std::string> replace_together(const Replacement& files,
                                                          const FileActions& actions) {
     const auto unwritten = [](const fs::path& file, const std::error_code& error) {
         return std::format("{} cannot be written: {}", utf8_path_text(file), error.message());
     };
     std::error_code error;
-    const bool had_pdb = fs::exists(files.pdb, error);
-    if (had_pdb) {
-        error = actions.rename(files.pdb, files.aside);
+    const bool had_companion = fs::exists(files.companion, error);
+    if (had_companion) {
+        error = actions.rename(files.companion, files.aside);
         if (error) {
-            return Fault(unwritten(files.pdb, error));
+            return Fault(unwritten(files.companion, error));
         }
     }
-    error = actions.rename(files.staged_pdb, files.pdb);
+    error = actions.rename(files.staged_companion, files.companion);
     const bool placed = !error;
     if (placed) {
-        error = actions.rename(files.staged_program, files.program);
+        error = actions.rename(files.staged_output, files.output);
     }
     if (!error) {
         if (actions.remove(files.aside)) {
-            return std::format("{} holds the earlier PDB and could not be removed",
-                               utf8_path_text(files.aside));
+            return std::format("{} holds the earlier {} and could not be removed",
+                               utf8_path_text(files.aside), files.kind);
         }
         return std::string{};
     }
-    std::string reason = unwritten(placed ? files.program : files.pdb, error);
-    // The earlier PDB takes the place of the new one, which is otherwise removed.
-    if (had_pdb) {
-        if (actions.rename(files.aside, files.pdb)) {
-            reason += std::format("; the earlier PDB is in {}", utf8_path_text(files.aside));
+    std::string reason = unwritten(placed ? files.output : files.companion, error);
+    // The earlier companion takes the place of the new one, which is otherwise removed.
+    if (had_companion) {
+        if (actions.rename(files.aside, files.companion)) {
+            reason +=
+                std::format("; the earlier {} is in {}", files.kind, utf8_path_text(files.aside));
         }
-    } else if (placed && actions.remove(files.pdb)) {
-        reason += std::format("; the new PDB stays at {}", utf8_path_text(files.pdb));
+    } else if (placed && actions.remove(files.companion)) {
+        reason +=
+            std::format("; the new {} stays at {}", files.kind, utf8_path_text(files.companion));
     }
     return Fault(std::move(reason));
 }
@@ -361,14 +388,20 @@ std::expected<void, std::string> link(const LinkJob& job, std::string* warning) 
     if (full->executable && !is_file(full->runtime)) {
         return Fault("the runtime library was not found: " + utf8_path_text(full->runtime));
     }
+    const fs::path header = fs::path{full->output}.replace_extension(".h");
+    if (full->header && !may_replace(header, ir::kCHeaderMarker)) {
+        return Fault(std::format("{} is no header of nex build and is not replaced",
+                                 utf8_path_text(header)));
+    }
+    const auto warn = [warning](std::string said) {
+        if (warning != nullptr) {
+            *warning = std::move(said);
+        }
+    };
     std::random_device random;
     const std::string name = std::format("nex-{:08x}{:08x}", random(), random());
     if (full->executable && full->lines) {
-        return link_with_pdb(*linker, *full, name).transform([warning](std::string said) {
-            if (warning != nullptr) {
-                *warning = std::move(said);
-            }
-        });
+        return link_with_pdb(*linker, *full, name).transform(warn);
     }
     // Both are in the folder of the output, so that the second is on its volume and a rename puts
     // it in place whole.
@@ -381,10 +414,18 @@ std::expected<void, std::string> link(const LinkJob& job, std::string* warning) 
         !done) {
         return done;
     }
+    if (full->header) {
+        return place_with_header(output.path(), full->output, *full->header, header, name)
+            .transform(warn);
+    }
     std::error_code error;
     fs::rename(output.path(), full->output, error);
     if (error) {
         return Fault(std::format("{} cannot be written: {}", shown, error.message()));
+    }
+    if (!full->executable && is_file_with(header, ir::kCHeaderMarker)) {
+        warn(std::format("{} is of an earlier build and is kept: the library has no exports now",
+                         utf8_path_text(header)));
     }
     return {};
 }

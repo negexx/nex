@@ -527,6 +527,12 @@ struct Function {
     Span span{};
 };
 
+// A function that C calls by the name. What C sees of it is in ir/c_signature.hpp.
+struct Export {
+    FunctionId function{};
+    std::string name;
+};
+
 // Structs, enums and functions are in module and then source order, with the built-in enums, such
 // as an Option, after those of the package and in the order in which they were found. Constants and
 // globals are in the order of their first use.
@@ -540,6 +546,9 @@ struct Module {
     std::vector<Function> functions;
     // The main of a program that is built; none in a library, and in a module made only to be read.
     std::optional<FunctionId> entry = std::nullopt;
+    // The exports of a library that is built, in the order of their functions. A module has an
+    // entry or exports, never both.
+    std::vector<Export> exports;
 };
 
 // Whether a value of a type has something to clean up: a Buffer, String or File, or a type that

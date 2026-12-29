@@ -1,6 +1,6 @@
 # 0027. The native toolchain: LLVM discovery, C runtime, linker and assertions
 
-- Status: proposed
+- Status: accepted
 - Date: 2026-12-27
 
 ## Context

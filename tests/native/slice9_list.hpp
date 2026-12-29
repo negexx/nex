@@ -1402,16 +1402,25 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
     all.append_range(left_out("LowerCorpus", kNoRun,
                               {"TheCasesThatRunAreThoseTestedHere", "EveryBodyIsLoweredOrReported",
                                "TheTextIsTheSameEveryTime", "ModuleOrderDoesNotChangeTheText"}));
+    all.append_range(left_out(
+        "LowerExports", kNoRun,
+        {"APlainFunctionHasThePlainSignature", "AFunctionThatThrowsGivesAStatus",
+         "AnErrorOfAnotherModule", "AViewWithAWrittenMode",
+         "AParameterNameThatCannotBeUsedIsReplaced", "EachExportIsRecordedInOrder",
+         "OnlyABuildLooksForExports", "OnlyATopLevelFunctionIsExported", "TheArgumentIsC",
+         "ARepeatIsRejected", "TheFunctionIsPubAndNotGeneric", "ATypeThatCDoesNotHave",
+         "AReservedName", "TwoExportsOfOneName", "ATypeThatIsNotBuiltYet", "ATypeWithTheLayoutOfC",
+         "AnErrorThatIsNotBuiltYet", "AViewNeedsThrows", "AnExportBesideMain"}));
     all.append_range(
         left_out("LowerEntry", kNoRun,
-                 {"EachExportIsReportedForABuildOnly", "TheThreeSignatures",
-                  "AnAliasOfI32IsAStatus", "MainMayBeInAnyModule", "APackageWithoutMainIsALibrary",
-                  "AWrittenVoidIsNoResult", "AnErrorTypeWithNoIrLeavesNoEntry",
-                  "AMethodNamedMainIsNoMain", "AnotherSignatureIsRejected",
-                  "AGenericMainIsRejected", "ASecondMainIsRejectedAndNamesTheFirst",
-                  "MainBesideALibraryModuleIsRejected", "TheLimitCountsEveryKindOfReport",
-                  "TestBlocksAreLeftOut", "ThePayloadDecoderHasNoTestFunction",
-                  "OnlyABuildLooksForMain", "TheVerifierChecksTheEntry"}));
+                 {"ExportsAreReportedBeforeMain", "TheThreeSignatures", "AnAliasOfI32IsAStatus",
+                  "MainMayBeInAnyModule", "APackageWithoutMainIsALibrary", "AWrittenVoidIsNoResult",
+                  "AnErrorTypeWithNoIrLeavesNoEntry", "AMethodNamedMainIsNoMain",
+                  "AnotherSignatureIsRejected", "AGenericMainIsRejected",
+                  "ASecondMainIsRejectedAndNamesTheFirst", "MainBesideALibraryModuleIsRejected",
+                  "TheLimitCountsEveryKindOfReport", "TestBlocksAreLeftOut",
+                  "ThePayloadDecoderHasNoTestFunction", "OnlyABuildLooksForMain",
+                  "TheVerifierChecksTheEntry"}));
     return all;
 }
 

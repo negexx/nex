@@ -60,6 +60,7 @@ rule.error-type-across-modules records.DecodeError and an imported DecodeError a
 rule.error-type-mismatch-across-modules ? with an error type of another module that is not identical is rejected
 rule.exhaustive-match A match must cover every case of the enum
 rule.expression-statements An expression statement that is not a call is rejected
+rule.export-c A pub function with @export(C) that takes a view of u8 and throws an enum without payloads
 rule.float-literal-context A float literal takes f32 or f64 from its context
 rule.float-literal-range A float literal that rounds to infinity is rejected
 rule.for-ranges The bounds of a for range have one integer type, and a literal range is usize

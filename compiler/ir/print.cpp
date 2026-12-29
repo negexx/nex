@@ -130,6 +130,10 @@ public:
             out += enum_line(one);
         }
         append_globals(out);
+        for (const Export& one : module_->exports) {
+            out += std::format("export {} = {}\n", one.name,
+                               module_->functions[one.function.index].name);
+        }
         for (const Function& function : module_->functions) {
             append_function(out, function);
         }

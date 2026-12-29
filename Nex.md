@@ -395,7 +395,17 @@ Region isolation, actors and green threads are cut. Async syntax needs an indepe
 
 **Prototype.** Support one documented target ABI first. A practical starting point for the current development environment is Windows x86-64 using the Microsoft calling convention and object format. Add Linux x86-64 as the second target to expose accidental platform assumptions.
 
-The record decoder could expose this C-facing wrapper.
+The record decoder exposes this C-facing wrapper. The source is the `payload` decoder with one exported function.
+
+```nex
+@export(C)
+pub fn nex_payload_size(input: View<u8>) -> usize throws(DecodeError) {
+    let body = payload(input)?
+    return body.len
+}
+```
+
+`nex build` writes a header beside the library with this declaration.
 
 ```c
 #include <stddef.h>
@@ -404,15 +414,15 @@ The record decoder could expose this C-facing wrapper.
 int32_t nex_payload_size(
     const uint8_t *input,
     size_t input_len,
-    size_t *out_size
+    size_t *out
 );
 ```
 
-The wrapper returns 0 on success, 1 for a missing length, 2 for truncation and 3 for a detectable invalid argument. Write `out_size` only on success. A null input is permitted only with zero length. Handle that case before building a view. The caller must supply valid storage for all non-null ranges and a writable, aligned output separate from the input. The wrapper retains no pointers.
+The wrapper returns 0 on success, 1 for a missing length, 2 for truncation and 3 for a detectable invalid argument: a null `out`, a null input with a nonzero length or a length above `PTRDIFF_MAX`. It writes `out` only on success. A null input is permitted only with zero length, and is then an empty view. The caller must supply valid storage for all non-null ranges and a writable, aligned output separate from the input. No thread may change the input during the call. The wrapper retains no pointers.
 
 This API returns a scalar and writes through a caller-owned pointer. It avoids exporting a Nex enum, string or slice layout. It cannot verify every foreign pointer. The trusted adapter validates what it can, constructs a short-lived view and calls the safe implementation.
 
-Test the C boundary in both directions. Check sizes, alignment, field offsets, calling conventions and return values with a native C compiler. An `@export(C)` function may also take `View<T>` and `ViewMut<T>`, which the compiler writes as pointer and length in a C header; types C cannot express are rejected. `Ptr<T>` and `PtrMut<T>` cover other cases, and C functions are declared by hand with `@extern(C)`. A trap ends the process, inside a C host too, after a hook the host may set for logging; nothing unwinds across the boundary. Callbacks use a C function pointer type, written `CFn(A, B) -> R` for the moment, and take only top-level functions. The checks on views built from C input are still open.
+Test the C boundary in both directions. Check sizes, alignment, field offsets, calling conventions and return values with a native C compiler. An `@export(C)` function may also take `View<T>` and `ViewMut<T>`, which the compiler writes as pointer and length in a C header; types C cannot express are rejected. `Ptr<T>` and `PtrMut<T>` cover other cases, and C functions are declared by hand with `@extern(C)`. A trap ends the process, inside a C host too; nothing unwinds across the boundary. A hook that the host may set for logging is not built. Callbacks use a C function pointer type, written `CFn(A, B) -> R` for the moment, and take only top-level functions. The checks on views built from C input are settled for `View<u8>` only ([ADR 0035](docs/decisions/0035-c-exports.md)), which is also the only view an export may take today. Wider views, `ViewMut`, `Ptr<T>`, `@extern(C)` and callbacks are not built.
 
 Treat variadic functions, cross-language unwinding and direct C++ class interoperability as separate projects.
 

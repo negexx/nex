@@ -387,15 +387,16 @@ TEST_F(NativeLines, AnOutputIsCheckedAsItIsWritten) {
 
 // The files of a replacement, with the earlier two there and the new two staged.
 [[nodiscard]] Replacement replacement_in(const fs::path& folder) {
-    Replacement files{.staged_program = folder / "new.exe",
-                      .program = folder / "a.exe",
-                      .staged_pdb = folder / "new.pdb",
-                      .pdb = folder / "a.pdb",
-                      .aside = folder / "a.old"};
-    write_text(files.staged_program, "new program");
-    write_text(files.program, "old program");
-    write_text(files.staged_pdb, "new pdb");
-    write_text(files.pdb, "old pdb");
+    Replacement files{.staged_output = folder / "new.exe",
+                      .output = folder / "a.exe",
+                      .staged_companion = folder / "new.pdb",
+                      .companion = folder / "a.pdb",
+                      .aside = folder / "a.old",
+                      .kind = "PDB"};
+    write_text(files.staged_output, "new program");
+    write_text(files.output, "old program");
+    write_text(files.staged_companion, "new pdb");
+    write_text(files.companion, "old pdb");
     return files;
 }
 
@@ -424,17 +425,17 @@ TEST_F(NativeLines, AnOutputIsCheckedAsItIsWritten) {
 TEST_F(NativeLines, AnEarlierPdbThatCannotBePutBackIsNamed) {
     const Replacement files = replacement_in(work());
     const std::string error =
-        error_of(replace_with_pdb(files, failing({files.staged_program, files.aside}, {})));
+        error_of(replace_together(files, failing({files.staged_output, files.aside}, {})));
     EXPECT_TRUE(error.contains("a.exe cannot be written")) << error;
     EXPECT_TRUE(error.contains("the earlier PDB is in ")) << error;
     EXPECT_TRUE(error.contains("a.old")) << error;
     EXPECT_EQ(read_bytes(files.aside), "old pdb");
-    EXPECT_EQ(read_bytes(files.program), "old program");
+    EXPECT_EQ(read_bytes(files.output), "old program");
 
     // The same where the PDB did not get to its place.
     const Replacement again = replacement_in(beside("again"));
     const std::string second =
-        error_of(replace_with_pdb(again, failing({again.staged_pdb, again.aside}, {})));
+        error_of(replace_together(again, failing({again.staged_companion, again.aside}, {})));
     EXPECT_TRUE(second.contains("a.pdb cannot be written")) << second;
     EXPECT_TRUE(second.contains("a.old")) << second;
     EXPECT_EQ(read_bytes(again.aside), "old pdb");
@@ -442,9 +443,9 @@ TEST_F(NativeLines, AnEarlierPdbThatCannotBePutBackIsNamed) {
 
 TEST_F(NativeLines, ANewPdbThatCannotBeRemovedIsNamed) {
     const Replacement files = replacement_in(work());
-    fs::remove(files.pdb);
+    fs::remove(files.companion);
     const std::string error =
-        error_of(replace_with_pdb(files, failing({files.staged_program}, {files.pdb})));
+        error_of(replace_together(files, failing({files.staged_output}, {files.companion})));
     EXPECT_TRUE(error.contains("a.exe cannot be written")) << error;
     EXPECT_TRUE(error.contains("the new PDB stays at ")) << error;
     EXPECT_TRUE(error.contains("a.pdb")) << error;
@@ -452,14 +453,14 @@ TEST_F(NativeLines, ANewPdbThatCannotBeRemovedIsNamed) {
 
 TEST_F(NativeLines, ALeftoverOfAReplacementIsReported) {
     const Replacement files = replacement_in(work());
-    const auto done = replace_with_pdb(files, failing({}, {files.aside}));
+    const auto done = replace_together(files, failing({}, {files.aside}));
     ASSERT_TRUE(done.has_value()) << done.error();
     EXPECT_TRUE(done->contains("a.old")) << *done;
-    EXPECT_EQ(read_bytes(files.program), "new program");
-    EXPECT_EQ(read_bytes(files.pdb), "new pdb");
+    EXPECT_EQ(read_bytes(files.output), "new program");
+    EXPECT_EQ(read_bytes(files.companion), "new pdb");
 
     const Replacement clean = replacement_in(beside("clean"));
-    const auto quiet = replace_with_pdb(clean, file_actions());
+    const auto quiet = replace_together(clean, file_actions());
     ASSERT_TRUE(quiet.has_value()) << quiet.error();
     EXPECT_EQ(*quiet, "");
     EXPECT_EQ(names_in(beside("clean")), (Names{"a.exe", "a.pdb"}));

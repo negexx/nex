@@ -9,5 +9,7 @@ namespace nex::lower {
 inline constexpr DiagnosticCode kNotLowered = DiagnosticCode::code<1001>();
 // A main that no program can start at. Only a lowering for nex build looks for it.
 inline constexpr DiagnosticCode kInvalidMain = DiagnosticCode::code<1003>();
+// An @export that breaks a rule of the attribute. Only a lowering for nex build looks for it.
+inline constexpr DiagnosticCode kInvalidExport = DiagnosticCode::code<1004>();
 
 }  // namespace nex::lower

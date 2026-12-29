@@ -139,16 +139,14 @@ TEST(LowerEntry, AnotherSignatureIsRejected) {
     }
 }
 
-// An export has no C symbol yet, on an item or on a member of a struct. A check says nothing.
-TEST(LowerEntry, EachExportIsReportedForABuildOnly) {
+// The reports of the exports come before those of main. A check says nothing.
+TEST(LowerEntry, ExportsAreReportedBeforeMain) {
     const std::string source = "struct S {\n    a: u8\n    @export(C)\n    pub fn f() {}\n}\n"
                                "@export(C)\npub fn g() {}\nfn main(x: u8) {}\n";
-    const std::string exported = "NX1001 '@export(C)': @export is not lowered yet: a limit of this "
-                                 "compiler, not a rule of the language";
     const Made made = built_one(source);
     ASSERT_EQ(reports(made).size(), 3U);
-    EXPECT_EQ(reports(made)[0], exported);
-    EXPECT_EQ(reports(made)[1], exported);
+    EXPECT_TRUE(reports(made)[0].starts_with("NX1004 '@export(C)'"));
+    EXPECT_TRUE(reports(made)[1].starts_with("NX1001 '@export(C)'"));
     EXPECT_TRUE(reports(made)[2].starts_with("NX1003"));
     EXPECT_EQ(entry_of(made), "none");
     EXPECT_EQ(reports(made_one(source)), Strings{});

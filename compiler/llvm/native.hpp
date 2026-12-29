@@ -46,10 +46,11 @@ inline constexpr DiagnosticCode kNotSupported = DiagnosticCode::code<1002>();
 // body has its report from the lowering. No constant is expanded.
 [[nodiscard]] std::vector<Diagnostic> unsupported(const ir::Module& module);
 
-// The code of a module that ir::verify accepts, whose spans are of the source map. The error is a
-// fault of the compiler, not of the program: a construct that is not lowered yet, an entry that is
-// asked for and not there, or LLVM IR that LLVM's verifier refuses. A fatal error inside LLVM ends
-// the process with status 70.
+// The code of a module that ir::verify accepts, whose spans are of the source map. Each of its
+// exports is a C function of that name, as ir::c_signature has it. The error is a fault of the
+// compiler, not of the program: a construct that is not lowered yet, an entry that is asked for and
+// not there, or LLVM IR that LLVM's verifier refuses. A fatal error inside LLVM ends the process
+// with status 70.
 [[nodiscard]] std::expected<std::vector<std::byte>, std::string>
 emit(const ir::Module& module, const SourceMap& sources, const Options& options);
 

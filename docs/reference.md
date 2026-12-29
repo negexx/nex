@@ -478,7 +478,7 @@ fn main() throws(IoError) {
 | `fn main() -> i32` | Return the explicit process status |
 | `fn main() throws(E)` | Fall through for success and status 0. Propagated failure gives status 1 |
 
-**Implemented (Windows x86-64).** `nex build` makes a program that follows the table above; [ADR 0029](decisions/0029-native-runtime.md) (proposed) says what it writes on an error or a trap.
+**Implemented (Windows x86-64).** `nex build` makes a program that follows the table above; [ADR 0029](decisions/0029-native-runtime.md) (accepted) says what it writes on an error or a trap.
 
 **Draft adapter.** Complete ordinary cleanup first. On error, attempt to write a short static error name to standard error. Reporting failure must not mask status 1. Neither a heap allocation nor exception unwinding is required by this convention. Traps stay fatal. A library requires no entry point, and a package with neither `main` nor `lib.nex` is accepted as a library (see [libraries and executables](#libraries-and-executables)). Freestanding startup is target-specific.
 
@@ -515,7 +515,7 @@ fn main() {
 - `lib.nex` publishes the package's public declarations and re-exports. External packages cannot navigate directly to an unexposed implementation file.
 - `import records.{version as current}` binds a selected name. `pub import decoder` exposes a whole module. No wildcard imports or automatic argument-based lookup.
 - Diagnose ambiguous roots (NX0305), name collisions (NX0303), missing members (NX0301) and import cycles (NX0304), as the sections below say. Resolve a package conflict through a manifest alias. Importing code performs no arbitrary runtime initialization.
-- A Nex export does not guarantee a native symbol or foreign layout. Use the proposed `@export(C)` and `@repr(C)` contracts separately.
+- A Nex export does not guarantee a native symbol or foreign layout. Use `@export(C)` ([C boundary](#unsafe-code-and-the-c-boundary)) and the proposed `@repr(C)` contracts separately.
 
 **Decided, not implemented (ADR 0021).** The manifest `source` key is removed, so sources live in `src/`. A linked directory that is skipped is warned about. Files in `tests/` and `benches/` import the package as an outside user does.
 
@@ -3048,15 +3048,29 @@ fn main() {
 
 ## Unsafe code and the C boundary
 
-**Decided, not implemented (ADR 0021).** An `@export(C)` function may take `View<T>` and `ViewMut<T>`, which a C header writes as pointer and length, and a type C cannot express is rejected. `Ptr<T>` and `PtrMut<T>` with `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`. A trap inside a C host [ends the process](#traps-and-runtime-failure). C callbacks have a function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` is passed without a marker, extra data goes through `PtrMut<u8>`, `Option<CFn(..)>` is the nullable form, and calling a received `CFn` needs `unsafe`. The checks on views built from C input are open and need their own design. `import` is a keyword, so the grammar cannot read `@extern(C)` yet.
+**Prototype, implemented in part ([ADR 0035](decisions/0035-c-exports.md)).** `nex build` exports a non-generic top-level `pub fn` with `@export(C)` in a library. Parameters are integers or `View<u8>`, the result is an integer or `void`, and `throws` names an enum without payloads. A function without `throws` takes no view. The C symbol is the function's name, and `<name>.h` is written beside `<name>.lib`.
+
+- A `View<u8>` is `const uint8_t *` then `size_t`.
+- Without `throws` the C function returns the result. With `throws` it returns `int32_t` and stores a result other than `void` through a last parameter `out`.
+- The status is 0 on success, the error case's index plus 1, or the number of cases plus 1 for a detectably invalid argument (null `out`, null view with a length, length above `PTRDIFF_MAX`). `out` is written only on success. The order and number of the cases are part of the C contract.
+- The caller gives each view as a readable range that no thread changes during the call, and `out` as an aligned, writable object that is not shared and is apart from the views. Breaking this is undefined behaviour. No pointer is kept after the call.
+
+An export that breaks a rule of the attribute is NX1004, and one that is legal and not built yet is NX1001 ([diagnostic codes](contracts.md#diagnostic-codes)). `nex check` reports neither.
+
+```nex
+pub enum CountError { empty }
+
+@export(C)
+pub fn count_records(input: View<u8>) -> usize throws(CountError) {
+    if input.len == 0 { throw .empty }
+    return input.len
+}
+```
+
+**Decided, not implemented (ADR 0021).** An `@export(C)` function may also take `View<T>` of other elements and `ViewMut<T>`, which a C header writes as pointer and length, and a type C cannot express is rejected. `Ptr<T>` and `PtrMut<T>` with `unsafe { }` and `unsafe fn` cover the rest. C functions are declared by hand with `@extern(C)`. A trap inside a C host [ends the process](#traps-and-runtime-failure). C callbacks have a function pointer type, written `CFn(A, B) -> R` for the moment. Only top-level functions can be passed, never closures. A top-level, non-generic function with C types and no `throws` is passed without a marker, extra data goes through `PtrMut<u8>`, `Option<CFn(..)>` is the nullable form, and calling a received `CFn` needs `unsafe`. The checks on views built from C input are settled for `View<u8>` only; other views need their own design. `import` is a keyword, so the grammar cannot read `@extern(C)` yet.
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
-@export(C)
-pub fn count_records(input: View<u8>) -> usize {
-    return input.len
-}
-
 unsafe fn first(p: Ptr<u8>) -> u8 {
     // p must point to a live byte
 }
@@ -3843,14 +3857,14 @@ attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]     (* P
 attr_arg  = path | INT_LIT | STRING_LIT                       (* Prototype *)
 ```
 
-An attribute precedes an item or a struct member. Any attribute name parses. Name resolution decides whether the name exists. The first version knows two attributes: `@repr(C)` on a struct or an enum, and `@export(C)` on a function. An attribute with any other name is rejected (NX0301), reported at the attribute. The catalogue also lists `@align`, `@must_use`, `@derive`, `@deprecated` and `@experimental` as prototypes, and `@requires` and `@ensures` as later. The first version does not know them either, so each is NX0301 there, and the `@derive(Copy)` row of [copy types](#copy-types) describes a planned spelling. **Prototype.** Checking where a known attribute may appear, and what its argument may be, is not specified here. The corpus has one attribute program, an unknown attribute name (NX0301), and none for where a known attribute may appear.
+An attribute precedes an item or a struct member. Any attribute name parses. Name resolution decides whether the name exists. The first version knows two attributes: `@repr(C)` on a struct or an enum, and `@export(C)` on a function. An attribute with any other name is rejected (NX0301), reported at the attribute. The catalogue also lists `@align`, `@must_use`, `@derive`, `@deprecated` and `@experimental` as prototypes, and `@requires` and `@ensures` as later. The first version does not know them either, so each is NX0301 there, and the `@derive(Copy)` row of [copy types](#copy-types) describes a planned spelling. **Prototype.** Checking where a known attribute may appear, and what its argument may be, is not specified here, except that `nex build` checks `@export` (NX1004, [C boundary](#unsafe-code-and-the-c-boundary)) and `nex check` does not. The corpus has two attribute programs: an unknown attribute name (NX0301) and an exported decoder that is accepted. It has none for where a known attribute may appear.
 
 ```nex
 @repr(C)
 struct Header { length: u8 }
 
-@export(C) pub fn size(input: View<u8>) -> usize {
-    return input.len
+@export(C) pub fn twice(x: u32) -> u32 {
+    return x + x
 }
 ```
 
@@ -3863,7 +3877,7 @@ repr(C)                          // error: missing @
 struct Header { length: u8 }
 ```
 
-**Decided, not implemented (ADR 0021).** `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat.
+**Decided, not implemented (ADR 0021).** `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat. Of these rules only those of `@export(C)` are checked, by `nex build`.
 
 | Attribute | Goes on |
 |---|---|
