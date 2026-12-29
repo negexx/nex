@@ -800,6 +800,14 @@ TEST(OwnershipCleanup, ThePlanOfManyValuesTellsEachFromTheOthers) {
         }
     }
     EXPECT_EQ(found, drops);
+    // The blocks off that way plan none.
+    std::size_t planned_anywhere = 0;
+    for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
+        for (std::uint32_t at = 0; at < graph.blocks[block].instructions.size(); ++at) {
+            planned_anywhere += planned.plan().before({.block = block, .at = at}).size();
+        }
+    }
+    EXPECT_EQ(planned_anywhere, drops.size());
     EXPECT_EQ(planned.flagged(), flagged);
 }
 

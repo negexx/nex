@@ -9,6 +9,7 @@
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
+#include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -236,6 +237,29 @@ using Saids = std::vector<Said>;
     const Checked checked = check(program);
     EXPECT_EQ(checked.diagnostics.size(), 1U) << program;
     return all_said(checked);
+}
+
+// The line and the column of a place in the program after the helpers.
+using Position = std::pair<std::int64_t, std::int64_t>;
+
+// Where each report begins, then where each of its related places does, in the order of all_said.
+[[nodiscard]] std::vector<Position> all_placed(const Checked& checked) {
+    const std::string_view program = std::string_view{checked.text}.substr(kHelpers.size());
+    const auto position = [program](nex::Span span) {
+        const std::string_view before = program.substr(0, span.begin - kHelpers.size());
+        const std::size_t line_end = before.rfind('\n');
+        const std::size_t column = before.size() - (line_end == before.npos ? 0 : line_end + 1);
+        return Position{std::ranges::count(before, '\n') + 1,
+                        static_cast<std::int64_t>(column) + 1};
+    };
+    std::vector<Position> placed;
+    for (const nex::Diagnostic& diagnostic : checked.diagnostics) {
+        placed.push_back(position(std::get<nex::Span>(diagnostic.primary)));
+        for (const nex::RelatedLocation& related : diagnostic.related) {
+            placed.push_back(position(related.span));
+        }
+    }
+    return placed;
 }
 
 // ----- Two arguments of one call -----
@@ -2988,6 +3012,7 @@ TEST(OwnershipLoans, TheLimitCountsWhatIsLeftUnderLiveViews) {
 
 // The moves are worked out up to 256 past the limit. One past that is counted beside the report
 // that would have replaced it, so here the note has 342 errors and not the 299 that are left out.
+// ADR 0020 allows this (docs/decisions/0020-loan-checking.md, line 30, "Merge").
 TEST(OwnershipLoans, TheNoteCountsAMovePast256ConflictsBesideItsReport) {
     constexpr std::size_t kOwners = 300;
     std::string parameters = "n: usize, edit q: Buffer<u8>";
@@ -3007,11 +3032,25 @@ TEST(OwnershipLoans, TheNoteCountsAMovePast256ConflictsBesideItsReport) {
     const std::string apart = std::format("fn f({}) {{\n{}{}}}\n", parameters, used, conflicts);
     const std::string replaced = std::format("fn f({}) {{\n{}    for _ in 0..n {{\n{}    }}\n}}\n",
                                              parameters, views, moves);
-    for (const auto& [text, note] : {std::pair{apart, "599 further errors were not reported"},
-                                     std::pair{replaced, "342 further errors were not reported"}}) {
+
+    struct Limited {
+        std::string_view text;
+        Founds found;
+        std::string_view note;
+    };
+
+    for (const auto& [text, found, note] :
+         {Limited{.text = apart,
+                  .found = {{.line = 3, .at = "b0", .code = "NX0203"},
+                            {.line = 5, .at = "b1", .code = "NX0105"}},
+                  .note = "599 further errors were not reported"},
+          Limited{.text = replaced,
+                  .found = {{.line = 303, .at = "b0", .code = "NX0201"},
+                            {.line = 305, .at = "b1", .code = "NX0105"}},
+                  .note = "342 further errors were not reported"}}) {
+        EXPECT_EQ(found_in(text, 1), found);
         const Checked limited = check(text, 1);
         ASSERT_EQ(limited.diagnostics.size(), 2U);
-        EXPECT_EQ(limited.diagnostics.back().code.text(), "NX0105");
         EXPECT_EQ(limited.diagnostics.back().message, note);
     }
 }
@@ -3108,7 +3147,20 @@ TEST(OwnershipLoans, OneFunctionExplainsEveryKindOfLiveAndLateView) {
               {.at = "q.len", .message = "`q` is read while `w` holds an exclusive view of it"},
               {.at = "q", .message = "the view starts here"},
               {.at = "w", .message = "`w` is last used here"}});
-    EXPECT_EQ(all_said(check(kProgram, nex::kNoDiagnosticLimit)), all);
+    const Checked unlimited = check(kProgram, nex::kNoDiagnosticLimit);
+    EXPECT_EQ(all_said(unlimited), all);
+    // Several of the texts stand more than once in the program, so each place is told apart.
+    EXPECT_EQ(all_placed(unlimited), (std::vector<Position>{{3, 9},
+                                                            {1, 19},
+                                                            {6, 5},
+                                                            {5, 13},
+                                                            {7, 9},
+                                                            {13, 9},
+                                                            {10, 13},
+                                                            {11, 13},
+                                                            {15, 9},
+                                                            {14, 26},
+                                                            {16, 5}}));
     Saids cut = first_two;
     cut.push_back({.at = "x.len", .message = "2 further errors were not reported"});
     EXPECT_EQ(all_said(check(kProgram, 2)), cut);
