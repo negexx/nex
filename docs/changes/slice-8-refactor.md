@@ -26,4 +26,4 @@ The 13 probe programs of the branch review gave the expected diagnostics, and bo
 
 The spec's second acceptance item says that every planted fault was caught. That is **not met as written**: four faults of step 1 are caught by nothing. They are judged by reading, without proof, to give the same output for every source program: `>=` against `>` in `Liveness`; `has_def_after` returning false, and `>=` there; and the order of joined values in `DropOrder`. A stronger fault at each of the three places is caught, and the code of the three moved unchanged or was not touched. The steps went on in spite of the plan's stop rule.
 
- The figures are in [the plan](../plans/2026-12-29-slice-8-refactor.md#results), and the structure in [ADR 0040](../decisions/0040-ownership-checker-structure.md) (proposed).
+ The figures are in [the plan](../plans/2026-12-29-slice-8-refactor.md#results), and the structure in [ADR 0040](../decisions/0040-ownership-checker-structure.md) (accepted).

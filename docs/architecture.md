@@ -168,7 +168,7 @@ Slice 7 fixes the order of evaluation once, so that ownership, bounds proofs and
 
 ### Ownership checker files
 
-The files are in `compiler/analysis/ownership/`. A check of a graph finds its reached blocks and edges once (`GraphFacts`), and the move, mutable-place and loan checkers read them ([ADR 0040](decisions/0040-ownership-checker-structure.md), proposed).
+The files are in `compiler/analysis/ownership/`. A check of a graph finds its reached blocks and edges once (`GraphFacts`), and the move, mutable-place and loan checkers read them ([ADR 0040](decisions/0040-ownership-checker-structure.md)).
 
 | Files | Contents |
 |---|---|

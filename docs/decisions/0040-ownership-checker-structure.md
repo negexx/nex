@@ -1,6 +1,6 @@
 # 0040. The structure of the ownership checker
 
-- Status: proposed
+- Status: accepted by the owner on 29 December 2026
 - Date: 2026-12-29
 
 ## Context
