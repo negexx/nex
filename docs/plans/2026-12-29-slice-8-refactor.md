@@ -1,6 +1,6 @@
 # Slice 8 refactor: plan
 
-**Status** · Approved, 29 December 2026: the owner said to accept the spec and plan without a further stop. Revised after an independent design review. Steps 1 to 7 and the code and document parts of step 8 are built and checked (29 December 2026): see [Results](#results). The measurement (M) and the independent review of the branch are not recorded here. Spec, with the open questions: [2026-12-29-slice-8-refactor](../specs/2026-12-29-slice-8-refactor.md).
+**Status** · Approved, 29 December 2026: the owner said to accept the spec and plan without a further stop. Revised after an independent design review. Steps 1 to 7 and the code and document parts of step 8 are built and checked (29 December 2026): see [Results](#results). The measurement (M) left one case undecided, and an independent review of the branch found no code defect: see the [change record](../changes/slice-8-refactor.md). Spec, with the open questions: [2026-12-29-slice-8-refactor](../specs/2026-12-29-slice-8-refactor.md).
 
 ## Approach
 

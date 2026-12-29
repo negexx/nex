@@ -5,7 +5,7 @@
 
 ## Context
 
-Two files of `compiler/analysis/ownership/`, `holders.cpp` and `loans.cpp`, held several separate parts each. The types that every checker shares were in the header of the move checker, and each checker found the reached blocks of a graph again ([spec](../specs/2026-12-29-slice-8-refactor.md)). The change keeps the output of every input, and changes no rule of [ADR 0020](0020-loan-checking.md) or [ADR 0024](0024-cleanup-plan.md).
+Two files of `compiler/analysis/ownership/`, `holders.cpp` and `loans.cpp`, held several separate parts each. The types that every checker shares were in the header of the move checker, and each checker found the reached blocks of a graph again ([spec](../specs/2026-12-29-slice-8-refactor.md)). The change keeps the output of every input that was compared, and changes no rule of [ADR 0020](0020-loan-checking.md) or [ADR 0024](0024-cleanup-plan.md).
 
 ## Decision
 
