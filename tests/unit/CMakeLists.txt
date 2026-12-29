@@ -55,6 +55,9 @@ nex_add_unit_test(ir_print_test ir_print_test.cpp)
 target_link_libraries(ir_print_test PRIVATE nex_ir)
 nex_add_unit_test(ir_verify_test ir_verify_test.cpp)
 target_link_libraries(ir_verify_test PRIVATE nex_ir)
+# The C header of the exports of a module.
+nex_add_unit_test(c_header_test c_header_test.cpp)
+target_link_libraries(c_header_test PRIVATE nex_ir)
 nex_add_unit_test(ir_layout_test ir_layout_test.cpp)
 target_link_libraries(ir_layout_test PRIVATE nex_ir)
 # The test interpreter (tests/ir/). A run that did not stop would run past the timeout.
@@ -83,6 +86,11 @@ add_executable(lower_entry_test lower_entry_test.cpp)
 target_link_libraries(lower_entry_test PRIVATE nex_lower nex_ir_eval nex_options
     GTest::gtest_main)
 gtest_discover_tests(lower_entry_test PROPERTIES TIMEOUT 60)
+# The @export(C) functions of a build: what is recorded for C, and each rejection.
+add_executable(lower_exports_test lower_exports_test.cpp)
+target_link_libraries(lower_exports_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_exports_test PROPERTIES TIMEOUT 60)
 # The corpus in the IR. It links nex_cli for the package loader.
 add_executable(lower_corpus_test lower_corpus_test.cpp)
 target_link_libraries(lower_corpus_test PRIVATE nex_lower nex_ir_eval nex_cli
@@ -163,6 +171,8 @@ nex_add_analysis_test(analysis_constraints_test analysis_constraints_test.cpp)
 nex_add_analysis_test(analysis_generic_bodies_test analysis_generic_bodies_test.cpp)
 # A Result as a type argument, through the conditions of the parameters (slice 6, task 13).
 nex_add_analysis_test(analysis_generic_results_test analysis_generic_results_test.cpp)
+# The numbers of types and lists and the order of instances (slice 6 refactor, step 2).
+nex_add_analysis_test(analysis_generics_order_test analysis_generics_order_test.cpp)
 # The instances that a package reaches and their listing (slice 6, task 14).
 nex_add_analysis_test(analysis_instances_test analysis_instances_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).

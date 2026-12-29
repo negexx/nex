@@ -1,0 +1,40 @@
+// Exports that payload_export.nex of the corpus has no use for, for the C hosts in this folder.
+
+// Which argument of nex_mixed did not arrive as it was given.
+pub enum MixedError { a, b, c, d, input, e, f, g }
+
+// Four arguments are in registers. The view, the last three and the place of the result are on the
+// stack.
+@export(C)
+pub fn nex_mixed(a: u8, b: i8, c: u16, d: i32, input: View<u8>, e: i8, f: u64, g: i16) -> i64 throws(MixedError) {
+    if i64(a) != 200 { throw .a }
+    if i64(b) != -3 { throw .b }
+    if i64(c) != 60000 { throw .c }
+    if i64(d) != -70000 { throw .d }
+    if input.len != 2 || input[1] != 9 { throw .input }
+    if i64(e) != -4 { throw .e }
+    if f != 9223372036854775809 { throw .f }
+    if i64(g) != -300 { throw .g }
+    return i64(d) + i64(g)
+}
+
+// The sum has the bits above a small integer in it, where they are taken as part of one. A
+// comparison, as above, can be made on the small integer alone. The last two are on the stack.
+@export(C)
+pub fn nex_sum(a: u8, b: i8, c: u16, d: i16, e: u8, f: i8) -> i64 {
+    return i64(a) + i64(b) + i64(c) + i64(d) + i64(e) + i64(f)
+}
+
+@export(C)
+pub fn nex_increment(x: u8) -> u8 {
+    return x + 1
+}
+
+pub enum ByteError { missing }
+
+// A function that does read what follows the first byte.
+@export(C)
+pub fn nex_second_byte(input: View<u8>) -> u8 throws(ByteError) {
+    if input.len < 2 { throw .missing }
+    return input[1]
+}

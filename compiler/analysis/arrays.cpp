@@ -239,9 +239,7 @@ void Walker::expression(const ExprWork& work, const ArrayLiteral& literal) {
     set_type(work.expr, array_of(work.expr, elements, *element));
 }
 
-bool Walker::is_open(TypeRef type) const noexcept {
-    return context_.get().result.types.openness(type) != Openness::closed;
-}
+bool Walker::is_open(TypeRef type) const noexcept { return detail::is_open(type_table(), type); }
 
 // Where an array of any length is still asked for, no element is a literal of literals, so the
 // first one gives the type that the others are checked against. So it does in a constant made of

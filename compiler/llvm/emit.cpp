@@ -82,9 +82,13 @@ private:
     std::string* errors_;
 };
 
-// Builds the LLVM module of an IR module, with the C main where that is a program.
+// Builds the LLVM module of an IR module, with its exports for C, and with the C main where that is
+// a program.
 [[nodiscard]] Done build(Program& program, bool entry) {
     if (Done done = declare_functions(program); !done) {
+        return done;
+    }
+    if (Done done = define_exports(program); !done) {
         return done;
     }
     define_globals(program);

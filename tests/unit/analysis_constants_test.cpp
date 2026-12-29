@@ -1,6 +1,8 @@
 // Required constants, compile-time assertions, array lengths and constant indexes (spec,
 // Constants; R12, R15, D3, D4 and D9).
 #include "analysis/analysis.hpp"
+#include "analysis/needs.hpp"
+#include "analysis/requirements.hpp"
 #include "analysis_fixture.hpp"
 #include "names_fixture.hpp"
 
@@ -549,6 +551,24 @@ TEST(AnalysisConstants, ACycleThroughALengthIsNX0701) {
                    "const n: usize = 2\n"
                    "const s = S { a: [0, 0], next: .none }\n",
          .code = ""},
+    });
+}
+
+// A need that no other one shares a component with is a cycle where it reads itself as it is typed,
+// and not where only its value may be read.
+TEST(AnalysisConstants, ANeedThatStandsAloneIsACycleByItsHardArcsOnly) {
+    expect_rows({
+        // A constant that needs itself.
+        {.source = "const a = a\n", .code = "NX0701"},
+        {.source = "const a: usize = a\n", .code = "NX0701"},
+        // A length alone in a cycle.
+        {.source = "struct S { a: [u8; S { a: [] }.a.len] }\n", .code = "NX0701"},
+        // A default that reaches itself through a soft arc only: no cycle until it is read.
+        {.source = "struct S { n: usize = S { }.n }\n", .code = ""},
+        {.source = "struct S { n: usize = S { }.n }\nconst k = S { }.n\n",
+         .code = "NX0701",
+         .line = 2},
+        {.source = "const a: bool = true || a\ncomptime assert(a)\n", .code = ""},
     });
 }
 
@@ -1377,6 +1397,19 @@ TEST(AnalysisConstants, AFloatIsRoundedToItsType) {
         {.source = "const n = 16777217.0\nconst x: f32 = n\ncomptime assert(x == 16777216.0)\n",
          .code = ""},
     });
+}
+
+// The memos of the search over needs are hashed by this key. Two runs of the defaults of one struct
+// differ in their place alone, and no report shows where they are taken for one.
+TEST(AnalysisConstants, NodesThatDifferInOneFieldHaveKeysOfTheirOwn) {
+    using nex::analysis::detail::need_key;
+    using nex::analysis::detail::NeedKind;
+    using nex::analysis::detail::NeedNode;
+    const NeedNode node{.kind = NeedKind::default_range, .id = 7, .at = 1};
+    EXPECT_EQ(need_key(node), need_key(node));
+    EXPECT_NE(need_key(node), need_key({.kind = NeedKind::unit_group, .id = 7, .at = 1}));
+    EXPECT_NE(need_key(node), need_key({.kind = NeedKind::default_range, .id = 8, .at = 1}));
+    EXPECT_NE(need_key(node), need_key({.kind = NeedKind::default_range, .id = 7, .at = 2}));
 }
 
 }  // namespace

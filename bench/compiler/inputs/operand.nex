@@ -1,0 +1,27 @@
+// NX0404 in generic code: operations that no constraint of the parameter justifies.
+struct Box<T> {
+    value: T,
+
+    fn before(other: Box<T>) -> bool {
+        return value < other.value
+    }
+}
+
+fn less<T: Copy>(a: T, b: T) -> bool {
+    return a < b
+}
+
+fn equal<T: Ordered>(a: T, b: T) -> bool {
+    return a == b
+}
+
+fn sum<T: Ordered + Copy>(a: T, b: T) -> T {
+    return a + b
+}
+
+fn choose<T: Copy>(flag: T, a: u8) -> u8 {
+    if flag {
+        return a
+    }
+    return 0
+}

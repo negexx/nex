@@ -352,7 +352,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
             return;
         }
         callee->receiver = aliased;
-        callee->generic = generic_signature(method, true);
+        callee->generic = generic_signatures_.of(method, true);
     }
     begin_checked_call(work, call, *callee, named.name);
 }
@@ -528,9 +528,10 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
         if (signature.in_result) {
             checked.result = of(TypeKind::error);
         } else if (checked.receiver) {
-            const Inference of_receiver{.signature = signature,
-                                        .state = receiver_state(signature, *checked.receiver)};
-            checked.result = instantiated(of_receiver, checked.result);
+            const Bindings of_receiver{.signature = signature,
+                                       .state =
+                                           engine_.receiver_state(signature, *checked.receiver)};
+            checked.result = engine_.instantiated(of_receiver, checked.result);
         }
         checked.generic.reset();
     }
@@ -751,7 +752,7 @@ std::optional<Callee> Walker::callee_of(names::SymbolId function) {
                   .modes = signature.modes,
                   .result = signature.throws ? result_type(signature.result, *signature.throws)
                                              : signature.result,
-                  .generic = generic_signature(function)};
+                  .generic = generic_signatures_.of(function)};
 }
 
 // What print takes.

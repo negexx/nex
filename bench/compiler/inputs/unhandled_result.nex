@@ -1,0 +1,44 @@
+// NX0501 in generic code: a Result bound to a parameter that the generic drops, directly and
+// through other generics, a cycle of them included.
+enum E {
+    bad,
+}
+
+struct Box<T> {
+    value: T,
+}
+
+fn may(a: u32) -> u32 throws(E) {
+    if a > 3 {
+        throw .bad
+    }
+    return a
+}
+
+fn drop<T>(take x: T) {
+}
+
+fn through<T>(take x: T) {
+    drop(x)
+}
+
+fn even<T>(take x: T, flag: bool) {
+    if flag {
+        odd(x, false)
+    }
+}
+
+fn odd<T>(take x: T, flag: bool) {
+    even(x, flag)
+}
+
+fn wrap<T>(take x: T) -> Box<T> {
+    return Box { value: x }
+}
+
+fn calls(a: u32) {
+    drop(may(a))
+    through(may(a))
+    even(may(a), true)
+    let kept = wrap(may(a))
+}

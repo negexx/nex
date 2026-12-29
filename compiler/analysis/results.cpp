@@ -102,7 +102,7 @@ std::optional<TypeRef> Walker::asked_of_result(ExprId operand, std::optional<Typ
     }
     const TypeKind kind = kind_of(*success);
     // Inside a generic use, what is not solved yet is still asked for: the call then waits for it.
-    const bool waits = kind == TypeKind::handed_off && !inferences_.empty();
+    const bool waits = kind == TypeKind::handed_off && under_way(inference_);
     if ((is_unknown(kind) && !waits) || kind == TypeKind::untyped_integer ||
         kind == TypeKind::untyped_float) {
         return std::nullopt;
@@ -177,15 +177,15 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         const bool guessed = work.expected && kind_of(*work.expected) == TypeKind::error;
         const TypeRef success = guessed ? of(TypeKind::error) : given;
         set_type(work.expr, success);
-        if (node.capture && !inferences_.empty() && type_table().has_handed_off(failure)) {
+        if (node.capture && under_way(inference_) && type_table().has_handed_off(failure)) {
             // The use around this may solve the error: the handler is typed with its reports held
             // and the name an error, and typed again, if the use does, at the end of the use. If it
             // does not, that use reports its parameter (NX0405) and the held reports are kept.
             bind_error(work.expr, of(TypeKind::error));
-            catches_.insert_or_assign(work.expr.index, PendingCatch{.work = work,
-                                                                    .operand = node.lhs,
-                                                                    .handler = node.handler,
-                                                                    .muted = true});
+            inference_.catches.insert_or_assign(
+                work.expr.index,
+                PendingCatch{
+                    .work = work, .operand = node.lhs, .handler = node.handler, .muted = true});
             ++context_.get().muted;
         } else if (node.capture) {
             bind_error(work.expr, type_table().closed(failure));
@@ -194,8 +194,8 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
         push(node.handler, success, work.site);
         return;
     }
-    if (const auto pending = catches_.find(work.expr.index);
-        pending != catches_.end() && pending->second.muted) {
+    if (const auto pending = inference_.catches.find(work.expr.index);
+        pending != inference_.catches.end() && pending->second.muted) {
         pending->second.muted = false;
         --context_.get().muted;
     }
@@ -221,8 +221,8 @@ void Walker::expression(const ExprWork& work, const CatchExpr& node) {
 // success, with the diagnostics of such a catch. Where the use has not solved it, the handler stays
 // as it was typed and the use is reported.
 bool Walker::retype_catches(const FillWork& net) {
-    std::map<std::uint32_t, PendingCatch> pending = std::move(catches_);
-    catches_.clear();
+    std::map<std::uint32_t, PendingCatch> pending = std::move(inference_.catches);
+    inference_.catches.clear();
     std::vector<std::pair<ExprId, PendingCatch>> again;
     while (!pending.empty()) {
         const auto last = std::prev(pending.end());
@@ -298,9 +298,9 @@ void Walker::take_back(ExprId after, ExprId last) {
         tables().targets.reset(at);
         tables().paths.erase(at);
         tables().generic_uses.erase(at);
-        suspended_.erase(at);
-        concluded_.erase(at);
-        unnamed_.erase(at);
+        inference_.suspended.erase(at);
+        inference_.concluded.erase(at);
+        inference_.unnamed.erase(at);
         said_.erase({module, at});
         context.unreached_arms.erase({module, at});
         sources_[module][at] = {};

@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <optional>
 #include <ranges>
 #include <set>
@@ -35,13 +36,23 @@ using names::SymbolId;
 using names::SymbolKind;
 
 // A method as conformance sees it: its signature, its own generic parameters in order, and where
-// it is declared. A built-in member has no symbol and no generic parameter.
+// it is declared. A built-in member has no symbol and no generic parameter. The signature of a
+// declared method is not copied: it is seen where Context holds it, in a FnTable or a std::map,
+// which keep it in its place. Take it after the last call that adds declarations.
 struct Method {
-    FnTypes types;
+    // A declared method: the signature in Context. A built-in one: its own, which no other holds.
+    std::variant<std::reference_wrapper<const FnTypes>, FnTypes> signature;
     std::vector<SymbolId> generics;
     std::optional<SymbolId> symbol;
     std::string_view built_in;  // the name of a built-in member
 };
+
+[[nodiscard]] const FnTypes& types_of(const Method& method) noexcept {
+    const auto* own = std::get_if<FnTypes>(&method.signature);
+    return own != nullptr
+               ? *own
+               : std::get_if<std::reference_wrapper<const FnTypes>>(&method.signature)->get();
+}
 
 // The method of that name that a type has, or why it has none.
 struct Lookup {
@@ -111,8 +122,10 @@ struct Lookup {
 
 [[nodiscard]] std::optional<Method> user_method(const Context& context, SymbolId symbol,
                                                 const FnTypes& types) {
-    return Method{
-        .types = types, .generics = generics_of(context, symbol), .symbol = symbol, .built_in = {}};
+    return Method{.signature = std::cref(types),
+                  .generics = generics_of(context, symbol),
+                  .symbol = symbol,
+                  .built_in = {}};
 }
 
 // The signature of a built-in member for one receiver type, in the terms of FnTypes. "T" is the
@@ -132,31 +145,31 @@ struct Lookup {
         const auto shape = shape_of(name);
         return types.of(shape == kBuiltinShapes.end() ? TypeKind::error : shape->kind);
     };
-    Method method{.types = FnTypes{.params = {},
-                                   .modes = {},
-                                   .result = types.of(TypeKind::void_type),
-                                   .throws = std::nullopt,
-                                   .owner = std::nullopt,
-                                   .receiver = member.receiver},
-                  .generics = {},
-                  .symbol = std::nullopt,
-                  .built_in = member.name};
+    FnTypes signature{.params = {},
+                      .modes = {},
+                      .result = types.of(TypeKind::void_type),
+                      .throws = std::nullopt,
+                      .owner = std::nullopt,
+                      .receiver = member.receiver};
     const auto made = shape_of(member.result);
     if (made != kBuiltinShapes.end() && !member.element.empty()) {
         const ListRef element = types.list(std::array{named(member.element)});
-        method.types.result = types.intern(
+        signature.result = types.intern(
             TypeData{.kind = made->kind, .arguments = element, .length = {}, .symbol = {}});
     } else {
-        method.types.result = named(member.result);
+        signature.result = named(member.result);
     }
     if (!member.error.empty()) {
-        method.types.throws = named(member.error);
+        signature.throws = named(member.error);
     }
     for (const std::string_view param : member.params) {
-        method.types.params.push_back(named(param));
+        signature.params.push_back(named(param));
     }
-    method.types.modes.assign(member.modes.begin(), member.modes.end());
-    return method;
+    signature.modes.assign(member.modes.begin(), member.modes.end());
+    return Method{.signature = std::move(signature),
+                  .generics = {},
+                  .symbol = std::nullopt,
+                  .built_in = member.name};
 }
 
 [[nodiscard]] Lookup lookup(Context& context, TypeRef type, std::string_view name) {
@@ -211,6 +224,9 @@ struct Lookup {
 // pair is looked at once.
 [[nodiscard]] bool same_type(const Context& context, TypeRef wanted, TypeRef given,
                              const Method& wanted_method, const Method& given_method) {
+    if (wanted == given) {
+        return true;
+    }
     const TypeTable& types = context.result.types;
     std::vector<std::pair<TypeRef, TypeRef>> stack{{wanted, given}};
     std::set<std::pair<TypeRef, TypeRef>> seen;
@@ -250,7 +266,7 @@ struct Lookup {
 // one of its receiver.
 [[nodiscard]] std::optional<Origin> origin_of(Context& context, const Method& method) {
     if (!method.symbol) {
-        if (!view_bearing(context, method.types.result)) {
+        if (!view_bearing(context, types_of(method).result)) {
             return std::nullopt;
         }
         return Origin{.parameter = 0, .self = true};
@@ -266,8 +282,8 @@ struct Lookup {
 // and attributes do not matter.
 [[nodiscard]] std::optional<std::string> differs(Context& context, const Method& wanted,
                                                  const Method& given) {
-    const FnTypes& want = wanted.types;
-    const FnTypes& have = given.types;
+    const FnTypes& want = types_of(wanted);
+    const FnTypes& have = types_of(given);
     if (normal(want.receiver) != normal(have.receiver)) {
         return std::format("its receiver is `{}`, not `{}`", receiver_name(have.receiver),
                            receiver_name(want.receiver));
@@ -423,29 +439,10 @@ void build(Context& context) {
     }
 }
 
-// Whether the type has an error part, which has been reported where it is written: what it lacks is
-// not said again. A type shares its parts, so each is looked at once.
-[[nodiscard]] bool has_error(const Context& context, TypeRef type) {
-    const TypeTable& types = context.result.types;
-    std::vector<TypeRef> stack{type};
-    std::set<TypeRef> seen;
-    while (!stack.empty()) {
-        const TypeRef part = stack.back();
-        stack.pop_back();
-        if (!seen.insert(part).second) {
-            continue;
-        }
-        if (types.get(part).kind == TypeKind::error) {
-            return true;
-        }
-        const std::vector<TypeRef> arguments = types.arguments(part);
-        stack.insert(stack.end(), arguments.begin(), arguments.end());
-    }
-    return false;
-}
-
 void check_one(Context& context, const DeclaredConformance& declaration) {
-    if (!declaration.named || has_error(context, declaration.type)) {
+    // A target with an error part has been reported where it is written: what it lacks is not said
+    // again.
+    if (!declaration.named || context.result.types.has_error(declaration.type)) {
         return;
     }
     const SymbolId interface = *declaration.named;

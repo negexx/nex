@@ -1,0 +1,686 @@
+{
+  "schema": 1,
+  "id": "slice-11-c-exports",
+  "title": "Slice 11: C exports and decoder demonstration",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "c-host",
+      "text": "C hosts on the generated header cover codes, nulls, sizes and argument passing in debug and release",
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:03:30.256Z",
+        "run": "7953cd93-fb56-434b-9a89-2698ec4e3fd1",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
+      }
+    },
+    {
+      "id": "view-identity",
+      "text": "Returned view is input+1 with the right length",
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:03:32.368Z",
+        "run": "f7ec2362-1a04-44b5-96c0-3930f2408084",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
+      }
+    },
+    {
+      "id": "zero-copy",
+      "text": "Body on a no-access page decodes and truncates; no large copies in LLVM IR",
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:03:35.063Z",
+        "run": "9f3c83e5-2b77-402e-9294-f1bd92a1b887",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
+      }
+    },
+    {
+      "id": "no-alloc",
+      "text": "No allocator symbol in the lib and a zero hook count with a positive control",
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:03:38.446Z",
+        "run": "4cc4448d-6d4e-47a3-b329-577e54319146",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
+      }
+    },
+    {
+      "id": "rejected",
+      "text": "The live-view program gives its full NX0201 diagnostic",
+      "check": "ctest --preset clang-cl-release -j 2 -R nex_corpus --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:04:01.560Z",
+        "run": "1b37198f-69fe-432c-814c-ab553e998e31",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
+      }
+    },
+    {
+      "id": "build",
+      "text": "lib and header rules, and every export rejection with code and span",
+      "check": "ctest --preset clang-cl-native -j 2 -R \"LowerExports|NativeBuild\" --no-tests=error",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:04:15.885Z",
+        "run": "afe0be14-8bba-451f-a047-63956e785d1f",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
+      }
+    },
+    {
+      "id": "gate",
+      "text": "Format, tidy once, full suite in both configurations",
+      "check": "ctest --preset clang-cl-native -j 2",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-29T19:11:08.808Z",
+        "run": "402d0a0b-9b93-462e-bc08-cedd0e8f4405",
+        "commit": "cb223d692e3c83817103437877572dc095e985b9",
+        "exit": 0
+      }
+    }
+  ],
+  "tasks": [
+    {
+      "id": "adr",
+      "title": "ADR 0035 for C exports",
+      "check": "git diff --check",
+      "after": [],
+      "covers": [
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/decisions/0035-c-exports.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "62058f9f-c552-479c-9066-802e84fa53f9",
+      "evidence": "ADR 0035 written from the approved spec; git diff --check passed; written by the coordinator, covered by the design review"
+    },
+    {
+      "id": "model",
+      "title": "Export model and validation",
+      "check": "ctest --preset clang-cl-release -j 2 -R \"LowerExports|IrVerify\" --no-tests=error",
+      "after": [
+        "adr"
+      ],
+      "covers": [
+        "build"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir",
+        "compiler/lower",
+        "tests/unit",
+        "docs/contracts.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "9e951a6e-393d-4c22-bd51-23bafd471be7",
+      "evidence": "uncommitted tree on a0de373; LowerExports|IrVerify passed; reviewer (ultraflow:reviewer) major and minors fixed; format-check clean"
+    },
+    {
+      "id": "adapter",
+      "title": "LLVM adapter",
+      "check": "ctest --preset clang-cl-native -j 2 -R \"NativeCodegen|NativeSymbols|NativeExports|NativeBuild\" --no-tests=error",
+      "after": [
+        "model"
+      ],
+      "covers": [
+        "c-host"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm",
+        "tests/native/codegen_test.cpp",
+        "tests/native/symbols_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "f800f886-bfca-4035-ba56-1c65fb4895e4",
+      "evidence": "uncommitted tree on a0de373; 73 NativeCodegen|Symbols|Exports|Build tests passed; reviewer pass, both test gaps closed; format-check clean"
+    },
+    {
+      "id": "header",
+      "title": "C header text",
+      "check": "ctest --preset clang-cl-release -j 2 -R CHeader --no-tests=error",
+      "after": [
+        "model"
+      ],
+      "covers": [
+        "build"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir/c_header.cpp",
+        "compiler/ir/c_header.hpp",
+        "compiler/ir/CMakeLists.txt",
+        "tests/unit/c_header_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b6db3d79-1f26-4627-ba4b-5f03d7b6fbf7",
+      "evidence": "uncommitted tree on a0de373; 5 CHeader tests pass; reviewer major (name std) fixed with a test; format-check clean"
+    },
+    {
+      "id": "build-files",
+      "title": "nex build writes lib and header",
+      "check": "ctest --preset clang-cl-native -j 2 -R \"NativeBuild|NativeLink\" --no-tests=error",
+      "after": [
+        "adapter",
+        "header"
+      ],
+      "covers": [
+        "build"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tools/nex",
+        "tests/native/build_test.cpp",
+        "tests/native/link_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "7fa8ed07-d480-4839-918e-2df99753ba0f",
+      "evidence": "uncommitted tree on a0de373; 65 NativeBuild|NativeLink tests passed; reviewer pass, minors noted; format-check clean"
+    },
+    {
+      "id": "demo",
+      "title": "Decoder demonstration and independent tests",
+      "check": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error",
+      "after": [
+        "build-files"
+      ],
+      "covers": [
+        "c-host",
+        "view-identity",
+        "zero-copy",
+        "no-alloc",
+        "rejected"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/conformance/pass/payload_export.nex",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "5112a056-8bc5-4a6e-a752-7a75cc3d750c",
+      "evidence": "uncommitted tree on a0de373; 16 NativeExport tests passed after review gaps closed; reviewer no blockers or majors; format-check clean"
+    },
+    {
+      "id": "docs",
+      "title": "Documents and final gate",
+      "check": "ctest --preset clang-cl-native -j 2",
+      "after": [
+        "demo"
+      ],
+      "covers": [
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "Nex.md",
+        "docs"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "646a0ad4-c54b-42bc-a34d-9614c0853baa",
+      "evidence": "Uncommitted tree on a0de373: format-check and full tidy passed; ctest 3506/3506 clang-cl-native and 3192/3192 clang-cl-release; doc site rebuilt. Final branch review said REVISE for missing gate evidence and stale reference text, both since fixed; low findings fixed (startup names) or written as limits."
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-29T00:24:50.801Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-29T00:24:50.809Z",
+      "action": "criterion",
+      "key": "c-host"
+    },
+    {
+      "at": "2026-12-29T00:24:50.810Z",
+      "action": "criterion",
+      "key": "view-identity"
+    },
+    {
+      "at": "2026-12-29T00:24:50.810Z",
+      "action": "criterion",
+      "key": "zero-copy"
+    },
+    {
+      "at": "2026-12-29T00:24:50.810Z",
+      "action": "criterion",
+      "key": "no-alloc"
+    },
+    {
+      "at": "2026-12-29T00:24:50.810Z",
+      "action": "criterion",
+      "key": "rejected"
+    },
+    {
+      "at": "2026-12-29T00:24:50.810Z",
+      "action": "criterion",
+      "key": "build"
+    },
+    {
+      "at": "2026-12-29T00:24:50.810Z",
+      "action": "criterion",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-29T00:24:50.812Z",
+      "action": "task",
+      "key": "adr"
+    },
+    {
+      "at": "2026-12-29T00:24:50.813Z",
+      "action": "task",
+      "key": "model"
+    },
+    {
+      "at": "2026-12-29T00:24:50.813Z",
+      "action": "task",
+      "key": "adapter"
+    },
+    {
+      "at": "2026-12-29T00:24:50.813Z",
+      "action": "task",
+      "key": "header"
+    },
+    {
+      "at": "2026-12-29T00:24:50.814Z",
+      "action": "task",
+      "key": "build-files"
+    },
+    {
+      "at": "2026-12-29T00:24:50.814Z",
+      "action": "task",
+      "key": "demo"
+    },
+    {
+      "at": "2026-12-29T00:24:50.814Z",
+      "action": "task",
+      "key": "docs"
+    },
+    {
+      "at": "2026-12-29T00:24:50.992Z",
+      "action": "decision",
+      "key": "adrs",
+      "note": "Owner: accept proposed ADRs 0027, 0028, 0029 that this slice builds on?",
+      "status": "open"
+    },
+    {
+      "at": "2026-12-29T00:24:51.163Z",
+      "action": "decision",
+      "key": "codes",
+      "note": "Owner: 0/1/2/3 (recommended) or fixed -1 for invalid argument",
+      "status": "open"
+    },
+    {
+      "at": "2026-12-29T00:25:31.574Z",
+      "action": "decision",
+      "key": "adrs",
+      "note": "Owner, this session: 'Approve as recommended'. ADRs 0027, 0028, 0029 accepted.",
+      "status": "accepted"
+    },
+    {
+      "at": "2026-12-29T00:25:31.743Z",
+      "action": "decision",
+      "key": "codes",
+      "note": "Owner, same reply: status codes 0/1/2/3.",
+      "status": "accepted"
+    },
+    {
+      "at": "2026-12-29T00:25:31.913Z",
+      "action": "approve",
+      "note": "Owner replied 'Approve as recommended' to the spec and plan. No commit, push or PR authority."
+    },
+    {
+      "at": "2026-12-29T00:26:20.904Z",
+      "action": "start",
+      "key": "adr"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T00:26:21.178Z",
+      "key": "adr",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T00:26:21.380Z",
+      "action": "done",
+      "key": "adr",
+      "note": "ADR 0035 written from the approved spec; git diff --check passed; written by the coordinator, covered by the design review"
+    },
+    {
+      "at": "2026-12-29T00:44:10.447Z",
+      "action": "start",
+      "key": "model"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T01:15:42.079Z",
+      "key": "model",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T01:15:42.242Z",
+      "action": "done",
+      "key": "model",
+      "note": "uncommitted tree on a0de373; LowerExports|IrVerify passed; reviewer (ultraflow:reviewer) major and minors fixed; format-check clean"
+    },
+    {
+      "at": "2026-12-29T01:15:42.563Z",
+      "action": "start",
+      "key": "adapter"
+    },
+    {
+      "at": "2026-12-29T01:28:26.013Z",
+      "action": "start",
+      "key": "header"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T01:38:44.902Z",
+      "key": "header",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T01:38:45.063Z",
+      "action": "done",
+      "key": "header",
+      "note": "uncommitted tree on a0de373; 5 CHeader tests pass; reviewer major (name std) fixed with a test; format-check clean"
+    },
+    {
+      "at": "2026-12-29T07:11:11.908Z",
+      "action": "block",
+      "key": "adapter",
+      "note": "check filter matched no tests"
+    },
+    {
+      "at": "2026-12-29T07:11:37.636Z",
+      "action": "scope",
+      "key": "adapter",
+      "note": "ctest --preset clang-cl-native -j 2 -R \"NativeCodegen|NativeSymbols|NativeExports|NativeBuild\" --no-tests=error"
+    },
+    {
+      "at": "2026-12-29T07:11:37.828Z",
+      "action": "scope",
+      "key": "build-files",
+      "note": "ctest --preset clang-cl-native -j 2 -R \"NativeBuild|NativeLink\" --no-tests=error"
+    },
+    {
+      "at": "2026-12-29T07:11:38.011Z",
+      "action": "scope",
+      "key": "demo",
+      "note": "ctest --preset clang-cl-native -j 2 -R NativeExport --no-tests=error"
+    },
+    {
+      "at": "2026-12-29T07:11:38.194Z",
+      "action": "contract",
+      "key": "build"
+    },
+    {
+      "at": "2026-12-29T07:11:38.370Z",
+      "action": "contract",
+      "key": "c-host"
+    },
+    {
+      "at": "2026-12-29T07:11:38.564Z",
+      "action": "contract",
+      "key": "view-identity"
+    },
+    {
+      "at": "2026-12-29T07:11:38.741Z",
+      "action": "contract",
+      "key": "zero-copy"
+    },
+    {
+      "at": "2026-12-29T07:11:38.928Z",
+      "action": "contract",
+      "key": "no-alloc"
+    },
+    {
+      "at": "2026-12-29T07:11:39.089Z",
+      "action": "approve",
+      "note": "Owner: 'Approve as recommended' to spec and plan; then 'Yes, fix them' to correcting the CTest filters and recording approval again. No commit, push or PR authority."
+    },
+    {
+      "at": "2026-12-29T07:11:39.348Z",
+      "action": "start",
+      "key": "adapter"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T07:12:31.851Z",
+      "key": "adapter",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T07:12:34.603Z",
+      "action": "done",
+      "key": "adapter",
+      "note": "uncommitted tree on a0de373; 73 NativeCodegen|Symbols|Exports|Build tests passed; reviewer pass, both test gaps closed; format-check clean"
+    },
+    {
+      "at": "2026-12-29T07:12:35.034Z",
+      "action": "start",
+      "key": "build-files"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T07:20:38.369Z",
+      "key": "build-files",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T07:20:38.626Z",
+      "action": "done",
+      "key": "build-files",
+      "note": "uncommitted tree on a0de373; 65 NativeBuild|NativeLink tests passed; reviewer pass, minors noted; format-check clean"
+    },
+    {
+      "at": "2026-12-29T07:20:38.950Z",
+      "action": "start",
+      "key": "demo"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T07:36:11.427Z",
+      "key": "demo",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T07:38:45.384Z",
+      "key": "demo",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T07:39:00.822Z",
+      "action": "done",
+      "key": "demo",
+      "note": "uncommitted tree on a0de373; 16 NativeExport tests passed after review gaps closed; reviewer no blockers or majors; format-check clean"
+    },
+    {
+      "at": "2026-12-29T07:39:01.168Z",
+      "action": "start",
+      "key": "docs"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T15:21:17.643Z",
+      "key": "docs",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T15:21:25.656Z",
+      "action": "done",
+      "key": "docs",
+      "note": "Uncommitted tree on a0de373: format-check and full tidy passed; ctest 3506/3506 clang-cl-native and 3192/3192 clang-cl-release; doc site rebuilt. Final branch review said REVISE for missing gate evidence and stale reference text, both since fixed; low findings fixed (startup names) or written as limits."
+    },
+    {
+      "action": "verify",
+      "key": "c-host",
+      "at": "2026-12-29T19:01:33.764Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "view-identity",
+      "at": "2026-12-29T19:01:36.307Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "zero-copy",
+      "at": "2026-12-29T19:01:38.251Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "no-alloc",
+      "at": "2026-12-29T19:01:40.270Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "rejected",
+      "at": "2026-12-29T19:01:58.192Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "build",
+      "at": "2026-12-29T19:02:11.620Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "c-host",
+      "at": "2026-12-29T19:03:30.256Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "view-identity",
+      "at": "2026-12-29T19:03:32.368Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "zero-copy",
+      "at": "2026-12-29T19:03:35.063Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "no-alloc",
+      "at": "2026-12-29T19:03:38.446Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "rejected",
+      "at": "2026-12-29T19:04:01.560Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "build",
+      "at": "2026-12-29T19:04:15.885Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "gate",
+      "at": "2026-12-29T19:11:08.808Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-29T19:11:16.119Z",
+      "action": "review",
+      "note": "Fresh ultraflow:branch-reviewer on f64c46b: PASS, no blocker or major; its three stale-text findings fixed in cb223d6 (documents only, not re-reviewed). Criteria verified on cb223d6. Full gate on the code: format-check, whole tidy, ctest 3506/3506 clang-cl-native, 3192/3192 clang-cl-release. Risks: exports checked only by nex build; View<u8> only; C hosts built by clang-cl only; a dangling symlink at the header path is not restored on rollback. Rollback: revert the two commits; no published interface or stored data depends on them."
+    }
+  ],
+  "challengeRequired": true,
+  "decisions": [
+    {
+      "id": "adrs",
+      "status": "accepted",
+      "note": "Owner, this session: 'Approve as recommended'. ADRs 0027, 0028, 0029 accepted."
+    },
+    {
+      "id": "codes",
+      "status": "accepted",
+      "note": "Owner, same reply: status codes 0/1/2/3."
+    }
+  ],
+  "approved": "Owner: 'Approve as recommended' to spec and plan; then 'Yes, fix them' to correcting the CTest filters and recording approval again. No commit, push or PR authority.",
+  "branchReview": "PASS",
+  "counterexamples": "By reading: null out and null view, PTRDIFF_MAX boundaries, error enums with 0, 1, 200 and 257 cases, colliding parameter names, backend-constant export names, header/library rename rollback, refused -o paths, stale marked header; none broke an invariant.",
+  "reviewedCommit": "cb223d692e3c83817103437877572dc095e985b9",
+  "review": "Fresh ultraflow:branch-reviewer on f64c46b: PASS, no blocker or major; its three stale-text findings fixed in cb223d6 (documents only, not re-reviewed). Criteria verified on cb223d6. Full gate on the code: format-check, whole tidy, ctest 3506/3506 clang-cl-native, 3192/3192 clang-cl-release. Risks: exports checked only by nex build; View<u8> only; C hosts built by clang-cl only; a dangling symlink at the header path is not restored on rollback. Rollback: revert the two commits; no published interface or stored data depends on them."
+}
