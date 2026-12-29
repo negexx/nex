@@ -1,6 +1,6 @@
 # Slice 8 refactor: plan
 
-**Status** · Approved, 29 December 2026: the owner said to accept the spec and plan without a further stop. Revised after an independent design review. Nothing here has been built or run. Spec, with the open questions: [2026-12-29-slice-8-refactor](../specs/2026-12-29-slice-8-refactor.md).
+**Status** · Approved, 29 December 2026: the owner said to accept the spec and plan without a further stop. Revised after an independent design review. Steps 1 to 7 and the code and document parts of step 8 are built and checked (29 December 2026): see [Results](#results). The measurement (M) and the independent review of the branch are not recorded here. Spec, with the open questions: [2026-12-29-slice-8-refactor](../specs/2026-12-29-slice-8-refactor.md).
 
 ## Approach
 
@@ -207,3 +207,20 @@ Two commits, so that a move and a change are reviewed apart.
 ## Decisions that need an ADR
 
 One: the structure of the ownership checker (step 8). If the owner prefers none, `docs/architecture.md` says the same in a paragraph, and the reason that the walks stay apart goes in `walk.hpp`.
+
+## Results
+
+Checked on 29 December 2026 on Windows x86-64, on the code of commit a054739, with at most 2 jobs. The baseline is a0de373.
+
+| Check | Result |
+|---|---|
+| B and D, the inputs of step 1 | 1,417 packages, of which 1,351 reach `ownership::check`. D: none different or abnormal. B: 18,421 runs, none different or abnormal |
+| B and D, larger sizes | 71 packages from `gen.mjs`: the shapes that the checker walks at 500 and 1,000, the others at 100 or less (`deep` 10, `nested` 6, `mixed` 60, `modules` 30). 67 reach `ownership::check`. D: none different. B: 923 runs, none different |
+| Build and `format-check`, `clang-cl-release` | Passed |
+| `tidy` | One run over every source reported seven findings in files of steps 2 to 7: four unused includes, one static member read through an instance, and two tests over the complexity limit. All are fixed with no `NOLINT`, and the changed files were checked again |
+| `ctest --preset clang-cl-release -j 2`, slow tests included | 3,168 tests: one failed, `NexFrontendMeasure.WrapperPassesAPathWithSpaces`, which failed before this work. Nine skipped |
+| `ctest` of `clang-cl-native` | 3,442 tests: the same one failed. Eight skipped |
+
+No file under `compiler/analysis/flow/` or `compiler/lower/` changed, and no line of a test that the baseline had was changed or removed.
+
+The ADR is [0040](../decisions/0040-ownership-checker-structure.md), not 0035: on this machine other checkouts hold uncommitted records numbered 0035 to 0039.
