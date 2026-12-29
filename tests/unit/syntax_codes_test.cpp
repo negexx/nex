@@ -1,5 +1,5 @@
 // The syntax diagnostic codes of the front end (frontend/syntax_codes.hpp): each has a row in the
-// registry docs/contracts/diagnostic-codes.md, in code order, in the lexical and syntax group.
+// registry docs/contracts.md, in code order, in the lexical and syntax group.
 #include "frontend/syntax_codes.hpp"
 #include "repo_root.hpp"
 #include "support/diagnostic.hpp"
@@ -30,7 +30,7 @@ constexpr std::array kSyntaxCodes{
 };
 
 [[nodiscard]] std::string read_registry() {
-    const auto path = nex_test::repo_root() / "docs" / "contracts" / "diagnostic-codes.md";
+    const auto path = nex_test::repo_root() / "docs" / "contracts.md";
     const std::ifstream input{path};
     EXPECT_TRUE(input.is_open()) << path.string();
     std::ostringstream contents;

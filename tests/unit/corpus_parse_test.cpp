@@ -1,5 +1,5 @@
 // The conformance corpus, parsed in process (slice 3, step 9). The test walks
-// tests/conformance/pass and fail as docs/contracts/conformance-corpus.md lays them out: a case is
+// tests/conformance/pass and fail as docs/contracts.md lays them out: a case is
 // a `.nex` file or a directory of them, and the header file of a case is its first `.nex` file in
 // byte order of the path below the case. Its `//! expect:` line says what the case gives. Every
 // file of every case is parsed (through parse_checked, so each tree is validated and each parse is

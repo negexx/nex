@@ -1,6 +1,6 @@
 # Nex master plan (project-level spec)
 
-The project plan was approved 12 December 2026. Slice 0 is done. The [Draft 0.2 overview](../../Nex.md), [Basic concepts](../language/reference.md) and [ADR 0003](../decisions/0003-language-surface.md) incorporate the 13 December design revision. Slice 1 has begun. The [feature catalogue](../language/features.md) distinguishes initial requirements from later options.
+The project plan was approved 12 December 2026. Slice 0 is done. The [Draft 0.2 overview](../../Nex.md), [Basic concepts](../reference.md) and [ADR 0003](../decisions/0003-language-surface.md) incorporate the 13 December design revision. Slice 1 has begun. The [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) distinguishes initial requirements from later options.
 
 Build the [Nex compiler](../../Nex.md) in **C++23**. Use LLVM's native C++ API to produce libraries and executables from checked Nex programs. [ADR 0002](../decisions/0002-cpp23-compiler.md) records the implementation choice. The [architecture](../architecture.md) defines target boundaries and the [roadmap](../roadmap.md) maps milestones to these slices.
 
@@ -17,7 +17,7 @@ Why: `Nex.md` is a design proposal with no code. The stated first demonstration 
 - Language semantics come from `Nex.md`. Where it is silent or ambiguous (for example the full grammar or the limits of origin inference), the slice that needs the answer records it as an ADR in `docs/decisions/` and updates the language reference.
 - Build the C++23 compiler with CMake and Ninja. Run compiler tests through CTest. Only `nex_llvm` may depend directly on LLVM. The check-only configuration requires no LLVM development package. First target Windows x86-64 (Microsoft ABI), second Linux x86-64 (System V ABI).
 - Toolchain baseline, verified 12 December 2026 with a throwaway probe (LLVM 23.1.7 development package, MSVC 19.51, `clang-cl` 23.1.7, vcpkg-provided zlib, zstd and libxml2): see [verified local toolchain](../architecture.md#verified-local-toolchain). Pin versions in a vcpkg manifest and CMake presets. Keep machine-specific paths out of tracked files.
-- Docs locations: `docs/architecture.md` (current architecture), `docs/roadmap.md`, `docs/contracts/` (stable interfaces), `docs/decisions/` (ADRs), `docs/specs/` (specs). No `ARCHITECTURE.md` or `ROADMAP.md` at the project root.
+- Docs locations: `docs/architecture.md` (current architecture), `docs/roadmap.md`, `docs/contracts.md` (stable interfaces), `docs/decisions/` (ADRs), `docs/specs/` (specs). No `ARCHITECTURE.md` or `ROADMAP.md` at the project root.
 - Every behaviour change gets a test first where the code allows it. Negative tests assert diagnostic code and location.
 - Acceptance targets in `Nex.md` (allocation counts, 5% loop target, warm `nex check` under 1 s p95 on a 10,000-line fixture) are investigation triggers, measured in slice 15, not promises.
 - Not yet a git repo before this session. Repo created with `git init -b main` on 2026-12-12. Each slice works on branch `ultraflow/<slug>`.
@@ -63,8 +63,8 @@ Blocked by: none.
 
 ### 1. Language reference and conformance corpus (Stage 0)
 Blocked by: 0.
-- [x] [Basic concepts](../language/reference.md#basic-concepts) covers all 18 index rows.
-- [x] `docs/language/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
+- [x] [Basic concepts](../reference.md#basic-concepts) covers all 18 index rows.
+- [x] `docs/reference.md` covers the core syntax, ownership forms, views, errors and traps from `Nex.md`, with a formal grammar.
 - [x] `tests/conformance/` holds `pass/` and `fail/` programs. Each `fail/` file declares the expected diagnostic code and line.
 - [x] Every program example in `Nex.md` appears in the corpus. Every row of the "Correctness before speed" table has at least one program.
 - [x] A reviewer can predict compile or reject for each program from the reference alone (checked by review, recorded in the slice's review notes).
@@ -78,7 +78,7 @@ Blocked by: 1.
 - [x] Diagnostics carry a code, primary range, related locations and help text, rendered as text and as JSON with a schema version.
 - [x] `nex check --json` runs on a file and emits a valid, schema-versioned document (initially empty or with I/O errors).
 - [x] CTest discovers and passes compiler unit tests. Verify the documented configure, build and test commands on a clean checkout and update the project instructions.
-- [x] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../contracts/cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
+- [x] CMake applies the strict warning set and warnings-as-errors from [the C++ standard](../cpp-style.md) to every target in every configuration through one interface target, and provides format-check (`.clang-format`) and clang-tidy targets that pass.
 - [x] A vcpkg manifest and CMake presets reproduce the verified toolchain without machine-specific paths in tracked files. The default manifest holds test libraries only. A separate native feature holds zlib, zstd and libxml2 for LLVM, so the LLVM-free configuration never needs them.
 
 ### 3. Lexer and parser
@@ -88,7 +88,7 @@ Blocked by: 2.
 - [x] Every `pass/` and `fail/` conformance program lexes and parses, except programs whose expected failure is a syntax error, which fail with the expected code and line.
 - [x] Syntax errors recover and report more than one error per file where independent. The known limits are in ADR 0010, topic 8.
 - [x] Source ranges are retained on every node.
-- [x] All C++ in this slice follows [the C++ standard](../contracts/cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
+- [x] All C++ in this slice follows [the C++ standard](../cpp-style.md): modern C++23 idioms, the strict warning set as errors, `.clang-format` clean and `.clang-tidy` clean. The reviewer checks the idiom checklist.
 - [x] `nex check` reports syntax diagnostics. A second parse of the same input gives identical output.
 
 ### 4. Names and modules

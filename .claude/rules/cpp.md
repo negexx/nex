@@ -10,7 +10,7 @@ paths:
 
 # C++ rule
 
-Read [docs/contracts/cpp-style.md](../../docs/contracts/cpp-style.md) before you write or change C++, and follow its idiom rules. Decision record: [ADR 0008](../../docs/decisions/0008-cpp-coding-standard.md).
+Read [docs/cpp-style.md](../../docs/cpp-style.md) before you write or change C++, and follow its idiom rules. Decision record: [ADR 0008](../../docs/decisions/0008-cpp-coding-standard.md).
 
 - Language: C++23 only, extensions off, no C++26. MSVC uses `/std:c++23preview`, never `/std:c++latest`.
 - Idioms: use the "use" column of the idiom table, not the "not" column. Examples: `constexpr noexcept` helpers, `string_view` and `span` parameters, `std::ranges`, `starts_with` and `contains`, `optional` and `expected` instead of sentinels and out-parameters, `enum class`, `std::format` and `std::print`, RAII with no `new`.

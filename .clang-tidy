@@ -1,4 +1,4 @@
-# clang-tidy configuration for all Nex compiler and tool C++. See docs/contracts/cpp-style.md.
+# clang-tidy configuration for all Nex compiler and tool C++. See docs/cpp-style.md.
 # Checked with clang-tidy 23.1.7. Every diagnostic is an error. A NOLINT in code needs a reason.
 #
 # Checks turned off, with the reason (details and counts in the contract):

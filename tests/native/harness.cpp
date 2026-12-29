@@ -382,19 +382,24 @@ void compare(std::string_view what, const T& native, const T& interpreted, const
     }
 }
 
-void expect_agreement(const Made& made, std::span<const Case> cases, Profile profile) {
+// The number of cases that ran.
+[[nodiscard]] std::size_t expect_agreement(const Made& made, std::span<const Case> cases,
+                                           Profile profile) {
     const auto program = NativeProgram::build(made, profile);
     if (!program) {
         ADD_FAILURE() << program.error();
-        return;
+        return 0;
     }
+    std::size_t ran = 0;
     for (const Case& of : cases) {
         for (const std::string& line :
              disagreements(of, program->run(of), run_interpreted(made, of))) {
             ADD_FAILURE() << (profile == Profile::debug ? "debug, " : "release, ") << of.function
                           << ", " << of.name << ": " << line;
         }
+        ++ran;
     }
+    return ran;
 }
 
 }  // namespace
@@ -500,22 +505,25 @@ Strings disagreements(const Case& of, const NativeOutcome& native,
     return found;
 }
 
-void expect_agreement(std::span<const Case> cases) {
+std::size_t expect_agreement(std::span<const Case> cases, const Lowering& lowering) {
     EXPECT_FALSE(cases.empty());
+    std::size_t ran = 0;
     for (const auto neighbours : cases | std::views::chunk_by([](const Case& a, const Case& b) {
                                      return a.source == b.source;
                                  })) {
-        expect_agreement(lower_fixture::made_one(std::string{neighbours.front().source}),
-                         neighbours);
+        ran += expect_agreement(lowering(neighbours.front().source), neighbours);
     }
+    return ran;
 }
 
-void expect_agreement(const Made& made, std::span<const Case> cases) {
+std::size_t expect_agreement(const Made& made, std::span<const Case> cases) {
     EXPECT_FALSE(cases.empty());
     EXPECT_EQ(lower_fixture::reports(made), Strings{});
+    std::size_t ran = cases.size();
     for (const Profile profile : kProfiles) {
-        expect_agreement(made, cases, profile);
+        ran = std::min(ran, expect_agreement(made, cases, profile));
     }
+    return ran;
 }
 
 }  // namespace nex::native

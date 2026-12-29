@@ -8,6 +8,7 @@
 #include "temp_directory.hpp"
 
 #include <chrono>
+#include <cstddef>
 #include <expected>
 #include <filesystem>
 #include <functional>
@@ -30,15 +31,15 @@ using Arguments = std::function<std::vector<ir::eval::Value>()>;
 // One call of a function of the one module "main". What is expected is written by hand from the
 // language reference, never taken from a run.
 struct Case {
-    std::string_view name;
-    std::string_view source;
+    std::string name;
+    std::string source;
     std::string_view function;  // such as "main.f"
     Arguments arguments;
     ir::eval::Script script;
-    std::string_view expected_end;  // the result as Left::result, or as "trap overflow at
-                                    // main.nex:2:12-2:17"
-    Events expected_events;         // without the trap
-    Strings expected_storage;       // as Left::storage; none after a trap
+    std::string expected_end;  // the result as Left::result, or as "trap overflow at
+                               // main.nex:2:12-2:17"
+    Events expected_events;    // without the trap
+    Strings expected_storage;  // as Left::storage; none after a trap
 };
 
 // What a run came to. Besides what a case can expect, the end is "timeout", "crashed with ..." or
@@ -84,11 +85,15 @@ private:
 [[nodiscard]] Strings disagreements(const Case& of, const NativeOutcome& native,
                                     const NativeOutcome& interpreted);
 
+// Lowers the source of a case.
+using Lowering = std::function<Made(const std::string&)>;
+
 // Runs every case in the interpreter and as native code of both profiles, and fails the test for
-// each disagreement. Neighbours with one source share a program.
-void expect_agreement(std::span<const Case> cases);
+// each disagreement. Neighbours with one source share a program. The result is the number of cases
+// that ran in both profiles.
+[[nodiscard]] std::size_t expect_agreement(std::span<const Case> cases, const Lowering& lowering);
 
 // The same for cases of one program that the test lowered by itself.
-void expect_agreement(const Made& made, std::span<const Case> cases);
+[[nodiscard]] std::size_t expect_agreement(const Made& made, std::span<const Case> cases);
 
 }  // namespace nex::native

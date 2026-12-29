@@ -1,5 +1,5 @@
 // The lowering of structs, enums, Option, Result, ?, catch, match, field defaults, methods and test
-// blocks. Every expected value is worked out by hand from docs/language/reference.md, and the
+// blocks. Every expected value is worked out by hand from docs/reference.md, and the
 // table of the decoder is that of Nex.md.
 #include "analysis_fixture.hpp"
 #include "ir/eval.hpp"

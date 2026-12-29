@@ -38,7 +38,7 @@ Negative controls must include a removed guard, a guard on only one incoming pat
 
 ## Checked guarantees
 
-**Slices 9–11** identify operations that can allocate or trap. **Slice 12** adds opt-in function declarations after the resource and cleanup rules are available. **Slice 13** checks concrete generic instances. The attributes below are proposed spellings. The [current attribute rules](../language/reference.md#attributes) reject both as unknown names.
+**Slices 9–11** identify operations that can allocate or trap. **Slice 12** adds opt-in function declarations after the resource and cleanup rules are available. **Slice 13** checks concrete generic instances. The attributes below are proposed spellings. The [current attribute rules](../reference.md#attributes) reject both as unknown names.
 
 | Promise | Must rule out on every reachable path | Still permitted |
 |---|---|---|
@@ -75,6 +75,6 @@ payload
 
 Show source locations in the real report. Removing the truncation guard should change the third decision to `retained`, with the missing condition `count <= body.len`, and the trap summary to `possible`. An unknown callee should identify the call site. Distinguish inferred results from declared promises and mark any phase that did not run. Avoid reporting measured costs or machine instruction counts from static evidence.
 
-Render text and `nex explain --json` from the same records, ordered by source location. Give the report its own versioned schema with target, source revision, function identity, completed phases, decisions, spans, reasons and effect summaries. Preserve the existing [`nex check --json` contract](../contracts/diagnostics-json.md). Collect detailed explanation traces on demand and keep the ordinary checker LLVM-free.
+Render text and `nex explain --json` from the same records, ordered by source location. Give the report its own versioned schema with target, source revision, function identity, completed phases, decisions, spans, reasons and effect summaries. Preserve the existing [`nex check --json` contract](../contracts.md#diagnostics-and-nex-check-output). Collect detailed explanation traces on demand and keep the ordinary checker LLVM-free.
 
 **Slice 15** compares clean and cached reports after guard edits, callee changes, changed cleanup and specialization on Windows and Linux x86-64. Validate JSON fixtures against the schema, compare text with structured results and check stable ordering across repeated runs. Measure warm check time and peak memory with tracing off and on. Publish regressions alongside the number of proven and retained checks.

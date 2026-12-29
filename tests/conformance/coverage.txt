@@ -26,7 +26,7 @@ row.5 Failing halfway through constructing into a buffer with try_push cleans up
 row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps (runs in a later slice)
 row.7 Changing a generic body in another module, two revisions that both pass and print different output (runs in a later slice)
 
-# Further rules of docs/language/reference.md
+# Further rules of docs/reference.md
 rule.bad-digit-separator A trailing underscore in a number is reported at the number token
 rule.call-result-across-modules A view that a function of another module returns is a loan of its argument
 rule.call-result-origin The result of a call is a view of its origin alone, so the other arguments are free after it

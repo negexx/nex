@@ -31,6 +31,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <regex>
 #include <span>
 #include <string>
 #include <string_view>
@@ -46,6 +47,7 @@ using lower_fixture::Made;
 using Modules = std::vector<names_fixture::Module>;
 
 constexpr std::uint32_t kTrapped = 0xC0000409;
+constexpr std::array kProfiles{Profile::debug, Profile::release};
 
 // The program of the reference: it opens and closes one file.
 constexpr std::string_view kReader{"import std.fs.{File, IoError}\n"
@@ -65,10 +67,14 @@ enum class Runtime : std::uint8_t { real, scripted };
     return {std::istreambuf_iterator<char>{file}, std::istreambuf_iterator<char>{}};
 }
 
-[[nodiscard]] std::expected<std::string, std::string> emitted(const Made& made, Form form,
-                                                              Runtime runtime) {
+[[nodiscard]] constexpr std::string_view name_of(Profile profile) noexcept {
+    return profile == Profile::debug ? "debug" : "release";
+}
+
+[[nodiscard]] std::expected<std::string, std::string>
+emitted(const Made& made, Form form, Runtime runtime, Profile profile = Profile::debug) {
     return emit(made.lowered.module, made.typed.checked.map,
-                {.profile = Profile::debug,
+                {.profile = profile,
                  .form = form,
                  .entry = true,
                  .path_prefix = "src/",
@@ -87,10 +93,11 @@ protected:
     [[nodiscard]] fs::path folder() const { return directory_.file(""); }
 
     // An empty path, and a failed test, where the program does not build.
-    [[nodiscard]] fs::path build(Modules modules, Runtime runtime = Runtime::real) const {
+    [[nodiscard]] fs::path build(Modules modules, Profile profile,
+                                 Runtime runtime = Runtime::real) const {
         const Made made = lower_fixture::made(std::move(modules), {.for_build = true});
         EXPECT_EQ(lower_fixture::reports(made), std::vector<std::string>{});
-        const auto object = emitted(made, Form::object, runtime);
+        const auto object = emitted(made, Form::object, runtime, profile);
         if (!object) {
             ADD_FAILURE() << object.error();
             return {};
@@ -109,30 +116,48 @@ protected:
         return job.output;
     }
 
-    // Runs a program with nex_rt, which ends with the status and writes this and nothing else.
-    void expect_end(Modules modules, std::uint32_t status, std::string_view output) const {
-        const auto ended = run_process(build(std::move(modules)), {}, folder());
+    // Runs a program, which ends with the status and writes this and nothing else.
+    void expect_run(const fs::path& program, const std::vector<std::wstring>& arguments,
+                    std::uint32_t status, std::string_view output) const {
+        const auto ended = run_process(program, arguments, folder());
         ASSERT_TRUE(ended.has_value()) << ended.error();
         EXPECT_EQ(ended->status, status);
         EXPECT_EQ(ended->output, output);
     }
 
-    // Runs a program with the scripted runtime, which ends with the status after these events.
+    // Runs nex, which is beside its runtime, on a build that succeeds.
+    void expect_built(const std::vector<std::wstring>& arguments) const {
+        SetEnvironmentVariableW(L"NEX_LINKER", fs::path{NEX_NATIVE_LINKER}.c_str());
+        expect_run(fs::path{NEX_NATIVE_RUNTIME}.parent_path() / "nex.exe", arguments, 0, "");
+    }
+
+    // Runs a program with nex_rt, which ends with the status and writes this and nothing else, in
+    // both profiles.
+    void expect_end(const Modules& modules, std::uint32_t status, std::string_view output) const {
+        for (const Profile profile : kProfiles) {
+            SCOPED_TRACE(name_of(profile));
+            expect_run(build(modules, profile), {}, status, output);
+        }
+    }
+
+    // Runs a program with the scripted runtime, which ends with the status after these events, in
+    // both profiles.
     void expect_events(std::string_view program, const std::optional<std::wstring>& failing_closes,
                        std::uint32_t status, std::string_view events,
                        const std::optional<std::wstring>& failing_opens = std::nullopt) const {
-        const fs::path built = build(one(program), Runtime::scripted);
         const auto set = [](std::string_view name, const wchar_t* value) {
             SetEnvironmentVariableW(std::wstring{name.begin(), name.end()}.c_str(), value);
         };
         set(kEventsVariable, L"events.txt");
         set(kClosesVariable, failing_closes ? failing_closes->c_str() : nullptr);
         set(kOpensVariable, failing_opens ? failing_opens->c_str() : nullptr);
-        const auto ended = run_process(built, {}, folder());
-        ASSERT_TRUE(ended.has_value()) << ended.error();
-        EXPECT_EQ(ended->status, status);
-        EXPECT_EQ(ended->output, "");
-        EXPECT_EQ(read_text(folder() / "events.txt"), events);
+        for (const Profile profile : kProfiles) {
+            SCOPED_TRACE(name_of(profile));
+            // A run that records nothing must not find the events of the one before.
+            std::filesystem::remove(folder() / "events.txt");
+            expect_run(build(one(program), profile, Runtime::scripted), {}, status, "");
+            EXPECT_EQ(read_text(folder() / "events.txt"), events);
+        }
     }
 
 private:
@@ -170,6 +195,17 @@ TEST_F(NativeMain, ATrapStaysATrap) {
                                "}}\n",
                                kNext)),
                kTrapped, kLine);
+}
+
+// Nothing uses either value, so nothing but the traps keeps the operations.
+TEST_F(NativeMain, TheFirstOfTwoTrapsEndsTheProgram) {
+    expect_end(one("fn over(x: u8, y: u8) -> u8 { return x / y }\n"
+                   "fn next(x: u8) -> u8 { return x + 1 }\n"
+                   "fn main() {\n"
+                   "    _ = over(1, 0)\n"
+                   "    _ = next(255)\n"
+                   "}\n"),
+               kTrapped, "nex: trap: zero divisor at main.nex:1:38-1:43\n");
 }
 
 // ----- With an error -----
@@ -328,9 +364,6 @@ using Handle = std::unique_ptr<void, CloseHandleOf>;
 }
 
 TEST_F(NativeMain, AClosedStandardErrorKeepsTheStatus) {
-    const fs::path program = build(one(kReader));
-    EXPECT_EQ(status_with(program, nullptr), DWORD{1});
-
     // A pipe that nobody reads any more.
     SECURITY_ATTRIBUTES inherited{
         .nLength = sizeof inherited, .lpSecurityDescriptor = nullptr, .bInheritHandle = TRUE};
@@ -339,7 +372,12 @@ TEST_F(NativeMain, AClosedStandardErrorKeepsTheStatus) {
     ASSERT_NE(CreatePipe(&read, &write, &inherited, 0), 0);
     const Handle errors{write};
     CloseHandle(read);
-    EXPECT_EQ(status_with(program, errors.get()), DWORD{1});
+    for (const Profile profile : kProfiles) {
+        SCOPED_TRACE(name_of(profile));
+        const fs::path program = build(one(kReader), profile);
+        EXPECT_EQ(status_with(program, nullptr), DWORD{1});
+        EXPECT_EQ(status_with(program, errors.get()), DWORD{1});
+    }
 }
 
 // ----- What emit gives -----
@@ -355,10 +393,69 @@ TEST_F(NativeMain, OnlyTheCMainIsExternal) {
     EXPECT_TRUE(text->contains("define i32 @main()")) << *text;
 }
 
+TEST_F(NativeMain, OnlyAReleaseIsOptimized) {
+    const Made made = lower_fixture::made(one("fn next(x: u8) -> u8 { return x + 1 }\n"
+                                              "fn main() -> i32 { return i32(next(6)) }\n"),
+                                          {.for_build = true});
+    const auto debug = emitted(made, Form::llvm_ir, Runtime::real);
+    ASSERT_TRUE(debug.has_value()) << debug.error();
+    EXPECT_TRUE(debug->contains("alloca")) << *debug;
+    EXPECT_FALSE(debug->contains("ret i32 7")) << *debug;
+    const auto release = emitted(made, Form::llvm_ir, Runtime::real, Profile::release);
+    ASSERT_TRUE(release.has_value()) << release.error();
+    EXPECT_FALSE(release->contains("alloca")) << *release;
+    EXPECT_TRUE(release->contains("ret i32 7")) << *release;
+}
+
+// Behind a call of the runtime's trap there is a ud2, not the code of the next trap.
+TEST_F(NativeMain, NoTrapRunsOnIntoOtherCode) {
+    const Made made = lower_fixture::made_one("fn f(a: i32, b: i32, c: i32) -> i32 {\n"
+                                              "    assert(c > 0)\n"
+                                              "    return a / b + c\n"
+                                              "}\n");
+    const std::regex call{R"re(callq\s+nex_rt_trap\b)re"};
+    const std::regex stopped{R"re(callq\s+nex_rt_trap\s+ud2\b)re"};
+    for (const Profile profile : kProfiles) {
+        const auto bytes =
+            emit(made.lowered.module, made.typed.checked.map,
+                 {.profile = profile, .form = Form::assembly, .path_prefix = "src/", .probes = {}});
+        ASSERT_TRUE(bytes.has_value()) << bytes.error();
+        std::string text(bytes->size(), '\0');
+        std::ranges::copy(*bytes, std::as_writable_bytes(std::span{text}).begin());
+        const auto count = [&text](const std::regex& pattern) {
+            return std::distance(std::sregex_iterator{text.begin(), text.end(), pattern},
+                                 std::sregex_iterator{});
+        };
+        EXPECT_GT(count(call), 0) << text;
+        EXPECT_EQ(count(call), count(stopped)) << name_of(profile) << '\n' << text;
+    }
+}
+
 TEST_F(NativeMain, AModuleWithoutAnEntryIsAFault) {
     const Made made = lower_fixture::made(one("fn helper() {}\n"), {.for_build = true});
     EXPECT_EQ(emitted(made, Form::object, Runtime::real).error_or("no error"),
               "the module has no entry to start at");
+}
+
+// ----- nex build -----
+
+// A library holds only the object of the package.
+TEST_F(NativeMain, NexBuildOptimizesOnlyWithItsOption) {
+    nex_test::write_bytes((folder() / "library.nex").string(),
+                          "pub fn mean(a: u32, b: u32) -> u32 { return (a + b) / 2 }\n");
+    expect_built({L"build", L"-o", L"debug.lib", L"library.nex"});
+    expect_built({L"build", L"--release", L"-o", L"release.lib", L"library.nex"});
+    const std::size_t release = read_text(folder() / "release.lib").size();
+    EXPECT_GT(release, 0U);
+    EXPECT_LT(release, read_text(folder() / "debug.lib").size());
+}
+
+TEST_F(NativeMain, AReleaseOfNexBuildKeepsItsTrap) {
+    nex_test::write_bytes((folder() / "program.nex").string(),
+                          "fn next(x: u8) -> u8 { return x + 1 }\nfn main() { _ = next(255) }\n");
+    expect_built({L"build", L"--release", L"-o", L"program.exe", L"program.nex"});
+    expect_run(folder() / "program.exe", {}, kTrapped,
+               "nex: trap: overflow at program.nex:1:31-1:36\n");
 }
 
 }  // namespace

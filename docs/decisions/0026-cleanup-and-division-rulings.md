@@ -5,7 +5,7 @@
 
 ## Context
 
-The reference did not say in which order the parts of one value are cleaned, where a reassigned `var` stands in the cleanup order, or what `/` and `%` do for a signed minimum and `-1`. Lowering needs each answer. The owner decided the first three rows below on 24 December 2026 ([spec](../changes/slice-9-lowering.md#spec)).
+The reference did not say in which order the parts of one value are cleaned, where a reassigned `var` stands in the cleanup order, or what `/` and `%` do for a signed minimum and `-1`. Lowering needs each answer. The owner decided the first three rows below on 24 December 2026 ([spec](https://github.com/negexx/nex/blob/765a180/docs/changes/slice-9-lowering.md#spec)).
 
 ## Decision
 
@@ -16,7 +16,7 @@ The reference did not say in which order the parts of one value are cleaned, whe
 | A signed minimum divided by `-1` | `/` traps; `%` of that pair is `0` | owner (decision 6) |
 | A case with more than one payload | The payloads are cleaned from the last to the first | assumption, as decision 4 names no payloads; the owner accepted it with this record on 26 December 2026 |
 
-A `Buffer` is cleaned after its elements. The [reference](../language/reference.md#cleanup-order) and its [trap table](../language/reference.md#traps-and-runtime-failure) say all four.
+A `Buffer` is cleaned after its elements. The [reference](../reference.md#cleanup-order) and its [trap table](../reference.md#traps-and-runtime-failure) say all four.
 
 ## Consequences
 

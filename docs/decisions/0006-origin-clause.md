@@ -4,7 +4,7 @@
 
 ## Context
 
-`Nex.md` proposes that a returned view inherits its source when a function takes one eligible borrowed input. With several plausible sources, "a public signature can identify one", which `select_field` does with `from input`. The text leaves several points open: what makes an input eligible, what happens with no source or with two, whether several sources are allowed, and how the clause interacts with `Option` and `Result`. Slice 8 builds the check and the conformance corpus needs rejected programs, so the rules are fixed here. The [grammar](../language/reference.md#functions-and-methods) already contains the clause: `-> T from name`, after the result type and before `throws`.
+`Nex.md` proposes that a returned view inherits its source when a function takes one eligible borrowed input. With several plausible sources, "a public signature can identify one", which `select_field` does with `from input`. The text leaves several points open: what makes an input eligible, what happens with no source or with two, whether several sources are allowed, and how the clause interacts with `Option` and `Result`. Slice 8 builds the check and the conformance corpus needs rejected programs, so the rules are fixed here. The [grammar](../reference.md#functions-and-methods) already contains the clause: `-> T from name`, after the result type and before `throws`.
 
 ## Decisions
 
@@ -21,7 +21,7 @@
 | `Option` and `Result` | The origin covers the view inside them, on the success side | `Option<View<u8>>` and `-> View<u8> throws(E)` keep the dependency. Matching the result and taking subviews keep it too |
 | Several sources | Not allowed in the first version | `from a, b` is a syntax error. Use a source identifier and a range, an owned value, or a consumer called while the input is still borrowed |
 
-Two terms follow from `Nex.md` and are not new rulings. A *view-bearing result* is a `View<T>`, a `ViewMut<T>` or a `str`, alone or inside `Option` or `Result`. A struct that stores a view is an arbitrary stored borrow, which `Nex.md` leaves outside the first safe subset. A parameter *contains borrowable storage* when its type is a view, a `str`, a fixed array or an owner of contiguous storage such as `Buffer<T>` or `String`. The reference's [Views and origins](../language/reference.md#views-and-origins) section lists the exact type families.
+Two terms follow from `Nex.md` and are not new rulings. A *view-bearing result* is a `View<T>`, a `ViewMut<T>` or a `str`, alone or inside `Option` or `Result`. A struct that stores a view is an arbitrary stored borrow, which `Nex.md` leaves outside the first safe subset. A parameter *contains borrowable storage* when its type is a view, a `str`, a fixed array or an owner of contiguous storage such as `Buffer<T>` or `String`. The reference's [Views and origins](../reference.md#views-and-origins) section lists the exact type families.
 
 ## Alternatives and follow-up
 
@@ -31,7 +31,7 @@ Named lifetime parameters were not adopted. `Nex.md` aims for ordinary code that
 
 Three cases were not settled by the original ruling. Each was resolved when the grammar was reviewed.
 
-**Static origin.** A function that maps an error enum to its name takes no borrowable input and returns a string literal. The reference says a literal denotes borrowed static text, and that a literal backing a view must outlive every use. The original ruling required `from` for zero eligible parameters, but `from` must name an eligible parameter, so no signature could satisfy it and every such function was rejected. The decision allows zero eligible parameters when every return path returns static data, meaning a string literal or an array literal whose elements are all literals, as the reference's static data rule defines it. The array form is needed by the `payload([0])` tests in `Nex.md`. A path that returns a view derived from a local is the escape error NX0202, which the [registry](../contracts/diagnostic-codes.md) lists.
+**Static origin.** A function that maps an error enum to its name takes no borrowable input and returns a string literal. The reference says a literal denotes borrowed static text, and that a literal backing a view must outlive every use. The original ruling required `from` for zero eligible parameters, but `from` must name an eligible parameter, so no signature could satisfy it and every such function was rejected. The decision allows zero eligible parameters when every return path returns static data, meaning a string literal or an array literal whose elements are all literals, as the reference's static data rule defines it. The array form is needed by the `payload([0])` tests in `Nex.md`. A path that returns a view derived from a local is the escape error NX0202, which the [registry](../contracts.md#diagnostic-codes) lists.
 
 **Mutable result from a shared origin.** The original ruling tied the origin to `read` or `edit` but not to the mutability of the result. A `ViewMut` result from a `read` origin would give mutation through a shared borrow. The decision requires an `edit` origin.
 

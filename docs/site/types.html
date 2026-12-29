@@ -1,0 +1,239 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark"><title>Structs, enums and match · Nex</title><link rel="stylesheet" href="style.css"></head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<a class="brand" href="index.html">Nex <span>library reference</span></a>
+<div class="search"><input id="q" type="search" placeholder="Search types and methods" aria-label="Search types and methods" autocomplete="off"><kbd>/</kbd>
+<ul id="hits" hidden></ul></div>
+<button type="button" id="menu" aria-expanded="false" aria-controls="side">Menu</button>
+</header>
+<div class="layout">
+<nav id="side" class="side" aria-label="Library"><details open><summary>Language</summary><ul><li><a href="access-modes.html">Access modes</a></li><li><a href="views-and-origins.html">Views and origins</a></li><li><a href="errors.html">Errors and results</a></li><li><a href="types.html" aria-current="page">Structs, enums and match</a></li><li><a href="generics.html">Generics and interfaces</a></li><li><a href="modules.html">Modules</a></li><li><a href="cleanup.html">Cleanup</a></li><li><a href="closures.html">Closures</a></li></ul></details><details><summary>Primitive types</summary><ul><li><a href="integers.html">Integers</a></li><li><a href="floats.html">Floats</a></li><li><a href="str.html">str</a></li><li><a href="array.html">[T; n]</a></li><li><a href="bool.html">bool</a></li></ul></details><details><summary>Core</summary><ul><li><a href="option.html">Option&lt;T&gt;</a></li><li><a href="result.html">Result&lt;T, E&gt;</a></li><li><a href="functions.html">Built-in functions</a></li><li><a href="constraints.html">Copy and Ordered</a></li></ul></details><details><summary>Views</summary><ul><li><a href="view.html">View&lt;T&gt;</a></li><li><a href="view-mut.html">ViewMut&lt;T&gt;</a></li></ul></details><details><summary>Collections</summary><ul><li><a href="buffer.html">Buffer&lt;T&gt;</a></li><li><a href="vec.html">Vec&lt;T&gt;</a></li><li><a href="map.html">Map&lt;K, V&gt;</a></li><li><a href="set.html">Set&lt;K&gt;</a></li><li><a href="sorted-map.html">SortedMap&lt;K, V&gt;</a></li><li><a href="sorted-set.html">SortedSet&lt;K&gt;</a></li><li><a href="deque.html">Deque&lt;T&gt;</a></li><li><a href="priority-queue.html">PriorityQueue&lt;P, V&gt;</a></li></ul></details><details><summary>Allocation</summary><ul><li><a href="allocator.html">Allocator and AllocError</a></li><li><a href="box.html">Box&lt;T&gt;</a></li><li><a href="pool.html">Pool&lt;T&gt; and Id&lt;T&gt;</a></li><li><a href="arenas.html">Arenas</a></li></ul></details><details><summary>Text</summary><ul><li><a href="string.html">String</a></li><li><a href="formatting.html">Formatting</a></li><li><a href="parsing.html">Parsing</a></li></ul></details><details><summary>Numbers and time</summary><ul><li><a href="operators.html">Operators and evaluation order</a></li><li><a href="numbers-helpers.html">Number helpers</a></li><li><a href="duration.html">Duration</a></li><li><a href="instant.html">Instant</a></li></ul></details><details><summary>Files and threads</summary><ul><li><a href="file.html">File and IoError</a></li><li><a href="fs.html">fs, buffers, Reader and Writer</a></li><li><a href="thread.html">Threads and synchronization</a></li></ul></details></nav>
+<main id="main" tabindex="-1"><h1><code>Structs, enums and match</code></h1><p class="facts"><span class="st partly">Partly checks today</span><span>Language</span></p><div class="summary"><p>Declaring nominal types, building their values, taking them apart with <code>match</code>, and the type rules around them.</p></div><p>A <code>struct</code> or <code>enum</code> declaration creates a distinct nominal type. Two identical layouts are not interchangeable. A struct holds named fields and may hold methods. An enum is one of several cases, each with optional payload types. <code>Option</code> and <code>Result</code> are built-in enums.</p><p>A <code>match</code> looks at an enum value and picks one arm. It must cover every case.</p><p>The layout of a type in memory is not specified beyond that the native representation must never be treated as a portable wire layout. <code>@repr(C)</code> is the Prototype attribute for a C layout, and <code>nex build</code> does not support a C export yet.</p><section><h2 id="s-fundamental-types">Fundamental types</h2><div class="scroll"><table><thead><tr><th>Type</th><th>Meaning</th></tr></thead><tbody><tr><td><code>bool</code></td><td>See <a href="bool.html">bool</a></td></tr><tr><td><code>i8</code> to <code>i64</code>, <code>u8</code> to <code>u64</code>, <code>isize</code>, <code>usize</code></td><td>See <a href="integers.html">integers</a></td></tr><tr><td><code>f32</code>, <code>f64</code></td><td>See <a href="floats.html">floats</a></td></tr><tr><td><code>void</code></td><td>Successful completion with no payload. An omitted result means <code>void</code></td></tr></tbody></table></div></section><section><h2 id="s-diagnostics-on-this-page">Diagnostics on this page</h2><div class="scroll"><table><thead><tr><th>Code</th><th>Raised when</th></tr></thead><tbody><tr><td><code>NX0303</code></td><td>A name is declared twice</td></tr><tr><td><code>NX0401</code></td><td>A type is wrong, or a type contains itself</td></tr><tr><td><code>NX0402</code></td><td>A <code>match</code> misses a case</td></tr><tr><td><code>NX0407</code></td><td>A struct literal is wrong</td></tr></tbody></table></div></section><section><h2 id="members">All members</h2><div class="scroll"><table class="members"><thead><tr><th>Name</th><th>Receiver</th><th>What it does</th></tr></thead><tbody><tr class="group"><th colspan="3">Structs</th></tr><tr><td><a href="#struct-declaration"><code>struct declaration</code></a></td><td class="mode "></td><td>Declares a nominal type with named fields and optional methods. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#struct-literal"><code>struct literal</code></a></td><td class="mode "></td><td>Builds a value by naming every field that has no default. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#field-default"><code>field default</code></a></td><td class="mode "></td><td>Gives a value to a field that a literal omits.</td></tr><tr><td><a href="#field-access"><code>field access</code></a></td><td class="mode "></td><td>Reads or writes one field of a struct. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#methods"><code>methods</code></a></td><td class="mode "></td><td>A function inside a struct body, with a receiver chosen by the modifier. <span class="st checks">Checks today</span></td></tr><tr class="group"><th colspan="3">Enums</th></tr><tr><td><a href="#enum-declaration"><code>enum declaration</code></a></td><td class="mode "></td><td>Declares a type whose value is exactly one of its cases. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#enum-case-value"><code>enum case value</code></a></td><td class="mode "></td><td>Names a case, fully or by the expected type. <span class="st checks">Checks today</span></td></tr><tr class="group"><th colspan="3">Matching</th></tr><tr><td><a href="#match"><code>match</code></a></td><td class="mode "></td><td>Picks the first arm whose pattern matches the scrutinee. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#case-pattern"><code>case pattern</code></a></td><td class="mode "></td><td>Names a case and lists one pattern per payload value. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#catch-all-arm"><code>catch-all arm</code></a></td><td class="mode "></td><td><code>_</code> or a bare name as a whole pattern covers every case not named before it. <span class="st checks">Checks today</span></td></tr><tr class="group"><th colspan="3">Types</th></tr><tr><td><a href="#nominal-type-identity"><code>Nominal type identity</code></a></td><td class="mode "></td><td>Each declared struct or enum is its own type, and a type alias names the same type as its target. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#fixed-arrays"><code>Fixed arrays</code></a></td><td class="mode "></td><td>An array of <code>n</code> elements held inline, where <code>n</code> is a constant expression. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#equality-and-printing"><code>Equality and printing</code></a></td><td class="mode "></td><td><code>==</code> and <code>!=</code> apply to scalars only, not to structs, enums, views or <code>str</code>. <span class="st checks">Checks today</span></td></tr><tr><td><a href="#drop-block"><code>drop block</code></a></td><td class="mode "></td><td>A struct&#x27;s cleanup hook, decided and not built. <span class="st decided">Decided, not built</span></td></tr></tbody></table></div></section><h2 id="g-structs">Structs</h2><section class="member"><div class="name"><h3 id="struct-declaration"><a href="#struct-declaration"><code>struct declaration</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>[<span class="kw">pub</span>] <span class="kw">struct</span> <span class="ty">Name</span> [&lt;<span class="ty">T</span>, ...&gt;] [: <span class="ty">Interface</span>] { field: <span class="ty">Type</span> [= default], ... methods }</code></pre><p>Declares a nominal type with named fields and optional methods.</p><p>Fields are separated by commas or line breaks, and one trailing separator is allowed. Fields, and the methods of the type and of every <code>impl</code> for it, share one namespace. A field and a method cannot share a name. A field is private to its file unless <code>pub</code>. A field cannot hold a view (<code>NX0208</code>). A struct cannot contain itself by value, directly or through arrays, <code>Option</code>, <code>Result</code>, other structs or enums. Through a <code>Buffer&lt;T&gt;</code> or a view it may.</p><h4>Errors</h4><ul><li><code>NX0303</code>: a duplicate member.</li><li><code>NX0401</code>: a containment cycle.</li><li><code>NX0208</code>: a field that holds a view.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">UserId</span> { value: <span class="ty">u64</span> }
+
+<span class="kw">struct</span> <span class="ty">Node</span> {
+    children: <span class="ty">Buffer</span>&lt;<span class="ty">Node</span>&gt;,
+    id: <span class="ty">UserId</span>,
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">S</span> { s: <span class="ty">S</span> }</code></pre><pre class="diag"><code><b>error[NX0401]</b>: `S` contains itself by value
+ --&gt; main.nex:1:15
+  |
+1 | struct S { s: S }
+  |               ^</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">S</span> { n: <span class="ty">usize</span>, n: <span class="ty">u8</span> }</code></pre><pre class="diag"><code><b>error[NX0303]</b>: `n` is already a member of `S`
+ --&gt; main.nex:1:22
+  |
+1 | struct S { n: usize, n: u8 }
+  |                      ^
+note: first declared here
+ --&gt; main.nex:1:12
+  |
+1 | struct S { n: usize, n: u8 }
+  |            ^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>struct S { a: u8 }</code> plus <code>impl</code> blocks</td><td><code>struct S { std::uint8_t a; };</code></td><td>Nex writes methods inside the body</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="struct-literal"><a href="#struct-literal"><code>struct literal</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="ty">Name</span> { field: expression, ... }</code></pre><p>Builds a value by naming every field that has no default.</p><p>A missing, duplicate or unknown field is rejected, as is a private field of another module. Fields are evaluated in the order written, then the defaults of omitted fields in declaration order. Directly in an <code>if</code>, <code>for</code> or <code>match</code> head, <code>Name {</code> is the head followed by its body, so parenthesise the literal: <code>if p == (Point { x: 1 })</code>.</p><h4>Errors</h4><ul><li><code>NX0407</code>: missing, duplicate or unknown field.</li><li><code>NX0302</code>: an inaccessible field.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Config</span> {
+    port: <span class="ty">u16</span>,
+    retries: <span class="ty">u8</span> = <span class="num">3</span>,
+}
+
+<span class="kw">fn</span> <span class="fun">config</span>() -&gt; <span class="ty">Config</span> {
+    <span class="kw">return</span> <span class="ty">Config</span> { port: <span class="num">8080</span> }
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Config</span> {
+    port: <span class="ty">u16</span>,
+}
+
+<span class="kw">fn</span> <span class="fun">config</span>() -&gt; <span class="ty">Config</span> {
+    <span class="kw">return</span> <span class="ty">Config</span> { port: <span class="num">1</span>, port: <span class="num">2</span> }
+}</code></pre><pre class="diag"><code><b>error[NX0407]</b>: `port` is an unknown field or is given twice
+ --&gt; main.nex:6:30
+  |
+6 |     return Config { port: 1, port: 2 }
+  |                              ^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>Config { port: 8080, ..Default::default() }</code></td><td><code>Config{.port = 8080}</code></td><td>C++ zero-initializes omitted members; Nex requires them unless they have a default</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="field-default"><a href="#field-default"><code>field default</code></a></h3><span class="st partly">Partly checks today</span></div><pre class="sig"><code>field: <span class="ty">Type</span> = expression</code></pre><p>Gives a value to a field that a literal omits.</p><p>The default is checked against the field type. Today it has to be constant only where constant evaluation reads the field. <a href="https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md">ADR 0021</a>, ruling 7, decides that a default is always a constant expression and cannot call a function.</p><h4>Errors</h4><ul><li><code>NX0401</code>: the default has the wrong type.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Config</span> {
+    port: <span class="ty">u16</span>,
+    retries: <span class="ty">u8</span> = <span class="num">3</span>,
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Config</span> {
+    retries: <span class="ty">u8</span> = <span class="kw">true</span>,
+}</code></pre><pre class="diag"><code><b>error[NX0401]</b>: expected `u8`, found `bool`
+ --&gt; main.nex:2:19
+  |
+2 |     retries: u8 = true,
+  |                   ^^^^</code></pre></figure></section><section class="member"><div class="name"><h3 id="field-access"><a href="#field-access"><code>field access</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>value.field      <span class="kw">self</span>.field      field   <span class="com">// inside a method</span></code></pre><p>Reads or writes one field of a struct.</p><p>Reading a <code>Copy</code> field copies it. Moving a non-<code>Copy</code> field out is rejected (<a href="access-modes.html">access modes</a>). Writing needs a mutable place. Inside a method a bare field name means <code>self.field</code>, and a local or parameter of the same name wins over it.</p><h4>Errors</h4><ul><li><code>NX0207</code>: writing through a place that is not mutable.</li><li><code>NX0210</code>: moving a non-<code>Copy</code> field out.</li><li><code>NX0301</code>: there is no such member.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Point</span> { x: <span class="ty">i32</span>, y: <span class="ty">i32</span> }
+
+<span class="kw">fn</span> <span class="fun">sum</span>(p: <span class="ty">Point</span>) -&gt; <span class="ty">i32</span> {
+    <span class="kw">return</span> p.x + p.y
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Point</span> { x: <span class="ty">i32</span> }
+
+<span class="kw">fn</span> <span class="fun">move_x</span>(p: <span class="ty">Point</span>) {
+    p.x = <span class="num">1</span>
+}</code></pre><pre class="diag"><code><b>error[NX0207]</b>: `p` is a `read` parameter, so it cannot be changed
+ --&gt; main.nex:4:5
+  |
+4 |     p.x = 1
+  |     ^^^^^^^</code></pre></figure></section><section class="member"><div class="name"><h3 id="methods"><a href="#methods"><code>methods</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>[<span class="kw">pub</span>] [<span class="edit">edit</span>|<span class="take">take</span>|<span class="kw">static</span>] <span class="kw">fn</span> <span class="fun">name</span>(params) [-&gt; <span class="ty">T</span>] [<span class="kw">throws</span>(<span class="ty">E</span>)] { ... }</code></pre><p>A function inside a struct body, with a receiver chosen by the modifier.</p><p>See <a href="access-modes.html#method-receivers">access modes</a>. <code>Type.name(...)</code> calls a <code>static fn</code>, <code>value.name(...)</code> calls the others. Functions are not overloaded. Enums have no methods in the body, and an <code>impl</code> block gives them one.</p><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Counter</span> {
+    count: <span class="ty">usize</span>,
+
+    <span class="kw">static</span> <span class="kw">fn</span> <span class="fun">new</span>() -&gt; <span class="ty">Counter</span> {
+        <span class="kw">return</span> <span class="ty">Counter</span> { count: <span class="num">0</span> }
+    }
+
+    <span class="edit">edit</span> <span class="kw">fn</span> <span class="fun">bump</span>() {
+        count += <span class="num">1</span>
+    }
+}
+
+<span class="kw">fn</span> <span class="fun">f</span>() {
+    <span class="kw">var</span> c = <span class="ty">Counter</span>.<span class="fun">new</span>()
+    c.<span class="fun">bump</span>()
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Counter</span> {
+    <span class="kw">static</span> <span class="kw">fn</span> <span class="fun">new</span>() -&gt; <span class="ty">Counter</span> {
+        <span class="kw">return</span> <span class="ty">Counter</span> { }
+    }
+}
+
+<span class="kw">fn</span> <span class="fun">f</span>(c: <span class="ty">Counter</span>) -&gt; <span class="ty">Counter</span> {
+    <span class="kw">return</span> c.<span class="fun">new</span>()
+}</code></pre><pre class="diag"><code><b>error[NX0301]</b>: `new` is a static fn and takes no receiver
+ --&gt; main.nex:8:14
+  |
+8 |     return c.new()
+  |              ^^^</code></pre></figure></section><h2 id="g-enums">Enums</h2><section class="member"><div class="name"><h3 id="enum-declaration"><a href="#enum-declaration"><code>enum declaration</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>[<span class="kw">pub</span>] <span class="kw">enum</span> <span class="ty">Name</span> [&lt;<span class="ty">T</span>, ...&gt;] [: <span class="ty">Interface</span>] { case, <span class="fun">case</span>(<span class="ty">T1</span>, <span class="ty">T2</span>), ... }</code></pre><p>Declares a type whose value is exactly one of its cases.</p><p>A case lists its payload types in parentheses. There is no discriminant syntax, and no explicit numbering. Cases are as visible as the enum. Two cases cannot share a name, and an enum cannot contain itself by value or hold a view. A payload-free enum is <code>Copy</code> and can be printed. An enum with a payload is not <code>Copy</code>.</p><h4>Errors</h4><ul><li><code>NX0303</code>: a duplicate case.</li><li><code>NX0208</code>: a payload holds a view.</li><li><code>NX0102</code>: <code>a = 1</code> or a missing separator.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">UserId</span> { value: <span class="ty">u64</span> }
+
+<span class="kw">enum</span> <span class="ty">Lookup</span> {
+    <span class="fun">found</span>(<span class="ty">UserId</span>),
+    missing,
+    unavailable,
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">E</span> { a, a }</code></pre><pre class="diag"><code><b>error[NX0303]</b>: `a` is already a member of `E`
+ --&gt; main.nex:1:13
+  |
+1 | enum E { a, a }
+  |             ^
+note: first declared here
+ --&gt; main.nex:1:10
+  |
+1 | enum E { a, a }
+  |          ^</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">E</span> { a = <span class="num">1</span> }</code></pre><pre class="diag"><code><b>error[NX0102]</b>: expected `,`, a line break or `}`, found `=`
+ --&gt; main.nex:1:12
+  |
+1 | enum E { a = 1 }
+  |            ^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>enum E { A(u8), B }</code></td><td><code>std::variant</code> or <code>enum class</code></td><td>Nex has no discriminant values</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="enum-case-value"><a href="#enum-case-value"><code>enum case value</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="ty">Enum</span>.case      .case      .<span class="fun">case</span>(payload)</code></pre><p>Names a case, fully or by the expected type.</p><p><code>.name</code> needs a known enum type from the context. A case with a payload is constructed by calling it, so <code>.found(user)</code> and <code>.ok()</code> need no other form. A wrong number of payload values is rejected.</p><h4>Errors</h4><ul><li><code>NX0405</code>: nothing gives the type.</li><li><code>NX0401</code>: wrong payload count or type.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">Shape</span> { <span class="fun">circle</span>(<span class="ty">u32</span>), empty }
+
+<span class="kw">fn</span> <span class="fun">f</span>() {
+    <span class="kw">let</span> a = <span class="ty">Shape</span>.<span class="fun">circle</span>(<span class="num">2</span>)
+    <span class="kw">let</span> b: <span class="ty">Shape</span> = .empty
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">f</span>() -&gt; <span class="ty">Option</span>&lt;<span class="ty">u8</span>&gt; {
+    <span class="kw">return</span> .<span class="fun">some</span>()
+}</code></pre><pre class="diag"><code><b>error[NX0401]</b>: `some` takes 1 argument, not 0
+ --&gt; main.nex:2:12
+  |
+2 |     return .some()
+  |            ^^^^^^^</code></pre></figure></section><h2 id="g-matching">Matching</h2><section class="member"><div class="name"><h3 id="match"><a href="#match"><code>match</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="kw">match</span> scrutinee { pattern =&gt; expression | block, ... }</code></pre><p>Picks the first arm whose pattern matches the scrutinee.</p><p>The scrutinee must be an enum, <code>Option</code> or <code>Result</code>, and is evaluated once. Arms are tried in order. All arms have one type, which is the type of the <code>match</code>. A block arm has type <code>void</code>, so a <code>match</code> with a block arm is a statement. A block arm has no tail value. <code>match</code> is an expression and can also stand alone as a statement. An arm ends with a comma or a line break. A scrutinee that is a place is not moved.</p><h4>Errors</h4><ul><li><code>NX0401</code>: the scrutinee is not an enum.</li><li><code>NX0402</code>: a case is not covered.</li><li><code>NX0210</code>: a pattern binds a non-<code>Copy</code> payload.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">Shape</span> { <span class="fun">circle</span>(<span class="ty">u32</span>), <span class="fun">rect</span>(<span class="ty">u32</span>, <span class="ty">u32</span>), empty }
+
+<span class="kw">fn</span> <span class="fun">area</span>(s: <span class="ty">Shape</span>) -&gt; <span class="ty">u32</span> {
+    <span class="kw">return</span> <span class="kw">match</span> s {
+        .<span class="fun">circle</span>(r) =&gt; r * r * <span class="num">3</span>,
+        .<span class="fun">rect</span>(w, h) =&gt; w * h,
+        .empty =&gt; <span class="num">0</span>,
+    }
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">f</span>(n: <span class="ty">u8</span>) -&gt; <span class="ty">u8</span> {
+    <span class="kw">return</span> <span class="kw">match</span> n {
+        _ =&gt; <span class="num">1</span>,
+    }
+}</code></pre><pre class="diag"><code><b>error[NX0401]</b>: `match` takes an enum, `Option` or `Result`, not `u8`
+ --&gt; main.nex:2:18
+  |
+2 |     return match n {
+  |                  ^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>match</code></td><td><code>std::visit</code> or <code>switch</code></td><td>A <code>switch</code> is not checked for exhaustiveness by the language</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="case-pattern"><a href="#case-pattern"><code>case pattern</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>.<span class="fun">case</span>(p1, p2)      <span class="ty">Type</span>.<span class="fun">case</span>(p1)      name      _</code></pre><p>Names a case and lists one pattern per payload value.</p><p>The last segment is always the case. A bare name binds the value and <code>_</code> ignores it. Patterns nest, as in <code>.some(.ok(x))</code>. Literal, tuple, struct, or-patterns and guards are not in the grammar.</p><h4>Errors</h4><ul><li><code>NX0301</code>: no such case.</li><li><code>NX0401</code>: a case of another enum, or a wrong number of payload patterns.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">f</span>(o: <span class="ty">Option</span>&lt;<span class="ty">Result</span>&lt;<span class="ty">u8</span>, <span class="ty">u8</span>&gt;&gt;) -&gt; <span class="ty">u8</span> {
+    <span class="kw">return</span> <span class="kw">match</span> o {
+        .<span class="fun">some</span>(.<span class="fun">ok</span>(x)) =&gt; x,
+        .<span class="fun">some</span>(.<span class="fun">err</span>(e)) =&gt; e,
+        .none =&gt; <span class="num">0</span>,
+    }
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">Lookup</span> { found, missing }
+
+<span class="kw">fn</span> <span class="fun">f</span>(r: <span class="ty">Lookup</span>) -&gt; <span class="ty">u8</span> {
+    <span class="kw">return</span> <span class="kw">match</span> r {
+        .found =&gt; <span class="num">0</span>,
+        .vanished =&gt; <span class="num">1</span>,
+        _ =&gt; <span class="num">2</span>,
+    }
+}</code></pre><pre class="diag"><code><b>error[NX0301]</b>: `Lookup` has no member `vanished`
+ --&gt; main.nex:6:10
+  |
+6 |         .vanished =&gt; 1,
+  |          ^^^^^^^^</code></pre></figure></section><section class="member"><div class="name"><h3 id="catch-all-arm"><a href="#catch-all-arm"><code>catch-all arm</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>_ =&gt; ...      name =&gt; ...</code></pre><p><code>_</code> or a bare name as a whole pattern covers every case not named before it.</p><p>A duplicate or unreachable arm is accepted in this version. An arm no value can reach is on no path, but it is still type-checked. <a href="https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md">ADR 0021</a>, ruling 4, decides that only <code>_</code> will catch everything and an unreachable arm will be an error.</p><h4>Errors</h4><ul><li><code>NX0402</code>: without it, an uncovered case.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">E</span> { a, b, c }
+
+<span class="kw">fn</span> <span class="fun">f</span>(e: <span class="ty">E</span>) -&gt; <span class="ty">u8</span> {
+    <span class="kw">return</span> <span class="kw">match</span> e {
+        .a =&gt; <span class="num">1</span>,
+        _ =&gt; <span class="num">2</span>,
+    }
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">Lookup</span> { found, missing, unavailable }
+
+<span class="kw">fn</span> <span class="fun">code</span>(r: <span class="ty">Lookup</span>) -&gt; <span class="ty">u8</span> {
+    <span class="kw">return</span> <span class="kw">match</span> r {
+        .found =&gt; <span class="num">0</span>,
+        .missing =&gt; <span class="num">1</span>,
+    }
+}</code></pre><pre class="diag"><code><b>error[NX0402]</b>: the `match` does not cover every case of `Lookup`
+ --&gt; main.nex:4:12
+  |
+4 |     return match r {
+  |            ^^^^^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>_ =&gt;</code> or a binding</td><td><code>default:</code></td><td>Rust also warns on unreachable arms</td></tr></tbody></table></div></section><h2 id="g-types">Types</h2><section class="member"><div class="name"><h3 id="nominal-type-identity"><a href="#nominal-type-identity"><code>Nominal type identity</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code><span class="kw">type</span> <span class="ty">Alias</span> = <span class="ty">Target</span></code></pre><p>Each declared struct or enum is its own type, and a type alias names the same type as its target.</p><p>Types are identified by package, module path and name, not by the imports of the file that spells them. Using one nominal type where another is expected is rejected.</p><h4>Errors</h4><ul><li><code>NX0401</code>: a different type, or a cycle of aliases.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">UserId</span> { value: <span class="ty">u64</span> }
+<span class="kw">type</span> <span class="ty">Ids</span> = <span class="ty">UserId</span>
+
+<span class="kw">fn</span> <span class="fun">find</span>(id: <span class="ty">UserId</span>) -&gt; <span class="ty">u64</span> {
+    <span class="kw">return</span> id.value
+}
+
+<span class="kw">fn</span> <span class="fun">lookup</span>() -&gt; <span class="ty">u64</span> {
+    <span class="kw">let</span> alias: <span class="ty">Ids</span> = <span class="ty">UserId</span> { value: <span class="num">1</span> }
+    <span class="kw">return</span> <span class="fun">find</span>(alias)
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">UserId</span> { value: <span class="ty">u64</span> }
+<span class="kw">struct</span> <span class="ty">OrderId</span> { value: <span class="ty">u64</span> }
+
+<span class="kw">fn</span> <span class="fun">find</span>(id: <span class="ty">UserId</span>) -&gt; <span class="ty">u64</span> {
+    <span class="kw">return</span> id.value
+}
+
+<span class="kw">fn</span> <span class="fun">lookup</span>() -&gt; <span class="ty">u64</span> {
+    <span class="kw">let</span> order = <span class="ty">OrderId</span> { value: <span class="num">7</span> }
+    <span class="kw">return</span> <span class="fun">find</span>(order)
+}</code></pre><pre class="diag"><code><b>error[NX0401]</b>: expected `UserId`, found `OrderId`
+  --&gt; main.nex:10:17
+   |
+10 |     return find(order)
+   |                 ^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>type Ids = UserId;</code></td><td><code>using Ids = UserId;</code></td><td>Same idea</td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="fixed-arrays"><a href="#fixed-arrays"><code>Fixed arrays</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>[<span class="ty">T</span>; n]      [a, b, c]      [..a, ..b]</code></pre><p>An array of <code>n</code> elements held inline, where <code>n</code> is a constant expression.</p><p>An array has <code>len</code>, indexing, ranges and <code>get</code>. A literal lists its elements. A spread <code>..a</code> copies the elements of another array and needs a <code>Copy</code> element type. A <code>[value; count]</code> repeat form is decided and not built. Without context <code>[]</code> has no type.</p><h4>Errors</h4><ul><li><code>NX0405</code>: a literal with nothing to type it.</li><li><code>NX0401</code>: a spread of a non-array or of non-<code>Copy</code> elements.</li><li><code>NX0406</code>: a constant index out of bounds.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">f</span>() {
+    <span class="kw">let</span> a: [<span class="ty">u8</span>; <span class="num">3</span>] = [<span class="num">1</span>, <span class="num">2</span>, <span class="num">3</span>]
+    <span class="kw">let</span> b: [<span class="ty">u8</span>; <span class="num">5</span>] = [<span class="num">0</span>, ..a, <span class="num">4</span>]
+    <span class="kw">let</span> n = a.len + b.len
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">fn</span> <span class="fun">f</span>() {
+    <span class="kw">let</span> xs = [<span class="num">1</span>, <span class="num">2</span>]
+}</code></pre><pre class="diag"><code><b>error[NX0405]</b>: the literals here have no type of their own, so the binding needs one
+ --&gt; main.nex:2:14
+  |
+2 |     let xs = [1, 2]
+  |              ^^^^^^</code></pre></figure><h4>In Rust and C++</h4><div class="scroll"><table><thead><tr><th>Rust</th><th>C++23</th><th>Difference</th></tr></thead><tbody><tr><td><code>[u8; 3]</code></td><td><code>std::array&lt;std::uint8_t, 3&gt;</code></td><td>Nex arrays are never <code>Copy</code></td></tr></tbody></table></div></section><section class="member"><div class="name"><h3 id="equality-and-printing"><a href="#equality-and-printing"><code>Equality and printing</code></a></h3><span class="st checks">Checks today</span></div><pre class="sig"><code>a == b      <span class="fun">print</span>(e)</code></pre><p><code>==</code> and <code>!=</code> apply to scalars only, not to structs, enums, views or <code>str</code>.</p><p>Use <code>match</code> to test an enum. <code>print</code> accepts a payload-free enum. A struct cannot be declared <code>Ordered</code> or <code>Copy</code> today (<code>NX0604</code>).</p><h4>Errors</h4><ul><li><code>NX0404</code>: comparing a struct or enum.</li><li><code>NX0401</code>: printing an enum with a payload.</li></ul><h4>Example</h4><figure class="ex ok"><figcaption><span>Accepted by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">enum</span> <span class="ty">E</span> { a, b }
+
+<span class="kw">fn</span> <span class="fun">f</span>(e: <span class="ty">E</span>) {
+    <span class="fun">print</span>(e)
+}</code></pre></figure><figure class="ex bad"><figcaption><span>Rejected by <code>nex check</code></span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">S</span> { a: <span class="ty">u8</span> }
+
+<span class="kw">fn</span> <span class="fun">f</span>(s: <span class="ty">S</span>) -&gt; <span class="ty">bool</span> {
+    <span class="kw">return</span> s == s
+}</code></pre><pre class="diag"><code><b>error[NX0404]</b>: `==` does not apply to `S`
+ --&gt; main.nex:4:14
+  |
+4 |     return s == s
+  |              ^^</code></pre></figure></section><section class="member"><div class="name"><h3 id="drop-block"><a href="#drop-block"><code>drop block</code></a></h3><span class="st decided">Decided, not built</span></div><pre class="sig"><code><span class="kw">drop</span> { ... }</code></pre><p>A struct&#x27;s cleanup hook, decided and not built.</p><p>See <a href="cleanup.html#drop-block">cleanup</a>. Today the grammar rejects it.</p><h4>Example</h4><figure class="ex unchecked"><figcaption><span>Not checked: <code>nex check</code> may reject this today</span><button type="button" class="copy">Copy</button></figcaption><pre><code><span class="kw">struct</span> <span class="ty">Registration</span> {
+    id: <span class="ty">u64</span>,
+    active: <span class="ty">bool</span>,
+
+    <span class="kw">drop</span> {
+        <span class="kw">if</span> active {
+            <span class="fun">unregister_best_effort</span>(id)
+        }
+    }
+}</code></pre></figure></section>
+<footer>Nex is a draft language. <code>nex check</code> checks programs, and <code>nex build</code> compiles a subset of the language for Windows x86-64, without <code>Buffer</code>, <code>String</code>, floating point, generics or test built-ins. Examples marked accepted or rejected were run through <code>nex check</code> when this page was built.</footer></main>
+<nav class="toc" aria-label="On this page"><p>On this page</p><ul><li><a href="#s-fundamental-types">Fundamental types</a></li><li><a href="#s-diagnostics-on-this-page">Diagnostics on this page</a></li><li><a href="#members">All members</a></li><li><a href="#g-structs">Structs</a><ul><li><a href="#struct-declaration"><code>struct declaration</code></a></li><li><a href="#struct-literal"><code>struct literal</code></a></li><li><a href="#field-default"><code>field default</code></a></li><li><a href="#field-access"><code>field access</code></a></li><li><a href="#methods"><code>methods</code></a></li></ul></li><li><a href="#g-enums">Enums</a><ul><li><a href="#enum-declaration"><code>enum declaration</code></a></li><li><a href="#enum-case-value"><code>enum case value</code></a></li></ul></li><li><a href="#g-matching">Matching</a><ul><li><a href="#match"><code>match</code></a></li><li><a href="#case-pattern"><code>case pattern</code></a></li><li><a href="#catch-all-arm"><code>catch-all arm</code></a></li></ul></li><li><a href="#g-types">Types</a><ul><li><a href="#nominal-type-identity"><code>Nominal type identity</code></a></li><li><a href="#fixed-arrays"><code>Fixed arrays</code></a></li><li><a href="#equality-and-printing"><code>Equality and printing</code></a></li><li><a href="#drop-block"><code>drop block</code></a></li></ul></li></ul></nav>
+</div>
+<script src="search.js"></script><script src="site.js"></script>
+</body></html>

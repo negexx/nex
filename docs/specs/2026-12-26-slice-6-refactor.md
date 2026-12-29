@@ -128,4 +128,4 @@ Earlier rounds compared 3,521 runs and 592 over ownership programs ([performance
 - R4. At the end, in both timing passes, no baseline program is slower by more than its time limit (the larger of 2% and its measured noise floor) or uses more than 1% more peak working set.
 - R5. Each optimization meets its own threshold or is removed.
 - R6. Every scaling test passes with its time and memory bounds unchanged.
-- R7. C++ follows the [C++ standard](../contracts/cpp-style.md). No C++26.
+- R7. C++ follows the [C++ standard](../cpp-style.md). No C++26.

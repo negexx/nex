@@ -14,4 +14,9 @@ CheckRun build_native(const ir::Module& /*module*/, const SourceMap& /*map*/,
     return internal_error("there is no native backend");
 }
 
+CheckRun print_native(const ir::Module& /*module*/, const SourceMap& /*map*/,
+                      const PrintJob& /*job*/) {
+    return internal_error("there is no native backend");
+}
+
 }  // namespace nex

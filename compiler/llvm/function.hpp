@@ -30,6 +30,7 @@ namespace llvm {
 class AllocaInst;
 class BasicBlock;
 class Constant;
+class DISubprogram;
 class Function;
 class LLVMContext;
 class Module;
@@ -38,6 +39,8 @@ class Value;
 }  // namespace llvm
 
 namespace nex::native {
+
+class LineTables;
 
 // Nothing, or the fault of the compiler that stops it.
 using Done = std::expected<void, std::string>;
@@ -59,6 +62,7 @@ struct Program {
     ir::CleanupMemo cleanup;
     std::map<ir::TypeId, llvm::Function*> drops;  // those that something calls
     std::vector<ir::TypeId> undefined_drops;      // those of them that have no body yet
+    LineTables* lines{};                          // of a debug build, else null
 };
 
 // The most bytes of one value and of one constant. Each part of a constant counts where it is
@@ -173,6 +177,8 @@ private:
     [[nodiscard]] Done give_back();
 
     [[nodiscard]] llvm::BasicBlock* new_block(const char* name);
+    // Says where the code that is built from here on comes from.
+    void locate_code(Span span);
     [[nodiscard]] ir::TypeKind kind_of(ir::TypeId type) const;
     [[nodiscard]] ir::TypeKind kind_of(ir::SlotId slot) const;
     [[nodiscard]] ir::TypeId type_of(ir::SlotId slot) const;
@@ -274,6 +280,7 @@ private:
     const ir::Function* from_;
     llvm::Function* into_;
     llvm::IRBuilder<> builder_;
+    llvm::DISubprogram* scope_ = nullptr;  // where there are line tables
     std::vector<llvm::AllocaInst*> slots_;
     std::map<ir::TypeId, llvm::AllocaInst*> temporaries_;
     std::vector<llvm::BasicBlock*> blocks_;

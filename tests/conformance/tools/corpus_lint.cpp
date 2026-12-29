@@ -1,5 +1,5 @@
 // corpus_lint checks corpus layout, headers, coverage and the diagnostic registry.
-// See docs/contracts/conformance-corpus.md. The tool does not parse Nex. Unreadable input throws
+// See docs/contracts.md. The tool does not parse Nex. Unreadable input throws
 // std::runtime_error, which run_cli reports; no other code throws on purpose.
 
 #include "corpus_lint.hpp"

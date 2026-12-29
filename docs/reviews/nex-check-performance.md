@@ -1,6 +1,6 @@
 # `nex check` performance baseline
 
-**Measured on 23 December 2026. The targets are proposed, not agreed.** Compiler code of `main` at `3b1ef7e`, built with clang-cl 23.1.7 Release from a copy of the sources, on a Ryzen 5 5600 pinned to one CPU. Another session was sometimes building on the machine. The programs are generated and repetitive. The generator and runner are in [bench/compiler](../../bench/compiler/); raw rows and the phase instrumentation are not committed.
+**Measured on 23 December 2026. The targets are proposed, not agreed.** Compiler code of `main` at `3b1ef7e`, built with clang-cl 23.1.7 Release from a copy of the sources, on a Ryzen 5 5600 pinned to one CPU. Another session was sometimes building on the machine. The programs are generated and repetitive. The generator and runner are in [bench/compiler](../../bench/compiler); raw rows and the phase instrumentation are not committed.
 
 ## Totals
 

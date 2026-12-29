@@ -1481,7 +1481,7 @@ private:
 void expect_conforms(std::string_view document_text) {
     const fs::path here{std::source_location::current().file_name()};
     const std::ifstream input{here.parent_path().parent_path().parent_path() / "docs" /
-                              "contracts" / "diagnostics.schema.json"};
+                              "diagnostics.schema.json"};
     ASSERT_TRUE(input.is_open());
     std::ostringstream text;
     text << input.rdbuf();

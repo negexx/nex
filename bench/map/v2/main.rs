@@ -51,7 +51,7 @@ impl<const WIDE: bool, const PAIRS: bool, const GROW: usize, const REGION: usize
     type Keep = C;
 }
 
-/// The layout proposed in docs/language/maps.md.
+/// The layout proposed in docs/proposals/api/collections/map.md.
 type Current = DenseOf<false, false, 200, NEVER, 0, u32>;
 /// Dense, entries never copied past 256 KB, no hash kept.
 type Still<const PAIRS: bool, C> = DenseOf<true, PAIRS, 150, BIG, 1024, C>;

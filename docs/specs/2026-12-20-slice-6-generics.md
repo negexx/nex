@@ -27,7 +27,7 @@ A diagnostic on a valid program. One mistake reported twice. A second checker th
 
 ## Constraints
 
-C++23 under the [C++ standard](../contracts/cpp-style.md). No new dependency. Deterministic output. No walk recurses on the input. The quadratic bounds that slice 5 measured for generic calls must not get worse. Builds, tests and `tidy` use at most 3 parallel jobs.
+C++23 under the [C++ standard](../cpp-style.md). No new dependency. Deterministic output. No walk recurses on the input. The quadratic bounds that slice 5 measured for generic calls must not get worse. Builds, tests and `tidy` use at most 3 parallel jobs.
 
 ## Approaches
 
@@ -55,7 +55,7 @@ A constraint is `Copy`, `Ordered` or an interface. A name of anything else in a 
 
 | Constraint | Satisfied by |
 |---|---|
-| `Copy` | The types marked Yes in [copy types](../language/reference.md#copy-types). No struct, since `@derive(Copy)` does not exist yet |
+| `Copy` | The types marked Yes in [copy types](../reference.md#copy-types). No struct, since `@derive(Copy)` does not exist yet |
 | `Ordered` | `i8` to `i64`, `u8` to `u64`, `isize`, `usize`. Not `f32` or `f64`: that is the explicit policy for floats |
 | An interface `I` | A type that declares `I`, by `: I` or by `impl I for` it |
 
@@ -126,7 +126,7 @@ A missing or different method is NX0603, once per method, at the interface name 
 
 ### Built-in types
 
-The built-in table of `nex_names` records the receiver mode and the parameter modes of each method, as the [described signatures](../language/reference.md#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. So this is accepted:
+The built-in table of `nex_names` records the receiver mode and the parameter modes of each method, as the [described signatures](../reference.md#described-signatures) give them: `close` is `take`, `clear`, `try_reserve`, `push_reserved` and `try_push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. So this is accepted:
 
 ```nex
 import std.fs.{File, IoError}
@@ -179,8 +179,8 @@ Two pull requests, each passing the whole gate.
 
 ## Documents and corpus
 
-- Reference: amend [Ordered and Copy constraints](../language/reference.md#ordered-and-copy-constraints), which today lets a struct satisfy `Ordered` by declaring it. Add conformance and its privacy rule, the body rules, results through type parameters, static calls through an interface name, NX0602 for generic types and the instance limit.
-- [Diagnostic codes](../contracts/diagnostic-codes.md): widen NX0302, NX0303, NX0401, NX0404, NX0405, NX0501, NX0601 and NX0602. Add NX0603, NX0604 and NX0605.
+- Reference: amend [Ordered and Copy constraints](../reference.md#ordered-and-copy-constraints), which today lets a struct satisfy `Ordered` by declaring it. Add conformance and its privacy rule, the body rules, results through type parameters, static calls through an interface name, NX0602 for generic types and the instance limit.
+- [Diagnostic codes](../contracts.md#diagnostic-codes): widen NX0302, NX0303, NX0401, NX0404, NX0405, NX0501, NX0601 and NX0602. Add NX0603, NX0604 and NX0605.
 - ADR 0014 records the decisions taken while building. Update the architecture and the roadmap.
 - The corpus runner expects NX06xx. New cases: `min` with `f64`, a satisfied interface constraint, a missing method, conformance by accident, a declared `Ordered`, `File` as `Closable`.
 

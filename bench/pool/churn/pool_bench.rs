@@ -21,7 +21,8 @@ Decision rules, written before any timing.
    the ratio and counted. If more than a quarter of a question's cells are left out, no decision.
  Ratio: geometric mean over cells of candidate / reference. Below 1 the candidate is better.
  Gain: ratio <= 0.95 in time, or <= 0.90 in bytes. Loss: ratio > 1.05, or any cell both 25% and 0.5 ns worse.
- A change to the design in pools.md (`beside`: generation beside the value, one block, per-slot test,
+ A change to the design in docs/proposals/api/allocation/pool.md
+   (`beside`: generation beside the value, one block, per-slot test,
    last freed first, 8-byte IDs) is adopted only with a gain on a target case and no loss on a guard case.
    A tie keeps the simpler design. Among several that pass, the lowest geometric mean of the ratios of
    all its target and guard cases wins; within 2% of it, the one with fewer bytes per live entry.

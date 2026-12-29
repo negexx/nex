@@ -7,62 +7,146 @@
     {
       "id": "nat-build",
       "text": "Native preset finds LLVM 23.1.7 and links",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeTarget\\.|nex_native_wrong_llvm\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:14:08.211Z",
+        "run": "656be057-66a4-414a-9613-959d28e8b68a",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-free",
       "text": "LLVM-free presets build and pass without LLVM",
-      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \".\""
+      "check": "cmake --preset clang-cl-release && cmake --build --preset clang-cl-release -j 4 --target all format-check && ctest --preset clang-cl-release -j 4 -R \".\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:33:30.215Z",
+        "run": "6f3c6827-9b9b-43a6-bdd3-e24b1b831460",
+        "commit": "fca80cc00145827f185425610ea243bf1cf2ffd3",
+        "exit": 0
+      }
     },
     {
       "id": "nat-add",
       "text": "Checked addition runs from a C host and traps on overflow",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"nex_native_add\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:18:23.461Z",
+        "run": "7eecedf4-ed32-497e-be5b-984999d39549",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-cmd",
       "text": "nex build links an exe or lib",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Build|Link)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Build|Link)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:19:34.694Z",
+        "run": "1be74bda-247c-4085-90f1-9906149a732b",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-tests",
       "text": "Package with test blocks builds",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeBuild\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeBuild\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:20:34.891Z",
+        "run": "4ddbf8df-9138-4043-a95e-fe68798b9792",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-emit",
       "text": "Emit forms print deterministically",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeForms\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeForms\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:21:14.587Z",
+        "run": "0fb91bd1-98d5-432c-a0dc-daea316ea491",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-mode",
       "text": "Debug and release behave alike",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Agree|Main)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Agree|Main)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:24:01.107Z",
+        "run": "5f9ee4dd-2d94-4925-bdea-6cc9215915a1",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-layout",
       "text": "Layout matches LLVM and C",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLayout\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeLayout\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:25:06.375Z",
+        "run": "c54d5367-c430-48cb-a82f-89dc87b7b71c",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-agree",
       "text": "Native runs agree with the interpreter",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Corpus|Agree)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:26:58.965Z",
+        "run": "748dd521-7821-45f6-a367-a0a81105fe9e",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-str",
       "text": "Bad str boundary traps range",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeAgree\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:28:22.594Z",
+        "run": "08cdf88d-fc17-48ac-b689-b838d72485f5",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-main",
       "text": "Hosted main statuses and cleanup",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^NativeMain\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:28:49.233Z",
+        "run": "c441e430-cc4b-45a6-a5f5-db56b0ad6c10",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     },
     {
       "id": "nat-scope",
       "text": "Buffer and String reported as unsupported",
-      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Unsupported|Build)\\.\""
+      "check": "cmake --preset clang-cl-native && cmake --build --preset clang-cl-native -j 4 --target all format-check && ctest --preset clang-cl-native -j 4 -R \"^Native(Unsupported|Build)\\.\"",
+      "result": {
+        "status": "passed",
+        "at": "2026-12-28T20:29:17.236Z",
+        "run": "297af518-7f2b-4183-b81d-77d9ab06d185",
+        "commit": "33b488ddaeb7a824acef2e2d98d6e6beed9745e5",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -743,11 +827,15 @@
         "tests/native/main_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "fdbfa108-8c78-4af0-870a-d9b6d967d228",
+      "evidence": "9e8b262 plus review fixes; ctest Native(Agree|Main|Codegen)|BuildCommand 99/99, format-check clean; worker: LLVM-free build and 78/78, tidy clean; ultraflow:reviewer PASS, minors 1,2,3,5 fixed, 4 (untraced release trap cases) open for T24"
     },
     {
       "id": "t22",
@@ -768,11 +856,15 @@
         "tests/unit/build_command_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "low"
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4ed4e3c8-4b44-4da0-ad67-1b97f7a7e749",
+      "evidence": "ec1a6da plus review tests; ctest NativeForms|BuildCommand 20/20, format-check clean, tidy clean on the changed test; worker: LLVM-free BuildCommand passed; ultraflow:reviewer PASS, both minor test gaps closed"
     },
     {
       "id": "t23",
@@ -799,11 +891,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "low"
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "0ca75b2b-d670-4251-be02-cea6d7c11510",
+      "evidence": "ac0958c and 4590ac9; ctest NativeLines|Link|Agree 81/81, format-check clean; worker: Native|BuildCommand 226/226, other non-slow 2808/2808, tidy clean; ultraflow:reviewer FAIL (2 majors) then PASS"
     },
     {
       "id": "t24",
@@ -824,11 +920,15 @@
         "tests/native/CMakeLists.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "54294176-5137-421a-9b2b-4d1e7a100d24",
+      "evidence": "14ce867, e873d09, dabcbd9; ctest ^Native(Corpus|Agree). 72/72 over 1508 cases, format-check clean; 51 accepted programs, 21 built; worker: tidy clean, no native/interpreter divergence; ultraflow:reviewer FAIL (slice 9 half) then PASS, two minors open"
     },
     {
       "id": "t25",
@@ -853,11 +953,15 @@
         ".claude/CLAUDE.md"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "42cc8b3e-ce74-4568-827a-8a0d0fb27afc",
+      "evidence": "d21f3e3 plus docs-only 98f13b3 and a follow-up; recorded check exit 0 (3161/3161 LLVM-free, 3432/3432 native, format-check, tidy, library-only build), run before the docs-only commits; doc review FAIL then PASS by ultraflow:reviewer"
     }
   ],
   "events": [
@@ -1454,8 +1558,329 @@
       "action": "done",
       "key": "t20",
       "note": "gate on fb78deb: LLVM-free and native build + format-check, ctest 3100/3100 and 3299/3299 passed, tidy of both clean (exit 0); ADR 0029 reviewed by ultraflow:reviewer, 2 majors and minors fixed in fb78deb"
+    },
+    {
+      "at": "2026-12-27T23:28:55.819Z",
+      "action": "start",
+      "key": "t21"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T00:17:44.266Z",
+      "key": "t21",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T00:19:43.393Z",
+      "action": "done",
+      "key": "t21",
+      "note": "9e8b262 plus review fixes; ctest Native(Agree|Main|Codegen)|BuildCommand 99/99, format-check clean; worker: LLVM-free build and 78/78, tidy clean; ultraflow:reviewer PASS, minors 1,2,3,5 fixed, 4 (untraced release trap cases) open for T24"
+    },
+    {
+      "at": "2026-12-28T06:28:39.235Z",
+      "action": "start",
+      "key": "t22"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T07:09:22.699Z",
+      "key": "t22",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T07:10:31.379Z",
+      "action": "done",
+      "key": "t22",
+      "note": "ec1a6da plus review tests; ctest NativeForms|BuildCommand 20/20, format-check clean, tidy clean on the changed test; worker: LLVM-free BuildCommand passed; ultraflow:reviewer PASS, both minor test gaps closed"
+    },
+    {
+      "at": "2026-12-28T07:21:40.520Z",
+      "action": "start",
+      "key": "t23"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T08:23:08.186Z",
+      "key": "t23",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T08:23:12.221Z",
+      "action": "done",
+      "key": "t23",
+      "note": "ac0958c and 4590ac9; ctest NativeLines|Link|Agree 81/81, format-check clean; worker: Native|BuildCommand 226/226, other non-slow 2808/2808, tidy clean; ultraflow:reviewer FAIL (2 majors) then PASS"
+    },
+    {
+      "at": "2026-12-28T10:33:42.894Z",
+      "action": "start",
+      "key": "t24"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T11:52:47.427Z",
+      "key": "t24",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T11:52:51.648Z",
+      "action": "done",
+      "key": "t24",
+      "note": "14ce867, e873d09, dabcbd9; ctest ^Native(Corpus|Agree). 72/72 over 1508 cases, format-check clean; 51 accepted programs, 21 built; worker: tidy clean, no native/interpreter divergence; ultraflow:reviewer FAIL (slice 9 half) then PASS, two minors open"
+    },
+    {
+      "at": "2026-12-28T12:01:37.286Z",
+      "action": "start",
+      "key": "t25"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-28T14:48:39.388Z",
+      "key": "t25",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-28T14:50:16.021Z",
+      "action": "done",
+      "key": "t25",
+      "note": "d21f3e3 plus docs-only 98f13b3 and a follow-up; recorded check exit 0 (3161/3161 LLVM-free, 3432/3432 native, format-check, tidy, library-only build), run before the docs-only commits; doc review FAIL then PASS by ultraflow:reviewer"
+    },
+    {
+      "action": "verify",
+      "key": "nat-build",
+      "at": "2026-12-28T14:51:08.734Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T14:55:01.904Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-add",
+      "at": "2026-12-28T14:55:29.481Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-cmd",
+      "at": "2026-12-28T14:56:04.775Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-tests",
+      "at": "2026-12-28T14:56:34.950Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-emit",
+      "at": "2026-12-28T14:56:55.839Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-mode",
+      "at": "2026-12-28T14:58:28.727Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-layout",
+      "at": "2026-12-28T14:58:48.197Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-agree",
+      "at": "2026-12-28T15:00:07.230Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-str",
+      "at": "2026-12-28T15:01:16.998Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-main",
+      "at": "2026-12-28T15:01:41.291Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-scope",
+      "at": "2026-12-28T15:02:03.684Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-28T15:24:38.579Z",
+      "action": "decision",
+      "note": "Owner, 28 December 2026: after the counterexample review, a program reserves 8 MiB of stack; @export(C) is reported as NX1001 in a build, not ignored. Very large local values can still pass the stack."
+    },
+    {
+      "action": "verify",
+      "key": "nat-build",
+      "at": "2026-12-28T17:58:01.356Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T18:00:26.140Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-add",
+      "at": "2026-12-28T18:00:43.753Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-cmd",
+      "at": "2026-12-28T18:01:06.864Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-tests",
+      "at": "2026-12-28T18:01:28.430Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-emit",
+      "at": "2026-12-28T18:01:45.230Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-mode",
+      "at": "2026-12-28T18:03:01.485Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-layout",
+      "at": "2026-12-28T18:03:19.224Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-agree",
+      "at": "2026-12-28T18:04:34.301Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-str",
+      "at": "2026-12-28T18:05:45.389Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-main",
+      "at": "2026-12-28T18:06:06.081Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-scope",
+      "at": "2026-12-28T18:06:27.567Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-build",
+      "at": "2026-12-28T20:14:08.211Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T20:17:31.962Z",
+      "note": "failed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-add",
+      "at": "2026-12-28T20:18:23.461Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-cmd",
+      "at": "2026-12-28T20:19:34.694Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-tests",
+      "at": "2026-12-28T20:20:34.891Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-emit",
+      "at": "2026-12-28T20:21:14.587Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-mode",
+      "at": "2026-12-28T20:24:01.107Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-layout",
+      "at": "2026-12-28T20:25:06.375Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-agree",
+      "at": "2026-12-28T20:26:58.965Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-str",
+      "at": "2026-12-28T20:28:22.594Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-main",
+      "at": "2026-12-28T20:28:49.233Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-scope",
+      "at": "2026-12-28T20:29:17.236Z",
+      "note": "passed"
+    },
+    {
+      "action": "verify",
+      "key": "nat-free",
+      "at": "2026-12-28T20:33:30.215Z",
+      "note": "passed"
+    },
+    {
+      "at": "2026-12-28T20:33:55.595Z",
+      "action": "review",
+      "note": "branch-reviewer (opus) on full merge-base diff at 2b3e6b6: PASS, 3 minors fixed in 33b488d; reviewer passed that commit (1 minor left: stack test matches a number prefix). Gate at 33b488d under RemoteSigned, excluding NexFrontendMeasure.WrapperPassesAPathWithSpaces: LLVM-free 3161/3161, native 3435/3435 (some skipped), format-check, tidy both builds, library-only build. 11 criteria verified under that policy; nat-free verified with owner approval in the PowerShell tool, whose process has Bypass (fails on that test under RemoteSigned). Risks: ADRs 0027-0029 proposed; kill during replacement can leave mismatched pair and .old; huge local arrays can exceed 8 MiB and are slow under --release; -o can write a .nex-named file into the source root. Rollback: revert the merge; nex check does not use the native backend."
     }
   ],
   "challengeRequired": true,
-  "approved": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26"
+  "approved": "Owner approved the spec, the full 25-task plan and local commits (no push, no PR) on 2026-12-26",
+  "branchReview": "PASS",
+  "counterexamples": "About 200 programs by an independent reviewer before the final fixes: no miscompilation, wrong trap, wrong cleanup order or source overwrite. Found: about 1 MB of locals crashed a debug build (fixed, 8 MiB reserve) and @export was ignored (fixed, NX1001 in a build), both with tests that failed first. Not re-run after those fixes.",
+  "reviewedCommit": "76371e010aae9e9730be1f478605fd56506c82bd",
+  "review": "branch-reviewer (opus) on full merge-base diff at 2b3e6b6: PASS, 3 minors fixed in 33b488d; reviewer passed that commit (1 minor left: stack test matches a number prefix). Gate at 33b488d under RemoteSigned, excluding NexFrontendMeasure.WrapperPassesAPathWithSpaces: LLVM-free 3161/3161, native 3435/3435 (some skipped), format-check, tidy both builds, library-only build. 11 criteria verified under that policy; nat-free verified with owner approval in the PowerShell tool, whose process has Bypass (fails on that test under RemoteSigned). Risks: ADRs 0027-0029 proposed; kill during replacement can leave mismatched pair and .old; huge local arrays can exceed 8 MiB and are slow under --release; -o can write a .nex-named file into the source root. Rollback: revert the merge; nex check does not use the native backend."
 }

@@ -1,5 +1,5 @@
-// JSON rendering of diagnostics: the document that docs/contracts/diagnostics-json.md and
-// docs/contracts/diagnostics.schema.json describe. Pure: it reads the map and the diagnostics and
+// JSON rendering of diagnostics: the document that docs/contracts.md and
+// docs/diagnostics.schema.json describe. Pure: it reads the map and the diagnostics and
 // returns text.
 #pragma once
 

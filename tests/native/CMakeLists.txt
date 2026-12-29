@@ -69,6 +69,20 @@ add_dependencies(native_agree_test native_runner)
 # A run that does not end is ended after 30 seconds, so a test that passes stays far below this.
 gtest_discover_tests(native_agree_test PROPERTIES TIMEOUT 300)
 
+# Every program of the conformance corpus that the checker accepts, as native code or as what the
+# backend does not build. nex_cli reads the packages.
+add_executable(native_corpus_test corpus_test.cpp harness.cpp $<TARGET_OBJECTS:nex_scripted_rt>)
+target_include_directories(native_corpus_test PRIVATE "${PROJECT_SOURCE_DIR}"
+    "${PROJECT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(native_corpus_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_LINK_OPTIONS=\"${nex_link_options_file}\""
+    "NEX_NATIVE_RUNNER=\"$<TARGET_FILE:native_runner>\"")
+target_link_libraries(native_corpus_test PRIVATE nex_native_image nex_cli nex_llvm nex_lower
+    nex_options GTest::gtest_main)
+add_dependencies(native_corpus_test native_runner)
+gtest_discover_tests(native_corpus_test PROPERTIES TIMEOUT 300)
+
 # An LLVM of another version stops the configure step, although the right one is on PATH.
 add_test(NAME nex_native_wrong_llvm COMMAND ${CMAKE_COMMAND} --fresh
     -S "${CMAKE_CURRENT_SOURCE_DIR}/wrong_llvm" -B "${CMAKE_CURRENT_BINARY_DIR}/wrong_llvm"
@@ -226,7 +240,7 @@ target_compile_definitions(native_main_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     "NEX_NATIVE_SCRIPTED=\"$<TARGET_OBJECTS:nex_scripted_rt>\"")
 target_link_libraries(native_main_test PRIVATE nex_native_image nex_cli nex_llvm nex_lower
     nex_options GTest::gtest_main)
-add_dependencies(native_main_test nex_rt nex_scripted_rt)
+add_dependencies(native_main_test nex nex_rt nex_scripted_rt)
 gtest_discover_tests(native_main_test PROPERTIES TIMEOUT 300)
 
 # nex build as a process, and a C program that is linked with a library that it makes.
@@ -239,7 +253,33 @@ target_compile_options(native_build_test PRIVATE /FIwindows.h)
 target_compile_definitions(native_build_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
     "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
     "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\""
-    "NEX_NATIVE_LIB_HOST=\"$<TARGET_OBJECTS:nex_lib_host>\"")
+    "NEX_NATIVE_LIB_HOST=\"$<TARGET_OBJECTS:nex_lib_host>\""
+    "NEX_NATIVE_READOBJ=\"${NEX_READOBJ_PROGRAM}\"")
 target_link_libraries(native_build_test PRIVATE nex_cli nex_options GTest::gtest_main)
 add_dependencies(native_build_test nex nex_rt nex_lib_host)
 gtest_discover_tests(native_build_test PROPERTIES TIMEOUT 300)
+
+# nex build --emit as a process: each form is printed, and nothing is linked or written.
+add_executable(native_forms_test emit_forms_test.cpp)
+target_include_directories(native_forms_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(native_forms_test PRIVATE "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\"")
+target_link_libraries(native_forms_test PRIVATE nex_cli nex_options GTest::gtest_main)
+add_dependencies(native_forms_test nex)
+gtest_discover_tests(native_forms_test PROPERTIES TIMEOUT 300)
+
+# The line tables and the PDB of a debug build, read with the tools of the pinned LLVM.
+unset(NEX_PDBUTIL_PROGRAM CACHE)
+find_program(NEX_PDBUTIL_PROGRAM NAMES llvm-pdbutil PATHS "${LLVM_TOOLS_BINARY_DIR}"
+    NO_DEFAULT_PATH REQUIRED)
+add_executable(native_lines_test lines_test.cpp)
+target_include_directories(native_lines_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_lines_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_lines_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\""
+    "NEX_NATIVE_PDBUTIL=\"${NEX_PDBUTIL_PROGRAM}\""
+    "NEX_NATIVE_READOBJ=\"${NEX_READOBJ_PROGRAM}\"")
+target_link_libraries(native_lines_test PRIVATE nex_cli nex_options GTest::gtest_main)
+add_dependencies(native_lines_test nex nex_rt)
+gtest_discover_tests(native_lines_test PROPERTIES TIMEOUT 300)

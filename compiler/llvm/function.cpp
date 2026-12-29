@@ -2,6 +2,7 @@
 
 #include "ir/ir.hpp"
 #include "ir/layout.hpp"
+#include "llvm/lines.hpp"
 #include "llvm/symbols.hpp"
 
 #include <llvm-c/Core.h>
@@ -200,6 +201,9 @@ Done FunctionEmitter::run() {
     if (const Done done = add_entry(); !done) {
         return fault_in(*from_, done.error());
     }
+    if (program_->lines != nullptr) {
+        scope_ = program_->lines->describe(*into_, from_->name, from_->span);
+    }
     for (const auto& [block, into] : std::views::zip(from_->blocks, blocks_)) {
         builder_.SetInsertPoint(into);
         if (const Done done = lower(block); !done) {
@@ -260,6 +264,12 @@ Done FunctionEmitter::take_parameters() {
 
 llvm::BasicBlock* FunctionEmitter::new_block(const char* name) {
     return llvm::BasicBlock::Create(builder_.getContext(), name, into_);
+}
+
+void FunctionEmitter::locate_code(Span span) {
+    if (scope_ != nullptr) {
+        builder_.SetCurrentDebugLocation(program_->lines->at(scope_, span));
+    }
 }
 
 // ----- Slots -----
@@ -358,12 +368,14 @@ Done FunctionEmitter::lower(const ir::Block& block) {
             return done;
         }
     }
+    locate_code(block.terminator_span);
     return finish(block.terminator);
 }
 
 Done FunctionEmitter::lower(const ir::Instruction& instruction) {
     span_ = instruction.span;
     site_ = nullptr;
+    locate_code(instruction.span);
     return std::visit(
         [&](const auto& data) -> Done {
             if constexpr (requires { this->lower(data); }) {
