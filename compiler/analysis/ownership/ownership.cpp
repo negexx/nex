@@ -6,10 +6,12 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/modes.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/loans.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/mutability.hpp"
 #include "analysis/ownership/roots.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "names/package.hpp"
 #include "names/resolution.hpp"
@@ -34,11 +36,9 @@ namespace {
 
 using Place = std::pair<std::uint32_t, std::uint32_t>;
 
-[[nodiscard]] constexpr Place place(Span at) noexcept { return {at.begin, at.end}; }
-
 // Where the access is that the violation refuses, which it may report at the operand around it.
 [[nodiscard]] Place access_of(const detail::Violation& violation) {
-    return place(violation.access.value_or(violation.at));
+    return detail::span_key(violation.access.value_or(violation.at));
 }
 
 // Drops the violations whose access is one of the places.
@@ -75,20 +75,22 @@ constexpr std::size_t kMovesPastLimit = 256;
                                            const names::Resolution& resolution,
                                            const Analysis& analysis, detail::ViewTypes views,
                                            std::size_t limit, detail::Classify classify) {
-    std::vector<detail::Violation> mutations = detail::check_mutability(graph, analysis);
+    // For all the checkers below, which refer to it.
+    const detail::GraphFacts facts = detail::facts_of(graph);
+    std::vector<detail::Violation> mutations = detail::check_mutability(graph, analysis, facts);
     // All of them, so that one which is dropped below is not counted as left out.
-    detail::Loans checker{graph, analysis, resolution, classify};
+    detail::Loans checker{graph, analysis, resolution, facts, classify};
     std::vector<detail::Violation> loans = checker.conflicts();
     if (mutations.empty() && loans.empty()) {
-        return detail::check_moves(graph, resolution, limit, views);
+        return detail::check_moves(graph, facts, resolution, limit, views);
     }
     detail::Findings found = detail::check_moves(
-        graph, resolution, moves_to_find(limit, mutations.size() + loans.size()), views);
+        graph, facts, resolution, moves_to_find(limit, mutations.size() + loans.size()), views);
 
     // From the first in rank to the last. What is refused for itself is known past the limit too,
     // so none of it is counted beside another report of its access. The loans have one report for
     // each access already.
-    std::set<Place> taken{std::from_range, found.refused | std::views::transform(place)};
+    std::set<Place> taken{std::from_range, found.refused | std::views::transform(detail::span_key)};
     drop_at(mutations, taken);
     drop_at(loans, taken);
     taken = {std::from_range, mutations | std::views::transform(access_of)};

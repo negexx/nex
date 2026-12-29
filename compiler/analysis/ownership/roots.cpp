@@ -30,10 +30,6 @@ using flow::TempId;
     return is_shared_view(kind) || kind == TypeKind::view_mut;
 }
 
-[[nodiscard]] bool through_element(const Place& place) noexcept {
-    return !place.projections.empty() && place.projections.front().kind == ProjectionKind::element;
-}
-
 }  // namespace
 
 // ----- The field paths -----

@@ -5,7 +5,7 @@
 #pragma once
 
 #include "analysis/flow/graph.hpp"
-#include "analysis/ownership/moves.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/places.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "support/rows.hpp"

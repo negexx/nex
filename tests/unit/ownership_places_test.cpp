@@ -4,6 +4,7 @@
 // expected code, place and text is written from them by hand.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
@@ -528,6 +529,28 @@ TEST(OwnershipPlaces, TheLimitCountsBothKindsInSourceOrder) {
     EXPECT_EQ(
         found_in(kProgram, 2),
         (Founds{all[0], all[1], note(5, "pair.second", "2 further errors were not reported")}));
+}
+
+// The use and the refused `?` begin at one byte, and the `?` ends one later. The use comes first,
+// and the note has the whole span of the first that is left out.
+TEST(OwnershipPlaces, TheNoteHasTheWholeSpanOfAMoveThatBeginsWithAUse) {
+    constexpr std::string_view kProgram{R"(fn f(take holder: Holder, pair: Pair) throws(IoError) {
+    keep(pair.first)
+    keep(holder)
+    let file = holder.result?
+})"};
+    const Found first = partial(2, "pair.first", kField);
+    const Found use = used(4, "holder.result", "holder");
+    const Found refused = partial(4, "holder.result?", kPayload);
+    const auto note = [](std::string_view at, std::string_view message) {
+        return Found{
+            .line = 4, .at = std::string{at}, .code = "NX0105", .message = std::string{message}};
+    };
+    EXPECT_EQ(found_in(kProgram), (Founds{first, use, refused}));
+    EXPECT_EQ(found_in(kProgram, 1),
+              (Founds{first, note("holder.result", "2 further errors were not reported")}));
+    EXPECT_EQ(found_in(kProgram, 2),
+              (Founds{first, use, note("holder.result?", "1 further error was not reported")}));
 }
 
 // ----- With what is not mutable -----

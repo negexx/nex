@@ -6,10 +6,11 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
-#include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
-#include "analysis/ownership/moves.hpp"
+#include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/roots.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "frontend/syntax.hpp"
 #include "support/source_map.hpp"
 
@@ -20,7 +21,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -46,10 +46,6 @@ using Refusal = std::optional<std::string>;
 
 [[nodiscard]] Refusal refused(std::string_view why) { return std::string{why}; }
 
-[[nodiscard]] bool through_element(const Place& place) noexcept {
-    return !place.projections.empty() && place.projections.front().kind == ProjectionKind::element;
-}
-
 // What is done with a part of a ViewMut: something that is allowed, and something that is not.
 struct Uses {
     bool allowed{};
@@ -58,15 +54,15 @@ struct Uses {
 
 class Checker {
 public:
-    Checker(const flow::Graph& graph, const Analysis& analysis)
+    Checker(const flow::Graph& graph, const Analysis& analysis, const GraphFacts& facts)
         : graph_{graph}, analysis_{analysis}, reads_(graph.temps.size()),
-          ranges_(graph.temps.size()), uses_(graph.temps.size()), reached_{flow::reachable(graph)},
+          ranges_(graph.temps.size()), uses_(graph.temps.size()), reached_{facts.reached},
           joined_(graph.locals.size()) {
         for (std::size_t block = 0; block < graph.blocks.size(); ++block) {
             for (const flow::Instruction& instruction : graph.blocks[block].instructions) {
                 const auto* init = std::get_if<flow::Init>(&instruction.data);
                 // What an arm that is reached gives to a join.
-                if (init != nullptr && init->value && reached_[block] &&
+                if (init != nullptr && init->value && reached_.get()[block] &&
                     graph.locals[init->local.index].kind == LocalKind::join) {
                     joined_[init->local.index].push_back(*init->value);
                 }
@@ -82,7 +78,7 @@ public:
     [[nodiscard]] std::vector<Violation> run() {
         const std::vector<flow::Block>& blocks = graph_.get().blocks;
         for (std::size_t block = 0; block < blocks.size(); ++block) {
-            if (!reached_[block]) {
+            if (!reached_.get()[block]) {
                 continue;
             }
             for (const flow::Instruction& instruction : blocks[block].instructions) {
@@ -94,9 +90,7 @@ public:
             }
         }
         report_parts();
-        const auto at = [](const Violation& violation) {
-            return std::tuple{violation.at.begin, violation.at.end};
-        };
+        const auto at = [](const Violation& violation) { return span_key(violation.at); };
         std::ranges::stable_sort(found_, {}, at);
         const auto repeated = std::ranges::unique(found_, {}, at);
         found_.erase(repeated.begin(), repeated.end());
@@ -116,9 +110,7 @@ private:
         return analysis_.get().types.get(type).kind;
     }
 
-    [[nodiscard]] bool is_shared(TypeRef type) const {
-        return kind_of(type) == TypeKind::view || kind_of(type) == TypeKind::str;
-    }
+    [[nodiscard]] bool is_shared(TypeRef type) const { return is_shared_view(kind_of(type)); }
 
     // The read that made a loan.
     [[nodiscard]] const flow::Read* loan(TempId id) const {
@@ -439,7 +431,7 @@ private:
     void report_parts() {
         const std::vector<flow::Block>& blocks = graph_.get().blocks;
         for (std::size_t block = 0; block < blocks.size(); ++block) {
-            if (!reached_[block]) {
+            if (!reached_.get()[block]) {
                 continue;
             }
             for (const flow::Instruction& instruction : blocks[block].instructions) {
@@ -460,15 +452,16 @@ private:
     std::vector<const flow::Read*> reads_;      // by TempId: the read that defines it
     std::vector<const flow::Subview*> ranges_;  // by TempId: the range that defines it
     std::vector<Uses> uses_;                    // by TempId of a part
-    std::vector<bool> reached_;                 // by block
-    std::vector<std::vector<TempId>> joined_;   // by LocalId of a join: what is given to it
+    std::reference_wrapper<const std::vector<bool>> reached_;  // by block
+    std::vector<std::vector<TempId>> joined_;  // by LocalId of a join: what is given to it
     std::vector<Violation> found_;
 };
 
 }  // namespace
 
-std::vector<Violation> check_mutability(const flow::Graph& graph, const Analysis& analysis) {
-    return Checker{graph, analysis}.run();
+std::vector<Violation> check_mutability(const flow::Graph& graph, const Analysis& analysis,
+                                        const GraphFacts& facts) {
+    return Checker{graph, analysis, facts}.run();
 }
 
 }  // namespace nex::analysis::ownership::detail
