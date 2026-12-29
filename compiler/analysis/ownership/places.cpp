@@ -3,7 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/flow/graph.hpp"
-#include "analysis/ownership/moves.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "frontend/syntax.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"

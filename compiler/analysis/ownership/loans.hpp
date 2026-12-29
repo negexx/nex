@@ -7,8 +7,8 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/holders.hpp"
-#include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"

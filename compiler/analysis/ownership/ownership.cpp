@@ -6,6 +6,7 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/modes.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/loans.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/mutability.hpp"

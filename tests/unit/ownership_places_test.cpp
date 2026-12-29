@@ -4,6 +4,7 @@
 // expected code, place and text is written from them by hand.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"

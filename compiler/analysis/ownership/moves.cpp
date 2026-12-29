@@ -9,6 +9,7 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/events.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"
@@ -482,14 +483,6 @@ private:
         }
     }
     return items;
-}
-
-// Counts a violation that there is no room for, and keeps the place of the first.
-void leave_out(Findings& findings, Span at) {
-    ++findings.left_out;
-    if (!findings.first_left_out || at.begin < findings.first_left_out->begin) {
-        findings.first_left_out = at;
-    }
 }
 
 }  // namespace

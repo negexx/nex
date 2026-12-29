@@ -5,7 +5,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
-#include "analysis/ownership/moves.hpp"
+#include "analysis/ownership/findings.hpp"
 
 #include <vector>
 

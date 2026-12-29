@@ -9,7 +9,7 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
-#include "analysis/ownership/moves.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "frontend/syntax.hpp"
 #include "support/source_map.hpp"
 
