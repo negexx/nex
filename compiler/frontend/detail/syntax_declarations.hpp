@@ -350,13 +350,16 @@ struct PayloadTypeTag;
 using PayloadTypeKind = ListKind<PayloadTypeTag, TypeIdCodec>;
 using PayloadTypeListId = ListId<PayloadTypeKind>;
 
-// enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
+// enum_case = IDENT [ "(" ( "from" type | type { "," type } ) [ "," ] ")" ]
 struct EnumCase {
     Span name;
     PayloadTypeListId payload;
+    bool from{};  // ? wraps an error of the one payload type into this case (ADR 0044)
 };
 
-// An enum case without its file, which is the tree's.
+// An enum case without its file, which is the tree's. So that `from` costs no byte, it is the top
+// bit of the stored payload count: a source is under 4 GiB and each payload type takes two bytes of
+// it with its separator, so no count reaches that bit.
 struct LocalEnumCase {
     LocalSpan name;
     PayloadTypeListId payload;
@@ -366,12 +369,21 @@ struct EnumCaseCodec {
     using Local = LocalEnumCase;
     using Value = EnumCase;
 
+    static constexpr std::uint32_t kFromBit = std::uint32_t{1} << 31U;
+
     [[nodiscard]] static constexpr Local encode(const EnumCase& enum_case) noexcept {
-        return Local{.name = SpanCodec::encode(enum_case.name), .payload = enum_case.payload};
+        PayloadTypeListId payload = enum_case.payload;
+        if (enum_case.from) {
+            payload.count |= kFromBit;
+        }
+        return Local{.name = SpanCodec::encode(enum_case.name), .payload = payload};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.name = SpanCodec::decode(local.name, file), .payload = local.payload};
+        return Value{
+            .name = SpanCodec::decode(local.name, file),
+            .payload = {.first = local.payload.first, .count = local.payload.count & ~kFromBit},
+            .from = (local.payload.count & kFromBit) != 0};
     }
 };
 

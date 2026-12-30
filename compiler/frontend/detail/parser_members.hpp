@@ -216,15 +216,20 @@ inline Parsed<DeclId> Parser::parse_enum(std::uint32_t begin, bool pub) {
     return tree_.add(DeclNode{.span = range_from(begin), .data = id});
 }
 
-// enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
+// enum_case = IDENT [ "(" ( "from" type | type { "," type } ) [ "," ] ")" ]
 inline Parsed<EnumCase> Parser::parse_enum_case() {
     const Parsed<Token> name = expect_name();
     if (!name) {
         return stop();
     }
     PayloadTypeListId payload;
+    bool from = false;
     if (cursor_.peek().kind == Kind::l_paren) {
         cursor_.advance();
+        from = cursor_.peek().kind == Kind::kw_from;
+        if (from) {
+            cursor_.advance();
+        }
         Gathered<TypeId> types{scratch_types_};
         while (true) {
             const Parsed<TypeId> type = parse_type();
@@ -239,13 +244,16 @@ inline Parsed<EnumCase> Parser::parse_enum_case() {
             if (cursor_.peek().kind == Kind::r_paren) {
                 break;
             }
+            if (from) {
+                break;  // a second payload: `)` was expected
+            }
         }
-        if (!expect(Kind::r_paren, "`,` or `)`")) {
+        if (!expect(Kind::r_paren, from ? "`)`" : "`,` or `)`")) {
             return stop();
         }
         payload = tree_.add_list<PayloadTypeKind>(types.elements());
     }
-    return EnumCase{.name = token_span(*name), .payload = payload};
+    return EnumCase{.name = token_span(*name), .payload = payload, .from = from};
 }
 
 // interface_decl = [ "pub" ] "interface" IDENT "{" [ method_sig { list_sep method_sig }

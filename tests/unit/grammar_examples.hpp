@@ -218,6 +218,7 @@ namespace examples {
         parser_row(Production::field, struct_member, "pub count: usize = 0"),
         parser_row(Production::enum_body, module, "enum E { a, b(u8), pub take fn close() { } }"),
         parser_row(Production::enum_case, enum_case, "found(UserId, u8,)"),
+        parser_row(Production::enum_case, enum_case, "io(from IoError,)"),
         parser_row(Production::interface_decl, module,
                    "pub interface Closable {\n    take fn close() throws(IoError)\n}"),
         parser_row(Production::impl_decl, module,

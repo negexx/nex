@@ -625,6 +625,9 @@ private:
             if (!claim(payload_types_used_, enum_case.payload, group.owner, group.span.begin)) {
                 continue;
             }
+            if (enum_case.from && tree().list(enum_case.payload).size() != 1) {
+                report(group.owner, enum_case.name.begin, "is marked `from` and has no one type");
+            }
             for (const TypeId payload : tree().list(enum_case.payload)) {
                 node_child(group, payload);
             }
@@ -2033,6 +2036,10 @@ void digest_data(Digest& hash, const SyntaxTree& tree, nex::EnumId id, std::vect
         hash.span(enum_case.name);
         const std::span<const TypeId> types = tree.list(enum_case.payload);
         hash.number(types.size());
+        // Hashed only where it is written, so that an enum without `from` keeps its digest.
+        if (enum_case.from) {
+            hash.number(1U);
+        }
         payloads.insert(payloads.end(), types.begin(), types.end());
     }
     // The methods are hashed where there are some, so that an enum without them keeps its digest.

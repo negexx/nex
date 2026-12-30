@@ -189,6 +189,81 @@ TEST(AnalysisResults, AnExplicitResultPropagates) {
                  {.function = "fn f() -> Result<u8, E> { throw .bad }", .code = "NX0503"}});
 }
 
+// ----- Conversion through a `from` case (ADR 0044) -----
+
+constexpr std::string_view kFrom{
+    "enum Io { failed }\n"
+    "enum Parse { bad(u8) }\n"
+    "enum Load { io(from Io), parse(from Parse), other(u16) }\n"
+    "enum Top { load(from Load) }\n"
+    "enum Plain { io(Io) }\n"
+    "enum Boxed<T> { io(from Io), value(T) }\n"
+    "fn open() -> u8 throws(Io) { return 0 }\n"
+    "fn parse() -> Result<u8, Parse> { return .ok(1) }\n"
+    "fn pass<X>(take x: X) -> Result<u8, X> { return .err(x) }\n"
+    "fn keep<T, X>(take t: T, take x: X) -> Result<T, X> { return .ok(t) }\n"
+    "fn make<X>() -> Result<u8, X> { return make() }\n"};
+
+TEST(AnalysisResults, AnErrorIsWrappedByTheFromCaseThatTakesIt) {
+    expect_rows(
+        {{.function = "fn f() throws(Load) {\n_ = open()?\n_ = parse()?\n}", .code = ""},
+         {.function = "fn f() -> Result<u8, Load> {\n_ = parse()?\nreturn .ok(open()?)\n}",
+          .code = ""},
+         {.function = "fn f() throws(Boxed<u8>) { _ = open()? }", .code = ""},
+         // One step only.
+         {.function = "fn f() throws(Top) { _ = open()? }", .code = "NX0502"},
+         // A case that is not marked takes nothing.
+         {.function = "fn f() throws(Plain) { _ = open()? }", .code = "NX0502"},
+         {.function = "fn f(r: Result<u8, u16>) throws(Load) { _ = r? }", .code = "NX0502"},
+         // Only ? converts.
+         {.function = "fn f(take x: Io) throws(Load) { throw x }", .code = "NX0503"},
+         {.function = "fn f(take x: Io) -> Result<u8, Load> { return .err(x) }", .code = "NX0401"},
+         // A type parameter matches only itself.
+         {.function = "fn f<X>(r: Result<u8, X>) throws(Load) { _ = r? }", .code = "NX0502"},
+         {.function = "fn f<X>(r: Result<u8, Io>) throws(X) { _ = r? }", .code = "NX0502"},
+         {.function = "fn f<X>(r: Result<u8, X>) throws(X) { _ = r? }", .code = ""}},
+        kFrom);
+}
+
+// The arguments of a generic operand fix its error, which is then wrapped; an error that they do
+// not fix is the one of the function.
+TEST(AnalysisResults, AGenericOperandIsWrappedByWhatItsArgumentsFix) {
+    expect_rows(
+        {{.function = "fn f(take x: Io) throws(Load) {\nlet n: u8 = pass(x)?\n}", .code = ""},
+         {.function = "fn f(take x: Io) throws(Load) { _ = pass(x)? }", .code = ""},
+         {.function = "fn f(take x: Io) throws(Load) {\nlet n: u64 = keep(1, x)?\n}", .code = ""},
+         {.function = "fn f(take x: Io) -> Result<u64, Load> {\nreturn .ok(keep(1, x)?)\n}",
+          .code = ""},
+         {.function = "fn f() throws(Load) {\nlet n: u8 = make()?\n}", .code = ""},
+         {.function = "fn f(x: u16) throws(Load) {\nlet n: u8 = pass(x)?\n}", .code = "NX0502"}},
+        kFrom);
+}
+
+TEST(AnalysisResults, AWrappedErrorLeavesTheSuccessAsTheValue) {
+    const Typed typed =
+        checked_main(std::format("{}fn f() throws(Load) {{\nlet x = open()?\n}}\n", kFrom));
+    EXPECT_EQ(reported(typed), std::vector<Reported>{});
+    EXPECT_EQ(types_of(typed, "open()?"), std::vector<std::string>{"u8"});
+}
+
+TEST(AnalysisResults, AnErrorThatNoFromCaseTakesSaysHowToTakeIt) {
+    const auto message = [](std::string_view function) {
+        const Typed typed = checked_main(std::format("{}{}\n", kFrom, function));
+        EXPECT_EQ(typed.analysis.diagnostics.size(), 1U);
+        return typed.analysis.diagnostics.empty() ? std::string{}
+                                                  : typed.analysis.diagnostics.front().message;
+    };
+    EXPECT_EQ(message("fn f() throws(Plain) { _ = open()? }"),
+              "the error is `Io`, and the function returns `Plain`: no `from` case takes it; mark "
+              "a case `(from Io)` in `Plain`, or write `catch |e| { throw .case(e) }`");
+    EXPECT_EQ(message("fn f() -> Result<u8, Plain> { return .ok(open()?) }"),
+              "the error is `Io`, and the function returns `Plain`: no `from` case takes it; mark "
+              "a case `(from Io)` in `Plain`, or write `catch |e| { return .err(.case(e)) }`");
+    // What is no enum can have no case.
+    EXPECT_EQ(message("fn f(r: Result<u8, Io>) throws(u8) { _ = r? }"),
+              "the error is `Io`, and the function returns `u8`");
+}
+
 TEST(AnalysisResults, ThePropagatedValueIsTheSuccess) {
     const Typed typed =
         checked_main(std::format("{}fn f() throws(E) {{\nlet x = g()?\nv()?\n}}\n", kDecls));

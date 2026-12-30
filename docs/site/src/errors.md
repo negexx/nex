@@ -20,7 +20,7 @@ A failure that is a broken invariant is not an error value. It is a [trap](#s-fa
 | `throw .truncated` | `.err(DecodeError.truncated)` |
 | `let x = load()?` | Bind the success value, or clean up and return the error |
 
-A function may also write `-> Result<T, E>` explicitly and build values with `.ok(v)` and `.err(e)`. A returned result is never wrapped twice. [ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md), ruling 5, decides that only `throws` will declare a failing function. Error types must be identical where `?` crosses a function, and there is no library mapping function: convert with `match` and `throw`.
+A function may also write `-> Result<T, E>` explicitly and build values with `.ok(v)` and `.err(e)`. A returned result is never wrapped twice. [ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md), ruling 5, decides that only `throws` will declare a failing function. Where `?` crosses a function, the error types must be identical, or the function's error enum must have a `from` case that holds the operand's error. Otherwise convert with `catch` and `throw`.
 
 ## Failure classes
 
@@ -195,7 +195,8 @@ Yields the success value of a `Result`, or returns its error from the enclosing 
 On `.ok` it yields the payload, which is `void` for `Result<void, E>`. On `.err` it cleans up live bindings and returns the error. A bare binding operand moves the whole `Result`, unless it is `Copy`, so a second `r?` is a use after move. `?` applies to one call or value, so chaining is `fetch()?.decode()?`. A `test` block also accepts `?` with any error type, and a propagated error fails the test.
 
 ### Errors
-- `NX0502`: the operand is not a `Result` (an `Option`, a scalar and a view are refused), the function is not fallible, or the error types differ.
+- `NX0502`: the operand is not a `Result` (an `Option`, a scalar and a view are refused), the function is not fallible, or the error types differ and no `from` case takes the operand's error.
+- `NX0505`: two `from` cases of one enum hold the same type, or a `from` payload mentions a type parameter.
 - `NX0203`, `NX0211`: a bare operand that was moved or is lent.
 
 ### Example
@@ -213,6 +214,30 @@ fn size_of(input: View<u8>) -> usize throws(DecodeError) {
     let data = payload(input)?
     return data.len
 }
+```
+
+A case marked `from` lets `?` wrap one error type into the function's own. Only `?` converts, in one step.
+
+```nex check
+enum ParseError { short }
+
+enum LoadError {
+    parse(from ParseError),
+    over_limit(u32),
+}
+
+fn parse() throws(ParseError) {
+    throw .short
+}
+
+fn load() throws(LoadError) {
+    parse()?
+}
+```
+
+```nex fails=NX0505
+enum ParseError { short }
+enum LoadError { a(from ParseError), b(from ParseError) }
 ```
 
 ```nex fails=NX0502
@@ -234,7 +259,7 @@ fn f() throws(DecodeError) {
 ### In Rust and C++
 | Rust | C++23 | Difference |
 |---|---|---|
-| `expr?`, converts with `From` | No operator; test and return | Nex never converts error types |
+| `expr?`, converts with `From` | No operator; test and return | Nex converts only through a `from` case, which runs no user code |
 
 ## catch with a fallback {status=checks group="Handling"}
 ```sig

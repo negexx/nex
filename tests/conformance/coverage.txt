@@ -53,6 +53,7 @@ rule.discarded-results A Result that is not handled is rejected
 rule.duplicate-function A second function with the name of an earlier one is rejected
 rule.duplicate-import A second import that binds an existing name is rejected
 rule.enum-methods An enum body takes methods after its cases, and none has the name of a case
+rule.error-from-case ? wraps an error through a from case of the error type, and no two from cases of an enum hold one type
 rule.leaving-arms A value match takes no type from an arm whose block returns or throws
 rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
 rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations

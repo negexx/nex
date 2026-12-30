@@ -1056,6 +1056,9 @@ private:
         }
         out.glue("(");
         const std::size_t count = 1 + rng_.get().below(2);
+        if (count == 1 && rng_.get().chance(30)) {
+            out.tok("from");
+        }
         for (std::size_t index = 0; index < count; ++index) {
             out.sym(Sym::type, nested(ctx));
             if (index + 1 < count || rng_.get().chance(20)) {

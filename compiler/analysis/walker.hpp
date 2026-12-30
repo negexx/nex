@@ -898,6 +898,9 @@ private:
     [[nodiscard]] std::optional<TypeRef>
     asked_of_result(ExprId operand, std::optional<TypeRef> success, TypeRef failure);
     [[nodiscard]] TypeRef propagated_type(ExprId expr, ExprId operand);
+    // The `from` case of the error type that takes exactly the failure, or none.
+    [[nodiscard]] std::optional<names::SymbolId> from_case(TypeRef error, TypeRef failure);
+    void report_failure(Span at, TypeRef failure);
     [[nodiscard]] std::pair<TypeRef, TypeRef> caught_types(ExprId caught);
     // Records the type of the |name| of a catch.
     void bind_error(ExprId expr, TypeRef type);

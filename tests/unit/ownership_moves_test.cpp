@@ -433,6 +433,21 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
 
 // ----- The other sites that move -----
 
+// ADR 0044: an error that owns memory is moved out of the Result into the case, once. The IR
+// verifier runs on the graph in found_in.
+TEST(OwnershipMoves, AnErrorThatOwnsMemoryIsMovedIntoItsFromCase) {
+    EXPECT_EQ(found_in(R"(enum Held { kept(Buffer<u8>) }
+enum Wider { held(from Held) }
+fn step() -> u8 throws(Held) => step()?
+fn run(take p: Buffer<u8>) -> u8 throws(Wider) {
+    let a = step()?
+    let b = step()?
+    consume(p)
+    return a + b
+})"),
+              Founds{});
+}
+
 TEST(OwnershipMoves, AnAssignmentAndALiteralSayWhereTheyMoved) {
     EXPECT_EQ(found_in(R"(fn f(take a: Buffer<u8>, take b: Buffer<u8>) {
     var slot = b

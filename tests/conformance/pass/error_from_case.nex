@@ -1,0 +1,35 @@
+//! expect: ok
+//! covers: rule.error-from-case
+// ADR 0044 (? wraps an error through the case of the function's error type that takes it).
+
+enum ParseError {
+    truncated,
+}
+
+enum SizeError {
+    over_limit(u32),
+}
+
+enum LoadError {
+    parse(from ParseError),
+    size(from SizeError),
+}
+
+fn parse(length: usize) -> u32 throws(ParseError) {
+    if length == 0 {
+        throw .truncated
+    }
+    return 1
+}
+
+fn check_size(size: u32) -> Result<u32, SizeError> {
+    if size > 16 {
+        return .err(.over_limit(size))
+    }
+    return .ok(size)
+}
+
+fn load(length: usize) -> u32 throws(LoadError) {
+    let size = parse(length)?
+    return check_size(size)?
+}

@@ -1,6 +1,6 @@
 # 0039. Enum methods, and arms that leave a value `match`
 
-- Status: accepted by the owner on 29 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-new-decisions.md).
+- Status: accepted by the owner on 29 December 2026. Implemented 30 December 2026. Revised the same day after [review](../reviews/evaluations/adr-review-new-decisions.md).
 - Date: 2026-12-29
 
 ## Context

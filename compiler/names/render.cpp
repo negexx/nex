@@ -318,7 +318,7 @@ void append_enum(std::string& out, const ModuleView& view, const EnumDecl& decla
         out += kMemberIndent;
         out += text_of(view, enum_case.name);
         const auto payload = syntax.list(enum_case.payload);
-        std::string_view separator{"("};
+        std::string_view separator{enum_case.from ? "(from " : "("};
         for (const TypeId type : payload) {
             out += separator;
             separator = ", ";

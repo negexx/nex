@@ -593,7 +593,7 @@ fn show(h: api.Header) {                // rejected (NX0302): api imports Header
 
 ### Error types from other modules
 
-**Draft.** A type of another module is written with its module path, as in `throws(records.DecodeError)`. It is the same type as `DecodeError` inside `records`, and as `DecodeError` after `import records.{DecodeError}`, because a type is identified by its module path and name and not by how a file spells it. `?` needs identical error types, so `records.payload(input)?` is accepted in a function that declares `throws(records.DecodeError)`. A `throw .truncated` in that function names a case of `records.DecodeError`.
+**Draft.** A type of another module is written with its module path, as in `throws(records.DecodeError)`. It is the same type as `DecodeError` inside `records`, and as `DecodeError` after `import records.{DecodeError}`, because a type is identified by its module path and name and not by how a file spells it. `?` compares error types by this identity, so `records.payload(input)?` is accepted in a function that declares `throws(records.DecodeError)`. A `throw .truncated` in that function names a case of `records.DecodeError`.
 
 ```nex
 // src/records.nex
@@ -744,7 +744,7 @@ fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
 | `throw .truncated` | Return `.err(DecodeError.truncated)` when the expected error type is `DecodeError` |
 | `let x = load()?` | Bind the success payload, or clean up and return the compatible error |
 
-An explicit `Result` return type without `throws` uses explicit variants. Never wrap a returned result twice. A non-void success path must provide a value. Each `?` applies to a single call, as in `fetch()?.decode()?`. Initially require identical error types or an explicit mapping. A raw result can be returned, forwarded to a handler or matched. An unused binding does not constitute handling.
+An explicit `Result` return type without `throws` uses explicit variants. Never wrap a returned result twice. A non-void success path must provide a value. Each `?` applies to a single call, as in `fetch()?.decode()?`. The error types must be identical, or the function's must have a [`from` case](#error-conversion-through-from-cases) for the operand's. A raw result can be returned, forwarded to a handler or matched. An unused binding does not constitute handling.
 
 ```nex
 let result = payload(bytes)
@@ -2088,7 +2088,7 @@ fn maybe(o: Option<ViewMut<u8>>) { }                     // rejected (NX0208): a
 
 - **Draft.** The operand is not a `Result`. An `Option`, a scalar and a view are rejected, because `?` is reserved for propagation.
 - The enclosing function does not return a `Result`. It needs `throws(E)` or an explicit `-> Result<T, E>`. A `test` block is the one other place `?` is accepted, with any error type, and a propagated error fails that test.
-- The error type of the operand is not identical to the error type of the enclosing function. **Draft.** The first version has no library mapping function, so convert with `match` and `throw`.
+- The error type of the operand is neither identical to the error type of the enclosing function nor held by one of its [`from` cases](#error-conversion-through-from-cases). Add a `from` case, or convert with `catch` and `throw`.
 
 **Draft.** A bare binding operand is moved by `?` (see [implicit transfer sites](#implicit-transfer-sites)). For a `Result` binding that is not `Copy`, `r?` moves the whole `Result`: on `.ok` the payload moves to the result, on `.err` the error leaves with the function, and nothing of `r` is cleaned up at its old place.
 
@@ -2113,6 +2113,35 @@ fn other(input: View<u8>) -> usize throws(IoError) {
 fn count(input: View<u8>) -> usize throws(DecodeError) {
     let n = input.len?                  // rejected (NX0502): usize is not a Result
     return n
+}
+```
+
+#### Error conversion through from cases
+
+**Core.** An enum case may be marked `from`, as in `io(from IoError)` ([ADR 0044](decisions/0044-error-conversion-from-cases.md)). It holds exactly one payload. Two `from` cases of one enum cannot hold the same type, including through an alias, and a `from` payload cannot mention a type parameter (both NX0505). An unmarked case may hold the same type as a `from` case.
+
+For `expr?` with operand error `F` in a function with error type `E`:
+
+1. If `F` is `E`, the error is propagated unchanged.
+2. Otherwise, if `E` is an enum with a `from` case that holds exactly `F`, the error is wrapped in that case. No user code runs and nothing is allocated.
+3. Otherwise the `?` is rejected (NX0502).
+
+The conversion is one step, never a chain through two enums. Only `?` converts: `throw`, `return` and `catch` do not. A `test` block takes any error unchanged. In a generic body an error of type parameter `E` matches only `E`. If the operand's own arguments do not fix `F`, then `F` is `E`. `from` is part of the enum's public contract, and `--emit=interface` prints it.
+
+```nex
+enum ParseError { short }
+
+enum LoadError {
+    parse(from ParseError),
+    over_limit(u32),
+}
+
+fn parse() throws(ParseError) {
+    throw .short
+}
+
+fn load() throws(LoadError) {
+    parse()?                            // throws .parse(.short)
 }
 ```
 
@@ -2414,7 +2443,21 @@ impl Make for Box<u8> { }                   // rejected (NX0606): the target has
 
 **Core.** The scrutinee of a `match` is an enum, including `Option` and `Result`. **Draft.** A scrutinee of any other type is rejected (NX0401). **Core.** Every case of the enum must be covered. A case is covered by an arm that names it with payload patterns that cover its payload. A name or `_` in a payload position covers any payload, and a nested case pattern covers only that case, so over `Option<Result<u8, DecodeError>>` the arms `.some(.ok(x))` and `.none` leave `.some(.err(_))` uncovered. A bare name or `_` as a whole pattern covers every case not named before it. An uncovered case is rejected (NX0402) and reported at the line of the `match` keyword. **Draft.** A duplicate or unreachable arm is accepted in the first version, and the corpus has none. An arm that no value can reach, because the arms before it cover all that its pattern does, is on no path. It does not count for whether a path reaches the closing `}` (NX0504, or a `catch` block that must return or throw) or for whether a result is handled (NX0501): what it does with a binding declared outside the `match` is not looked at. It is still checked for its types, and for the results that its own bindings hold. When the search for unreached arms passes the work limit of the compiler, every arm counts, so a very large `match` with such an arm can be rejected for a path that no value takes (NX0504).
 
-All arms have one type, which is the type of the `match`. A block arm has type `void`, so a `match` with a block arm is a statement and its other arms must have type `void`. Use expression arms when the `match` supplies a value, as in `return match ...`.
+All arms have one type, which is the type of the `match`. A block arm has type `void`. **Core.** An arm whose block cannot complete normally, because every path returns or throws, adds no type to the `match` and is accepted beside arms that give a value ([ADR 0039](decisions/0039-enum-methods-and-leaving-arms.md)). The same holds for a `catch` block. If every arm leaves, the `match` has type `void`. A block arm that may complete still counts, so a `match` with one is a statement and its other arms must have type `void`.
+
+```nex
+enum Step { value(u8), stop }
+
+fn take_step(s: Step) -> u8 {
+    let n = match s {
+        .value(v) => v,
+        .stop     => { return 9 },
+    }
+    return n
+}
+```
+
+The NX0402 message names one pattern that no arm covers, such as `.some(.err(_))`.
 
 ```nex
 enum Lookup {
@@ -2903,6 +2946,8 @@ For each method signature of the interface, the type needs one method of that na
 - the same [origin](#origin-of-a-returned-view) of a returned view, by the position of the parameter or as the receiver. A method with no origin returns static data only, so it conforms to any origin. An interface method with no origin takes only a method with none.
 
 Parameter names and attributes do not matter. A missing or different method is rejected (NX0603), once for each method, at the interface name of the declaration. A second declaration of one interface for one type, whichever of `: I` and `impl I for` come first, is NX0303 at the later interface name, and its methods are not checked. A conformance that is broken still counts when a constraint is checked, so one mistake is reported once. A conformance declared on a generic type, `struct Box<T>: I`, covers every instance. A method of a generic type is compared as declared, so only a method that does not mention the type's own parameters implements an interface through `struct Box<T>: I`. No `impl` has a target with type arguments or an array (NX0606), so a `Buffer` or an array conforms to no user interface.
+
+**Enums.** A local enum declares interfaces as a struct does (`enum E: A + B`), and its own methods satisfy them.
 
 **Privacy.** The method must be visible from the module that declares the conformance: it is `pub`, built in, or declared in that module. A private method of another module is rejected (NX0302) at the interface name. So a module can conform its own private methods, which are then callable through the interface, and no other module can expose them.
 
@@ -3472,12 +3517,12 @@ comptime assert(true, "ok")       // rejected (NX0102): the message form is a Dr
 ```ebnf
 struct_decl    = [ "pub" ] "struct" IDENT [ generics ] [ conformance ] struct_body
 enum_decl      = [ "pub" ] "enum" IDENT [ generics ] [ conformance ] enum_body
-conformance    = ":" path
+conformance    = ":" path { "+" path }
 struct_body    = "{" [ struct_member { list_sep struct_member } [ list_sep ] ] "}"
 struct_member  = { attribute [ NL ] } ( field | method_decl )
 field          = [ "pub" ] IDENT ":" type [ "=" expr ]
-enum_body      = "{" [ enum_case { list_sep enum_case } [ list_sep ] ] "}"
-enum_case      = IDENT [ "(" type { "," type } [ "," ] ")" ]
+enum_body      = "{" [ enum_case { list_sep enum_case } { list_sep { attribute [ NL ] } method_decl } [ list_sep ] ] "}"
+enum_case      = IDENT [ "(" ( "from" type | type { "," type } ) [ "," ] ")" ]
 interface_decl = [ "pub" ] "interface" IDENT
                  "{" [ method_sig { list_sep method_sig } [ list_sep ] ] "}"
 impl_decl      = "impl" path "for" type
@@ -3485,7 +3530,7 @@ impl_decl      = "impl" path "for" type
 list_sep       = "," | NL
 ```
 
-A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax and no methods. A payload case lists the payload types in parentheses. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype, and their `generics` list takes the trailing comma that `type_args` lacks (see [type syntax](#type-syntax)).
+A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax. A payload case lists the payload types in parentheses, or one type after `from`. An enum body may declare methods after its cases, with the receivers and rules of struct methods. A method cannot have the name of a case (NX0303), and `.name` always means a case, never a `static fn`. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype, and their `generics` list takes the trailing comma that `type_args` lacks (see [type syntax](#type-syntax)).
 
 The `nex` block below shows syntax only. Its examples need not satisfy the semantic rules of the earlier sections. Here `File` is not the library `File`, `Handle` and `max_retries` are not declared, and `struct File: Closable` together with `impl Closable for File { }` shows two ways to state conformance that one program would not combine.
 
@@ -3659,7 +3704,7 @@ Option<View<u8>,
 (u8, u8)                         // error: tuples are not in the first grammar
 ```
 
-**Decided, not implemented (ADR 0021).** `read` leaves `access_mode` and `receiver_mode`, the `=>` form leaves `fn_body`, `conformance` takes several interfaces (`: A + B`), and `CFn(A, B) -> R` is a new type form.
+**Decided, not implemented (ADR 0021).** `read` leaves `access_mode` and `receiver_mode`, the `=>` form leaves `fn_body`, and `CFn(A, B) -> R` is a new type form.
 
 #### Statements
 

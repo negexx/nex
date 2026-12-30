@@ -930,7 +930,7 @@ private:
             }
             const std::span<const TypeId> payload = tree().list(enum_case.payload);
             if (!payload.empty()) {
-                names += std::format("({})", payload.size());
+                names += std::format("({}{})", enum_case.from ? "from " : "", payload.size());
             }
             for (const TypeId type : payload) {
                 entry.children.emplace_back(type);
