@@ -27,6 +27,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
         detail::Context context = detail::make_context(map, package, resolution, options);
         detail::Walker walker{context, learned};
         detail::declare_types(context);
+        detail::check_public_signatures(context);
         // Plan decision D6: after a diagnostic at a signature place, no body, module constant or
         // comptime assert is checked.
         // A try that has missed a need goes on to the constants, to learn theirs too.
@@ -49,7 +50,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
             detail::report(context, module, detail::kNotConstant, at,
                            "this length cannot be evaluated");
         }
-        detail::check_public_signatures(context);
+        detail::check_public_constants(context);
         detail::record_impl_edges(context);
         if (options.keep_interface) {
             detail::render_checked_interface(context, walker.constants());

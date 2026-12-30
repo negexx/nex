@@ -8,9 +8,12 @@ namespace nex::analysis::detail {
 
 struct Context;
 
-// NX0307: a public signature names a type or an interface that a caller cannot name. Runs once the
-// declarations and the constants are typed.
+// NX0307: a public signature names a type or an interface that a caller cannot name. It rejects the
+// signatures. Runs once the declarations are typed.
 void check_public_signatures(Context& context);
+
+// NX0307 for the type of a pub constant. Runs once the constants are typed.
+void check_public_constants(Context& context);
 
 // Fills Analysis::impl_edges, once the bodies are typed.
 void record_impl_edges(Context& context);

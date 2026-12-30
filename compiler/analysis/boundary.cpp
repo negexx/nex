@@ -71,9 +71,22 @@ class Boundary {
 public:
     explicit Boundary(Context& context) : context_{context} {}
 
-    void run() {
+    void signatures() {
         collect_aliases();
         for_each_item(context_, [this](ModuleId module, DeclId id) { item(module, id); });
+    }
+
+    // The pub constants, which have a type only once they are typed. A constant is no signature
+    // place, so this rejects nothing.
+    void constants() {
+        rejects_ = false;
+        collect_aliases();
+        for_each_item(context_, [this](ModuleId module, DeclId id) {
+            const auto* found = std::get_if<ConstDecl>(&tree(context_, module).decl(id).data);
+            if (found != nullptr) {
+                constant(module, id, *found);
+            }
+        });
     }
 
 private:
@@ -172,6 +185,9 @@ private:
             context_, module, kUnnameableType, at,
             std::format("`{}` is private, but a public signature names it: {}", named.name, fix),
             std::move(related));
+        if (rejects_) {
+            context_.get().result.signatures_rejected = true;
+        }
     }
 
     void check(ModuleId module, Span at, std::optional<TypeRef> type, std::optional<TypeRef> own) {
@@ -375,12 +391,11 @@ private:
             implementation_block(module, *impl_id, syntax.impl_decl(*impl_id));
         } else if (const auto* type_alias = std::get_if<TypeAlias>(&data)) {
             alias(module, id, *type_alias);
-        } else if (const auto* const_decl = std::get_if<ConstDecl>(&data)) {
-            constant(module, id, *const_decl);
         }
     }
 
     std::reference_wrapper<Context> context_;
+    bool rejects_{true};                   // whether a report stops the bodies
     std::vector<TypeRef> aliases_;         // the structs and enums that a pub alias stands for
     std::vector<SymbolId> aliased_types_;  // their declarations
 };
@@ -576,7 +591,9 @@ private:
 
 }  // namespace
 
-void check_public_signatures(Context& context) { Boundary{context}.run(); }
+void check_public_signatures(Context& context) { Boundary{context}.signatures(); }
+
+void check_public_constants(Context& context) { Boundary{context}.constants(); }
 
 void record_impl_edges(Context& context) {
     bool has_impl = false;

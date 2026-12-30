@@ -87,9 +87,11 @@ TEST(BoundaryPublicSignatures, ArgumentsOfTypesAreChecked) {
     EXPECT_EQ(errors_of("struct Hidden { n: u32 }\n"
                         "pub fn a(h: Option<Hidden>) {}\n"
                         "pub fn b(h: [Hidden; 2]) {}\n"
-                        "pub type C = Option<Hidden>\n"
+                        "pub type C = Option<Hidden>\n"),
+              at_lines({2, 3, 4}));
+    EXPECT_EQ(errors_of("struct Hidden { n: u32 }\n"
                         "pub const d: Hidden = Hidden { n: 1 }\n"),
-              at_lines({2, 3, 4, 5}));
+              at_lines({2}));
 }
 
 TEST(BoundaryPublicSignatures, InferredTypeOfAPublicConstant) {
@@ -154,6 +156,17 @@ TEST(BoundaryPublicSignatures, GenericParametersAndBuiltinsAreNameable) {
                         "}\n"
                         "pub fn f<T>(t: View<T>) -> Option<u8> { return .none }\n"),
               at_lines({}));
+}
+
+TEST(BoundaryPublicSignatures, ARejectedSignatureStopsBeforeTheBodies) {
+    constexpr std::string_view kBody{"fn g() { let x: u8 = true }\n"};
+    for (const std::string_view signature :
+         {"pub fn f(h: Hidden) {}\n", "pub struct S { pub h: Hidden }\n",
+          "pub type C = Option<Hidden>\n"}) {
+        EXPECT_EQ(errors_of(std::format("struct Hidden {{ n: u32 }}\n{}{}", signature, kBody)),
+                  at_lines({2}))
+            << signature;
+    }
 }
 
 // ----- impl edges of --emit=deps -----

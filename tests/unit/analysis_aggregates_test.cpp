@@ -430,13 +430,13 @@ TEST(AnalysisAggregates, EveryExpressionHasAType) {
 }
 
 TEST(AnalysisAggregates, APrivateCaseFromAnotherModuleIsNX0302) {
+    // The alias exports the type, so that the signature may name it (ADR 0041).
     const Typed typed = type_check(
-        {{.path = "lib", .text = "enum Hidden { a }\npub fn take_hidden(h: Hidden) {}\n"},
+        {{.path = "lib",
+          .text = "enum Hidden { a }\npub type Token = Hidden\npub fn take_hidden(h: Hidden) {}\n"},
          {.path = "main", .text = "import lib.{take_hidden}\nfn f() {\n    take_hidden(.a)\n}\n"}});
-    // The signature that exposes the private enum is rejected where it is declared (ADR 0041).
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
-              (std::vector<Reported>{{.code = "NX0307", .module = "lib", .line = 2},
-                                     {.code = "NX0302", .module = "main", .line = 3}}));
+              (std::vector<Reported>{{.code = "NX0302", .module = "main", .line = 3}}));
 }
 
 // A field, a method and a case of an instance have its arguments in place, and a literal or a case
