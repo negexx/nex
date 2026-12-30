@@ -304,6 +304,57 @@ TEST(AnalysisViewHeaders, ATypeArgumentWinsOverAHeldView) {
     });
 }
 
+// ADR 0050, row 10: an allocator, or a Copy type that holds one, is a type argument of `Option` and
+// `Result` alone. No struct is Copy, so one that holds an allocator is any other argument.
+TEST(AnalysisViewHeaders, AnAllocatorIsNoTypeArgument) {
+    const std::vector<Reported> refused = one("NX0602");
+    for (const std::string_view argument :
+         {"Allocator", "Option<Allocator>", "Option<Option<Allocator>>", "Result<Allocator, Flat>",
+          "Result<u8, Allocator>"}) {
+        for (const std::string_view target : {"Vec<{}>", "View<{}>", "Tag<{}>", "Pair<u8, {}>"}) {
+            const std::string type = std::vformat(target, std::make_format_args(argument));
+            expect_cases({{.text = std::format("fn f(x: {}) {{}}", type), .expected = refused}});
+        }
+        expect_cases({{.text = std::format("fn f(edit x: ViewMut<{}>) {{}}", argument),
+                       .expected = refused}});
+    }
+    expect_cases({
+        {.text = "type A = Allocator\nfn f(x: Vec<A>) {}", .expected = one("NX0602", 2)},
+        {.text = "type V = Vec<Allocator>\nfn f(x: V) {}", .expected = refused},
+        // One mistake, however deep, is one report.
+        {.text = "fn f(x: Vec<Vec<Allocator>>) {}", .expected = refused},
+        {.text = "struct H { v: Vec<Allocator> }", .expected = refused},
+        {.text = "enum E { a(Vec<Allocator>) }", .expected = refused},
+        {.text = "fn f() {\n    let x: Option<Vec<Allocator>> = .none\n}",
+         .expected = one("NX0602", 2)},
+        {.text = "struct Held { mem: Allocator }\n"
+                 "fn f(a: Vec<Held>, b: View<Held>, c: Tag<Held>, d: Option<Allocator>,\n"
+                 "     e: Result<Allocator, Flat>, f: [Allocator; 2], g: Vec<Vec<u8>>,\n"
+                 "     h: Vec<Result<Allocator, Held>>, i: Tag<[Allocator; 2]>) {}",
+         .expected = {}},
+    });
+}
+
+// The same where nothing writes the argument.
+TEST(AnalysisViewHeaders, AnInferredAllocatorIsNoTypeArgument) {
+    const std::vector<Reported> refused = one("NX0602", 2);
+    expect_cases({
+        {.text = "fn g<T>(x: T) {}\nfn f(a: Allocator) { g(a) }", .expected = refused},
+        {.text = "fn g<T>(x: T) {}\nfn f(a: Option<Allocator>) { g(a) }", .expected = refused},
+        {.text = "struct B<T> { item: T }\nfn f(a: Allocator) { let b = B { item: a } }",
+         .expected = refused},
+        {.text = "enum M<T> { one(T) }\nfn f(a: Allocator) { let m = M.one(a) }",
+         .expected = refused},
+        {.text = "\nfn f(a: [Allocator; 2]) { let v = a[..] }", .expected = refused},
+        {.text = "\nfn f(a: [Option<Allocator>; 2]) { let v = a[0..1] }", .expected = refused},
+        {.text = "fn g<T>(x: View<T>) {}\nfn f(a: [Allocator; 2]) { g(a) }", .expected = refused},
+        {.text = "struct Held { mem: Allocator }\nfn g<T>(x: T) {}\n"
+                 "fn f(a: [Held; 2], take h: Held, o: Option<Allocator>) {\n"
+                 "    let v = a[..]\n    g(h)\n}",
+         .expected = {}},
+    });
+}
+
 // Each at its own field.
 TEST(AnalysisViewHeaders, AStructThatContainsItselfAndAViewIsReportedForBoth) {
     expect_cases({

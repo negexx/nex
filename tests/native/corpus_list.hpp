@@ -358,6 +358,7 @@ inline constexpr std::array kPrograms{
     out_of_scope("pass/moves_restored_on_branch.nex", kNotSupported),
     built("pass/multi_module_decoder", multi_module_decoder),
     out_of_scope("pass/nested_read_call.nex", kNotSupported),
+    out_of_scope("pass/option_of_allocator.nex", kNotLowered),
     built("pass/option_view_result.nex", option_view_result),
     built("pass/payload_decoder.nex", payload_decoder),
     built("pass/payload_export.nex", payload_export),

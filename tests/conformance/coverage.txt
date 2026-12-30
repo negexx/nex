@@ -27,6 +27,7 @@ row.6 Reserving beyond addressable capacity returns an error before arithmetic w
 row.7 Changing a generic body in another module, two revisions that both pass and print different output (runs in a later slice)
 
 # Further rules of docs/reference.md
+rule.allocator-type-argument An Allocator is a type argument of Option and Result alone
 rule.allocator-value An Allocator is a Copy value that owns nothing
 rule.bad-digit-separator A trailing underscore in a number is reported at the number token
 rule.call-result-across-modules A view that a function of another module returns is a loan of its argument

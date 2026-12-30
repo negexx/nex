@@ -17,6 +17,7 @@
 #include <iterator>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -230,25 +231,116 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
     return view_state(context, first) == 2;
 }
 
-// Reports NX0602 for the first type of the list that holds a view and is not in error. True where
-// it is reported.
-[[nodiscard]] bool report_view(Context& context, names::ModuleId module, Span at, ListRef list,
-                               SymbolId declaration, Placement placement) {
-    if (!view_bearing(context, list)) {
+[[nodiscard]] constexpr bool is_wrapper(TypeKind kind) noexcept {
+    return kind == TypeKind::option || kind == TypeKind::result;
+}
+
+// What UseChecks keeps of a type or a list: 0 not found, 1 no, 2 yes.
+[[nodiscard]] std::uint8_t& state_at(std::vector<std::uint8_t>& states, std::size_t index,
+                                     std::size_t count) {
+    if (index >= states.size()) {
+        states.resize(count, 0);
+    }
+    return states[index];
+}
+
+// Whether the type is `Allocator`, or an Option or a Result with one in it. Only those two have
+// their parts looked at, so only they are kept, and any other type costs no allocation.
+[[nodiscard]] bool holds_allocator(Context& context, TypeRef first) {
+    const TypeTable& types = context.result.types;
+    const TypeKind kind = types.get(first).kind;
+    if (!is_wrapper(kind)) {
+        return kind == TypeKind::allocator;
+    }
+    const auto state = [&context, &types](TypeRef type) -> std::uint8_t& {
+        return state_at(context.uses.allocator_types, type.index, types.size());
+    };
+    std::vector<TypeRef>& stack = context.uses.allocator_type_stack;
+    stack.assign(1, first);
+    while (!stack.empty()) {
+        const TypeRef at = stack.back();
+        const std::size_t before = stack.size();
+        bool holds = false;
+        for (std::size_t index = 0; state(at) == 0 && index < types.arity(at); ++index) {
+            const TypeRef part = types.argument(at, index);
+            if (!is_wrapper(types.get(part).kind)) {
+                holds = holds || types.get(part).kind == TypeKind::allocator;
+            } else if (const std::uint8_t found = state(part); found != 0) {
+                holds = holds || found == 2;
+            } else {
+                stack.push_back(part);
+            }
+        }
+        if (stack.size() == before) {
+            if (state(at) == 0) {
+                state(at) = holds ? 2 : 1;
+            }
+            stack.pop_back();
+        }
+    }
+    return state(first) == 2;
+}
+
+// Whether an element of the list is refused as copies_allocator says, found once for each node.
+[[nodiscard]] bool list_copies_allocator(Context& context, ListRef first) {
+    const TypeTable& types = context.result.types;
+    const auto state = [&context, &types](ListRef list) -> std::uint8_t& {
+        return state_at(context.uses.allocator_lists, list.index, types.lists());
+    };
+    std::vector<ListRef>& stack = context.uses.allocator_list_stack;
+    stack.assign(1, first);
+    while (!stack.empty()) {
+        const ListRef at = stack.back();
+        const std::size_t before = stack.size();
+        const ListNode node = types.list_node(at);
+        bool refused = false;
+        for (std::size_t index = 0; state(at) == 0 && index < node.count; ++index) {
+            if (node.height == 0) {
+                refused = refused || copies_allocator(context, value_at(node, index));
+            } else if (const ListRef child = child_at(node, index); state(child) != 0) {
+                refused = refused || state(child) == 2;
+            } else {
+                stack.push_back(child);
+            }
+        }
+        if (stack.size() == before) {
+            if (state(at) == 0) {
+                state(at) = refused ? 2 : 1;
+            }
+            stack.pop_back();
+        }
+    }
+    return state(first) == 2;
+}
+
+// Reports NX0602 for a type argument of the named declaration, which holds a view or an allocator.
+void report_unfit(Context& context, names::ModuleId module, Span at, TypeRef type,
+                  std::string_view name, Placement placement) {
+    const std::string_view held =
+        view_bearing(context, type) ? "holds a view" : "is or holds an `Allocator`";
+    report(context, module, kViewTypeArgument, at,
+           std::format("`{}` {}, which `{}` cannot take as a type argument",
+                       context.result.types.spell(type, context.resolution), held, name),
+           placement);
+}
+
+// Reports NX0602 for the first type of the list that is no type argument and is not in error. True
+// where it is reported.
+[[nodiscard]] bool report_argument(Context& context, names::ModuleId module, Span at, ListRef list,
+                                   SymbolId declaration, Placement placement) {
+    if (!view_bearing(context, list) && !copies_allocator(context, list)) {
         return false;
     }
     const TypeTable& types = context.result.types;
     const std::size_t size = types.list_node(list).size;
     for (std::size_t position = 0; position < size; ++position) {
         const TypeRef type = types.element(list, position);
-        if (types.has_error(type) || !view_bearing(context, type)) {
+        if (types.has_error(type) ||
+            (!view_bearing(context, type) && !copies_allocator(context, type))) {
             continue;
         }
-        report(context, module, kViewTypeArgument, at,
-               std::format("`{}` holds a view, which `{}` cannot take as a type argument",
-                           types.spell(type, context.resolution),
-                           names::symbol(context.resolution, declaration).name),
-               placement);
+        report_unfit(context, module, at, type, names::symbol(context.resolution, declaration).name,
+                     placement);
         return true;
     }
     return false;
@@ -306,6 +398,29 @@ struct Missed {
     return true;
 }
 
+// A built-in type that has elements, which its written argument names.
+[[nodiscard]] constexpr bool is_container(TypeKind kind) noexcept {
+    return kind == TypeKind::vec || kind == TypeKind::view || kind == TypeKind::view_mut;
+}
+
+// The check of a written type: the element of a built-in type, or the arguments of a struct or an
+// enum.
+void check_one_written(Context& context, const PendingWritten& written, Span at) {
+    const TypeData& data = context.result.types.get(written.typed);
+    if (is_container(data.kind)) {
+        const TypeRef element = context.result.types.argument(written.typed, 0);
+        if (!context.result.types.has_error(element) && copies_allocator(context, element)) {
+            const auto shape = std::ranges::find(kBuiltinShapes, data.kind, &BuiltinShape::kind);
+            report_unfit(context, written.module, at, element, shape->name, written.placement);
+        }
+        return;
+    }
+    const GenericUse use{.declaration = data.symbol.value_or(SymbolId{}),
+                         .type_arguments = data.arguments,
+                         .arguments = {}};
+    (void)check_use(context, written.module, at, use, false, written.placement);
+}
+
 }  // namespace
 
 const ParamConstraints& constraints_of(Context& context, names::SymbolId generic_param) {
@@ -332,7 +447,7 @@ bool meets_constraints(Context& context, TypeRef type, names::SymbolId generic_p
 
 bool takes_own_arguments(Context& context, const GenericUse& use) {
     const DeclarationPositions& positions = positions_of(context, use.declaration);
-    return !view_bearing(context, use.arguments) &&
+    return !view_bearing(context, use.arguments) && !copies_allocator(context, use.arguments) &&
            !first_missed(context, use.arguments, positions.own);
 }
 
@@ -344,6 +459,17 @@ bool view_bearing(Context& context, ListRef list) {
     return view_found(context, ViewItem{.list = true, .index = list.index});
 }
 
+// Whether a type is Copy is asked only of one that holds an allocator.
+bool copies_allocator(Context& context, TypeRef type) {
+    return holds_allocator(context, type) &&
+           (context.result.types.get(type).kind == TypeKind::allocator ||
+            (context.walker && context.walker->get().copyable(type)));
+}
+
+bool copies_allocator(Context& context, ListRef list) {
+    return list_copies_allocator(context, list);
+}
+
 bool check_use(Context& context, names::ModuleId module, Span at, const GenericUse& use,
                bool owner_from_receiver, Placement placement) {
     const DeclarationPositions& positions = positions_of(context, use.declaration);
@@ -351,8 +477,8 @@ bool check_use(Context& context, names::ModuleId module, Span at, const GenericU
         return true;
     }
     if ((!owner_from_receiver &&
-         report_view(context, module, at, use.type_arguments, use.declaration, placement)) ||
-        report_view(context, module, at, use.arguments, use.declaration, placement)) {
+         report_argument(context, module, at, use.type_arguments, use.declaration, placement)) ||
+        report_argument(context, module, at, use.arguments, use.declaration, placement)) {
         return false;
     }
     if (!owner_from_receiver && report_missed(context, module, at, use.type_arguments,
@@ -367,22 +493,21 @@ void note_written(Context& context, names::ModuleId module, TypeId type, TypeRef
                   Placement placement) {
     const TypeData& data = context.result.types.get(typed);
     const bool nominal = data.kind == TypeKind::structure || data.kind == TypeKind::enumeration;
-    if (!nominal || !data.symbol || data.arguments == ListRef{}) {
+    if ((!is_container(data.kind) && !(nominal && data.symbol)) || data.arguments == ListRef{}) {
         return;
     }
     UseChecks& checks = context.uses;
     if (!checks.written.emplace(module.index, type.index).second) {
         return;  // typed again: it has been said
     }
-    const GenericUse use{
-        .declaration = *data.symbol, .type_arguments = data.arguments, .arguments = {}};
+    const PendingWritten written{
+        .module = module, .type = type, .typed = typed, .placement = placement};
     if (!checks.armed) {
-        checks.pending.push_back(
-            PendingWritten{.module = module, .type = type, .use = use, .placement = placement});
+        checks.pending.push_back(written);
         return;
     }
     const SyntaxTree& syntax = tree(context, module);
-    (void)check_use(context, module, syntax.span(syntax.type(type).span), use, false, placement);
+    check_one_written(context, written, syntax.span(syntax.type(type).span));
 }
 
 void check_pending_written(Context& context) {
@@ -408,7 +533,7 @@ void check_pending_written(Context& context) {
             at.end <= std::prev(after)->second.end) {
             continue;
         }
-        (void)check_use(context, waiting.module, at, waiting.use, false, waiting.placement);
+        check_one_written(context, waiting, at);
     }
     context.uses.pending.clear();
     context.uses.armed = true;

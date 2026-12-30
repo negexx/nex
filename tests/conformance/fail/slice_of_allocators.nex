@@ -1,0 +1,6 @@
+//! expect: NX0602 line 6
+//! covers: rule.allocator-type-argument
+// Reference: a view that a range forms has the element as its type argument, though no type
+// is written.
+
+fn first(pool: [Allocator; 2]) { let all = pool[..] }
