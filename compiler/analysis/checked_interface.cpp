@@ -356,7 +356,13 @@ private:
                 continue;
             }
             has_defaults_ = has_defaults_ || field->default_value.has_value();
+            attributes_of(syntax.list(node.attributes));
+            const auto found = declared(SymbolKind::field, member);
+            const std::string of =
+                type(found ? context_.get().declared.symbols[found->index] : std::nullopt);
             if (!field->pub) {
+                // A caller cannot name it, but it is part of the layout of the struct.
+                std::format_to(std::back_inserter(out_), "hidden field {}\n", of);
                 hidden_required = hidden_required || !field->default_value;
                 // A constant of this struct can take it.
                 if (field->default_value) {
@@ -366,10 +372,6 @@ private:
                 }
                 continue;
             }
-            attributes_of(syntax.list(node.attributes));
-            const auto found = declared(SymbolKind::field, member);
-            const std::string of =
-                type(found ? context_.get().declared.symbols[found->index] : std::nullopt);
             std::format_to(std::back_inserter(out_), "field {}: {}", text_of(field->name), of);
             if (field->default_value) {
                 std::format_to(std::back_inserter(out_), " = {}",
