@@ -188,6 +188,8 @@ struct Context {
     UseChecks uses;
     // What the bodies of generic declarations drop, in the order found (conditions.hpp).
     std::vector<Drop> drops;
+    // The generic parameters whose argument must not be a Result, as the conditions found them.
+    std::vector<names::SymbolId> conditioned;
     // Of type_of_written, kept so that a type does not allocate its own: the steps that are left,
     // those of a call inside another one last, and the type arguments of the type being typed.
     std::vector<TypeStep> type_steps;

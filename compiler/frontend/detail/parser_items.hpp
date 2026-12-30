@@ -308,7 +308,7 @@ inline bool Parser::take_signature_token(Kind kind) {
     return true;
 }
 
-// "from" ( IDENT | "self" ), after the result type. At "from".
+// "from" ( IDENT | "self" | "static" ), after the result type. At "from".
 inline Parsed<FromClause> Parser::parse_from_clause() {
     cursor_.advance();
     const Token name = cursor_.peek();
@@ -316,8 +316,12 @@ inline Parsed<FromClause> Parser::parse_from_clause() {
         cursor_.advance();
         return FromClause{.name = token_range(name), .self = true};
     }
+    if (name.kind == Kind::kw_static) {
+        cursor_.advance();
+        return FromClause{.name = token_range(name), .static_data = true};
+    }
     if (name.kind != Kind::ident && name.kind != Kind::error) {
-        return report(Problem::unexpected_token, name, "a name or `self`");
+        return report(Problem::unexpected_token, name, "a name, `self` or `static`");
     }
     cursor_.advance();
     return FromClause{.name = token_range(name), .self = false};

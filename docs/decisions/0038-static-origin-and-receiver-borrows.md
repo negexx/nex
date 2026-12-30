@@ -1,6 +1,6 @@
 # 0038. `from static`, and every receiver can be borrowed from
 
-- Status: accepted by the owner on 29 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md).
+- Status: accepted by the owner on 29 December 2026. `from static` is implemented; the receiver rule is not built, and the owner is reconsidering it ([friction evaluation](../reviews/evaluations/friction-modules-and-receivers.md)). Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md).
 - Date: 2026-12-29
 
 ## Context

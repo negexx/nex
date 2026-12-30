@@ -1,0 +1,7 @@
+//! expect: NX0205 line 6
+//! covers: rule.origin-static-return
+// Reference: every return of a from static function returns static data.
+
+fn first(input: View<u8>) -> View<u8> from static {
+    return input
+}

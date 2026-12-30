@@ -128,6 +128,7 @@ Context make_context(const SourceMap& map, const names::Package& package,
                     .conformances = {},
                     .uses = {},
                     .drops = {},
+                    .conditioned = {},
                     .type_steps = {},
                     .type_arguments = {}};
     // Who reads the finished tables cannot intern, and may have to name a type that they leave

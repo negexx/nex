@@ -324,6 +324,11 @@ struct Lookup {
     return std::nullopt;
 }
 
+// Whether the signature says `from static`. A built-in method has none to say it in.
+[[nodiscard]] bool says_static(const Context& context, const Method& method) {
+    return method.symbol && analysis::says_static(context.result, *method.symbol);
+}
+
 // The signature of an interface method, as a method.
 [[nodiscard]] std::optional<Method> wanted_method(const Context& context, SymbolId method) {
     const auto held = context.declared.interface_methods.find(method);
@@ -463,6 +468,11 @@ void check_one(Context& context, const DeclaredConformance& declaration) {
             reason = std::string{found.why};
         } else {
             reason = differs(context, *wanted, *found.method);
+            // Not a part of differs, which also compares two interface methods: to a caller,
+            // `from static` and no origin are the same.
+            if (!reason && says_static(context, *wanted) && !says_static(context, *found.method)) {
+                reason = "its interface says `from static`, so it must too";
+            }
         }
         if (reason) {
             report(context, declaration.module, kNotConforming, declaration.at,

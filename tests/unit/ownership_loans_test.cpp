@@ -1322,6 +1322,78 @@ TEST(OwnershipLoans, StaticDataIsReturnedUnderEverySignature) {
     }
 }
 
+// Every return of a `from static` function is static data, however the view comes (ADR 0038).
+TEST(OwnershipLoans, FromStaticReturnsStaticDataOnly) {
+    expect_clean({
+        Text{"const k: [u8; 2] = [1, 2]\nfn f(a: View<u8>) -> View<u8> from static {\n"
+             "    if a.len == 0 {\n        return k[1..]\n    }\n    return [1]\n}\n"},
+        Text{"fn s() -> str from static => \"s\"\nfn f(a: str) -> str from static => s()\n"},
+    });
+    expect_rejected({
+        {.text = "fn f(a: View<u8>) -> View<u8> from static {\n    return a\n}\n",
+         .found = {{.line = 2, .at = "return a", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>) -> View<u8> from static {\n    return head(a)\n}\n",
+         .found = {{.line = 2, .at = "return head(a)", .code = "NX0205"}}},
+        {.text = "fn f(s: Pair) -> View<u8> from static {\n    return s.first\n}\n",
+         .found = {{.line = 2, .at = "return s.first", .code = "NX0205"}}},
+        {.text = "fn f(a: View<View<u8>>) -> View<u8> from static {\n    return a[0]\n}\n",
+         .found = {{.line = 2, .at = "return a[0]", .code = "NX0205"}}},
+        {.text = "fn f(a: View<u8>) -> Option<View<u8>> from static {\n    return .some(a)\n}\n",
+         .found = {{.line = 2, .at = "return .some(a)", .code = "NX0205"}}},
+        {.text = "fn f<T: Bytes>(t: T) -> View<u8> from static {\n    return t.all()\n}\n",
+         .found = {{.line = 2, .at = "return t.all()", .code = "NX0205"}}},
+        {.text = "struct F {\n    b: Buffer<u8>\n    fn f() -> View<u8> from static => b\n}\n",
+         .found = {{.line = 3, .at = "b", .code = "NX0205"}}},
+        {.text = "fn f() -> View<u8> from static {\n    let l: [u8; 1] = [1]\n"
+                 "    return l[..]\n}\n",
+         .found = {{.line = 3, .at = "return l[..]", .code = "NX0202"}}},
+        {.text = "fn f(take p: Buffer<u8>) -> View<u8> from static {\n    return p\n}\n",
+         .found = {{.line = 2, .at = "return p", .code = "NX0202"}}},
+    });
+    // However else the view comes to the return.
+    for (const std::string_view body :
+         {"return match o {\n        .some(v) => v,\n        .none => [],\n    }",
+          "return payload(a) catch []", "return payload(a)?", "return .ok(a)"}) {
+        const std::string_view result = body.contains(".ok(") ? "Result<View<u8>, E>" : "View<u8>";
+        const std::string program = std::format(
+            "fn f(a: View<u8>, o: Option<View<u8>>) -> {} from static{} {{\n    {}\n}}\n", result,
+            body.ends_with(")?") ? " throws(E)" : "", body);
+        const Founds found = found_in(program);
+        ASSERT_EQ(found.size(), 1U) << program;
+        EXPECT_EQ(found.front().code, "NX0205") << program;
+    }
+    const Saids said = all_said(check("fn f(a: View<u8>) -> View<u8> from static {\n"
+                                      "    return a\n}\n"));
+    ASSERT_FALSE(said.empty());
+    EXPECT_EQ(said.front().message, "the result holds a view of `a`, but its origin is `static`");
+}
+
+// The result of a call borrows none of its arguments, the receiver neither.
+TEST(OwnershipLoans, TheResultOfAFromStaticCallBorrowsNothing) {
+    expect_clean({
+        Text{"fn s(a: View<u8>) -> View<u8> from static => []\n"
+             "fn f(edit b: Buffer<u8>) -> usize {\n    let v = s(b)\n    resize(b, 1)\n"
+             "    return v.len\n}\n"},
+        Text{"fn s(a: View<u8>) -> View<u8> from static => []\n"
+             "fn f() -> View<u8> {\n    let l: [u8; 1] = [1]\n    return s(l)\n}\n"},
+        Text{"struct F {\n    b: Buffer<u8>\n    fn kind() -> str from static => \"f\"\n}\n"
+             "fn eat(take x: F) { }\n"
+             "fn f(take x: F) -> usize {\n    let v = x.kind()\n    eat(x)\n"
+             "    return v.len\n}\n"},
+        Text{"interface K { fn kind(a: View<u8>) -> View<u8> from static }\n"
+             "fn f<T: K>(t: T, edit b: Buffer<u8>) -> usize {\n    let v = t.kind(b)\n"
+             "    resize(b, 1)\n    return v.len\n}\n"},
+    });
+    // What the call may have stored is still held, whatever its result borrows.
+    expect_rejected({
+        {.text = "fn note(edit w: ViewMut<View<u8>>, v: View<u8>) -> str from static {\n"
+                 "    w[0] = v\n    return \"ok\"\n}\n"
+                 "fn f(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n"
+                 "    let s = note(w, p[..])\n    resize(p, 1)\n}\n",
+         .found = {{.line = 7, .at = "p", .code = "NX0201"}}},
+    });
+}
+
 // What is stored through the origin is the origin's from then on, and nothing else is.
 TEST(OwnershipLoans, AViewStoredInTheOriginIsReturnedFromIt) {
     expect_clean({

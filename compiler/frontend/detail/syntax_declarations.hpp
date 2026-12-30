@@ -169,11 +169,13 @@ using GenericParamKind = ListKind<GenericParamTag, GenericParamCodec>;
 using GenericListId = ListId<GenericParamKind>;
 using GenericParamList = LocalList<GenericParamCodec>;
 
-// "from" ( IDENT | "self" ) (Prototype). The name is the identifier, or the self token when self is
-// set. A from clause names one parameter (ADR 0006), so it is not a list.
+// "from" ( IDENT | "self" | "static" ) (Prototype). The name is the identifier, or the token self
+// or static when the flag of that name is set. A from clause names one parameter (ADR 0006), so it
+// is not a list, or says that the result is static data (ADR 0038).
 struct FromClause {
     LocalSpan name;
     bool self{};
+    bool static_data{};
 };
 
 // The body of a function: a block (the ID of a BlockStmt), or "=>" and an expression.

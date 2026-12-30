@@ -1,6 +1,6 @@
 # 0041. What crosses a module boundary
 
-- Status: accepted by the owner on 29 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-new-decisions.md)
+- Status: accepted by the owner on 29 December 2026. Implemented in part: NX0307, the `impl` edges of `--emit=deps` and the checked interface. "Methods from `impl` need the interface" is not implemented, as the owner is reconsidering it. Revised the same day after [review](../reviews/evaluations/adr-review-new-decisions.md)
 - Date: 2026-12-29
 - Amends [ADR 0011](0011-names-and-modules.md): decision 5 (when an `impl` method can be called) and D1 (the edges of `--emit=deps`)
 

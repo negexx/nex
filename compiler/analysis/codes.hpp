@@ -30,6 +30,9 @@ inline constexpr DiagnosticCode kMoveOfBorrowed = DiagnosticCode::code<211>();
 inline constexpr DiagnosticCode kUnresolvedName = DiagnosticCode::code<301>();
 inline constexpr DiagnosticCode kPrivateName = DiagnosticCode::code<302>();
 inline constexpr DiagnosticCode kDuplicateName = DiagnosticCode::code<303>();
+// A public signature names a type that its callers cannot name (ADR 0041). A code of the names
+// group, which needs the types.
+inline constexpr DiagnosticCode kUnnameableType = DiagnosticCode::code<307>();
 inline constexpr DiagnosticCode kTypeMismatch = DiagnosticCode::code<401>();
 inline constexpr DiagnosticCode kNonExhaustive = DiagnosticCode::code<402>();
 inline constexpr DiagnosticCode kBadConversion = DiagnosticCode::code<403>();
