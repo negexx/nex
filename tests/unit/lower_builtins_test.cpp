@@ -142,7 +142,9 @@ TEST(LowerBuiltins, APushTakesItsValueAlsoWhereItFails) {
     const std::vector<Row> rows{
         {.script = {},
          .result = done(),
-         .events = {"allocated 0 Vec", "allocated 0 Vec"},
+         .events = {"allocated 0 provider 0 size 8 align 8",
+                    "allocated 1 provider 0 size 16 align 8",
+                    "released 0 provider 0 size 8 align 8"},
          .kept = {file(1, "first"), file(2, "second")}},
         // second is a parameter that is still held.
         {.script = failing_allocation(0),
@@ -151,7 +153,7 @@ TEST(LowerBuiltins, APushTakesItsValueAlsoWhereItFails) {
          .kept = {}},
         {.script = failing_allocation(1),
          .result = failed(),
-         .events = {"allocated 0 Vec", "cleaned 2 second"},
+         .events = {"allocated 0 provider 0 size 8 align 8", "cleaned 2 second"},
          .kept = {file(1, "first")}},
     };
     for (const Row& row : rows) {
@@ -180,8 +182,9 @@ TEST(LowerBuiltins, TheResultOfAPushIsHandledInEveryWay) {
                   (Strings{"cleaned 1 a", "called main.touch", "cleaned 2 b"}))
             << push;
         EXPECT_EQ(files->value, vec(0)) << push;
-        EXPECT_EQ(events_of(run(made, arguments())),
-                  (Strings{"allocated 0 Vec", "called main.touch", "cleaned 2 b"}))
+        EXPECT_EQ(
+            events_of(run(made, arguments())),
+            (Strings{"allocated 0 provider 0 size 8 align 8", "called main.touch", "cleaned 2 b"}))
             << push;
         EXPECT_EQ(files->value, vec(0, {file(1, "a")})) << push;
     }
@@ -211,7 +214,7 @@ TEST(LowerBuiltins, APushOfAFreshValue) {
               (Strings{"opened 1 x", "opened 2 y", "cleaned 2 y", "cleaned 1 x"}));
     EXPECT_EQ(pairs->value, vec(0));
     EXPECT_EQ(events_of(run(made, {reference_to(pairs)})),
-              (Strings{"opened 1 x", "opened 2 y", "allocated 0 Vec"}));
+              (Strings{"opened 1 x", "opened 2 y", "allocated 0 provider 0 size 16 align 8"}));
     EXPECT_EQ(pairs->value, vec(0, {parts({file(1, "x"), file(2, "y")})}));
 }
 
@@ -234,7 +237,7 @@ TEST(LowerBuiltins, AReserveMakesRoomForPushesThatCannotFail) {
     EXPECT_EQ(files->value, vec(0));
     const Outcome outcome = run(made, arguments());
     EXPECT_EQ(value_of(made, outcome), done());
-    EXPECT_EQ(events_of(outcome), Strings{"allocated 0 Vec"});
+    EXPECT_EQ(events_of(outcome), Strings{"allocated 0 provider 0 size 16 align 8"});
     EXPECT_EQ(files->value, vec(0, {file(1, "a"), file(2, "b")}));
 }
 
@@ -299,12 +302,16 @@ TEST(LowerBuiltins, AVecIsCleanedAfterItsElementsFromTheLast) {
     const auto arguments = [] {
         return std::vector{vec(0, {vec(1, {file(2, "a")}), vec(3, {file(4, "b")})}), file(5, "c")};
     };
-    EXPECT_EQ(events_of(run(made, arguments())),
-              (Strings{"allocated 1 Vec", "cleaned 4 b", "cleaned 3 Vec", "cleaned 5 c",
-                       "cleaned 2 a", "cleaned 1 Vec", "cleaned 0 Vec"}));
+    EXPECT_EQ(
+        events_of(run(made, arguments())),
+        (Strings{"allocated 3 provider 0 size 16 align 8", "released 1 provider 0 size 8 align 8",
+                 "cleaned 4 b", "released 2 provider 0 size 8 align 8", "cleaned 3 Vec",
+                 "cleaned 5 c", "cleaned 2 a", "released 3 provider 0 size 16 align 8",
+                 "cleaned 1 Vec", "released 0 provider 0 size 64 align 8", "cleaned 0 Vec"}));
     EXPECT_EQ(events_of(run(made, arguments(), failing_allocation(0))),
-              (Strings{"cleaned 5 c", "cleaned 4 b", "cleaned 3 Vec", "cleaned 2 a",
-                       "cleaned 1 Vec", "cleaned 0 Vec"}));
+              (Strings{"cleaned 5 c", "cleaned 4 b", "released 2 provider 0 size 8 align 8",
+                       "cleaned 3 Vec", "cleaned 2 a", "released 1 provider 0 size 8 align 8",
+                       "cleaned 1 Vec", "released 0 provider 0 size 64 align 8", "cleaned 0 Vec"}));
 }
 
 // ----- get -----

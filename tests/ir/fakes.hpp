@@ -2,6 +2,7 @@
 #pragma once
 
 #include "ir/eval.hpp"
+#include "ir/layout.hpp"
 
 #include <cstdint>
 #include <limits>
@@ -35,8 +36,11 @@ public:
     // Records the failure of this number.
     void failed(std::uint32_t failure);
 
+    // Gives a Vec that has memory a block, where it has none yet: one that the run was given.
+    void adopt(FakeVec& vec, const TypeLayout& element);
+
     // Cleans up what the value holds: its parts from the last to the first, and a Vec after its
-    // elements.
+    // elements, whose block is released first.
     void clean(const Value& value);
 
     // A File, or none where the script makes the open fail.
@@ -45,18 +49,22 @@ public:
     // Whether the close succeeds. The File is gone either way.
     [[nodiscard]] bool close(const FakeFile& file);
 
-    // Whether there is room for that many more elements of that size, after an allocation where it
-    // is needed.
-    [[nodiscard]] bool reserve(FakeVec& vec, std::uint64_t additional, std::uint64_t element_bytes);
+    // Whether there is room for that many more elements of that layout, after an allocation where
+    // it is needed. A new block is filled before the old one is released.
+    [[nodiscard]] bool reserve(FakeVec& vec, std::uint64_t additional, const TypeLayout& element);
 
     [[nodiscard]] std::vector<Event> take_events() { return std::move(events_); }
 
 private:
+    [[nodiscard]] VecBlock new_block(std::uint64_t capacity, const TypeLayout& element);
+    void record(EventKind kind, const VecBlock& block, std::uint32_t provider);
+
     Script script_;
     std::uint32_t next_resource_;
     std::uint32_t opens_{};
     std::uint32_t closes_{};
     std::uint32_t allocations_{};
+    std::uint32_t blocks_{};
     std::vector<Event> events_;
 };
 

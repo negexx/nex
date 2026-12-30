@@ -5,6 +5,7 @@
 
 #include "ir/fakes.hpp"
 #include "ir/ir.hpp"
+#include "ir/layout.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -241,110 +242,6 @@ template <typename Predicate>
                               : parts(std::move(values));
 }
 
-// ----- Sizes -----
-
-[[nodiscard]] constexpr std::uint64_t saturated_sum(std::uint64_t a, std::uint64_t b) noexcept {
-    return a > kMost - b ? kMost : a + b;
-}
-
-[[nodiscard]] constexpr std::uint64_t saturated_product(std::uint64_t a, std::uint64_t b) noexcept {
-    return a != 0 && b > kMost / a ? kMost : a * b;
-}
-
-// How many bytes a value of each type takes at least, on a target of 64 bits: its parts with no
-// padding between them, a byte for the case of an enum, and the pointers and counts of a view or an
-// owner. The layout of a backend may only be larger. A size with no room is the largest number.
-class Sizes {
-public:
-    explicit Sizes(const Module& module) : module_{&module} {}
-
-    // The verifier has found that no type holds itself by value, so the walk ends.
-    [[nodiscard]] std::uint64_t of(TypeId type) {
-        std::vector<TypeId> left{type};
-        while (!left.empty()) {
-            const TypeId next = left.back();
-            const std::size_t before = left.size();
-            if (!known_.contains(next)) {
-                add_unknown_parts(module_->types.get(next), left);
-            }
-            if (left.size() == before) {
-                known_.emplace(next, size_of(module_->types.get(next)));
-                left.pop_back();
-            }
-        }
-        return known_.at(type);
-    }
-
-private:
-    void add_unknown(TypeId type, std::vector<TypeId>& left) const {
-        if (!known_.contains(type)) {
-            left.push_back(type);
-        }
-    }
-
-    void add_unknown_parts(const Type& type, std::vector<TypeId>& left) const {
-        if (type.kind == TypeKind::array) {
-            add_unknown(type.element, left);
-        } else if (type.kind == TypeKind::structure) {
-            for (const Field& field : module_->structs[type.structure.index].fields) {
-                add_unknown(field.type, left);
-            }
-        } else if (type.kind == TypeKind::enumeration) {
-            for (const Case& one : module_->enums[type.enumeration.index].cases) {
-                for (const TypeId payload : one.payloads) {
-                    add_unknown(payload, left);
-                }
-            }
-        }
-    }
-
-    // The sizes of its parts are known.
-    [[nodiscard]] std::uint64_t size_of(const Type& type) const {
-        constexpr std::uint64_t kWord = 8;
-        switch (type.kind) {
-            case TypeKind::void_type:
-                return 0;
-            case TypeKind::boolean:
-                return 1;
-            case TypeKind::array:
-                return saturated_product(known_.at(type.element), type.length);
-            case TypeKind::view:
-            case TypeKind::view_mut:
-            case TypeKind::str:
-                return 2 * kWord;
-            case TypeKind::vec:
-            case TypeKind::string:
-                return 3 * kWord;
-            case TypeKind::reference:
-            case TypeKind::file:
-                return kWord;
-            case TypeKind::structure: {
-                std::uint64_t size = 0;
-                for (const Field& field : module_->structs[type.structure.index].fields) {
-                    size = saturated_sum(size, known_.at(field.type));
-                }
-                return size;
-            }
-            case TypeKind::enumeration: {
-                std::uint64_t largest = 0;
-                for (const Case& one : module_->enums[type.enumeration.index].cases) {
-                    std::uint64_t size = 0;
-                    for (const TypeId payload : one.payloads) {
-                        size = saturated_sum(size, known_.at(payload));
-                    }
-                    largest = std::max(largest, size);
-                }
-                return saturated_sum(largest, 1);
-            }
-            default:
-                return bit_width(type.kind) / 8;
-        }
-    }
-
-    const Module* module_;
-    std::map<TypeId, std::uint64_t> known_;
-};
-
 // ----- Arguments -----
 
 // A value that must be of a type.
@@ -466,10 +363,11 @@ struct Frame {
 class Machine {
 public:
     Machine(const Module& module, const Limits& limits, Fakes fakes)
-        : module_{&module}, cleanup_{module}, sizes_{module}, steps_{limits.steps},
+        : module_{&module}, cleanup_{module}, layouts_{module}, steps_{limits.steps},
           depth_{limits.depth}, fakes_{std::move(fakes)} {}
 
     [[nodiscard]] Outcome run(FunctionId function, std::vector<Value> arguments) {
+        adopt_blocks(module_->functions[function.index], arguments);
         enter(function, std::move(arguments), std::nullopt);
         while (!end_) {
             step();
@@ -480,6 +378,63 @@ public:
     }
 
 private:
+    // ----- The memory of the arguments -----
+
+    // Gives each Vec that has memory a block: those in the arguments and in what they refer to, in
+    // the order of the parameters and of the parts, a Vec before its elements. The storage that a
+    // view names is known by its elements alone.
+    void adopt_blocks(const Function& entered, std::vector<Value>& arguments) {
+        std::vector<std::pair<Value*, TypeId>> left;
+        for (std::size_t at = arguments.size(); at > 0; --at) {
+            left.emplace_back(&arguments[at - 1],
+                              entered.slots[entered.parameters[at - 1].index].type);
+        }
+        while (!left.empty()) {
+            const auto [value, type] = left.back();
+            left.pop_back();
+            const Type& of = module_->types.get(type);
+            if (const auto* reference = std::get_if<Reference>(&value->data)) {
+                if (reference->target.path.empty()) {
+                    left.emplace_back(&reference->target.storage->value, of.element);
+                }
+            } else if (const auto* window = std::get_if<Window>(&value->data)) {
+                add_elements(window->base.storage->value, of.element, left);
+            } else if (auto* vec = std::get_if<FakeVec>(&value->data)) {
+                fakes_.adopt(*vec, layouts_.of(of.element));
+                add_elements(*value, of.element, left);
+            } else if (std::holds_alternative<Parts>(value->data) && of.kind == TypeKind::array) {
+                add_elements(*value, of.element, left);
+            } else if (auto* fields = std::get_if<Parts>(&value->data)) {
+                const std::vector<Field>& declared = module_->structs[of.structure.index].fields;
+                for (std::size_t at = fields->values.size(); at > 0; --at) {
+                    left.emplace_back(&fields->values[at - 1], declared[at - 1].type);
+                }
+            } else if (auto* chosen = std::get_if<Chosen>(&value->data)) {
+                const std::vector<TypeId>& payloads =
+                    module_->enums[of.enumeration.index].cases[chosen->case_index].payloads;
+                for (std::size_t at = chosen->payloads.size(); at > 0; --at) {
+                    left.emplace_back(&chosen->payloads[at - 1], payloads[at - 1]);
+                }
+            }
+        }
+    }
+
+    // The elements of an array or a Vec, the first on top.
+    static void add_elements(Value& value, TypeId element,
+                             std::vector<std::pair<Value*, TypeId>>& left) {
+        std::vector<Value>* elements = nullptr;
+        if (auto* array = std::get_if<Parts>(&value.data)) {
+            elements = &array->values;
+        } else if (auto* vec = std::get_if<FakeVec>(&value.data)) {
+            elements = &vec->elements;
+        } else {
+            return;
+        }
+        for (std::size_t at = elements->size(); at > 0; --at) {
+            left.emplace_back(&(*elements)[at - 1], element);
+        }
+    }
+
     // ----- The end of the run -----
 
     // The first end is kept.
@@ -1282,10 +1237,10 @@ private:
         }
         if (call.builtin == vec_reserve) {
             return done_if(fakes_.reserve(vec, std::get<Number>(arguments[1].data).magnitude,
-                                          sizes_.of(element)),
+                                          layouts_.of(element)),
                            call);
         }
-        if (call.builtin == vec_push && !fakes_.reserve(vec, 1, sizes_.of(element))) {
+        if (call.builtin == vec_push && !fakes_.reserve(vec, 1, layouts_.of(element))) {
             fakes_.clean(arguments[1]);
             return error_for(call);
         }
@@ -1389,7 +1344,7 @@ private:
 
     const Module* module_;
     CleanupMemo cleanup_;
-    Sizes sizes_;
+    Layouts layouts_;
     std::uint64_t steps_;  // that are left
     std::uint32_t depth_;
     std::vector<Frame> frames_;
@@ -1415,8 +1370,13 @@ ValueData& ValueData::operator=(const ValueData& other) { return *this = ValueDa
 bool operator==(const Parts& a, const Parts& b) = default;
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
 bool operator==(const Chosen& a, const Chosen& b) = default;
+
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
-bool operator==(const FakeVec& a, const FakeVec& b) = default;
+bool operator==(const FakeVec& a, const FakeVec& b) {
+    return a.resource == b.resource && a.capacity == b.capacity && a.provider == b.provider &&
+           a.elements == b.elements;
+}
+
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
 bool operator==(const Value& a, const Value& b) = default;
 

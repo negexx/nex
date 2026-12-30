@@ -80,6 +80,8 @@ constexpr std::string_view kHelpers{
             return std::format("~{}", event.name);
         case EventKind::allocated:
             return "allocated";
+        case EventKind::released:
+            return "released";
         case EventKind::failed:
             return "failed";
         case EventKind::called:
@@ -723,7 +725,7 @@ TEST(LowerCleanup, TheActiveCaseIsCleaned) {
 
 TEST(LowerCleanup, AVecIsCleanedAfterItsElements) {
     EXPECT_EQ(cleaned("Vec<File>", vec(2, {file(0, "f0"), file(1, "f1")})),
-              (Events{"~f1", "~f0", "~Vec"}));
+              (Events{"~f1", "~f0", "released", "~Vec"}));
     EXPECT_EQ(cleaned("String", nex::ir::eval::string(0, "text")), Events{"~String"});
 }
 

@@ -117,11 +117,24 @@ struct FakeString {
     friend bool operator==(const FakeString&, const FakeString&) = default;
 };
 
+// The memory of a Vec: the number that tells one block from another, its bytes and alignment.
+struct VecBlock {
+    std::uint32_t number{};
+    std::uint64_t size{};
+    std::uint32_t align{};
+};
+
+// Two are equal whatever their blocks are, which the events tell.
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so copying one copies its parts
 struct FakeVec {
     std::uint32_t resource{};
     std::uint64_t capacity{};  // in elements
     std::vector<Value> elements;
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::uint32_t provider{};  // of the allocator that it was made with; 0 is the heap
+    // None until it has memory. A Vec of elements of size zero never has one.
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::optional<VecBlock> block = std::nullopt;
 
     friend bool operator==(const FakeVec& a, const FakeVec& b);
 };
@@ -203,19 +216,35 @@ struct LimitReached {
 };
 
 // opened: an open that succeeds. closed: a close, whether it fails or not. cleaned: a drop, or the
-// cleanup by a built-in of what it took. allocated: a Vec that grew. called: a function of the
-// module is entered, the first one included. failed: a failure of a test is recorded.
-enum class EventKind : std::uint8_t { opened, closed, cleaned, allocated, called, failed };
+// cleanup by a built-in of what it took. called: a function of the
+// module is entered, the first one included. failed: a failure of a test is recorded. allocated
+// and released: a block of a Vec.
+enum class EventKind : std::uint8_t {
+    opened,
+    closed,
+    cleaned,
+    allocated,
+    released,
+    called,
+    failed
+};
 
 struct Event {
     EventKind kind{};
-    std::uint32_t resource{};  // 0 for called; of failed, the place in Outcome::failures
-    std::string name;          // a File's path, "Vec", "String" or the function; none of failed
+    // 0 for called; of failed, the place in Outcome::failures; of allocated and released, the
+    // number of the block.
+    std::uint32_t resource{};
+    // A File's path, "Vec", "String" or the function; none of failed, allocated and released.
+    std::string name;
+    // Of allocated and released.
+    std::uint32_t provider = 0;
+    std::uint64_t size = 0;
+    std::uint32_t align = 0;
 
     friend bool operator==(const Event&, const Event&) = default;
 };
 
-// Such as "cleaned 0 a.bin", "called m.f" and "failed 0".
+// Such as "cleaned 0 a.bin", "called m.f", "failed 0" and "allocated 0 provider 0 size 8 align 8".
 [[nodiscard]] std::string to_string(const Event& event);
 
 // A failure of a test: an expectation that is not met, or an error that is passed on.

@@ -143,21 +143,25 @@ TEST(LowerCorpus, TheCasesThatRunAreThoseTestedHere) {
 // What was pushed before the failure stays, and spare is cleaned once on every path.
 TEST(LowerCorpus, EncodeWithEachPushFailingInTurn) {
     const Made made = made_case(kEncodeCase);
-    const std::string grown{"allocated 0 Vec"};
+    const std::string one{"allocated 0 provider 0 size 1 align 1"};
+    const std::string two{"allocated 1 provider 0 size 2 align 1"};
+    const std::string three{"allocated 2 provider 0 size 3 align 1"};
+    const std::string first_gone{"released 0 provider 0 size 1 align 1"};
+    const std::string second_gone{"released 1 provider 0 size 2 align 1"};
     const std::string spare{"cleaned 1 Vec"};
     const std::vector<Row> rows{
         {.script = {},
          .result = done(),
-         .events = {grown, grown, grown, spare},
+         .events = {one, two, first_gone, three, second_gone, spare},
          .kept = {number(1), number(2), number(3)}},
         {.script = failing_push(0), .result = out_of_memory(), .events = {spare}, .kept = {}},
         {.script = failing_push(1),
          .result = out_of_memory(),
-         .events = {grown, spare},
+         .events = {one, spare},
          .kept = {number(1)}},
         {.script = failing_push(2),
          .result = out_of_memory(),
-         .events = {grown, grown, spare},
+         .events = {one, two, first_gone, spare},
          .kept = {number(1), number(2)}},
     };
     for (const Row& row : rows) {
@@ -169,7 +173,9 @@ TEST(LowerCorpus, EncodeWithEachPushFailingInTurn) {
 // parameter that no push has taken.
 TEST(LowerCorpus, StoreWithEachPushFailingInTurn) {
     const Made made = made_case(kStoreCase);
-    const std::string grown{"allocated 0 Vec"};
+    const std::string grown{"allocated 0 provider 0 size 8 align 8"};
+    const std::string more{"allocated 1 provider 0 size 16 align 8"};
+    const std::string gone{"released 0 provider 0 size 8 align 8"};
     const std::vector<Row> one{
         {.script = {}, .result = done(), .events = {grown}, .kept = {file(1, "a")}},
         {.script = failing_push(0),
@@ -183,7 +189,7 @@ TEST(LowerCorpus, StoreWithEachPushFailingInTurn) {
     const std::vector<Row> two{
         {.script = {},
          .result = done(),
-         .events = {grown, grown},
+         .events = {grown, more, gone},
          .kept = {file(1, "a"), file(2, "b")}},
         {.script = failing_push(0),
          .result = out_of_memory(),

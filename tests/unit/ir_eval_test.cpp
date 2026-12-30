@@ -593,7 +593,8 @@ TEST(IrEval, ADropWalksThePartsInReverse) {
                     eval::parts({file(0, "a"), plus(1), eval::vec(3, {file(1, "b"), file(2, "c")}),
                                  eval::parts({file(4, "d"), file(5, "e")}), eval::string(6, "t")})),
               (Lines{"called m.f", "cleaned 6 String", "cleaned 5 e", "cleaned 4 d", "cleaned 2 c",
-                     "cleaned 1 b", "cleaned 3 Vec", "cleaned 0 a"}));
+                     "cleaned 1 b", "released 0 provider 0 size 16 align 8", "cleaned 3 Vec",
+                     "cleaned 0 a"}));
 }
 
 // IR-PARTS: the active case alone, its payloads in reverse.
@@ -1601,7 +1602,8 @@ Value result_of(const OnVec& ran) {
 TEST(IrEval, APushGrowsItsVec) {
     const OnVec full = on_files(Builtin::vec_push, eval::vec(0, {file(1, "a")}), file(2, "b"));
     EXPECT_EQ(result_of(full), done_result()) << summary(full.outcome);
-    EXPECT_EQ(lines(full.outcome), (Lines{"called m.f", "allocated 0 Vec"}));
+    EXPECT_EQ(lines(full.outcome), (Lines{"called m.f", "allocated 1 provider 0 size 16 align 8",
+                                          "released 0 provider 0 size 8 align 8"}));
     EXPECT_EQ(full.vec->value, eval::vec(0, {file(1, "a"), file(2, "b")}));
 
     // There is room, so no allocation is there to fail.
@@ -1630,7 +1632,8 @@ OnVec reserve(std::uint64_t spare, std::uint64_t additional, const Script& scrip
 TEST(IrEval, AReserveMakesRoomForMore) {
     const OnVec grown = reserve(1, 3, {});
     EXPECT_EQ(result_of(grown), done_result()) << summary(grown.outcome);
-    EXPECT_EQ(lines(grown.outcome), (Lines{"called m.f", "allocated 0 Vec"}));
+    EXPECT_EQ(lines(grown.outcome), (Lines{"called m.f", "allocated 1 provider 0 size 32 align 8",
+                                           "released 0 provider 0 size 16 align 8"}));
     EXPECT_EQ(grown.vec->value, eval::vec(0, {file(1, "a")}, 3));
 
     const OnVec enough = reserve(3, 3, {.failing_allocations = {0}});
@@ -1706,6 +1709,51 @@ TEST(IrEval, ABuiltinOnAVecWithoutAnElementFaults) {
                 << to_string(builtin);
         }
     }
+}
+
+// ----- The events of the memory of a Vec -----
+
+// Each allocation and release has its block, provider, size and alignment (ADR 0050, row 25). The
+// block of a Vec that is given has the first number, as here: 0 is released by the drop.
+TEST(IrEval, ADropReleasesTheBlockAfterTheElements) {
+    Body body;
+    const SlotId held = body.parameter(body.b.vec(body.file));
+    body.emit(Drop{at(held)});
+    const Outcome outcome = body.run({eval::vec(0, {file(1, "a"), file(2, "b")})});
+    EXPECT_EQ(lines(outcome), (Lines{"called m.f", "cleaned 2 b", "cleaned 1 a",
+                                     "released 0 provider 0 size 16 align 8", "cleaned 0 Vec"}));
+}
+
+// Reserves room for three in an empty Vec of the element, which is then dropped.
+template <typename Element> Lines reserve_and_drop(Element element) {
+    Body body;
+    const TypeId bytes = body.b.vec(element(body));
+    const SlotId held = body.parameter(bytes);
+    const SlotId count = body.parameter(body.usize);
+    const SlotId borrowed = body.slot(body.b.reference(bytes));
+    const SlotId made = body.slot(body.done);
+    body.emit(Ref{.dst = borrowed, .source = at(held)});
+    body.emit(CallBuiltin{
+        .dst = at(made), .builtin = Builtin::vec_reserve, .arguments = {borrowed, count}});
+    body.emit(Drop{at(held)});
+    return lines(body.run({eval::vec(0), plus(3)}));
+}
+
+// An element of u8 and u32 takes eight bytes, not five.
+TEST(IrEval, ABlockHasTheStrideAndAlignmentOfTheLayout) {
+    const auto padded = [](Body& body) {
+        return body.b.structure("m.S", {{.name = "a", .type = body.u8},
+                                        {.name = "b", .type = body.b.type(TypeKind::u32)}});
+    };
+    EXPECT_EQ(reserve_and_drop(padded),
+              (Lines{"called m.f", "allocated 0 provider 0 size 24 align 4",
+                     "released 0 provider 0 size 24 align 4", "cleaned 0 Vec"}));
+}
+
+// Elements of size zero take no memory, so there is no block to record.
+TEST(IrEval, AVecOfSizeZeroRecordsNoBlock) {
+    const auto empty = [](Body& body) { return body.b.array(body.u8, 0); };
+    EXPECT_EQ(reserve_and_drop(empty), (Lines{"called m.f", "cleaned 0 Vec"}));
 }
 
 // ----- get and expect -----

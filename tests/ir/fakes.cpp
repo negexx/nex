@@ -86,20 +86,53 @@ bool Fakes::close(const FakeFile& file) {
     return !std::ranges::contains(script_.failing_closes, closes_++);
 }
 
+// The size may be more than 64 bits hold only for a Vec that a test made up.
+VecBlock Fakes::new_block(std::uint64_t capacity, const TypeLayout& element) {
+    constexpr std::uint64_t kMost = std::numeric_limits<std::uint64_t>::max();
+    return {.number = blocks_++,
+            .size = capacity > kMost / element.size ? kMost : capacity * element.size,
+            .align = element.align};
+}
+
+void Fakes::record(EventKind kind, const VecBlock& block, std::uint32_t provider) {
+    events_.push_back({.kind = kind,
+                       .resource = block.number,
+                       .name = {},
+                       .provider = provider,
+                       .size = block.size,
+                       .align = block.align});
+}
+
+void Fakes::adopt(FakeVec& vec, const TypeLayout& element) {
+    if (!vec.block && vec.capacity != 0 && element.size != 0) {
+        vec.block = new_block(vec.capacity, element);
+    }
+}
+
 // Nothing here can wrap: length is at most capacity, and most is found by a division.
-bool Fakes::reserve(FakeVec& vec, std::uint64_t additional, std::uint64_t element_bytes) {
+bool Fakes::reserve(FakeVec& vec, std::uint64_t additional, const TypeLayout& element) {
     const std::uint64_t length = vec.elements.size();
     if (additional <= vec.capacity - length) {
         return true;
     }
-    const std::uint64_t most = element_bytes == 0 ? std::numeric_limits<std::uint64_t>::max()
-                                                  : kAddressableBytes / element_bytes;
-    if (length > most || additional > most - length ||
-        std::ranges::contains(script_.failing_allocations, allocations_++)) {
+    const std::uint64_t most = element.too_large   ? 0
+                               : element.size == 0 ? std::numeric_limits<std::uint64_t>::max()
+                                                   : kAddressableBytes / element.size;
+    if (length > most || additional > most - length) {
         return false;
     }
+    if (element.size != 0) {
+        if (std::ranges::contains(script_.failing_allocations, allocations_++)) {
+            return false;
+        }
+        const VecBlock block = new_block(length + additional, element);
+        record(EventKind::allocated, block, vec.provider);
+        if (vec.block) {
+            record(EventKind::released, *vec.block, vec.provider);
+        }
+        vec.block = block;
+    }
     vec.capacity = length + additional;
-    events_.push_back({.kind = EventKind::allocated, .resource = vec.resource, .name = "Vec"});
     return true;
 }
 
@@ -128,7 +161,10 @@ std::string to_string(const Event& event) {
         case cleaned:
             return std::format("cleaned {} {}", event.resource, event.name);
         case allocated:
-            return std::format("allocated {} {}", event.resource, event.name);
+        case released:
+            return std::format("{} {} provider {} size {} align {}",
+                               event.kind == allocated ? "allocated" : "released", event.resource,
+                               event.provider, event.size, event.align);
         case called:
             return std::format("called {}", event.name);
         case failed:
@@ -183,6 +219,9 @@ void Fakes::clean(const Value& value) {
         }
         if (const auto* vec = std::get_if<FakeVec>(&visited->data)) {
             if (parts_are_done) {
+                if (vec->block) {
+                    record(EventKind::released, *vec->block, vec->provider);
+                }
                 cleaned(vec->resource, "Vec");
                 continue;
             }
