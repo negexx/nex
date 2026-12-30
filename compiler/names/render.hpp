@@ -19,10 +19,11 @@ namespace nex::names {
 struct PrintedOrigin {
     std::uint32_t parameter{};  // in the order written
     bool self{};
+    bool static_data{};  // a view of static data, which borrows from nothing
 };
 
 // The origin of the signature at a site of a module (a function or an interface signature), or
-// nullopt where it borrows from nothing. Names are resolved before origins are known, so the caller
+// nullopt where there is none to print. Names are resolved before origins are known, so the caller
 // gives it.
 using OriginOf = std::function<std::optional<PrintedOrigin>(ModuleId, SymbolSite)>;
 

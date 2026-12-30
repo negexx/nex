@@ -230,6 +230,9 @@ parse_request(std::span<const std::string_view> args) {
         } else {
             symbol = queries.declared(module, names::SymbolKind::method, site);
         }
+        if (symbol && analysis::says_static(analysis, *symbol)) {
+            return names::PrintedOrigin{.static_data = true};
+        }
         const auto found = symbol ? analysis.origins.find(*symbol) : analysis.origins.end();
         if (found == analysis.origins.end()) {
             return std::nullopt;

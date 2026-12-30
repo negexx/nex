@@ -146,9 +146,6 @@ public:
         return found;
     }
 
-    // The declarations that hold a type of a kind that is sought in a field or a payload, or a type
-    // that holds one or names a struct or enum that does. Of a struct or enum, only the type
-    // arguments that it holds by value are looked at.
     // Whether a declaration holds a type of a sought kind at all.
     [[nodiscard]] bool reaches(bool (*sought)(TypeKind)) const {
         return std::ranges::any_of(
@@ -158,6 +155,9 @@ public:
             });
     }
 
+    // The declarations that hold a type of a kind that is sought in a field or a payload, or a type
+    // that holds one or names a struct or enum that does. Of a struct or enum, only the type
+    // arguments that it holds by value are looked at.
     [[nodiscard]] std::set<SymbolId> holders_of(bool (*sought)(TypeKind)) const {
         std::vector<bool> holds(node_count());
         std::vector<std::uint32_t> pending;

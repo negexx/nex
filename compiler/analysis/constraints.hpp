@@ -59,9 +59,11 @@ struct UseChecks {
     // Whether a type or a list holds a view, by TypeRef and by ListRef: 0 not found, 1 no, 2 yes.
     std::vector<std::uint8_t> view_types;
     std::vector<std::uint8_t> view_lists;
-    // For copies_allocator, likewise: whether an Option or a Result holds an Allocator, and whether
-    // a list has an element that is refused. The stacks are kept, so that a walk allocates once.
+    // For copies_allocator, likewise: whether an Option or a Result holds an Allocator, whether it
+    // is Copy where its type parameters are, and whether a list has an element that is refused. The
+    // stacks are kept, so that a walk allocates once.
     std::vector<std::uint8_t> allocator_types;
+    std::vector<std::uint8_t> copy_types;
     std::vector<std::uint8_t> allocator_lists;
     std::vector<TypeRef> allocator_type_stack;
     std::vector<ListRef> allocator_list_stack;
@@ -91,9 +93,9 @@ struct UseChecks {
 [[nodiscard]] bool view_bearing(Context& context, TypeRef type);
 [[nodiscard]] bool view_bearing(Context& context, ListRef list);
 
-// Whether the type is `Allocator`, or is `Copy` and holds one through `Option` and `Result`, or an
-// element of the list does (ADR 0050, row 10): no type argument but of those two. Found once per
-// type and per list node, iteratively.
+// Whether the type is `Allocator`, or is `Copy` and holds one through `Option` and `Result`, a type
+// parameter in them counted as `Copy`, or an element of the list does (ADR 0050, row 10): no type
+// argument but of those two. Found once per type and per list node, iteratively.
 [[nodiscard]] bool copies_allocator(Context& context, TypeRef type);
 [[nodiscard]] bool copies_allocator(Context& context, ListRef list);
 

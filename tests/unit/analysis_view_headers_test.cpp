@@ -326,6 +326,14 @@ TEST(AnalysisViewHeaders, AnAllocatorIsNoTypeArgument) {
         {.text = "fn f(x: Vec<Vec<Allocator>>) {}", .expected = refused},
         {.text = "struct H { v: Vec<Allocator> }", .expected = refused},
         {.text = "enum E { a(Vec<Allocator>) }", .expected = refused},
+        // A type parameter may be bound to a Copy type, so it does not make the argument one that
+        // is not Copy.
+        {.text = "struct S<T> { v: Vec<Result<T, Allocator>> }\nfn f(x: S<u8>) {}",
+         .expected = refused},
+        {.text = "struct S<T> { v: Vec<Result<Allocator, T>> }", .expected = refused},
+        {.text = "fn f<T>(x: Tag<Option<Result<T, Allocator>>>) {}", .expected = refused},
+        {.text = "struct S<T> { v: Vec<Result<Vec<T>, Allocator>>, w: Vec<Option<T>> }",
+         .expected = {}},
         {.text = "fn f() {\n    let x: Option<Vec<Allocator>> = .none\n}",
          .expected = one("NX0602", 2)},
         {.text = "struct Held { mem: Allocator }\n"

@@ -567,6 +567,31 @@ TEST(PackageCommand, EmitInterfacePrintsTheOriginOfEverySignature) {
                           "  pub fn pass(v: View<a.Frame>) -> View<a.Frame> from v\n");
 }
 
+// `from` on a result that holds an owner says nothing to a caller, so the checked interface has
+// none; a result that holds a view says `from static`, which an implementer has to say too
+// (ADR 0050, row 7).
+TEST(PackageCommand, EmitInterfacePrintsFromStaticOfAViewAlone) {
+    const Package package;
+    package.put("src/a.nex", "pub fn heap() -> Allocator from static { return Allocator.heap() }\n"
+                             "pub fn bytes() -> Vec<u8> from static { return Vec.new() }\n"
+                             "pub fn name() -> str from static { return \"a\" }\n"
+                             "pub interface Named {\n"
+                             "    fn make() -> Vec<u8> from static\n"
+                             "    fn name() -> str from static\n"
+                             "}\n");
+
+    const nex::CheckRun result = check_with({"--emit=interface"}, package.root());
+
+    EXPECT_EQ(result.err, "");
+    EXPECT_EQ(result.out, "module a\n"
+                          "  pub fn heap() -> Allocator\n"
+                          "  pub fn bytes() -> Vec<u8>\n"
+                          "  pub fn name() -> str from static\n"
+                          "  pub interface Named\n"
+                          "    fn make() -> Vec<u8>\n"
+                          "    fn name() -> str from static\n");
+}
+
 // A caller in another module has the loans of the signatures, whatever the bodies do.
 TEST(PackageCommand, ViewsFromAnotherModuleAreLoansOfItsSignatures) {
     const Package package;

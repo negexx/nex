@@ -244,41 +244,62 @@ void set_view_state(Context& context, ViewItem item, bool holds) {
     return states[index];
 }
 
-// Whether the type is `Allocator`, or an Option or a Result with one in it. Only those two have
-// their parts looked at, so only they are kept, and any other type costs no allocation.
-[[nodiscard]] bool holds_allocator(Context& context, TypeRef first) {
+// What the parts of the Options and Results in a type say, where the other types are its leaves:
+// whether one of them holds, or whether every one does. Only the wrappers have their parts looked
+// at, so only they are kept, and any other type costs no allocation.
+template <class Leaf>
+[[nodiscard]] bool of_wrapped(Context& context, std::vector<std::uint8_t>& states, TypeRef first,
+                              bool every, Leaf leaf) {
     const TypeTable& types = context.result.types;
-    const TypeKind kind = types.get(first).kind;
-    if (!is_wrapper(kind)) {
-        return kind == TypeKind::allocator;
+    if (!is_wrapper(types.get(first).kind)) {
+        return leaf(first);
     }
-    const auto state = [&context, &types](TypeRef type) -> std::uint8_t& {
-        return state_at(context.uses.allocator_types, type.index, types.size());
+    const auto state = [&states, &types](TypeRef type) -> std::uint8_t& {
+        return state_at(states, type.index, types.size());
     };
     std::vector<TypeRef>& stack = context.uses.allocator_type_stack;
     stack.assign(1, first);
     while (!stack.empty()) {
         const TypeRef at = stack.back();
         const std::size_t before = stack.size();
-        bool holds = false;
+        bool value = every;
+        const auto take = [&value, every](bool part) {
+            value = every ? value && part : value || part;
+        };
         for (std::size_t index = 0; state(at) == 0 && index < types.arity(at); ++index) {
             const TypeRef part = types.argument(at, index);
             if (!is_wrapper(types.get(part).kind)) {
-                holds = holds || types.get(part).kind == TypeKind::allocator;
+                take(leaf(part));
             } else if (const std::uint8_t found = state(part); found != 0) {
-                holds = holds || found == 2;
+                take(found == 2);
             } else {
                 stack.push_back(part);
             }
         }
         if (stack.size() == before) {
             if (state(at) == 0) {
-                state(at) = holds ? 2 : 1;
+                state(at) = value ? 2 : 1;
             }
             stack.pop_back();
         }
     }
     return state(first) == 2;
+}
+
+// Whether the type is `Allocator`, or an Option or a Result with one in it.
+[[nodiscard]] bool holds_allocator(Context& context, TypeRef type) {
+    return of_wrapped(context, context.uses.allocator_types, type, false, [&context](TypeRef part) {
+        return context.result.types.get(part).kind == TypeKind::allocator;
+    });
+}
+
+// Whether the type is `Copy` where each type parameter in its Options and Results is.
+[[nodiscard]] bool may_be_copy(Context& context, TypeRef type) {
+    return of_wrapped(context, context.uses.copy_types, type, true, [&context](TypeRef part) {
+        const TypeKind kind = context.result.types.get(part).kind;
+        return kind == TypeKind::generic_param || kind == TypeKind::allocator ||
+               (context.walker && context.walker->get().copyable(part));
+    });
 }
 
 // Whether an element of the list is refused as copies_allocator says, found once for each node.
@@ -461,9 +482,7 @@ bool view_bearing(Context& context, ListRef list) {
 
 // Whether a type is Copy is asked only of one that holds an allocator.
 bool copies_allocator(Context& context, TypeRef type) {
-    return holds_allocator(context, type) &&
-           (context.result.types.get(type).kind == TypeKind::allocator ||
-            (context.walker && context.walker->get().copyable(type)));
+    return holds_allocator(context, type) && may_be_copy(context, type);
 }
 
 bool copies_allocator(Context& context, ListRef list) {
