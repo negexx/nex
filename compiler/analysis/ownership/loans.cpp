@@ -156,6 +156,11 @@ Loans::Loans(const Graph& graph, const Analysis& analysis, const names::Resoluti
       origin_{origin_of(graph, analysis)}, facts_{facts},
       roots_{graph, analysis, facts.edges, classify}, holders_{graph, roots_, facts.edges} {}
 
+bool Loans::says_static() const noexcept {
+    const std::optional<names::SymbolId> symbol = graph_.get().symbol;
+    return symbol && analysis_.get().says_static(*symbol);
+}
+
 std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
                                            std::span<const Outlived> outlived) const {
     std::vector<LocalId> parameters;
@@ -169,7 +174,7 @@ std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
             others.push_back({.borrowed = borrowed, .conservative = false});
         }
     }
-    if (others.empty() || roots_.classify() == Classify::no) {
+    if (others.empty() || roots_.classify() == Classify::no || says_static()) {
         return others;
     }
     // What `from` could not name either is wrong whatever the signature says.
@@ -338,12 +343,16 @@ void Loans::explain_late(Violation& violation, const Late& late) const {
 void Loans::explain_other(Violation& violation, const Late& late) const {
     const auto named = [this](LocalId local) { return graph_.get().locals[local.index].name; };
     const LocalId lent{.index = roots_.root(late.owner).index};
-    violation.message =
-        origin_ ? std::format("the result holds a view of `{}`, but its origin is `{}`",
-                              named(lent), named(*origin_))
-                : std::format("the result holds a view of `{}`, but the signature gives it no "
-                              "origin",
-                              named(lent));
+    if (origin_) {
+        violation.message = std::format("the result holds a view of `{}`, but its origin is `{}`",
+                                        named(lent), named(*origin_));
+    } else if (says_static()) {
+        violation.message =
+            std::format("the result holds a view of `{}`, but its origin is `static`", named(lent));
+    } else {
+        violation.message = std::format(
+            "the result holds a view of `{}`, but the signature gives it no origin", named(lent));
+    }
     violation.related.push_back({.span = graph_.get().locals[lent.index].span,
                                  .message = std::format("`{}` is declared here", named(lent))});
     const auto* handover = std::get_if<Handover>(&late.at);

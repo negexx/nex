@@ -429,8 +429,17 @@ struct Analysis {
     // result is borrowed from, named by `from` or inferred. A signature with a view in its result
     // and no entry gives static data to every caller. One that is rejected has no entry either.
     std::map<names::SymbolId, Origin> origins;
+    // By SymbolId.index, whether the signature says `from static`; empty where none does, so that
+    // it costs no allocation then. Such a signature has no entry in origins, so to a caller and to
+    // the ownership checker its result is static data; conformance asks what was written.
+    std::vector<bool> static_results;
     StorageHolders storage;
     bool signatures_rejected{};
+
+    [[nodiscard]] bool says_static(names::SymbolId symbol) const noexcept {
+        return symbol.index < static_results.size() && static_results[symbol.index];
+    }
+
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
     // reported before the step, or the package has no generic use.
     std::vector<Instance> instances;

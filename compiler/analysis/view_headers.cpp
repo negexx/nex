@@ -651,6 +651,21 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
         return;
     }
     std::optional<Origin> origin;
+    const std::optional<PassedView> returned = passed_view(*type);
+    if (from && from->static_data) {
+        if (returned && returned->mut) {
+            report_origin(module, header, result,
+                          "a `ViewMut` result needs an `edit` origin, and static data is never "
+                          "edited");
+        } else if (header.symbol) {
+            std::vector<bool>& said = context_.get().result.static_results;
+            if (header.symbol->index >= said.size()) {
+                said.resize(header.symbol->index + std::size_t{1});
+            }
+            said[header.symbol->index] = true;
+        }
+        return;
+    }
     if (from) {
         origin = written_origin(module, header, result, *from);
         if (!origin) {
@@ -666,7 +681,6 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
             origin = origins.front();
         }
     }
-    const std::optional<PassedView> returned = passed_view(*type);
     if (returned && returned->mut) {
         if (std::optional<std::string> wrong = view_mut_error(module, header, origin)) {
             report_origin(module, header, result, *std::move(wrong));

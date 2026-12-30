@@ -1693,7 +1693,7 @@ fn temp_assigned(take b: Buffer<u8>) -> usize {
 
 ### Loans through calls
 
-**Prototype.** The result of a call holds what the argument at the callee's origin holds or lends: the storage of an owner, or what a view views. It holds nothing of the other arguments, and nothing at all if the signature has no origin. Only the signature counts, so a changed body changes no diagnostic of a caller. The rules are the same for a function, a method, a built-in such as `text.bytes()` and a call through a constraint, which has the origin of the interface.
+**Prototype.** The result of a call holds what the argument at the callee's origin holds or lends: the storage of an owner, or what a view views. It holds nothing of the other arguments, and nothing at all if the signature has no origin or says `from static`. Only the signature counts, so a changed body changes no diagnostic of a caller. The rules are the same for a function, a method, a built-in such as `text.bytes()` and a call through a constraint, which has the origin of the interface.
 
 - Every rule of this part applies to the result: NX0201, NX0202, NX0203, NX0204, NX0205 and NX0209, also through `?`, `match`, `catch`, `Option`, `Result` and subviews.
 - A result that no binding holds is a loan inside its expression, so `append_view(p, head(p))` is NX0204.
@@ -1769,15 +1769,15 @@ fn remember_local(edit w: ViewMut<View<u8>>) {
 
 1. With no `from` clause and exactly one parameter that visibly holds data, the receiver counted, the result takes that parameter as its origin.
 2. With two or more of them and a view-bearing result, the signature needs `from name`.
-3. `from` names one eligible parameter, structs and type parameters included, or `self` in a method whose receiver is eligible.
+3. `from` names one eligible parameter, structs and type parameters included, or `self` in a method whose receiver is eligible, or says [`static`](#from-static).
 4. A `ViewMut` result needs an `edit` origin.
 5. `throws(E)` types, and the `E` of every explicit `Result<T, E>`, hold no views.
-6. Every `return` of a view returns the declared or inferred origin, or static data.
+6. Every `return` of a view returns the declared or inferred origin, or static data. Under `from static` it returns static data.
 7. With nothing to infer from, no `from` and a result that is not a `ViewMut`, the signature is accepted, has no origin, and only static data may be returned. Rule 4 is checked before rule 7.
 
 For a result that is an `Option` or a `Result`, see [views through results, options and match](#views-through-results-options-and-match).
 
-Rules 1 and 2 follow decision 9 of [ADR 0021](decisions/0021-feature-audit-rulings.md). `nex check --emit=interface` prints the origin of each signature as `from name`, an inferred one included.
+Rules 1 and 2 follow decision 9 of [ADR 0021](decisions/0021-feature-audit-rulings.md). `nex check --emit=interface` prints the origin of each signature as `from name`, an inferred one included, and `from static` where it is written.
 
 #### Inferred origin
 
@@ -1847,7 +1847,7 @@ fn pick(a: View<u8>, b: View<u8>) -> View<u8> {   // rejected (NX0206): two elig
 
 #### The from clause names one eligible parameter
 
-**Prototype.** Rule 3. `from` names exactly one eligible parameter, or `self`. Each of these is rejected (NX0206) and reported at the line that holds the `->`: a `take` parameter, a parameter that neither contains borrowable storage nor holds a type parameter by value, a name that is not a parameter, `from self` in a free function or in a `static fn` or `take fn`, and `from` on a result that holds no view. `from a, b` is a syntax error (NX0102).
+**Prototype.** Rule 3. `from` names exactly one eligible parameter, or `self`. Each of these is rejected (NX0206) and reported at the line that holds the `->`: a `take` parameter, a parameter that neither contains borrowable storage nor holds a type parameter by value, a name that is not a parameter, `from self` in a free function or in a `static fn` or `take fn`, and `from` on a result that holds no view. `from a, b` is a syntax error (NX0102). `from static` names no parameter and follows [its own rules](#from-static).
 
 ```nex
 struct Frame {
@@ -1979,6 +1979,22 @@ fn name(e: DecodeError) -> str {
 fn make(n: u8) -> View<u8> {
     let bytes: [u8; 1] = [n]
     return bytes[..]                 // rejected (NX0202): a local array, not static data
+}
+```
+
+#### From static
+
+**Prototype.** `from static` says that the result is [static data](#static-data) ([ADR 0038](decisions/0038-static-origin-and-receiver-borrows.md)). It may be written whatever parameters the function has, none included, and such a signature never needs a parameter named (NX0206 of rule 2). Every `return` of a view returns static data: a view of a local, a `take` parameter or a temporary is NX0202, and a view of a `read` or `edit` parameter or of the receiver is NX0205. The result of a call borrows nothing. A call that can store a view in an argument, a `ViewMut` of views, still holds what it may have stored. It is part of the public signature and of the module interface, and `--emit=interface` prints it where it is written. On a result that holds no view, and on a `ViewMut` result, which needs an `edit` origin, it is NX0206.
+
+```nex
+fn kind(bytes: View<u8>) -> str from static {
+    return "binary"                  // accepted: the caller's bytes are not borrowed
+}
+```
+
+```text
+fn first(input: View<u8>) -> View<u8> from static {
+    return input                     // rejected (NX0205): a view of a parameter is not static data
 }
 ```
 
@@ -2900,7 +2916,7 @@ For each method signature of the interface, the type needs one method of that na
 - the same number of parameters, with the same types and modes, where an unmarked parameter and `read` are the same,
 - the same result type and the same `throws`, so a method that cannot fail does not satisfy a `throws` signature,
 - the same number of generic parameters, with the same constraints in order,
-- the same [origin](#origin-of-a-returned-view) of a returned view, by the position of the parameter or as the receiver. A method with no origin returns static data only, so it conforms to any origin. An interface method with no origin takes only a method with none.
+- the same [origin](#origin-of-a-returned-view) of a returned view, by the position of the parameter or as the receiver. A method with no origin returns static data only, so it conforms to any origin, as one that says [`from static`](#from-static) does. An interface method with no origin takes only a method with none. An interface method that says `from static` takes only a method that says it too.
 
 Parameter names and attributes do not matter. A missing or different method is rejected (NX0603), once for each method, at the interface name of the declaration. A second declaration of one interface for one type, whichever of `: I` and `impl I for` come first, is NX0303 at the later interface name, and its methods are not checked. A conformance that is broken still counts when a constraint is checked, so one mistake is reported once. A conformance declared on a generic type, `struct Box<T>: I`, covers every instance. A method of a generic type is compared as declared, so only a method that does not mention the type's own parameters implements an interface through `struct Box<T>: I`. No `impl` has a target with type arguments or an array (NX0606), so a `Buffer` or an array conforms to no user interface.
 
@@ -3554,14 +3570,14 @@ param         = [ access_mode ] IDENT ":" type
 access_mode   = "read" | "edit" | "take"
 receiver_mode = access_mode | "static"
 result        = "->" type [ from_clause ]
-from_clause   = "from" ( IDENT | "self" )                      (* Prototype *)
+from_clause   = "from" ( IDENT | "self" | "static" )           (* Prototype *)
 throws_clause = "throws" "(" type ")"
 generics      = "<" generic_param { "," generic_param } [ "," ] ">"     (* Prototype *)
 generic_param = IDENT [ ":" constraint { "+" constraint } ]     (* Prototype *)
 constraint    = path                                             (* Prototype *)
 ```
 
-A parameter without a mode is `read`. The grammar requires a written type on every parameter. `Nex.md` says public parameter types are explicit, which could be read to let private ones omit them. No document shows that, so the grammar does not allow it. A plain method has no modifier and reads its receiver. `edit fn` mutates, `take fn` consumes and `static fn` has no receiver. A free function has no modifier. The result type defaults to `void` when `->` is absent. `throws(E)` follows the result and its origin clause. The signature can continue on the next line before `->` or `throws`, which `Nex.md` does in `select_field` and `add`. That is a parser rule, decided in [ADR 0005](decisions/0005-statement-continuation.md#resolved-cases). A line cannot start with `from` or `{`. The `from` clause names one parameter or `self`. Its semantic rules are in [ADR 0006](decisions/0006-origin-clause.md).
+A parameter without a mode is `read`. The grammar requires a written type on every parameter. `Nex.md` says public parameter types are explicit, which could be read to let private ones omit them. No document shows that, so the grammar does not allow it. A plain method has no modifier and reads its receiver. `edit fn` mutates, `take fn` consumes and `static fn` has no receiver. A free function has no modifier. The result type defaults to `void` when `->` is absent. `throws(E)` follows the result and its origin clause. The signature can continue on the next line before `->` or `throws`, which `Nex.md` does in `select_field` and `add`. That is a parser rule, decided in [ADR 0005](decisions/0005-statement-continuation.md#resolved-cases). A line cannot start with `from` or `{`. The `from` clause names one parameter or `self`, or says `static`. Its semantic rules are in [ADR 0006](decisions/0006-origin-clause.md) and [ADR 0038](decisions/0038-static-origin-and-receiver-borrows.md).
 
 ```nex
 pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
@@ -3612,6 +3628,7 @@ fn find(key: usize, table: View<u8>) -> Result<View<u8>, FindError>    // Copy s
 fn head(other: View<u8>) -> View<u8> from self                         // in a method, with a read or edit receiver
 fn name(e: DecodeError) -> str                                         // no eligible parameter: accepted. A return of a view that is not static data is NX0202 at that return
 fn edit_head(edit buf: Buffer<u8>) -> ViewMut<u8>                      // a ViewMut result needs an edit origin
+fn kind(bytes: View<u8>) -> str from static                            // the result borrows nothing
 ```
 
 ```text

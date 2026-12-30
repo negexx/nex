@@ -1,0 +1,13 @@
+//! expect: NX0603 line 9
+//! covers: rule.origin-static-conformance
+// Reference: where the interface says from static, the method says it too.
+
+interface Named {
+    static fn name() -> str from static
+}
+
+struct Frame: Named {
+    static fn name() -> str {
+        return "frame"
+    }
+}

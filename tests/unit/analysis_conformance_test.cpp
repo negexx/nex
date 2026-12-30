@@ -352,6 +352,41 @@ TEST(AnalysisConformance, NoOriginConformsAndAnAddedOriginDoesNot) {
               std::vector<Reported>{in_main("NX0603", 4)});
 }
 
+// `from static` stands for any origin. Where the interface says it, the method says it too, also
+// one that would borrow nothing without it (ADR 0038).
+TEST(AnalysisConformance, FromStaticConformsAndIsRequired) {
+    constexpr std::string_view kNamed{"interface L { fn label(c: View<u8>) -> str from c }\n"
+                                      "struct P: L {\n"};
+    EXPECT_EQ(
+        type_errors(std::format(
+            "{}    fn label(c: View<u8>) -> str from static {{ return \"p\" }}\n}}\n", kNamed)),
+        std::vector<Reported>{});
+    constexpr std::string_view kStatic{"interface L { static fn label() -> str from static }\n"
+                                       "struct P: L {\n"};
+    EXPECT_EQ(type_errors(std::format(
+                  "{}    static fn label() -> str from static {{ return \"p\" }}\n}}\n", kStatic)),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors(
+                  std::format("{}    static fn label() -> str {{ return \"p\" }}\n}}\n", kStatic)),
+              std::vector<Reported>{in_main("NX0603", 2)});
+    EXPECT_EQ(
+        type_errors("interface L { fn label() -> str from static }\n"
+                    "struct P: L {\n    s: [u8; 1],\n    fn label() -> str { return \"p\" }\n}\n"),
+        std::vector<Reported>{in_main("NX0603", 2)});
+}
+
+// To a caller, `from static` and no origin are the same, so two constraints agree.
+TEST(AnalysisConformance, FromStaticAgreesWithNoOrigin) {
+    constexpr std::string_view kTwo{"interface A { static fn label() -> str from static }\n"
+                                    "interface B { static fn label() -> str }\n"};
+    for (const std::string_view order : {"A + B", "B + A"}) {
+        EXPECT_EQ(type_errors(std::format("{}fn f<T: {}>() -> usize {{ return T.label().len }}\n",
+                                          kTwo, order)),
+                  std::vector<Reported>{})
+            << order;
+    }
+}
+
 // A built-in method that gives a view borrows its receiver.
 TEST(AnalysisConformance, ABuiltInMethodBorrowsItsReceiver) {
     EXPECT_EQ(type_errors("interface Bytes { fn bytes() -> View<u8> }\n"
