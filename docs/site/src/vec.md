@@ -7,7 +7,7 @@ order: 20
 ---
 `Vec<T>` is the growable, contiguous owner planned for slice 12. It owns its elements and storage and lends them as views. It is not `Copy` and has cleanup. The allocator is stored in the value, not in the type, so `Vec<u8>` is one type for every provider.
 
-ADR 0034 accepts the name `Vec<T>`, the stored allocator and `fn allocator() -> Allocator`, with no permanent `Buffer` alias. The rename and the code are later work. The compiler, reference, corpus and interpreter still say [`Buffer<T>`](buffer.html), and `Vec` is rejected there with NX0301. The order is fixed: the rename comes first as its own change with no behaviour change, then the new operations.
+ADR 0034 accepts the name `Vec<T>`, the stored allocator and `fn allocator() -> Allocator`, with no permanent `Buffer` alias. The rename and the code are later work. The compiler, reference, corpus and interpreter still say `Buffer<T>`, and `Vec` is rejected there with NX0301. The order is fixed: the rename comes first as its own change with no behaviour change, then the new operations.
 
 `Buffer<T>` today has `len`, `get`, `clear`, `try_reserve`, `push_reserved` and `try_push`, plus indexing, ranges and view conversions. These carry over. Everything else on this page is a design proposal that no accepted decision binds, except `try_clone`, which ADR 0021 keeps.
 
@@ -177,7 +177,7 @@ len: usize
 ```
 The number of live elements.
 
-It is read-only and written without parentheses. It checks today as [`Buffer.len`](buffer.html#len).
+It is read-only and written without parentheses. It checks today as `Buffer.len`.
 
 ### Returns
 The count of initialized elements.
@@ -255,7 +255,7 @@ fn get(i: usize) -> Option<T>
 ```
 Copies the element at `i`, or returns `.none` when `i` is past the end.
 
-`T` must be `Copy`. Arrays are never `Copy`, and no struct is until `@derive(Copy)` exists, so `Vec<[u8; 4]>` has no `get`. It checks today as [`Buffer.get`](buffer.html#get), which rejects a non-`Copy` element with NX0401.
+`T` must be `Copy`. Arrays are never `Copy`, and no struct is until `@derive(Copy)` exists, so `Vec<[u8; 4]>` has no `get`. It checks today as `Buffer.get`, which rejects a non-`Copy` element with NX0401.
 
 ### Parameters
 - `i`: zero-based position.
@@ -287,7 +287,7 @@ v[i] -> T
 ```
 Reads or assigns the element at `i`, and traps when `i` is past the end.
 
-The design keeps the existing indexing. A non-`Copy` element cannot be moved out. A `let` borrow of an element is decided by ADR 0021 and is not implemented. Assigning to a slot evaluates the replacement before the old value is cleaned up. To take an owner out in place, use `replace(edit v[0], fresh)`, which the design describes and nothing implements. It checks today on [`Buffer`](buffer.html#b-i).
+The design keeps the existing indexing. A non-`Copy` element cannot be moved out. A `let` borrow of an element is decided by ADR 0021 and is not implemented. Assigning to a slot evaluates the replacement before the old value is cleaned up. To take an owner out in place, use `replace(edit v[0], fresh)`, which the design describes and nothing implements. It checks today on `Buffer`.
 
 ### Parameters
 - `i`: a `usize`.
@@ -318,7 +318,7 @@ v[a..b], v[a..], v[..b], v[..]
 ```
 Lends a part of the vector as a view, without copying.
 
-The design keeps the existing ranges and view conversions. Only `0..len` can be reached. It also says a `ViewMut` method on a mutable vector borrows it exclusively, as in `v[2..].sort()`. No such method is specified yet. It checks today on [`Buffer`](buffer.html#b-a-b).
+The design keeps the existing ranges and view conversions. Only `0..len` can be reached. It also says a `ViewMut` method on a mutable vector borrows it exclusively, as in `v[2..].sort()`. No such method is specified yet. It checks today on `Buffer`.
 
 ### Parameters
 - `a`, `b`: half-open bounds as `usize`.
@@ -417,7 +417,7 @@ edit fn try_push(take value: T) throws(AllocError)
 ```
 Appends one element, growing if the vector is full.
 
-The call consumes `value`. On failure it cleans the incoming value up once. It checks today as [`Buffer.try_push`](buffer.html#try_push). To keep the value on failure, call `try_reserve(1)` and then `push_reserved`.
+The call consumes `value`. On failure it cleans the incoming value up once. It checks today as `Buffer.try_push`. To keep the value on failure, call `try_reserve(1)` and then `push_reserved`.
 
 ### Parameters
 - `value`: the element. A non-`Copy` value moves even when the call fails.
@@ -448,7 +448,7 @@ edit fn push_reserved(take value: T)
 ```
 Stores one element into spare capacity and advances the length.
 
-It never calls the provider. A fresh vector has no capacity, so it traps there. It checks today as [`Buffer.push_reserved`](buffer.html#push_reserved).
+It never calls the provider. A fresh vector has no capacity, so it traps there. It checks today as `Buffer.push_reserved`.
 
 ### Parameters
 - `value`: the element. It moves in.
@@ -593,7 +593,7 @@ edit fn clear()
 ```
 Destroys every element and keeps the block and provider for reuse.
 
-It is `truncate(0)`. Elements are destroyed from the last to the first. It checks today as [`Buffer.clear`](buffer.html#clear). A view of the contents must be dead, even though the storage stays.
+It is `truncate(0)`. Elements are destroyed from the last to the first. It checks today as `Buffer.clear`. A view of the contents must be dead, even though the storage stays.
 
 ### Cost
 Linear in the number of elements that need cleanup. No provider call and no typed failure.
