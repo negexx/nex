@@ -239,6 +239,28 @@ TEST(AnalysisResults, AGenericOperandIsWrappedByWhatItsArgumentsFix) {
         kFrom);
 }
 
+// The conversion takes the error that is expected from the result, so what only the arguments could
+// fix is still to be reported.
+TEST(AnalysisResults, AParameterThatNothingFixesIsReportedWhereTheErrorIsWrapped) {
+    const std::string decls =
+        std::format("{}{}{}{}", kFrom, "fn mk<T, U>() -> T throws(Io) { throw .failed }\n",
+                    "fn take_o<T, U>(o: Option<U>) -> T throws(Io) {\n"
+                    "throw .failed\n}\n",
+                    "fn only<T>() -> T throws(Io) { throw .failed }\n");
+    expect_rows(
+        {{.function = "fn f() throws(Load) {\nlet x: u8 = mk()?\n}", .code = "NX0405"},
+         {.function = "fn f() throws(Load) {\nlet x: u8 = take_o(.none)?\n}", .code = "NX0405"},
+         // The expected success alone fixes T.
+         {.function = "fn f() throws(Load) {\nlet x: u8 = only()?\n}", .code = ""},
+         // The same where the ? is the argument of another generic call.
+         {.function = "fn id<V>(take v: V) -> V => v\n"
+                      "fn f() throws(Load) {\nlet x: u8 = id(mk()?)\n}",
+          .code = "NX0405"},
+         // Without a case that takes the error, it is the one mistake.
+         {.function = "fn f() throws(Plain) {\nlet x: u8 = mk()?\n}", .code = "NX0502"}},
+        decls);
+}
+
 TEST(AnalysisResults, AWrappedErrorLeavesTheSuccessAsTheValue) {
     const Typed typed =
         checked_main(std::format("{}fn f() throws(Load) {{\nlet x = open()?\n}}\n", kFrom));

@@ -77,8 +77,9 @@ void order_diagnostics(Context& context) {
     return context.muted != 0 ? context.held : context.reports;
 }
 
-// The symbols of the functions, and of the methods of structs and impls, in ascending order. The
-// methods of impls are numbered after every other one, so this is not the order of declaration.
+// The symbols of the functions, and of the methods of structs, enums and impls, in ascending
+// order. The methods of impls are numbered after every other one, so this is not the order of
+// declaration.
 [[nodiscard]] std::vector<names::SymbolId>
 functions_with_bodies(const names::Package& package, const names::Resolution& resolution) {
     std::vector<names::SymbolId> functions;
