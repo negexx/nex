@@ -165,6 +165,8 @@ nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cpp)
 # Declared conformances (slice 6, task 10).
 nex_add_analysis_test(analysis_conformance_test analysis_conformance_test.cpp)
+# Public signatures, impl edges and the checked interface (ADR 0041).
+nex_add_analysis_test(analysis_boundary_test analysis_boundary_test.cpp)
 # Constraint names, the signatures of interfaces and NX0604 (slice 6, task 9).
 nex_add_analysis_test(analysis_constraints_test analysis_constraints_test.cpp)
 # What a generic body may do with a type parameter (slice 6, task 12).

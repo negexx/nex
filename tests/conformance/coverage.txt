@@ -51,6 +51,7 @@ rule.discard-moves-binding _ = r moves a non-Copy binding, so a later r? is a us
 rule.discard-underscore _ = expr discards a result on purpose, with and without ?
 rule.discarded-results A Result that is not handled is rejected
 rule.duplicate-function A second function with the name of an earlier one is rejected
+rule.public-signature-types A public signature names only types that a caller can name
 rule.duplicate-import A second import that binds an existing name is rejected
 rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
 rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations

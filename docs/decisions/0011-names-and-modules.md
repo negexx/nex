@@ -8,7 +8,7 @@ This record fixes the decisions that slice 4 took inside the approved [spec](htt
 
 **Decided later, not implemented.** [ADR 0021](0021-feature-audit-rulings.md) reverses three rules of this record. Decision 4: a field no longer wins over a module name (ruling 2). Decision 2 and ruling E2: the manifest `source` key is removed, and a skipped linked directory is warned about (ruling 39). Decision 9: `repr` and `export` are no longer the only known attributes (ruling 27).
 
-**Amended by [ADR 0041](0041-module-boundaries.md), not implemented.** It changes decision 5: a method of an `impl` then needs its interface in the calling file. It also adds edges to `--emit=deps` (D1).
+**Amended by [ADR 0041](0041-module-boundaries.md).** It changes decision 5: a method of an `impl` then needs its interface in the calling file (not implemented). It also adds edges to `--emit=deps` (D1, implemented).
 
 ## Departures from the spec
 
