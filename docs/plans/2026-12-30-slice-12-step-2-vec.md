@@ -24,3 +24,13 @@ Each task starts with its failing test, is its own commit, and runs `format-chec
 Checks: `ctest --preset clang-cl-release -j 3 -R <area>` for tasks 1 to 8, `clang-cl-native` for 9 to 13, and both in full for 14.
 
 Risks: a double release (task 12 and the header check), schedules that differ (one header), an expected event string that hides a regression (the format change is alone), and a conflict with the flow refactor (no flow edit).
+
+From the design review:
+
+- Task 2 also checks a view made by slicing (`arrays.cpp`), and a `Copy` argument holding an `Allocator` for each of the four targets.
+- Task 3 adds a pass case: two `Allocator` parameters with `from static`.
+- Task 4 marks `get`, `clone` and `extend` in the member table as needing `Copy` elements, read by the call check and by conformance.
+- Task 5 passes a built-in's modes to the call check (`calls.cpp`), so `extend` takes a `Vec`, an array or a slice.
+- Task 6 adds faulting arms to the switches over built-ins and types that do not build without them.
+- Task 7 tests a padded element, and `reserve` of the largest `usize` for elements of size zero.
+- Tasks 10 and 11: `unsupported.cpp` refuses each operation not emitted yet and visits the element of a `Vec`.

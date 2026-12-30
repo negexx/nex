@@ -206,3 +206,5 @@ Each was approved as recommended.
 1. **API.** Approve the two tables of signatures, and leave the items under "Not added" for a later spec? Recommended: yes.
 2. **New rules.** Approve what this spec adds where the records are silent: the field-move table, the payload-mode rules, the limit on `self` inside `drop`, and `clone` for `Copy` elements only? Recommended: yes.
 3. **Call-site `edit`.** Approve the interim form? Recommended: yes. The alternative is all of ruling 1 now, which edits every corpus case that passes a mutable argument and collides with the other sessions.
+
+Correction of 30 December 2026: under "allocators in signatures", two or more `Allocator` parameters are NX0206 only when the signature writes no `from` at all ([ADR 0050](../decisions/0050-vec-and-allocator-lowering.md)).

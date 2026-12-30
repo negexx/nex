@@ -81,3 +81,12 @@ The owner accepted each recommendation.
 - The event format of the interpreter tests changes.
 - `compiler/analysis/flow` is not expected to change. If it must, the work stops and says so.
 - Nothing about speed is claimed.
+
+## Clarifications from the design review
+
+Added on 30 December 2026, after acceptance and before any code. They say how the accepted rulings apply.
+
+- Row 10: a type argument of `Vec`, `View`, `ViewMut` or a user generic is refused when it is `Allocator`, or is `Copy` and holds one at any depth. A view made by slicing is one of the inferred cases.
+- Row 8: a bare `Allocator` result counts. Any written `from` satisfies the rule, since it is the whole list ([ADR 0049](0049-scoped-allocators-tied-owners.md)). This corrects a sentence of the spec.
+- Row 17: the interpreter takes element stride and alignment from `ir::Layouts`, which replaces the unpadded size of ADR 0025.
+- Rows 16 and 18: for elements of size zero the limit is the largest `usize`. Doubling saturates. Release tests for a missing block, not for a capacity of 0.
