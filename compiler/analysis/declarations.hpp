@@ -97,6 +97,9 @@ struct DeclaredTypes {
     // The structs and enums with a view in a field or a payload, directly or through what they
     // hold. Each such field or payload is reported where it is written.
     std::set<names::SymbolId> view_holders;
+    // The structs and enums with a Vec, a String or an Allocator in a field or a payload, likewise
+    // (ADR 0050, row 9). None where a package has none of the three, which costs no allocation.
+    std::optional<std::set<names::SymbolId>> owner_holders;
 };
 
 // The type of a written type, a body annotation included: the one function that types them, so R14

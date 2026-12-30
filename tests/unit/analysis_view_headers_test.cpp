@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -353,6 +354,92 @@ TEST(AnalysisViewHeaders, AnInferredAllocatorIsNoTypeArgument) {
                  "    let v = a[..]\n    g(h)\n}",
          .expected = {}},
     });
+}
+
+// ADR 0050, row 6: what `from` may name on a result that holds an owner, a `take` parameter too.
+TEST(AnalysisViewHeaders, AnOwnerResultMayNameItsProvider) {
+    constexpr std::string_view kHeld{"struct Held { mem: Allocator }\n"};
+    for (const std::string_view signature :
+         {"fn f(m: Allocator) -> Allocator from m", "fn f(m: Allocator) -> Vec<u8> from m",
+          "fn f(m: Allocator) -> Option<Allocator> from m",
+          "fn f(m: Allocator) -> Result<Vec<u8>, Flat> from m", "fn f(m: Allocator) -> Held from m",
+          "fn f(m: Allocator) -> [Vec<u8>; 2] from m",
+          "fn f(m: Allocator) -> Pair<Vec<u8>, u8> from m",
+          "fn f(m: Option<Allocator>) -> Vec<u8> from m", "fn f(h: Held) -> Allocator from h",
+          "fn f(take v: Vec<u8>) -> Vec<u8> from v", "fn f(edit v: Vec<u8>) -> String from v",
+          "fn f(take s: String) -> String from s", "fn f(take o: Owner) -> Option<Vec<u8>> from o",
+          "fn f<T>(x: T) -> Vec<u8> from x", "fn f<T>(take a: [T; 2]) -> Vec<u8> from a",
+          "fn f(n: u8) -> Vec<u8> from static",
+          "fn f(a: Allocator, b: Allocator) -> Vec<u8> from a",
+          "fn f(a: Allocator, b: Allocator) -> Vec<u8> from static"}) {
+        const std::string text = std::format("{}{} {{ return f() }}", kHeld, signature);
+        std::vector<Reported> found = type_errors(std::format("{}{}", kTypes, text));
+        // The body does not matter here: the call of it has too few arguments.
+        std::erase_if(found, [](const Reported& each) { return each.code == "NX0401"; });
+        EXPECT_EQ(found, std::vector<Reported>{}) << signature;
+    }
+    expect_cases({
+        {.text = "struct H {\n    mem: Allocator\n"
+                 "    fn mem_of() -> Allocator from self { return self.mem }\n}",
+         .expected = {}},
+        {.text = "interface I { take fn n() -> Vec<u8> from self }", .expected = {}},
+        {.text = "fn f(m: Allocator) -> Vec<u8> from m throws(Flat) { throw .a }", .expected = {}},
+    });
+}
+
+TEST(AnalysisViewHeaders, AnOwnerResultNamesNothingElse) {
+    const std::vector<Reported> origin = one("NX0206");
+    expect_cases({
+        {.text = "fn f(n: u8) -> Vec<u8> from n { return f(n) }", .expected = origin},
+        {.text = "fn f(v: View<u8>) -> Vec<u8> from v { return f(v) }", .expected = origin},
+        {.text = "fn f(m: Allocator) -> Vec<u8> from other { return f(m) }", .expected = origin},
+        {.text = "fn f(m: Allocator) -> Vec<u8> from self { return f(m) }", .expected = origin},
+        {.text = "struct H {\n    static fn n() -> Vec<u8> from self { return H.n() }\n}",
+         .expected = one("NX0206", 2)},
+        {.text = "import std.fs.{File}\nfn f(x: File) -> Vec<u8> from x { return f(x) }",
+         .expected = one("NX0206", 2)},
+        // A File holds no owner in this sense.
+        {.text = "import std.fs.{File}\nfn f(m: Allocator) -> File from m { return f(m) }",
+         .expected = one("NX0206", 2)},
+    });
+}
+
+// ADR 0050, row 8: with two or more allocators, the signature says which one.
+TEST(AnalysisViewHeaders, TwoAllocatorsAndAnOwnerResultNeedFrom) {
+    const std::vector<Reported> origin = one("NX0206");
+    for (const std::string_view result :
+         {"Allocator", "Vec<u8>", "Option<Allocator>", "Result<Vec<u8>, Flat>", "String",
+          "[Vec<u8>; 2]", "Owner"}) {
+        const std::string text =
+            std::format("fn f(a: Allocator, take b: Allocator) -> {} {{ return f(a, b) }}", result);
+        expect_cases({{.text = text, .expected = origin}});
+    }
+    expect_cases({
+        {.text = "interface I { fn n(a: Allocator, b: Allocator) -> Vec<u8> }", .expected = origin},
+        // One allocator is the one, and without an owner result nothing is asked.
+        {.text = "fn f(a: Allocator) -> Vec<u8> { return f(a) }", .expected = {}},
+        {.text = "fn f(a: Allocator, v: Vec<u8>) -> Vec<u8> { return f(a, v) }", .expected = {}},
+        {.text = "fn f(a: Allocator, b: Allocator) -> u8 { return 0 }", .expected = {}},
+        {.text = "fn f(a: Allocator, b: Allocator) {}", .expected = {}},
+    });
+}
+
+// ADR 0050, row 7: the clause is checked in the signature and says nothing to a caller.
+TEST(AnalysisViewHeaders, FromOnAnOwnerResultIsNoLoanAndNoRuleOfConformance) {
+    const std::string_view text{
+        "fn pass(v: Vec<u8>, take w: Vec<u8>) -> Vec<u8> from v { return w }\n"
+        "fn pick(a: Allocator, b: Allocator) -> Allocator from static { return a }\n"
+        "fn use(edit v: Vec<u8>, take w: Vec<u8>) -> usize {\n"
+        "    let made = pass(v, w)\n"
+        "    v.clear()\n"
+        "    return made.len\n"
+        "}\n"
+        "interface I { fn n(a: Allocator) -> Vec<u8> from a }\n"
+        "impl I for Owner {\n    fn n(a: Allocator) -> Vec<u8> { return self.n(a) }\n}"};
+    const Typed typed = type_check({{.path = "main", .text = std::format("{}{}", kTypes, text)}});
+    EXPECT_TRUE(typed.analysis.diagnostics.empty());
+    EXPECT_TRUE(typed.analysis.origins.empty());
+    EXPECT_TRUE(std::ranges::none_of(typed.analysis.static_results, std::identity{}));
 }
 
 // Each at its own field.
@@ -752,7 +839,6 @@ TEST(AnalysisViewHeaders, FromNeedsAViewInTheResult) {
     const std::vector<Reported> origin = one("NX0206");
     expect_cases({
         {.text = "fn f(v: View<u8>) -> usize from v { return v.len }", .expected = origin},
-        {.text = "fn f(edit b: Vec<u8>) -> Vec<u8> from b { return b }", .expected = origin},
         {.text = "fn f(v: View<u8>) -> Option<u8> from v throws(Flat) { return .none }",
          .expected = origin},
         {.text = "fn f(v: View<u8>) -> usize from other { return v.len }", .expected = origin},
