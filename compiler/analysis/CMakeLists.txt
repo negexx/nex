@@ -8,7 +8,9 @@ add_library(nex_analysis STATIC
     arrays.cpp
     bindings.cpp
     block_endings.cpp
+    boundary.cpp
     calls.cpp
+    checked_interface.cpp
     components.cpp
     conditions.cpp
     conformance.cpp

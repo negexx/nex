@@ -1,0 +1,7 @@
+//! expect: ok
+//! covers: rule.public-signature-types
+// Reference: Modules (a public alias makes a private struct nameable).
+
+struct Hidden { n: u32 }
+pub type Token = Hidden
+pub fn make() -> Hidden { return Hidden { n: 1 } }

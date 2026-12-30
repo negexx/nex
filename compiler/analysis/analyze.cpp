@@ -1,5 +1,6 @@
 // The stages of the checker, in order.
 #include "analysis/analysis.hpp"
+#include "analysis/boundary.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/conditions.hpp"
 #include "analysis/context.hpp"
@@ -47,6 +48,11 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
             const auto& [module, at] = *context.failed_length;
             detail::report(context, module, detail::kNotConstant, at,
                            "this length cannot be evaluated");
+        }
+        detail::check_public_signatures(context);
+        detail::record_impl_edges(context);
+        if (options.keep_interface) {
+            detail::render_checked_interface(context, walker.constants());
         }
         if (options.keep_constants) {
             context.result.constants = walker.constants();

@@ -591,6 +591,25 @@ fn show(h: api.Header) {                // rejected (NX0302): api imports Header
 }
 ```
 
+### Types in public signatures
+
+**Draft.** A public signature names only types that a caller can name ([ADR 0041](decisions/0041-module-boundaries.md)). The rule covers `pub` functions; for a type that callers can name, its `pub` methods and fields, those of its `impl` blocks included, its enum cases, the conformance written on the type (`: I`) and generic constraints; the signatures of a `pub` interface; the type of a `pub const`, written or inferred; and the type arguments of a `pub type` alias. Anything else is rejected (NX0307), at the type or the interface name. The header of an `impl` is no signature: a package may keep an interface to itself and still implement it for a public or a built-in type, though the `pub` methods of that `impl` follow the rule.
+
+A caller can name a type that is built in or declared `pub`, and a struct or enum whose module has a `pub type` alias for exactly the type written: `pub type Byte = Box<u8>` covers `Box<u8>` and not `Box<u16>`. Aliases are expanded before the rule is applied, so a private alias of a public type is fine and a private alias of a private type is not. An interface must be `pub`.
+
+```nex
+struct Hidden { n: u32 }
+pub fn make() -> Hidden { return Hidden { n: 1 } }   // rejected (NX0307): Hidden is private
+```
+
+```nex
+struct Hidden { n: u32 }
+pub type Token = Hidden
+pub fn make() -> Hidden { return Hidden { n: 1 } }   // accepted: a caller writes api.Token
+```
+
+For a package with `lib.nex`, every type in a signature that `lib.nex` exports must also be reachable through `lib.nex`. That check arrives with package dependencies and is not made yet.
+
 ### Error types from other modules
 
 **Draft.** A type of another module is written with its module path, as in `throws(records.DecodeError)`. It is the same type as `DecodeError` inside `records`, and as `DecodeError` after `import records.{DecodeError}`, because a type is identified by its module path and name and not by how a file spells it. `?` needs identical error types, so `records.payload(input)?` is accepted in a function that declares `throws(records.DecodeError)`. A `throw .truncated` in that function names a case of `records.DecodeError`.

@@ -441,6 +441,12 @@ struct Analysis {
     // own parameters. A built-in case has no entry.
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;
     std::vector<Diagnostic> diagnostics;  // ordered and limited
+    // (from, to): the module from relies on an impl of the module to (ADR 0041). The imports do
+    // not say this, so --emit=deps adds these edges.
+    std::vector<std::pair<names::ModuleId, names::ModuleId>> impl_edges;  // sorted
+    // The checked interface of each module, in the order of Package::modules: every fact that a
+    // rule lets a caller depend on (ADR 0041). Empty without Options::keep_interface.
+    std::vector<std::string> checked_interface;
 };
 
 inline constexpr std::uint64_t kMatchWorkLimit = 100'000;
@@ -449,6 +455,7 @@ struct Options {
     std::size_t max_diagnostics{kDefaultMaxDiagnostics};  // kNoDiagnosticLimit keeps all
     std::uint64_t match_work_limit{kMatchWorkLimit};
     bool keep_constants{};  // fills Analysis::constants, which only lowering reads
+    bool keep_interface{};  // fills Analysis::checked_interface
 };
 
 // Types the package. The resolution must be one of this package with no error diagnostic. When a
