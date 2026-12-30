@@ -368,6 +368,24 @@ TEST(AnalysisViewHeaders, FromOrTheOneEligibleParameterIsTheOrigin) {
     });
 }
 
+// `from static` names no parameter, so it needs none and takes any number (ADR 0038). Static data
+// is never edited, and a result with no view borrows nothing to say so of.
+TEST(AnalysisViewHeaders, FromStaticNamesNoParameter) {
+    const std::vector<Reported> origin = one("NX0206");
+    expect_cases({
+        {.text = "fn f() -> str from static { return \"\" }", .expected = {}},
+        {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> from static { return [] }",
+         .expected = {}},
+        {.text = "fn f(take p: Buffer<u8>, n: u8) -> Option<str> from static { return .none }",
+         .expected = {}},
+        {.text = "interface I { static fn s() -> str from static }", .expected = {}},
+        {.text = "fn f() -> u8 from static { return 0 }", .expected = origin},
+        {.text = "fn f() -> ViewMut<u8> from static { return f() }", .expected = origin},
+        {.text = "fn f(edit b: Buffer<u8>) -> Option<ViewMut<u8>> from static { return .none }",
+         .expected = origin},
+    });
+}
+
 TEST(AnalysisViewHeaders, AReceiverIsAnOrigin) {
     const auto method = [](std::string_view text) {
         return std::format("struct S {{\n    b: Buffer<u8>\n    {}\n}}", text);

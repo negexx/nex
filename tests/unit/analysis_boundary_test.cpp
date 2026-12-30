@@ -232,6 +232,12 @@ struct Edit {
 
 TEST(BoundaryCheckedInterface, AnEditThatACallerCanDependOnChangesIt) {
     const std::array edits{
+        Edit{.what = "static origin",
+             .before = "pub interface I { static fn g() -> str }\n",
+             .after = "pub interface I { static fn g() -> str from static }\n"},
+        Edit{.what = "static origin of a method",
+             .before = "pub struct P { pub static fn g() -> str { return \"p\" } }\n",
+             .after = "pub struct P { pub static fn g() -> str from static { return \"p\" } }\n"},
         Edit{.what = "constant value",
              .before = "pub const size: usize = 4\n",
              .after = "pub const size: usize = 8\n"},

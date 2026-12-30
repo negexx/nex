@@ -212,7 +212,7 @@ struct S: I { ... }      enum E: I { ... }
 ```
 States that a type implements an interface, and the checker verifies every method.
 
-For each signature the type needs one method with the same receiver, the same parameter types and modes, result and `throws`, the same generic parameters and constraints, and the same returned origin. Parameter names and attributes do not matter. A method with no origin conforms to any origin, and an interface method with no origin takes only such a method. A broken conformance still counts when a constraint is checked. A type conforms only by declaration.
+For each signature the type needs one method with the same receiver, the same parameter types and modes, result and `throws`, the same generic parameters and constraints, and the same returned origin. Parameter names and attributes do not matter. A method with no origin conforms to any origin, as one that says `from static` does. An interface method with no origin takes only such a method, and one that says `from static` takes only a method that says it too. A broken conformance still counts when a constraint is checked. A type conforms only by declaration.
 
 The method must be visible from the declaring module: `pub`, built in, or declared there. One conformance declared on `struct Box<T>: I` covers every instance. A second declaration of the same pair is `NX0303`.
 

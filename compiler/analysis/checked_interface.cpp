@@ -305,6 +305,8 @@ private:
             std::format_to(std::back_inserter(line), " from {}",
                            found->second.self ? std::string_view{"self"}
                                               : names[found->second.parameter]);
+        } else if (id && says_static(context_.get().result, *id)) {
+            line += " from static";  // no origin, but an implementer has to say it too
         }
         out_ += line;
         out_ += '\n';

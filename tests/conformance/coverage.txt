@@ -104,6 +104,9 @@ rule.origin-from-eligible from cannot name a take parameter
 rule.origin-from-needs-view from on a result that holds no view is rejected
 rule.origin-from-one-name from names exactly one parameter, so from a, b is a syntax error
 rule.origin-from-self A method result with from self
+rule.origin-from-static A from static result borrows nothing from the receiver or the arguments
+rule.origin-static-conformance Where the interface says from static, the method says it too
+rule.origin-static-return A from static function that returns a view of a parameter is rejected
 rule.origin-mismatch A returned view must have the declared origin
 rule.origin-mixed-declared A returned binding with an origin that is not the declared one, and no local origin, is rejected
 rule.origin-mixed-local A returned binding that may borrow a local is rejected as a local view
