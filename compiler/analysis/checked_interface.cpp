@@ -479,8 +479,8 @@ private:
             std::format_to(std::back_inserter(held), " {}",
                            text_of(tree(context_, module_).expr(declaration.init).span));
         }
-        std::format_to(std::back_inserter(out_), "const {}: {} = {}\n", text_of(declaration.name),
-                       of, held);
+        std::format_to(std::back_inserter(out_), "{}const {}: {} = {}\n",
+                       declaration.pub ? "pub " : "", text_of(declaration.name), of, held);
     }
 
     void private_constant(DeclId id) {

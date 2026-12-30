@@ -285,7 +285,7 @@ The checked interface is what a cache of checked modules compares ([ADR 0041](de
 - for a generic parameter, its constraints and whether a generic body requires that its argument is not a `Result`;
 - a constant value that holds a float or an integer over 64 bits also as written, and where a module has a field default or such a value, the values of its private constants too.
 
-Types are expanded through aliases. A rule that reads another module adds its fact here. Not held, because the rules are not built: `drop` blocks, must-finish types, view structs, `from` cases and optional parameters. A default or such a value is held as written, so a change of a constant of another module that it reads does not show.
+Types are expanded through aliases. A rule that reads another module adds its fact here. What another module declares, a re-export or a type in a signature, is named and not copied, so a comparison has to cover the texts of every module that the module depends on, directly or through another (the edges of `--emit=deps`). Not held, because the rules are not built: `drop` blocks, must-finish types, view structs, `from` cases and optional parameters. A default or such a value is held as written, so a change of a constant of another module that it reads does not show.
 
 ## Package manifest and module paths
 
