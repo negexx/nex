@@ -36,7 +36,7 @@ A Nex program can create a growable `Vec`, grow it through a stored allocator, g
 | `edit fn extend(values: View<T>) throws(AllocError)`, `T` is `Copy` | Name decided (ADR 0048). Signature proposed, from the [design](../proposals/api/collections/vec.md). Asked for by the owner |
 | `edit fn pop() -> Option<T>` | Proposed, from the design. Asked for by the owner |
 | `fn replace<T>(edit place: T, take fresh: T) -> T`, `T` holds no view | Decided (ADR 0036) |
-| Three rules on signatures for allocators, [below](#allocators-in-signatures) | From ADR 0049, which is proposed. The owner confirmed these three for slice 12 |
+| Three rules on signatures for allocators, [below](#allocators-in-signatures) | Decided (ADR 0049) |
 | `edit` written at a call argument | Decided (ruling 1). The interim form below is proposed |
 | `drop { }` in a struct | Decided (rulings 17 and 40, ADR 0042) |
 | `match x`, `match edit x`, `match take x` | Decided (ruling 12) |
@@ -89,7 +89,7 @@ Its own commit, with no behaviour change except the new spelling in messages and
 
 ### Allocators in signatures
 
-Three rules of ADR 0049 (proposed; `docs/decisions/0049-scoped-allocators-tied-owners.md`, not yet on this branch). They read signatures only, with no flow analysis. They let a later rule, that ties owners to scoped providers, break less code.
+Three rules of ADR 0049 (accepted; `docs/decisions/0049-scoped-allocators-tied-owners.md`, not yet on this branch). They read signatures only, with no flow analysis. They let a later rule, that ties owners to scoped providers, break less code.
 
 A result *holds an owner* if it is a `Vec`, or a struct, enum, array, `Option` or `Result` with an allocator inside.
 
