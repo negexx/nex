@@ -14,6 +14,13 @@ struct Vec {
     void* data;
     uint64_t length;
     uint64_t capacity;
+    const void* provider;
+};
+
+struct String {
+    void* data;
+    uint64_t length;
+    uint64_t capacity;
 };
 
 struct Mixed {
@@ -57,7 +64,7 @@ struct Handles {
     bool f2;
     struct Vec f3;
     bool f4;
-    struct Vec f5;
+    struct String f5;
 };
 
 struct Last {
@@ -208,6 +215,10 @@ static const struct LayoutFact kFacts[] = {
     {"view align", alignof(struct View)},
     {"vec size", sizeof(struct Vec)},
     {"vec align", alignof(struct Vec)},
+    {"string size", sizeof(struct String)},
+    {"string align", alignof(struct String)},
+    {"allocator size", sizeof(const void*)},
+    {"allocator align", alignof(const void*)},
     {"array size", sizeof(struct Tail[5][3])},
     {"array align", alignof(struct Tail[5][3])},
 

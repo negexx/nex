@@ -76,7 +76,8 @@ inline constexpr std::uint32_t kOptionNone = 1;
 inline constexpr std::uint32_t kResultOk = 0;
 inline constexpr std::uint32_t kResultErr = 1;
 
-// reference: what an edit or read parameter and a `ref` hold. It owns nothing.
+// reference: what an edit or read parameter and a `ref` hold. It owns nothing. allocator: the
+// provider of the memory of a Vec; a copy of it names the same one, and it owns nothing.
 enum class TypeKind : std::uint8_t {
     void_type,
     boolean,
@@ -100,6 +101,7 @@ enum class TypeKind : std::uint8_t {
     vec,
     string,
     file,
+    allocator,
 };
 
 [[nodiscard]] constexpr bool is_signed(TypeKind kind) noexcept {
@@ -406,10 +408,13 @@ struct Call {
     std::vector<SlotId> arguments;  // one for each parameter, the receiver first
 };
 
-// A receiver is the first argument. vec_* take a reference to the Vec and file_close takes
-// the File itself. get takes a view. expect_error takes a reference to the Result and one to the
+// A receiver is the first argument. vec_* take a reference to the Vec, except vec_new, which makes
+// one from its allocator, and file_close takes the File itself. get takes a view, and vec_extend a
+// View or ViewMut after the reference. expect_error takes a reference to the Result and one to the
 // expected error: it reads both, and takes and cleans up neither. vec_push_reserved traps
-// no_capacity by itself.
+// no_capacity by itself; vec_insert traps index past the length, before it allocates, and
+// vec_remove where there is no such element. A vec_push or vec_insert that fails cleans up the
+// value that it took.
 enum class Builtin : std::uint8_t {
     file_open,
     file_close,
@@ -420,6 +425,14 @@ enum class Builtin : std::uint8_t {
     get,
     expect_equal,
     expect_error,
+    allocator_heap,
+    vec_new,
+    vec_allocator,
+    vec_clone,
+    vec_insert,
+    vec_remove,
+    vec_extend,
+    vec_pop,
 };
 
 [[nodiscard]] constexpr std::string_view to_string(Builtin builtin) noexcept {
@@ -443,6 +456,22 @@ enum class Builtin : std::uint8_t {
             return "expect_equal";
         case expect_error:
             return "expect_error";
+        case allocator_heap:
+            return "allocator_heap";
+        case vec_new:
+            return "vec_new";
+        case vec_allocator:
+            return "vec_allocator";
+        case vec_clone:
+            return "vec_clone";
+        case vec_insert:
+            return "vec_insert";
+        case vec_remove:
+            return "vec_remove";
+        case vec_extend:
+            return "vec_extend";
+        case vec_pop:
+            return "vec_pop";
     }
     std::unreachable();
 }

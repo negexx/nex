@@ -58,6 +58,8 @@ using analysis::TypeRef;
             return ir::TypeKind::string;
         case TypeKind::file:
             return ir::TypeKind::file;
+        case TypeKind::allocator:
+            return ir::TypeKind::allocator;
         case TypeKind::view:
             return ir::TypeKind::view;
         case TypeKind::view_mut:

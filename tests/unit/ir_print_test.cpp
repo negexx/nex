@@ -205,7 +205,9 @@ TEST(IrPrint, TheRemainingTypesAndWords) {
     b.emit(f, only, CheckBound{.kind = TrapKind::range, .offset = a, .length = a});
     for (const Builtin builtin :
          {Builtin::file_close, Builtin::vec_clear, Builtin::vec_push, Builtin::vec_reserve,
-          Builtin::vec_push_reserved, Builtin::get, Builtin::expect_equal, Builtin::expect_error}) {
+          Builtin::vec_push_reserved, Builtin::get, Builtin::expect_equal, Builtin::expect_error,
+          Builtin::allocator_heap, Builtin::vec_new, Builtin::vec_allocator, Builtin::vec_clone,
+          Builtin::vec_insert, Builtin::vec_remove, Builtin::vec_extend, Builtin::vec_pop}) {
         b.emit(f, only, CallBuiltin{.builtin = builtin, .arguments = {a}});
     }
 
@@ -239,6 +241,14 @@ TEST(IrPrint, TheRemainingTypesAndWords) {
                     "  call_builtin get(%8)\n"
                     "  call_builtin expect_equal(%8)\n"
                     "  call_builtin expect_error(%8)\n"
+                    "  call_builtin allocator_heap(%8)\n"
+                    "  call_builtin vec_new(%8)\n"
+                    "  call_builtin vec_allocator(%8)\n"
+                    "  call_builtin vec_clone(%8)\n"
+                    "  call_builtin vec_insert(%8)\n"
+                    "  call_builtin vec_remove(%8)\n"
+                    "  call_builtin vec_extend(%8)\n"
+                    "  call_builtin vec_pop(%8)\n"
                     "  <no terminator>\n");
 }
 

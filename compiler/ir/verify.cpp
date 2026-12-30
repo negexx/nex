@@ -768,6 +768,13 @@ private:
                of->cases[kResultErr].payloads.size() == 1;
     }
 
+    // Whether the type is an Option of the element.
+    [[nodiscard]] bool is_option(std::optional<TypeId> type, TypeId element) const {
+        const Enum* of = two_cases(type);
+        return of != nullptr && of->cases[kOptionSome].payloads == std::vector{element} &&
+               of->cases[kOptionNone].payloads.empty();
+    }
+
     // The element of a reference to a Vec; none for any other type.
     [[nodiscard]] std::optional<TypeId> borrowed_element(TypeId type) const noexcept {
         if (kind(type) != TypeKind::reference || kind(data(type).element) != TypeKind::vec) {
@@ -776,11 +783,43 @@ private:
         return data(data(type).element).element;
     }
 
+    [[nodiscard]] static std::size_t argument_count(Builtin builtin) noexcept {
+        using enum Builtin;
+        switch (builtin) {
+            case allocator_heap:
+                return 0;
+            case file_open:
+            case file_close:
+            case vec_clear:
+            case vec_new:
+            case vec_allocator:
+            case vec_pop:
+                return 1;
+            case vec_push:
+            case vec_reserve:
+            case vec_push_reserved:
+            case vec_clone:
+            case vec_remove:
+            case vec_extend:
+            case get:
+            case expect_equal:
+            case expect_error:
+                return 2;
+            case vec_insert:
+                return 3;
+        }
+        std::unreachable();
+    }
+
+    // Whether it is a view of elements of the type, which a copy of them needs to have no cleanup.
+    [[nodiscard]] bool copyable_view(TypeId type, std::optional<TypeId> element) const {
+        return (kind(type) == TypeKind::view || kind(type) == TypeKind::view_mut) &&
+               data(type).element == element && !cleanup_->needs(data(type).element);
+    }
+
     [[nodiscard]] bool arguments_suit(Builtin builtin, const std::vector<TypeId>& of) const {
         using enum Builtin;
-        const std::size_t count =
-            builtin == file_open || builtin == file_close || builtin == vec_clear ? 1 : 2;
-        if (of.size() != count) {
+        if (of.size() != argument_count(builtin)) {
             return false;
         }
         switch (builtin) {
@@ -810,6 +849,25 @@ private:
                 return result != nullptr &&
                        result->cases[kResultErr].payloads == std::vector{data(of[1]).element};
             }
+            case allocator_heap:
+                return true;
+            case vec_new:
+                return kind(of[0]) == TypeKind::allocator;
+            case vec_allocator:
+            case vec_pop:
+                return borrowed_element(of[0]).has_value();
+            case vec_clone: {
+                const std::optional<TypeId> element = borrowed_element(of[0]);
+                return element && !cleanup_->needs(*element) && kind(of[1]) == TypeKind::allocator;
+            }
+            case vec_insert:
+                return borrowed_element(of[0]) == of[2] && kind(of[1]) == TypeKind::usize;
+            case vec_remove:
+                return borrowed_element(of[0]) && kind(of[1]) == TypeKind::usize;
+            case vec_extend: {
+                const std::optional<TypeId> element = borrowed_element(of[0]);
+                return element && copyable_view(of[1], element);
+            }
         }
         std::unreachable();
     }
@@ -828,13 +886,22 @@ private:
             case file_close:
             case vec_push:
             case vec_reserve:
+            case vec_insert:
+            case vec_extend:
                 return is_result(dst, {});
-            case get: {
-                const Enum* option = two_cases(dst);
-                return option != nullptr &&
-                       option->cases[kOptionSome].payloads == std::vector{data(of[0]).element} &&
-                       option->cases[kOptionNone].payloads.empty();
-            }
+            case allocator_heap:
+            case vec_allocator:
+                return dst && kind(*dst) == TypeKind::allocator;
+            case vec_new:
+                return dst && kind(*dst) == TypeKind::vec;
+            case vec_clone:
+                return is_result(dst, {data(of[0]).element});
+            case vec_remove:
+                return dst == borrowed_element(of[0]);
+            case vec_pop:
+                return is_option(dst, data(data(of[0]).element).element);
+            case get:
+                return is_option(dst, data(of[0]).element);
             case vec_clear:
             case vec_push_reserved:
             case expect_equal:

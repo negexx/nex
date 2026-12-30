@@ -49,6 +49,8 @@ namespace {
             return "String";
         case file:
             return "File";
+        case allocator:
+            return "Allocator";
         case array:
         case view:
         case view_mut:

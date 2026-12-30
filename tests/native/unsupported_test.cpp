@@ -112,6 +112,12 @@ TEST(NativeUnsupported, AVecOrStringThatIsOnlyLent) {
 }
 
 // The lowering keeps the slots of code on no path, but not its instructions.
+// Allocator.heap() has no IR yet, so only a signature has one.
+TEST(NativeUnsupported, AnAllocator) {
+    EXPECT_EQ(reports_of("fn f(a: Allocator) {}\n"),
+              Strings{said("fn f(a: Allocator) {}", "an Allocator")});
+}
+
 TEST(NativeUnsupported, ALocalThatNoInstructionNames) {
     const std::string_view source = "fn f() { return\n    let a: Option<String> = .none }";
     EXPECT_EQ(reports_of(std::string{source} + "\n"), Strings{said(source, "a String")});

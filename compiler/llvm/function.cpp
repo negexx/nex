@@ -117,6 +117,8 @@ std::expected<llvm::SmallVector<llvm::Type*, 2>, std::string> scalars_of(llvm::L
             return not_lowered("a Vec");
         case ir::TypeKind::string:
             return not_lowered("a String");
+        case ir::TypeKind::allocator:
+            return not_lowered("an Allocator");
         default:
             return Types{};  // void, and what is in memory
     }

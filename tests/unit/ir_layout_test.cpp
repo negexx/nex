@@ -134,7 +134,17 @@ TEST(IrLayout, ReferencesViewsAndVecsHoldNoElement) {
     EXPECT_EQ(show(layouts, reference), sized(8, 8));
     EXPECT_EQ(show(layouts, view), sized(16, 8));
     EXPECT_EQ(show(layouts, view_mut), sized(16, 8));
-    EXPECT_EQ(show(layouts, vec), sized(24, 8));
+    // Data, length, capacity and provider (ADR 0050, row 12).
+    EXPECT_EQ(show(layouts, vec), sized(32, 8));
+}
+
+TEST(IrLayout, AnAllocatorIsOnePointerAndAStringThreeWords) {
+    Builder b;
+    const TypeId allocator = b.type(TypeKind::allocator);
+    const TypeId string = b.type(TypeKind::string);
+    const Layouts layouts = lay_out(b);
+    EXPECT_EQ(show(layouts, allocator), sized(8, 8));
+    EXPECT_EQ(show(layouts, string), sized(24, 8));
 }
 
 TEST(IrLayout, StructFieldsKeepTheirOrderWithPadding) {

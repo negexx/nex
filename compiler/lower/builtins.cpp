@@ -85,6 +85,16 @@ ir::SlotId Lowerer::builtin_argument(ir::Builtin builtin, std::size_t at, flow::
         case file_close:
         case expect_equal:
             return operand(value);
+        case allocator_heap:
+        case vec_new:
+        case vec_allocator:
+        case vec_clone:
+        case vec_insert:
+        case vec_remove:
+        case vec_extend:
+        case vec_pop:
+            fault(std::format("{} calls a built-in that is not lowered", body_.name));
+            return operand(value);
     }
     std::unreachable();
 }

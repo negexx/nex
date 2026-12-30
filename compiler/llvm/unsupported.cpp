@@ -28,7 +28,7 @@ constexpr std::uint64_t kMostSlotBytes = std::uint64_t{512} << 20U;
 using Found = std::optional<std::string>;
 
 // Calls visit with each type that a value of the type holds or leads to. A Vec and a String are
-// not supported whatever they hold.
+// not supported whatever they hold, and an Allocator holds nothing.
 void for_each_part(const ir::Module& module, const ir::Type& type, const auto& visit) {
     using enum ir::TypeKind;
     switch (type.kind) {
@@ -59,6 +59,9 @@ void for_each_part(const ir::Module& module, const ir::Type& type, const auto& v
     }
     if (kind == ir::TypeKind::string) {
         return "a String";
+    }
+    if (kind == ir::TypeKind::allocator) {
+        return "an Allocator";
     }
     if (layout.too_large || layout.size > kMostObjectBytes) {
         return std::format("a value larger than {} bytes", kMostObjectBytes);

@@ -1223,6 +1223,16 @@ private:
             case vec_reserve:
             case vec_push_reserved:
                 return on_vec(call, arguments);
+            case allocator_heap:
+            case vec_new:
+            case vec_allocator:
+            case vec_clone:
+            case vec_insert:
+            case vec_remove:
+            case vec_extend:
+            case vec_pop:
+                fault(std::format("the interpreter has no {}", to_string(call.builtin)));
+                return std::nullopt;
         }
         std::unreachable();
     }

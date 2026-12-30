@@ -389,6 +389,111 @@ TEST(IrVerify, BuiltinCalls) {
           [](Tiny& t) { return CallBuiltin{.arguments = {t.byte, t.wide}}; });
 }
 
+// The operations of a Vec and Allocator.heap (ADR 0050, rows 20 and 22).
+struct Growing {
+    Tiny t;
+    TypeId file = t.b.type(TypeKind::file);
+    TypeId usize = t.b.type(TypeKind::usize);
+    TypeId allocator = t.b.type(TypeKind::allocator);
+    TypeId bytes = t.b.vec(t.u8_type);
+    TypeId files = t.b.vec(file);
+    TypeId error = t.b.enumeration("E", {{.name = "e", .payloads = {}}});
+
+    TypeId result(std::vector<TypeId> ok) {
+        return t.b.enumeration(
+            "R", {{.name = "ok", .payloads = std::move(ok)}, {.name = "err", .payloads = {error}}});
+    }
+
+    TypeId option(TypeId of) {
+        return t.b.enumeration(
+            "O", {{.name = "some", .payloads = {of}}, {.name = "none", .payloads = {}}});
+    }
+
+    SlotId slot(TypeId type) { return t.b.slot(t.f, type); }
+
+    // The problems of one call. A destination of a type is a new slot.
+    std::size_t problems(Builtin builtin, std::optional<TypeId> dst,
+                         const std::vector<TypeId>& arguments) {
+        std::vector<SlotId> slots;
+        for (const TypeId argument : arguments) {
+            slots.push_back(slot(argument));
+        }
+        const std::optional<Place> into =
+            dst ? std::optional{at(slot(*dst))} : std::optional<Place>{};
+        emit(t, CallBuiltin{.dst = into, .builtin = builtin, .arguments = slots});
+        const std::size_t found = check(t).size();
+        t.b.get(t.f).blocks[0].instructions.clear();
+        return found;
+    }
+};
+
+TEST(IrVerify, VecAndAllocatorBuiltinsThatFit) {
+    Growing g;
+    const TypeId held = g.t.b.reference(g.bytes);
+    const TypeId owning = g.t.b.reference(g.files);
+    using enum Builtin;
+    EXPECT_EQ(g.problems(allocator_heap, g.allocator, {}), 0U);
+    EXPECT_EQ(g.problems(vec_new, g.files, {g.allocator}), 0U);
+    EXPECT_EQ(g.problems(vec_allocator, g.allocator, {owning}), 0U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.bytes}), {held, g.allocator}), 0U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {owning, g.usize, g.file}), 0U);
+    EXPECT_EQ(g.problems(vec_remove, g.file, {owning, g.usize}), 0U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view(g.t.u8_type)}), 0U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view_mut(g.t.u8_type)}), 0U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.file), {owning}), 0U);
+}
+
+TEST(IrVerify, VecAndAllocatorBuiltinsThatDoNot) {
+    Growing g;
+    const TypeId held = g.t.b.reference(g.bytes);
+    const TypeId owning = g.t.b.reference(g.files);
+    const TypeId view = g.t.b.view(g.t.u8_type);
+    using enum Builtin;
+    // The count of the arguments.
+    EXPECT_EQ(g.problems(allocator_heap, g.allocator, {g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_new, g.bytes, {}), 1U);
+    EXPECT_EQ(g.problems(vec_allocator, g.allocator, {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.bytes}), {held}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_remove, g.t.u8_type, {held}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held}), 1U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.t.u8_type), {held, g.usize}), 1U);
+    // The types of the arguments.
+    EXPECT_EQ(g.problems(vec_new, g.bytes, {g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_allocator, g.allocator, {g.bytes}), 1U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.bytes}), {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {held, g.t.u8_type, g.t.u8_type}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {held, g.usize, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_remove, g.t.u8_type, {held, g.t.u8_type}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.bytes}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view(g.usize)}), 1U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.t.u8_type), {g.bytes}), 1U);
+    // clone and extend copy the elements, which one with cleanup does not allow.
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.files}), {owning, g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {owning, g.t.b.view(g.file)}), 1U);
+    // The destination.
+    EXPECT_EQ(g.problems(allocator_heap, g.usize, {}), 1U);
+    EXPECT_EQ(g.problems(vec_new, g.allocator, {g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_new, std::nullopt, {g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_allocator, g.usize, {held}), 1U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.files}), {held, g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, std::nullopt, {held, g.usize, g.t.u8_type}), 1U);
+    EXPECT_EQ(g.problems(vec_remove, g.usize, {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({g.bytes}), {held, view}), 1U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.usize), {held}), 1U);
+}
+
+// An allocator owns nothing.
+TEST(IrVerify, AnAllocatorIsNotDroppedAndIsCopied) {
+    expect_instruction_fault(
+        "drop", [](Tiny& t) { return Drop{at(t.b.slot(t.f, t.b.type(TypeKind::allocator)))}; });
+    Tiny t;
+    const TypeId allocator = t.b.type(TypeKind::allocator);
+    const SlotId from = t.b.slot(t.f, allocator);
+    emit(t, Copy{.dst = at(t.b.slot(t.f, allocator)), .source = at(from)});
+    EXPECT_TRUE(check(t).empty());
+}
+
 // It reads the Result and the error, so it takes a reference to each.
 TEST(IrVerify, AnExpectedErrorTakesReferences) {
     enum class Pass : std::uint8_t { by_reference, by_value };

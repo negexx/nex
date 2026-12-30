@@ -102,6 +102,8 @@ void add_types_of_c(Types& all) {
     const TypeId pointer = add(all, "reference", b.reference(wide));
     const TypeId window = add(all, "view", b.view(half));
     const TypeId bytes = add(all, "vec", b.vec(byte));
+    add(all, "string", b.type(TypeKind::string));
+    add(all, "allocator", b.type(TypeKind::allocator));
 
     const TypeId tail = add_struct(all, "tail", {word, byte});
     const TypeId rows = add(all, "array", b.array(b.array(tail, 3), 5));
@@ -222,12 +224,14 @@ private:
                 return bits(8);
             case reference:
             case file:
+            case allocator:
                 return pointer;
             case view:
             case view_mut:
             case str:
                 return row({pointer, bits(64)});
             case vec:
+                return row({pointer, bits(64), bits(64), pointer});
             case TypeKind::string:
                 return row({pointer, bits(64), bits(64)});
             case array:
