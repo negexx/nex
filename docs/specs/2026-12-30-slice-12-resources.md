@@ -1,6 +1,6 @@
 # Slice 12: resources and collections
 
-**Status** · Approved by the owner on 30 December 2026, with the recommended answers to the open questions (relayed by the coordinating session, in the owner's words: "ok u can update slice 12 and tell it to start"). No push or pull request. Mode: critical. Baseline: `origin/main` at fe8f3a3 (PR #41). Revised after an independent design review, and again for [ADR 0048](../decisions/0048-vec-operation-names.md).
+**Status** · Approved by the owner on 30 December 2026, with the recommended answers to the open questions ("Approve as recommended", after the coordinating session relayed "ok u can update slice 12 and tell it to start"). No push or pull request. Mode: critical. Baseline: `origin/main` at fe8f3a3 (PR #41). Revised after an independent design review, and again for [ADR 0048](../decisions/0048-vec-operation-names.md).
 
 ## Goal
 
