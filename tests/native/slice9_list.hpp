@@ -744,7 +744,7 @@ inline constexpr std::string_view kPoint{
                    "fn h() -> u8 { return second(nothing(), S { b: 8, a: 7, gap: nothing() }) }\n",
          .runs = {on("main.f", none, "25", {"nothing", "nothing"}),
                   on("main.h", none, "8", {"nothing", "nothing", "second"})}},
-        // Without the types that hold a Buffer.
+        // Without the types that hold a Vec.
         {.test = "LowerAggregates.TypesThatHoldThemselves",
          .source = "fn h() -> u8 { return 1 }\n",
          .runs = {on("main.h", none, "1")}}};
@@ -1065,7 +1065,7 @@ inline constexpr std::string_view kRows{
         return [index] { return std::vector{viewed({8, 9}), number(index)}; };
     };
     return {
-        // Its Buffer<u8> waits for slice 12.
+        // Its Vec<u8> waits for slice 12.
         {.test = "LowerBuiltins.AGetReadsAnElementOrNone",
          .source = "fn f(v: View<u8>, i: usize) -> Option<u8> { return v.get(i) }\n",
          .runs = gets(true)},
@@ -1129,8 +1129,8 @@ struct Listed {
     std::string_view why_not;
 };
 
-inline constexpr std::string_view kBuffer{"Buffer or String, which are not lowered before slice 12 "
-                                          "(NX1002)"};
+inline constexpr std::string_view kVec{"Vec or String, which are not lowered before slice 12 "
+                                       "(NX1002)"};
 inline constexpr std::string_view kTestBlock{"a test block, which nex build leaves out"};
 inline constexpr std::string_view kNoIr{"a function that has no IR yet (NX1001)"};
 inline constexpr std::string_view kNoRun{"the test runs no program"};
@@ -1269,7 +1269,7 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         copied("LowerAggregates.AConstantArgumentIsMadeInItsPlace", "default_programs"),
         copied("LowerAggregates.AViewOfAConstantWithAnOmittedDefaultIsNotLowered",
                "default_programs", kNoIr),
-        copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs", kBuffer),
+        copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs", kVec),
         copied("LowerAggregates.PartsOfVoid", "aggregate_programs", kNoIr)};
     all.append_range(left_out("LowerAggregates", kTestBlock,
                               {"AnErrorInATestIsAFailure", "AnErrorOfVoidInATestIsAFailure"}));
@@ -1282,17 +1282,17 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
 
 [[nodiscard]] inline std::vector<Listed> builtin_tests() {
     std::vector<Listed> all{
-        copied("LowerBuiltins.AGetReadsAnElementOrNone", "builtin_programs", kBuffer),
+        copied("LowerBuiltins.AGetReadsAnElementOrNone", "builtin_programs", kVec),
         copied("LowerBuiltins.AGetOfWhatIsNoParameter", "builtin_programs"),
         copied("LowerBuiltins.AReturnedBuiltinIsBuiltInTheResult", "builtin_programs")};
     all.append_range(left_out(
-        "LowerBuiltins", kBuffer,
-        {"ATryPushTakesItsValueAlsoWhereItFails", "TheResultOfATryPushIsHandledInEveryWay",
+        "LowerBuiltins", kVec,
+        {"APushTakesItsValueAlsoWhereItFails", "TheResultOfAPushIsHandledInEveryWay",
          "ACopyValueStaysUsableAfterAPush", "APushOfAFreshValue",
          "AReserveMakesRoomForPushesThatCannotFail", "APushReservedWithoutCapacityTraps",
-         "AClearCleansTheElementsFromTheLastAndKeepsTheRoom",
-         "ABufferThatIsAPartIsClearedWhereItIs", "ABufferIsCleanedAfterItsElementsFromTheLast",
-         "AReserveBeyondAddressableCapacityFails", "APushBeyondAddressableCapacityFails"}));
+         "AClearCleansTheElementsFromTheLastAndKeepsTheRoom", "AVecThatIsAPartIsClearedWhereItIs",
+         "AVecIsCleanedAfterItsElementsFromTheLast", "AReserveBeyondAddressableCapacityFails",
+         "APushBeyondAddressableCapacityFails"}));
     all.append_range(
         left_out("LowerBuiltins", kTestBlock,
                  {"TheTestsOfThePayloadDecoderPass", "AFailedExpectationIsRecordedAndTheTestGoesOn",
@@ -1356,11 +1356,11 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
                  "an edit parameter that is kept"}),
         cleanup("AStoreToAPartCleansWhatWasThere", "part_store_programs", {"two fields"}),
         cleanup("AStoreToAnElementCleansWhatWasThere", "part_store_programs",
-                {"an element", "no element"}, kBuffer),
+                {"an element", "no element"}, kVec),
         cleanup("AStoreToAPartOfALocalAndOfTheReceiver", "store_programs",
                 {"a part of a local and of the receiver"}),
         cleanup("AStoreToAPartWhoseRightSideFailsKeepsTheOldValue", "part_store_programs",
-                {"a field without a new value", "an element without a new value"}, kBuffer),
+                {"a field without a new value", "an element without a new value"}, kVec),
         cleanup("AStoreToAFieldOfAnElement", "part_store_programs",
                 {"a field of an element", "a field of no element"}),
         cleanup("AStoreToAFieldOfATemporary", "temporary_store_program",
@@ -1385,7 +1385,7 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         cleanup("ADefaultMakesAValueThatIsCleaned", "error_programs", {"the default of a field"}),
         cleanup("AConstantWithCleanupIsNotLowered", "error_programs", {"a File that is not there"},
                 kNoIr)};
-    all.append_range(left_out("LowerCleanup", kBuffer, {"ABufferIsCleanedAfterItsElements"}));
+    all.append_range(left_out("LowerCleanup", kVec, {"AVecIsCleanedAfterItsElements"}));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
     return all;
 }
@@ -1397,7 +1397,7 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
     all.append_range(builtin_tests());
     all.append_range(cleanup_tests());
     all.append_range(
-        left_out("LowerCorpus", kBuffer,
+        left_out("LowerCorpus", kVec,
                  {"EncodeWithEachPushFailingInTurn", "StoreWithEachPushFailingInTurn"}));
     all.append_range(left_out("LowerCorpus", kNoRun,
                               {"TheCasesThatRunAreThoseTestedHere", "EveryBodyIsLoweredOrReported",

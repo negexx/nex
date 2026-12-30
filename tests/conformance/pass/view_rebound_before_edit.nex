@@ -2,7 +2,7 @@
 //! covers: rule.view-rebound
 // Reference: Borrow lifetime and last use (a view binding that is given another view releases the first owner).
 
-fn rebound(edit p: Buffer<u8>, q: Buffer<u8>) -> usize {
+fn rebound(edit p: Vec<u8>, q: Vec<u8>) -> usize {
     var v: View<u8> = p[..]
     v = q[..]
     p.clear()

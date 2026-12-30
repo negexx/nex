@@ -1500,7 +1500,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
              file_run("a store to a held var", two(false), {"~0 p", "touch", "~1 q"}, "nothing")}}};
 }
 
-// Of LowerCleanup, Stores: to a part of what the caller lent. An element in a Buffer waits for
+// Of LowerCleanup, Stores: to a part of what the caller lent. An element in a Vec waits for
 // slice 12. The subscript is at line 13.
 [[nodiscard]] inline std::vector<FileProgram> part_store_programs() {
     const auto pair = [] { return lent(parts({file(0, "x"), file(1, "y")})); };
@@ -1651,7 +1651,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                            kDone)}},
         {.program = "fn f() -> Option<File> { return .none }\n",
          .runs = {file_run("a File that is not there", none, {}, "case 1")}},
-        // Of LowerBuiltins, whose other programs with a File have a Buffer or a test.
+        // Of LowerBuiltins, whose other programs with a File have a Vec or a test.
         {.program = "fn give(take file: File) -> File throws(Fault) { return file }\n"
                     "fn f(take p: File) -> File throws(Fault) { return give(p)? }\n",
          .runs = {file_run("a File in a Result", one, {"give"}, "case 0(file 0 p)")}}};
@@ -1762,7 +1762,7 @@ inline constexpr std::string_view kControlTrap{"fn f(n: u8) -> u8 { return n / 3
 // ----- The traps of a main -----
 
 // Every kind of trap that native code has, from a main, whose arguments the optimizer knows. The
-// kind that is left, no capacity, needs a Buffer.
+// kind that is left, no capacity, needs a Vec.
 [[nodiscard]] inline std::vector<Case> main_trap_cases() {
     const auto row = [](std::string_view kind, std::string_view callee, std::string_view source,
                         std::string_view end) {

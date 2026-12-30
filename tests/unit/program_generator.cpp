@@ -342,7 +342,7 @@ constexpr auto kContextualNames =
 constexpr auto kTypeNames = std::to_array<std::string_view>(
     {"u8", "u16", "u32", "usize", "f32", "bool", "T", "Packet", "Counter"});
 constexpr auto kLibraryTypes =
-    std::to_array<std::string_view>({"View", "Option", "Result", "Buffer", "ViewMut"});
+    std::to_array<std::string_view>({"View", "Option", "Result", "Vec", "ViewMut"});
 constexpr auto kModules = std::to_array<std::string_view>({"std", "fs", "records", "m"});
 constexpr auto kAttributeNames =
     std::to_array<std::string_view>({"repr", "export", "align", "derive", "frobnicate"});

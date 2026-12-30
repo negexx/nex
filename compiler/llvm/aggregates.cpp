@@ -64,8 +64,8 @@ std::expected<llvm::Value*, std::string> FunctionEmitter::take_step(const Locate
                 builder_, from.address,
                 program_->layouts.payload_offset(type.enumeration, step.index, step.position));
         case ir::StepKind::element:
-            if (type.kind == ir::TypeKind::buffer) {
-                return not_lowered("a Buffer");
+            if (type.kind == ir::TypeKind::vec) {
+                return not_lowered("a Vec");
             }
             return element_at(type.kind == ir::TypeKind::array ? from.address
                                                                : load_pointer(from.address),
@@ -195,8 +195,8 @@ Done FunctionEmitter::lower(const ir::Len& len) {
         return std::unexpected(source.error());
     }
     const ir::Type& type = program_->module->types.get(source->type);
-    if (type.kind == ir::TypeKind::buffer || type.kind == ir::TypeKind::string) {
-        return not_lowered("the length of a Buffer or String");
+    if (type.kind == ir::TypeKind::vec || type.kind == ir::TypeKind::string) {
+        return not_lowered("the length of a Vec or String");
     }
     store(len.dst, type.kind == ir::TypeKind::array ? builder_.getInt64(type.length)
                                                     : load_length(source->address));

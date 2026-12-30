@@ -129,7 +129,7 @@ template <typename Predicate>
 [[nodiscard]] bool is_owner(const Value& value) noexcept {
     return std::holds_alternative<FakeFile>(value.data) ||
            std::holds_alternative<FakeString>(value.data) ||
-           std::holds_alternative<FakeBuffer>(value.data);
+           std::holds_alternative<FakeVec>(value.data);
 }
 
 [[nodiscard]] std::uint64_t count_values(const Value& value) {
@@ -144,7 +144,7 @@ template <typename Predicate>
 // Whether there is something to clean up, even in a value that is not whole.
 [[nodiscard]] bool holds_owner(const Value& value) { return any_within(value, is_owner); }
 
-// The length of an array, Buffer, view, String or str.
+// The length of an array, Vec, view, String or str.
 [[nodiscard]] std::uint64_t length_of(const Value& value) noexcept {
     if (const auto* window = std::get_if<Window>(&value.data)) {
         return window->length;
@@ -312,7 +312,7 @@ private:
             case TypeKind::view_mut:
             case TypeKind::str:
                 return 2 * kWord;
-            case TypeKind::buffer:
+            case TypeKind::vec:
             case TypeKind::string:
                 return 3 * kWord;
             case TypeKind::reference:
@@ -391,9 +391,9 @@ template <typename TypeAt>
             return std::holds_alternative<FakeFile>(data);
         case TypeKind::string:
             return std::holds_alternative<FakeString>(data);
-        case TypeKind::buffer:
-            return std::holds_alternative<FakeBuffer>(data) &&
-                   parts.size() <= std::get<FakeBuffer>(data).capacity &&
+        case TypeKind::vec:
+            return std::holds_alternative<FakeVec>(data) &&
+                   parts.size() <= std::get<FakeVec>(data).capacity &&
                    add_wants(parts, parts.size(), element, left);
         case array:
             return std::holds_alternative<Parts>(data) &&
@@ -729,8 +729,8 @@ private:
             parts = there ? &chosen->payloads : nullptr;
         } else if (auto* fields = std::get_if<Parts>(&value.data)) {
             parts = &fields->values;
-        } else if (auto* buffer = std::get_if<FakeBuffer>(&value.data)) {
-            parts = &buffer->elements;
+        } else if (auto* vec = std::get_if<FakeVec>(&value.data)) {
+            parts = &vec->elements;
         }
         if (parts == nullptr || step.index >= parts->size()) {
             return nullptr;
@@ -1218,11 +1218,11 @@ private:
             case expect_error:
                 expect_error_of(call);
                 return std::nullopt;
-            case buffer_clear:
-            case buffer_try_push:
-            case buffer_try_reserve:
-            case buffer_push_reserved:
-                return on_buffer(call, arguments);
+            case vec_clear:
+            case vec_push:
+            case vec_reserve:
+            case vec_push_reserved:
+                return on_vec(call, arguments);
         }
         std::unreachable();
     }
@@ -1255,35 +1255,35 @@ private:
         return target ? find_whole(*target, use, "used") : nullptr;
     }
 
-    // The Buffer is what the first argument refers to.
-    [[nodiscard]] std::optional<Value> on_buffer(const CallBuiltin& call,
-                                                 std::vector<Value>& arguments) {
+    // The Vec is what the first argument refers to.
+    [[nodiscard]] std::optional<Value> on_vec(const CallBuiltin& call,
+                                              std::vector<Value>& arguments) {
         using enum Builtin;
         Value* value = find_referent(call.arguments[0], Use::take);
         if (value == nullptr) {
             return std::nullopt;
         }
-        auto& buffer = std::get<FakeBuffer>(value->data);
+        auto& vec = std::get<FakeVec>(value->data);
         const TypeId reference = function().slots[call.arguments[0].index].type;
         const TypeId element = module_->types.get(module_->types.get(reference).element).element;
-        if (call.builtin == buffer_clear) {
-            fakes_.clean(parts(std::exchange(buffer.elements, {})));
+        if (call.builtin == vec_clear) {
+            fakes_.clean(parts(std::exchange(vec.elements, {})));
             return std::nullopt;
         }
-        if (call.builtin == buffer_try_reserve) {
-            return done_if(fakes_.reserve(buffer, std::get<Number>(arguments[1].data).magnitude,
+        if (call.builtin == vec_reserve) {
+            return done_if(fakes_.reserve(vec, std::get<Number>(arguments[1].data).magnitude,
                                           sizes_.of(element)),
                            call);
         }
-        if (call.builtin == buffer_try_push && !fakes_.reserve(buffer, 1, sizes_.of(element))) {
+        if (call.builtin == vec_push && !fakes_.reserve(vec, 1, sizes_.of(element))) {
             fakes_.clean(arguments[1]);
             return error_for(call);
         }
-        if (buffer.elements.size() >= buffer.capacity) {
+        if (vec.elements.size() >= vec.capacity) {
             trap(TrapKind::no_capacity);
             return std::nullopt;
         }
-        buffer.elements.push_back(std::move(arguments[1]));
+        vec.elements.push_back(std::move(arguments[1]));
         return chosen(kResultOk);
     }
 
@@ -1406,7 +1406,7 @@ bool operator==(const Parts& a, const Parts& b) = default;
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
 bool operator==(const Chosen& a, const Chosen& b) = default;
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
-bool operator==(const FakeBuffer& a, const FakeBuffer& b) = default;
+bool operator==(const FakeVec& a, const FakeVec& b) = default;
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
 bool operator==(const Value& a, const Value& b) = default;
 

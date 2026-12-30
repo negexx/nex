@@ -59,7 +59,7 @@ struct Link {
     // Of an argument of a struct or enum: the generic parameter that it is given for. The link
     // counts where the declaration holds that parameter by value.
     CompactOptional<std::uint32_t> parameter;
-    bool by_value{};  // not through a view or a Buffer
+    bool by_value{};  // not through a view or a Vec
 };
 
 // The links by a number that some of them have, such as the node that is held.
@@ -411,7 +411,7 @@ void report_containment(Context& context, const HeldTypes& held_types, const Nom
         case view_mut:
         case str:
         case array:
-        case buffer:
+        case vec:
         case string:
             return true;
         default:

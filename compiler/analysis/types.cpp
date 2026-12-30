@@ -519,7 +519,7 @@ std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types, TypeR
     if (formed.kind == TypeKind::view_mut && owner.kind == TypeKind::str) {
         return std::pair{types.of(TypeKind::u8), types.argument(view, 0)};
     }
-    const bool is_owner = owner.kind == TypeKind::array || owner.kind == TypeKind::buffer;
+    const bool is_owner = owner.kind == TypeKind::array || owner.kind == TypeKind::vec;
     const bool is_reborrow = formed.kind == TypeKind::view_mut && owner.kind == TypeKind::view;
     if (!is_owner && !is_reborrow) {
         return std::nullopt;

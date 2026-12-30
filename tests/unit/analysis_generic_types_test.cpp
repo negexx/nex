@@ -277,7 +277,7 @@ constexpr std::string_view kExtra{"interface I { fn extra() -> u8 }\n"
 
 TEST(AnalysisGenericTypes, AnImplForATypeWithArgumentsOrAnArrayIsNX0606) {
     for (const std::string_view target :
-         {"Box<u8>", "Pick<u8>", "Buffer<u8>", "View<u8>", "ViewMut<u8>", "Option<u8>",
+         {"Box<u8>", "Pick<u8>", "Vec<u8>", "View<u8>", "ViewMut<u8>", "Option<u8>",
           "Result<u8, bool>", "[u8; 2]", "[u8; 1 + 1]", "Box<Box<u8>>"}) {
         SCOPED_TRACE(target);
         EXPECT_EQ(type_errors(std::format("{}impl I for {} {{\n"

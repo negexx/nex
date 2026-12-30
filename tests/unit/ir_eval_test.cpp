@@ -408,11 +408,11 @@ TEST(IrEval, FaultsOfTheRunItself) {
 
     // More elements than room.
     Body overfull;
-    static_cast<void>(overfull.parameter(overfull.b.buffer(overfull.u8)));
-    EXPECT_TRUE(summary(overfull.run({Value{.data = eval::FakeBuffer{.resource = 0,
-                                                                     .capacity = 0,
-                                                                     .elements = {plus(1)}}}}))
-                    .starts_with("fault: the arguments"));
+    static_cast<void>(overfull.parameter(overfull.b.vec(overfull.u8)));
+    EXPECT_TRUE(
+        summary(overfull.run({Value{
+                    .data = eval::FakeVec{.resource = 0, .capacity = 0, .elements = {plus(1)}}}}))
+            .starts_with("fault: the arguments"));
 
     EXPECT_TRUE(summary(eval::run(arguments.b.module(), FunctionId{9}, {}, {}))
                     .starts_with("fault: there is no such function"));
@@ -579,22 +579,21 @@ Lines drops(Body& body, TypeId type, Value value) {
     return lines(outcome);
 }
 
-// The owner's decision 4: fields in reverse declaration order, elements last to first. A Buffer
+// The owner's decision 4: fields in reverse declaration order, elements last to first. A Vec
 // goes after its elements.
 TEST(IrEval, ADropWalksThePartsInReverse) {
     Body body;
     const TypeId box =
         body.b.structure("m.Box", {{.name = "a", .type = body.file},
                                    {.name = "n", .type = body.u8},
-                                   {.name = "bc", .type = body.b.buffer(body.file)},
+                                   {.name = "bc", .type = body.b.vec(body.file)},
                                    {.name = "de", .type = body.b.array(body.file, 2)},
                                    {.name = "s", .type = body.b.type(TypeKind::string)}});
-    EXPECT_EQ(
-        drops(body, box,
-              eval::parts({file(0, "a"), plus(1), eval::buffer(3, {file(1, "b"), file(2, "c")}),
-                           eval::parts({file(4, "d"), file(5, "e")}), eval::string(6, "t")})),
-        (Lines{"called m.f", "cleaned 6 String", "cleaned 5 e", "cleaned 4 d", "cleaned 2 c",
-               "cleaned 1 b", "cleaned 3 Buffer", "cleaned 0 a"}));
+    EXPECT_EQ(drops(body, box,
+                    eval::parts({file(0, "a"), plus(1), eval::vec(3, {file(1, "b"), file(2, "c")}),
+                                 eval::parts({file(4, "d"), file(5, "e")}), eval::string(6, "t")})),
+              (Lines{"called m.f", "cleaned 6 String", "cleaned 5 e", "cleaned 4 d", "cleaned 2 c",
+                     "cleaned 1 b", "cleaned 3 Vec", "cleaned 0 a"}));
 }
 
 // IR-PARTS: the active case alone, its payloads in reverse.
@@ -1045,15 +1044,15 @@ Value lengths(OwnerType owner_type, ViewType view_type, Value owner) {
     return value == nullptr ? Value{} : *value;
 }
 
-// The length of a view of the storage's array, Buffer, view, String or str, and of itself.
+// The length of a view of the storage's array, Vec, view, String or str, and of itself.
 TEST(IrEval, ViewsAndLengths) {
     const auto window_of = [](Body& body) { return body.b.view(body.u8); };
     const auto str_type = [](Body& body) { return body.str; };
     EXPECT_EQ(
         lengths([](Body& body) { return body.b.array(body.u8, 3); }, window_of, bytes({1, 2, 3})),
         bytes({3, 3}));
-    EXPECT_EQ(lengths([](Body& body) { return body.b.buffer(body.u8); }, window_of,
-                      eval::buffer(0, {plus(1), plus(2)}, 5)),
+    EXPECT_EQ(lengths([](Body& body) { return body.b.vec(body.u8); }, window_of,
+                      eval::vec(0, {plus(1), plus(2)}, 5)),
               bytes({2, 2}));
     EXPECT_EQ(lengths(window_of, window_of, eval::view_of(eval::store(bytes({1})))), bytes({1, 1}));
     EXPECT_EQ(lengths([](Body& body) { return body.b.type(TypeKind::string); }, str_type,
@@ -1530,13 +1529,13 @@ TEST(IrEval, AnErrorTypeWhoseFirstCaseHasAPayloadFaults) {
 // Two resources are never the same, wherever the arguments keep theirs.
 TEST(IrEval, OpenedFilesAreNumberedAfterTheArguments) {
     Body body;
-    const SlotId held = body.parameter(body.b.reference(body.b.buffer(body.file)));
+    const SlotId held = body.parameter(body.b.reference(body.b.vec(body.file)));
     static_cast<void>(held);
     const SlotId path = body.parameter(body.str);
     const SlotId out = body.result(body.opened);
     body.emit(CallBuiltin{.dst = at(out), .builtin = Builtin::file_open, .arguments = {path}});
     const std::shared_ptr<eval::Storage> files =
-        eval::store(eval::buffer(2, {file(7, "x"), file(3, "y")}));
+        eval::store(eval::vec(2, {file(7, "x"), file(3, "y")}));
     EXPECT_EQ(lines(body.run({eval::reference_to(files), eval::text("a")})),
               (Lines{"called m.f", "opened 8 a"}));
 }
@@ -1565,121 +1564,119 @@ TEST(IrEval, ACloseConsumesItsFile) {
     }
 }
 
-// ----- Buffers -----
+// ----- Vecs -----
 
-// Runs one built-in on a Buffer that the caller keeps, and gives the end and the events.
-struct OnBuffer {
-    std::shared_ptr<eval::Storage> buffer;
+// Runs one built-in on a Vec that the caller keeps, and gives the end and the events.
+struct OnVec {
+    std::shared_ptr<eval::Storage> vec;
     Outcome outcome;
 };
 
-OnBuffer on_files(Builtin builtin, Value buffer, std::optional<Value> argument,
-                  const Script& script = {}) {
+OnVec on_files(Builtin builtin, Value vec, std::optional<Value> argument,
+               const Script& script = {}) {
     Body body;
-    const SlotId held = body.parameter(body.b.reference(body.b.buffer(body.file)));
+    const SlotId held = body.parameter(body.b.reference(body.b.vec(body.file)));
     std::vector<SlotId> arguments{held};
-    const std::shared_ptr<eval::Storage> storage = eval::store(std::move(buffer));
+    const std::shared_ptr<eval::Storage> storage = eval::store(std::move(vec));
     std::vector<Value> values{eval::reference_to(storage)};
     if (argument) {
-        const bool count = builtin == Builtin::buffer_try_reserve;
+        const bool count = builtin == Builtin::vec_reserve;
         arguments.push_back(body.parameter(count ? body.usize : body.file, "argument"));
         values.push_back(std::move(*argument));
     }
     std::optional<Place> dst;
-    if (builtin == Builtin::buffer_try_push || builtin == Builtin::buffer_try_reserve) {
+    if (builtin == Builtin::vec_push || builtin == Builtin::vec_reserve) {
         dst = at(body.result(body.done));
     }
     body.emit(CallBuiltin{.dst = dst, .builtin = builtin, .arguments = arguments});
     Outcome outcome = body.run(std::move(values), script);
-    return {.buffer = storage, .outcome = std::move(outcome)};
+    return {.vec = storage, .outcome = std::move(outcome)};
 }
 
-Value result_of(const OnBuffer& ran) {
+Value result_of(const OnVec& ran) {
     const auto* value = std::get_if<Value>(&ran.outcome.end);
     return value == nullptr ? Value{} : *value;
 }
 
-TEST(IrEval, ATryPushGrowsItsBuffer) {
-    const OnBuffer full =
-        on_files(Builtin::buffer_try_push, eval::buffer(0, {file(1, "a")}), file(2, "b"));
+TEST(IrEval, APushGrowsItsVec) {
+    const OnVec full = on_files(Builtin::vec_push, eval::vec(0, {file(1, "a")}), file(2, "b"));
     EXPECT_EQ(result_of(full), done_result()) << summary(full.outcome);
-    EXPECT_EQ(lines(full.outcome), (Lines{"called m.f", "allocated 0 Buffer"}));
-    EXPECT_EQ(full.buffer->value, eval::buffer(0, {file(1, "a"), file(2, "b")}));
+    EXPECT_EQ(lines(full.outcome), (Lines{"called m.f", "allocated 0 Vec"}));
+    EXPECT_EQ(full.vec->value, eval::vec(0, {file(1, "a"), file(2, "b")}));
 
     // There is room, so no allocation is there to fail.
-    const OnBuffer spare = on_files(Builtin::buffer_try_push, eval::buffer(0, {}, 1), file(2, "b"),
-                                    {.failing_allocations = {0}});
+    const OnVec spare = on_files(Builtin::vec_push, eval::vec(0, {}, 1), file(2, "b"),
+                                 {.failing_allocations = {0}});
     EXPECT_EQ(result_of(spare), done_result()) << summary(spare.outcome);
     EXPECT_EQ(lines(spare.outcome), Lines{"called m.f"});
-    EXPECT_EQ(spare.buffer->value, eval::buffer(0, {file(2, "b")}));
+    EXPECT_EQ(spare.vec->value, eval::vec(0, {file(2, "b")}));
 }
 
-// The callee cleans up the value, exactly once, and the Buffer is as it was.
-TEST(IrEval, AFailedTryPushCleansItsValue) {
-    const OnBuffer ran = on_files(Builtin::buffer_try_push, eval::buffer(0, {file(1, "a")}),
-                                  file(2, "b"), {.failing_allocations = {0}});
+// The callee cleans up the value, exactly once, and the Vec is as it was.
+TEST(IrEval, AFailedPushCleansItsValue) {
+    const OnVec ran = on_files(Builtin::vec_push, eval::vec(0, {file(1, "a")}), file(2, "b"),
+                               {.failing_allocations = {0}});
     EXPECT_EQ(result_of(ran), failed_result()) << summary(ran.outcome);
     EXPECT_EQ(lines(ran.outcome), (Lines{"called m.f", "cleaned 2 b"}));
-    EXPECT_EQ(ran.buffer->value, eval::buffer(0, {file(1, "a")}));
+    EXPECT_EQ(ran.vec->value, eval::vec(0, {file(1, "a")}));
 }
 
-// On a Buffer of one element with that much room to spare.
-OnBuffer reserve(std::uint64_t spare, std::uint64_t additional, const Script& script) {
-    return on_files(Builtin::buffer_try_reserve, eval::buffer(0, {file(1, "a")}, spare),
-                    plus(additional), script);
+// On a Vec of one element with that much room to spare.
+OnVec reserve(std::uint64_t spare, std::uint64_t additional, const Script& script) {
+    return on_files(Builtin::vec_reserve, eval::vec(0, {file(1, "a")}, spare), plus(additional),
+                    script);
 }
 
-TEST(IrEval, ATryReserveMakesRoomForMore) {
-    const OnBuffer grown = reserve(1, 3, {});
+TEST(IrEval, AReserveMakesRoomForMore) {
+    const OnVec grown = reserve(1, 3, {});
     EXPECT_EQ(result_of(grown), done_result()) << summary(grown.outcome);
-    EXPECT_EQ(lines(grown.outcome), (Lines{"called m.f", "allocated 0 Buffer"}));
-    EXPECT_EQ(grown.buffer->value, eval::buffer(0, {file(1, "a")}, 3));
+    EXPECT_EQ(lines(grown.outcome), (Lines{"called m.f", "allocated 0 Vec"}));
+    EXPECT_EQ(grown.vec->value, eval::vec(0, {file(1, "a")}, 3));
 
-    const OnBuffer enough = reserve(3, 3, {.failing_allocations = {0}});
+    const OnVec enough = reserve(3, 3, {.failing_allocations = {0}});
     EXPECT_EQ(result_of(enough), done_result()) << summary(enough.outcome);
     EXPECT_EQ(lines(enough.outcome), Lines{"called m.f"});
 }
 
 // The allocation fails, or the size would not even fit in a usize.
-TEST(IrEval, AFailedTryReserveLeavesTheBufferAsItWas) {
-    for (const OnBuffer& failed :
+TEST(IrEval, AFailedReserveLeavesTheVecAsItWas) {
+    for (const OnVec& failed :
          {reserve(1, 3, {.failing_allocations = {0}}), reserve(1, 18446744073709551615U, {})}) {
         EXPECT_EQ(result_of(failed), failed_result()) << summary(failed.outcome);
         EXPECT_EQ(lines(failed.outcome), Lines{"called m.f"});
-        EXPECT_EQ(failed.buffer->value, eval::buffer(0, {file(1, "a")}, 1));
+        EXPECT_EQ(failed.vec->value, eval::vec(0, {file(1, "a")}, 1));
     }
 }
 
 TEST(IrEval, APushReservedNeedsSpareCapacity) {
-    const OnBuffer stored =
-        on_files(Builtin::buffer_push_reserved, eval::buffer(0, {file(1, "a")}, 1), file(2, "b"));
+    const OnVec stored =
+        on_files(Builtin::vec_push_reserved, eval::vec(0, {file(1, "a")}, 1), file(2, "b"));
     EXPECT_EQ(summary(stored.outcome), "nothing");
     EXPECT_EQ(lines(stored.outcome), Lines{"called m.f"});
-    EXPECT_EQ(stored.buffer->value, eval::buffer(0, {file(1, "a"), file(2, "b")}));
+    EXPECT_EQ(stored.vec->value, eval::vec(0, {file(1, "a"), file(2, "b")}));
 
-    const OnBuffer full =
-        on_files(Builtin::buffer_push_reserved, eval::buffer(0, {file(1, "a")}), file(2, "b"));
+    const OnVec full =
+        on_files(Builtin::vec_push_reserved, eval::vec(0, {file(1, "a")}), file(2, "b"));
     EXPECT_EQ(summary(full.outcome), "trap no_capacity");
     EXPECT_EQ(lines(full.outcome), Lines{"called m.f"});
 }
 
 // Last to first; the memory stays.
 TEST(IrEval, AClearCleansTheElements) {
-    const OnBuffer ran = on_files(Builtin::buffer_clear,
-                                  eval::buffer(0, {file(1, "a"), file(2, "b")}, 1), std::nullopt);
+    const OnVec ran =
+        on_files(Builtin::vec_clear, eval::vec(0, {file(1, "a"), file(2, "b")}, 1), std::nullopt);
     EXPECT_EQ(summary(ran.outcome), "nothing");
     EXPECT_EQ(lines(ran.outcome), (Lines{"called m.f", "cleaned 2 b", "cleaned 1 a"}));
-    EXPECT_EQ(ran.buffer->value, eval::buffer(0, {}, 3));
+    EXPECT_EQ(ran.vec->value, eval::vec(0, {}, 3));
 }
 
-// A Buffer without one of its elements is not whole, and no built-in takes it for one that is.
-TEST(IrEval, ABuiltinOnABufferWithoutAnElementFaults) {
+// A Vec without one of its elements is not whole, and no built-in takes it for one that is.
+TEST(IrEval, ABuiltinOnAVecWithoutAnElementFaults) {
     using enum Builtin;
-    for (const Builtin builtin :
-         {buffer_clear, buffer_try_push, buffer_try_reserve, buffer_push_reserved}) {
+    for (const Builtin builtin : {vec_clear, vec_push, vec_reserve, vec_push_reserved}) {
         for (const bool moved : {false, true}) {
             Body body;
-            const SlotId held = body.parameter(body.b.reference(body.b.buffer(body.file)), "held");
+            const SlotId held = body.parameter(body.b.reference(body.b.vec(body.file)), "held");
             const SlotId zero = body.parameter(body.usize);
             const SlotId fresh = body.parameter(body.file);
             const SlotId taken = body.slot(body.file);
@@ -1690,18 +1687,18 @@ TEST(IrEval, ABuiltinOnABufferWithoutAnElementFaults) {
                 body.emit(Drop{first});
             }
             std::vector<SlotId> arguments{held};
-            if (builtin == buffer_try_reserve) {
+            if (builtin == vec_reserve) {
                 arguments.push_back(zero);
-            } else if (builtin != buffer_clear) {
+            } else if (builtin != vec_clear) {
                 arguments.push_back(fresh);
             }
             std::optional<Place> dst;
-            if (builtin == buffer_try_push || builtin == buffer_try_reserve) {
+            if (builtin == vec_push || builtin == vec_reserve) {
                 dst = at(body.slot(body.done));
             }
             body.emit(CallBuiltin{.dst = dst, .builtin = builtin, .arguments = arguments});
             const Outcome outcome = body.run(
-                {eval::reference_to(eval::store(eval::buffer(0, {file(1, "a"), file(2, "b")}, 1))),
+                {eval::reference_to(eval::store(eval::vec(0, {file(1, "a"), file(2, "b")}, 1))),
                  plus(0), file(3, "c")});
             expect_fault(outcome, "held is used while it is empty");
             EXPECT_EQ(lines(outcome),

@@ -39,8 +39,8 @@ A reserved write must not load the provider, and the lowering must let the backe
 A failed request is a value, not a trap. It arrives as `.err(AllocError)`, the owner that asked is unchanged, and the caller handles it with `?`, `catch`, `match` or `_ =`. Ignoring the result is rejected (NX0501).
 
 ```nex fails=NX0501
-fn f(edit b: Buffer<u8>) {
-    b.try_push(1)
+fn f(edit b: Vec<u8>) {
+    b.push(1)
 }
 ```
 
@@ -76,15 +76,15 @@ enum AllocError
 ```
 Reports that storage could not be provided.
 
-`AllocError` is a payload-free enum, so it is `Copy`. It needs no import and belongs to the `alloc` layer of a hosted program. No case name is given in the reference: the corpus matches it with `_`. `try_reserve` and `try_push` on `Buffer`, the name [Vec](vec.html) replaces, return it, for failed allocation and for a reserve beyond addressable capacity.
+`AllocError` is a payload-free enum, so it is `Copy`. It needs no import and belongs to the `alloc` layer of a hosted program. No case name is given in the reference: the corpus matches it with `_`. `reserve` and `push` on [Vec](vec.html) return it, for failed allocation and for a reserve beyond addressable capacity.
 
 ### Cost
 The reference does not specify its size. It carries no payload.
 
 ### Example
 ```nex check
-fn add(edit b: Buffer<u8>) -> bool {
-    return match b.try_push(1) {
+fn add(edit b: Vec<u8>) -> bool {
+    return match b.push(1) {
         .ok() => true,
         .err(_) => false,
     }
@@ -94,15 +94,15 @@ fn add(edit b: Buffer<u8>) -> bool {
 Propagating it needs a function that throws it:
 
 ```nex check
-fn add_two(edit b: Buffer<u8>) throws(AllocError) {
-    b.try_push(1)?
-    b.try_push(2)?
+fn add_two(edit b: Vec<u8>) throws(AllocError) {
+    b.push(1)?
+    b.push(2)?
 }
 ```
 
 ```nex fails=NX0502
-fn add(edit b: Buffer<u8>) {
-    b.try_push(1)?
+fn add(edit b: Vec<u8>) {
+    b.push(1)?
 }
 ```
 
@@ -132,7 +132,7 @@ The design does not specify one. A provider may round a block up, but it must ac
 ### Example
 ```nex
 # fn f(edit v: Vec<u8>) throws(AllocError) {
-v.try_reserve_exact(64)?     // the container calls the provider
+v.reserve_exact(64)?     // the container calls the provider
 # }
 ```
 
@@ -164,7 +164,7 @@ Moving copies the live bytes. No element cleanup runs.
 ### Example
 ```nex
 # fn f(edit v: Vec<u8>) throws(AllocError) {
-v.try_reserve(v.len)?        // a full vector asks the provider to grow
+v.reserve(v.len)?        // a full vector asks the provider to grow
 # }
 ```
 

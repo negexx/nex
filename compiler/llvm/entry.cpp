@@ -39,7 +39,7 @@ namespace {
 }
 
 // The type of an error, with the names of its module as declared. An error holds no view, and one
-// that holds a Buffer or a String is refused when its cleanup is built.
+// that holds a Vec or a String is refused when its cleanup is built.
 [[nodiscard]] std::string type_name(const ir::Module& module, ir::TypeId id) {
     std::string before;
     std::string after;

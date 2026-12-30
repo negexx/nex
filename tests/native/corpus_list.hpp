@@ -207,6 +207,10 @@ using ir::eval::parts;
         run_of("a description of an error", bytes({2, 7}), "0", {kDescribe, kPayload}, {"[2, 7]"})};
 }
 
+[[nodiscard]] inline std::vector<Case> opaque_type_alias() {
+    return {run_of("a value of the private type", none, "[1]", {"opaque_type_alias.make"})};
+}
+
 [[nodiscard]] inline std::vector<Case> option_view_result() {
     constexpr std::string_view kFirst{"option_view_result.first_or_none"};
     constexpr std::string_view kHead{"option_view_result.head_len"};
@@ -336,6 +340,7 @@ inline constexpr std::array kPrograms{
         "its functions are the signature of an interface and close of File, which is built in"),
     out_of_scope("pass/float_literals_with_context.nex", kNotLowered),
     built("pass/for_ranges.nex", for_ranges),
+    out_of_scope("pass/from_static.nex", kNotSupported),
     out_of_scope("pass/from_self_method.nex", kNotSupported),
     out_of_scope("pass/index_reads_own_length.nex", kNotSupported),
     out_of_scope("pass/indexed_write_reads_root.nex", kNotSupported),
@@ -355,9 +360,10 @@ inline constexpr std::array kPrograms{
     built("pass/option_view_result.nex", option_view_result),
     built("pass/payload_decoder.nex", payload_decoder),
     built("pass/payload_export.nex", payload_export),
+    built("pass/opaque_type_alias.nex", opaque_type_alias),
     out_of_scope("pass/pub_import_reexport", kNotLowered),
-    out_of_scope("pass/row5_try_push_fails_midway.nex", kNotSupported),
-    out_of_scope("pass/row6_try_reserve_beyond_capacity.nex", kNotSupported),
+    out_of_scope("pass/row5_push_fails_midway.nex", kNotSupported),
+    out_of_scope("pass/row6_reserve_beyond_capacity.nex", kNotSupported),
     out_of_scope("pass/row7_generic_body_change/rev1", kNotLowered),
     out_of_scope("pass/row7_generic_body_change/rev2", kNotLowered),
     out_of_scope("pass/scratch_reused_under_select_field.nex", kNotSupported),
@@ -367,7 +373,7 @@ inline constexpr std::array kPrograms{
     out_of_scope("pass/struct_parameter_from.nex", kNotSupported),
     built("pass/subview_through_question.nex", subview_through_question),
     out_of_scope("pass/temporary_view_in_statement.nex", kNotSupported),
-    out_of_scope("pass/try_push_takes_file.nex", kNotSupported),
+    out_of_scope("pass/push_takes_file.nex", kNotSupported),
     out_of_scope("pass/type_parameter_from.nex", kNotLowered),
     out_of_scope("pass/unused_values.nex", kNotSupported),
     built("pass/unwrap_result_take.nex", unwrap_result_take),

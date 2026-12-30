@@ -7,7 +7,7 @@ fn put(edit w: ViewMut<View<u8>>, v: View<u8>) {
     w[0] = v
 }
 
-fn remember(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) {
+fn remember(edit w: ViewMut<View<u8>>, edit p: Vec<u8>) {
     p.clear()
     put(w, p[..])
     p.clear()

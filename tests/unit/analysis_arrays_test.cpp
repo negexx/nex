@@ -160,7 +160,7 @@ TEST(AnalysisArrays, TheCopyTypesOfTheReference) {
                   std::vector<Reported>{});
     }
     for (const std::string_view element :
-         {"String", "Point", "Full", "Buffer<u8>", "[u8; 1]", "ViewMut<u8>", "Option<String>",
+         {"String", "Point", "Full", "Vec<u8>", "[u8; 1]", "ViewMut<u8>", "Option<String>",
           "Option<Option<Point>>", "Result<u8, Point>", "Result<String, E>"}) {
         SCOPED_TRACE(element);
         EXPECT_EQ(type_errors(std::format("{}fn g(v: View<{}>) {{\n    _ = v.get(0)\n}}\n",
@@ -199,7 +199,7 @@ TEST(AnalysisArrays, ASpreadNeedsCopyElements) {
                   (std::vector<Reported>{{"NX0208", "main", 3}, {"NX0208", "main", 3}}));
     }
     for (const std::string_view element :
-         {"Buffer<u8>", "[u8; 1]", "String", "Point", "Option<String>"}) {
+         {"Vec<u8>", "[u8; 1]", "String", "Point", "Option<String>"}) {
         SCOPED_TRACE(element);
         EXPECT_EQ(type_errors(std::format("{0}fn g(a: [{1}; 1]) -> [{1}; 1] {{\n"
                                           "    return [..a]\n}}\n",
@@ -211,17 +211,16 @@ TEST(AnalysisArrays, ASpreadNeedsCopyElements) {
 TEST(AnalysisArrays, ASpreadOfOwnedElementsIsReportedWhateverItsSource) {
     for (const std::string_view statements :
          {"let a: [String; 0] = []\n    _ = [..a]", "_ = [..make()]", "_ = [..[make_one()]]",
-          "let a = make()\n    _ = [..a, make_one()]",
-          "let x: [Buffer<u8>; 1] = [..[id(make_one())]]", "let x: [Buffer<u8>; 1] = [..same()]",
-          "take_one([..same()])"}) {
+          "let a = make()\n    _ = [..a, make_one()]", "let x: [Vec<u8>; 1] = [..[id(make_one())]]",
+          "let x: [Vec<u8>; 1] = [..same()]", "take_one([..same()])"}) {
         SCOPED_TRACE(statements);
         const Typed typed =
             type_check({{.path = "main",
-                         .text = std::format("fn make() -> [Buffer<u8>; 1] {{ return make() }}\n"
-                                             "fn make_one() -> Buffer<u8> {{ return make_one() }}\n"
+                         .text = std::format("fn make() -> [Vec<u8>; 1] {{ return make() }}\n"
+                                             "fn make_one() -> Vec<u8> {{ return make_one() }}\n"
                                              "fn id<T>(take x: T) -> T {{ return x }}\n"
                                              "fn same<T>() -> [T; 1] {{ return same() }}\n"
-                                             "fn take_one(take v: [Buffer<u8>; 1]) {{}}\n"
+                                             "fn take_one(take v: [Vec<u8>; 1]) {{}}\n"
                                              "fn f() {{\n    {}\n}}\n",
                                              statements)}});
         ASSERT_EQ(reported(typed).size(), 1U);
@@ -240,10 +239,10 @@ TEST(AnalysisArrays, ASpreadOfOwnedElementsIsReportedOncePerSpread) {
 
 TEST(AnalysisArrays, ASpreadOfOwnedElementsNamesTheElement) {
     const Typed typed =
-        type_check({{.path = "main", .text = "fn f(a: [Buffer<u8>; 1]) {\n    _ = [..a]\n}\n"}});
+        type_check({{.path = "main", .text = "fn f(a: [Vec<u8>; 1]) {\n    _ = [..a]\n}\n"}});
     ASSERT_EQ(typed.analysis.diagnostics.size(), 1U);
     EXPECT_EQ(typed.analysis.diagnostics.front().message,
-              "a spread needs `Copy` elements, and `Buffer<u8>` is not");
+              "a spread needs `Copy` elements, and `Vec<u8>` is not");
 }
 
 // ----- Where a view is formed -----
@@ -261,8 +260,8 @@ TEST(AnalysisArrays, ConvertedTypesAreRecorded) {
                                      .text = "fn take_view(v: View<u8>) {}\n"
                                              "fn edit_view(edit v: ViewMut<u8>) {}\n"
                                              "fn first(a: [u8; 1]) -> View<u8> {\n    return a\n}\n"
-                                             "fn second(b: Buffer<u8>) -> View<u8> => b\n"
-                                             "fn f(c: [u8; 2], edit d: Buffer<u8>) {\n"
+                                             "fn second(b: Vec<u8>) -> View<u8> => b\n"
+                                             "fn f(c: [u8; 2], edit d: Vec<u8>) {\n"
                                              "    let v: View<u8> = c\n"
                                              "    var w: ViewMut<u8> = d\n"
                                              "    take_view((c))\n"
@@ -281,7 +280,7 @@ TEST(AnalysisArrays, AGenericCallRecordsTheViewThatItsParameterTakes) {
                                      .text = "fn id<T>(take x: T) -> T { return x }\n"
                                              "fn of<T>(v: View<T>) {}\n"
                                              "fn take_view(v: View<u8>) {}\n"
-                                             "fn f(a: [u8; 2], b: Buffer<u16>) {\n"
+                                             "fn f(a: [u8; 2], b: Vec<u16>) {\n"
                                              "    of(a)\n"
                                              "    of(b)\n"
                                              "    of([1])\n"
@@ -332,17 +331,16 @@ TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
 }
 
 TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot) {
-    EXPECT_EQ(
-        type_errors("fn a(x: [u8; 2]) -> View<u8> { return x }\n"
-                    "fn b(edit x: Buffer<u8>) -> ViewMut<u8> => x\n"
-                    "fn c(edit o: Buffer<u8>, x: View<u8>) -> ViewMut<u8> from o { return x }\n"
-                    "fn d() -> View<u8> { return [] }\n"),
-        std::vector<Reported>{});
+    EXPECT_EQ(type_errors("fn a(x: [u8; 2]) -> View<u8> { return x }\n"
+                          "fn b(edit x: Vec<u8>) -> ViewMut<u8> => x\n"
+                          "fn c(edit o: Vec<u8>, x: View<u8>) -> ViewMut<u8> from o { return x }\n"
+                          "fn d() -> View<u8> { return [] }\n"),
+              std::vector<Reported>{});
     EXPECT_EQ(type_errors("fn a(x: [u8; 2]) -> View<u16> {\n    return x\n}\n"),
               one_in_main("NX0504", 2));
     // The buffer of views is wrong itself (NX0208), which leaves the body to be checked.
     EXPECT_EQ(type_errors("fn g(a: [u8; 1]) {\n"
-                          "    let o: Option<Buffer<View<u8>>> = .none\n"
+                          "    let o: Option<Vec<View<u8>>> = .none\n"
                           "    match o {\n"
                           "        .some(b) => b.push_reserved(a),\n"
                           "        .none => {},\n"
@@ -435,7 +433,7 @@ TEST(AnalysisArrays, TheTypeOfALiteralComesFromTheElementThatHasOne) {
 }
 
 TEST(AnalysisArrays, ASpreadTakesAFixedArray) {
-    constexpr std::string_view kDeclarations{"fn g(b: Buffer<u8>) {}\n"};
+    constexpr std::string_view kDeclarations{"fn g(b: Vec<u8>) {}\n"};
     expect_rows(
         {
             {.statements = "let a: [u8; 2] = [1, 2]\nlet b: [u8; 4] = [..a, ..a]", .code = ""},
@@ -451,7 +449,7 @@ TEST(AnalysisArrays, ASpreadTakesAFixedArray) {
             {.statements = "let a: [u8; 1] = [..[], 1]", .code = ""},
         },
         kDeclarations);
-    EXPECT_EQ(type_errors("fn f(b: Buffer<u8>) {\n    _ = [..b]\n}\n"), one_in_main("NX0401", 2));
+    EXPECT_EQ(type_errors("fn f(b: Vec<u8>) {\n    _ = [..b]\n}\n"), one_in_main("NX0401", 2));
 }
 
 TEST(AnalysisArrays, ALiteralRecordsItsLength) {
@@ -532,7 +530,7 @@ TEST(AnalysisArrays, OnlyWhatHasElementsIsIndexed) {
 TEST(AnalysisArrays, TheTypeOfAnIndexAndOfARange) {
     const Typed typed = type_check(
         {{.path = "main",
-          .text = "fn f(a: [u8; 3], b: Buffer<u16>, v: View<u32>, edit w: ViewMut<u64>, s: str) {\n"
+          .text = "fn f(a: [u8; 3], b: Vec<u16>, v: View<u32>, edit w: ViewMut<u64>, s: str) {\n"
                   "    _ = a[0]\n    _ = a[1..]\n    _ = b[0]\n    _ = b[1..]\n"
                   "    _ = v[0]\n    _ = v[1..]\n    _ = w[0]\n    _ = w[1..]\n"
                   "    _ = s[1..]\n}\n"}});

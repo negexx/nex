@@ -140,7 +140,7 @@ The parameter supplies the element type of `[]`. The raw result gives `expect.er
 ### What the compiler should reject
 
 ```text
-fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+fn inspect(edit packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?
     packet.clear()
     return bytes.len
@@ -165,7 +165,7 @@ help  Save the length before clearing the packet.
 A valid version retains only the information the caller needs.
 
 ```text
-fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+fn inspect(edit packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?
     let size = bytes.len
     packet.clear()
@@ -196,10 +196,10 @@ A move transfers responsibility. Large inline values may still require moving by
 
 ### Where a returned view comes from
 
-**Prototype.** If a function takes one borrowed input that visibly holds data (a view, array, `Buffer`, `String` or the receiver), a returned view inherits that source. Borrowing from any other struct parameter needs `from`. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
+**Prototype.** If a function takes one borrowed input that visibly holds data (a view, array, `Vec`, `String` or the receiver), a returned view inherits that source. Borrowing from any other struct parameter needs `from`. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
 
 ```text
-fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
+fn select_field(input: View<u8>, edit scratch: Vec<u8>)
     -> View<u8> from input throws(DecodeError)
 ```
 
@@ -312,7 +312,7 @@ Use a single recoverable-error mechanism initially. An error enum containing an 
 A borrowed view, a fixed array and a growable buffer serve different purposes. Their names and APIs should tell the programmer when memory can move.
 
 ```text
-fn append_marker(edit bytes: Buffer<u8>) throws(AllocError) {
+fn append_marker(edit bytes: Vec<u8>) throws(AllocError) {
     bytes.reserve(1)?
     bytes.push_reserved(0xFF)
 }
@@ -597,7 +597,7 @@ The length test and access rules give the optimizer a chance to remove repeated 
 |---|---|---|
 | Record decoder | Empty, truncated, short and full records, mixed randomly | Records per second, failure cost, copied bytes and allocations |
 | Vector addition and reduction | Array length, alignment, cache residency and allowed floating-point rules | Elements per second, memory bandwidth and remaining checks |
-| Buffer of owned resources | Growth pattern and injected allocation failure at each allocation point | Copies, peak memory, latency and exactly-once cleanup |
+| Vec of owned resources | Growth pattern and injected allocation failure at each allocation point | Copies, peak memory, latency and exactly-once cleanup |
 | Graph with deletions | Node churn, stale handles and traversal locality | Lookup time, memory per node and rejected stale accesses |
 | C boundary | Scalar calls, small records and batches using the same external library | Time per call, conversions and data movement |
 | Generic multi-module application | Type count, private edit, public change and generic body change | Cold and warm times, peak compiler memory, cache hits and code size |

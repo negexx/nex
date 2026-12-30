@@ -71,8 +71,8 @@ namespace analysis_fixture {
             return "View";
         case view_mut:
             return "ViewMut";
-        case buffer:
-            return "Buffer";
+        case vec:
+            return "Vec";
         case array:
             return "array";
         case option:

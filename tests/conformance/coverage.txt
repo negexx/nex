@@ -12,7 +12,7 @@ ex.inspect-rejected inspect clears the packet while the view bytes is live, "Wha
 ex.inspect-fixed inspect saves the length before the clear and is accepted
 ex.counter-main Counter with an edit fn, and main with throws(IoError), File.open and file.close, "Calls and bindings"
 ex.display-code UserId, OrderId, Lookup and display_code with an exhaustive match, "Calls and bindings"
-ex.append-marker append_marker with try_reserve and push_reserved, "Make growth visible"
+ex.append-marker append_marker with reserve and push_reserved, "Make growth visible"
 ex.min min with T: Ordered + Copy, "Start with one code generation strategy"
 ex.add The add hot loop over views with MathError, "What a hot loop should look like"
 ex.select-field select_field with a from input origin, "Where a returned view comes from"
@@ -22,7 +22,7 @@ row.1 Return a view into a local array is rejected
 row.2 Save the length, clear the owning packet and return the saved integer is accepted
 row.3 Clear the packet before the last use of the view is rejected
 row.4 Move an owner on one branch and read it after the merge is rejected
-row.5 Failing halfway through constructing into a buffer with try_push cleans up once (runs in a later slice)
+row.5 Failing halfway through constructing into a buffer with push cleans up once (runs in a later slice)
 row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps (runs in a later slice)
 row.7 Changing a generic body in another module, two revisions that both pass and print different output (runs in a later slice)
 

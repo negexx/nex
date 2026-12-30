@@ -92,13 +92,13 @@ constexpr std::array kViewMembers{field("len", "usize"),
 
 constexpr std::array kViewMutMembers{field("len", "usize")};
 
-constexpr std::array kBufferMembers{
+constexpr std::array kVecMembers{
     field("len", "usize"),
     method_of("get", "Option", "T", kUsize, kRead),
     method("clear", "void", Receiver::edit),
-    method("try_reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
+    method("reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
     method("push_reserved", "void", Receiver::edit, kElement, kTake),
-    method("try_push", "void", Receiver::edit, kElement, kTake, "AllocError"),
+    method("push", "void", Receiver::edit, kElement, kTake, "AllocError"),
 };
 
 constexpr std::array kFileMembers{
@@ -150,7 +150,7 @@ constexpr std::array kTypes{
     prelude_type("String"),
     prelude_type("View", kViewMembers),
     prelude_type("ViewMut", kViewMutMembers),
-    prelude_type("Buffer", kBufferMembers),
+    prelude_type("Vec", kVecMembers),
     prelude_type("Option", {}, kOptionCases),
     prelude_type("Result", {}, kResultCases),
     prelude_type("AllocError"),

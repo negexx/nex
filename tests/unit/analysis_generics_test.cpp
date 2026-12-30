@@ -458,13 +458,13 @@ TEST(AnalysisGenerics, TheReceiverFixesTheOwnerAndTheCallItsOwn) {
 TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
     const std::string declarations{"fn first<T>(v: View<T>, take x: T) -> T { return x }\n"
                                    "fn pair<T>(x: T) -> [T; 2] { return pair(x) }\n"};
-    EXPECT_EQ(type_errors(declarations + "fn f(b: Buffer<u8>, a: [u8; 4]) {\n"
+    EXPECT_EQ(type_errors(declarations + "fn f(b: Vec<u8>, a: [u8; 4]) {\n"
                                          "    let x: u8 = first(b, 1)\n"
                                          "    let y: u8 = first(a, 1)\n"
                                          "    let v: View<u8> = pair(1)\n"
                                          "}\n"),
               std::vector<Reported>{});
-    EXPECT_EQ(type_errors(declarations + "fn f(b: Buffer<u8>, n: usize) {\n"
+    EXPECT_EQ(type_errors(declarations + "fn f(b: Vec<u8>, n: usize) {\n"
                                          "    _ = first(b, n)\n"
                                          "}\n"),
               (std::vector<Reported>{{"NX0401", "main", 4}}));

@@ -97,7 +97,7 @@ enum class TypeKind : std::uint8_t {
     reference,
     structure,
     enumeration,
-    buffer,
+    vec,
     string,
     file,
 };
@@ -137,7 +137,7 @@ enum class TypeKind : std::uint8_t {
 // Each kind uses the members named for it and leaves the others empty.
 struct Type {
     TypeKind kind{};
-    TypeId element{};        // array, view, view_mut, reference, buffer
+    TypeId element{};        // array, view, view_mut, reference, vec
     std::uint64_t length{};  // array
     StructId structure{};    // structure
     EnumId enumeration{};    // enumeration
@@ -331,7 +331,7 @@ struct Ref {
     Place source;
 };
 
-// A view of a whole array, Buffer, String or view.
+// A view of a whole array, Vec, String or view.
 struct View {
     SlotId dst{};
     Place source;
@@ -406,17 +406,17 @@ struct Call {
     std::vector<SlotId> arguments;  // one for each parameter, the receiver first
 };
 
-// A receiver is the first argument. buffer_* take a reference to the Buffer and file_close takes
+// A receiver is the first argument. vec_* take a reference to the Vec and file_close takes
 // the File itself. get takes a view. expect_error takes a reference to the Result and one to the
-// expected error: it reads both, and takes and cleans up neither. buffer_push_reserved traps
+// expected error: it reads both, and takes and cleans up neither. vec_push_reserved traps
 // no_capacity by itself.
 enum class Builtin : std::uint8_t {
     file_open,
     file_close,
-    buffer_clear,
-    buffer_try_push,
-    buffer_try_reserve,
-    buffer_push_reserved,
+    vec_clear,
+    vec_push,
+    vec_reserve,
+    vec_push_reserved,
     get,
     expect_equal,
     expect_error,
@@ -429,14 +429,14 @@ enum class Builtin : std::uint8_t {
             return "file_open";
         case file_close:
             return "file_close";
-        case buffer_clear:
-            return "buffer_clear";
-        case buffer_try_push:
-            return "buffer_try_push";
-        case buffer_try_reserve:
-            return "buffer_try_reserve";
-        case buffer_push_reserved:
-            return "buffer_push_reserved";
+        case vec_clear:
+            return "vec_clear";
+        case vec_push:
+            return "vec_push";
+        case vec_reserve:
+            return "vec_reserve";
+        case vec_push_reserved:
+            return "vec_push_reserved";
         case get:
             return "get";
         case expect_equal:
@@ -551,7 +551,7 @@ struct Module {
     std::vector<Export> exports;
 };
 
-// Whether a value of a type has something to clean up: a Buffer, String or File, or a type that
+// Whether a value of a type has something to clean up: a Vec, String or File, or a type that
 // holds one by field, payload or element. It remembers its answers, so the types of the module
 // must not change while it lives.
 class CleanupMemo {

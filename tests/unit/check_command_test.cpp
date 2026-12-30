@@ -647,8 +647,8 @@ TEST(CheckCommand, ValidStreamLargerThanOneChunkIsNothingInBothForms) {
     constexpr std::uintmax_t kSize = (2UZ * kReadChunk) + 1UZ;
     VirtualText text_buffer{kSize, "//"};
     std::istream text_input{&text_buffer};
-    VirtualText json_buffer{kSize, "//"};
-    std::istream json_input{&json_buffer};
+    VirtualText json_vec{kSize, "//"};
+    std::istream json_input{&json_vec};
 
     const nex::CheckRun text = nex::check_stream("big.nex", text_input, kSize, kSize, false);
     const nex::CheckRun json = nex::check_stream("big.nex", json_input, kSize, kSize, true);
@@ -859,12 +859,12 @@ TEST(CheckCommand, EmitsTheGraphs) {
 
 // A program with no name or type error that uses a value after it moved: once in the first
 // function, and once in the second.
-constexpr std::string_view kMovedTwice{"fn consume(take packet: Buffer<u8>) { }\n"
-                                       "fn first(take a: Buffer<u8>) {\n"
+constexpr std::string_view kMovedTwice{"fn consume(take packet: Vec<u8>) { }\n"
+                                       "fn first(take a: Vec<u8>) {\n"
                                        "    consume(a)\n"
                                        "    consume(a)\n"
                                        "}\n"
-                                       "fn second(take b: Buffer<u8>) {\n"
+                                       "fn second(take b: Vec<u8>) {\n"
                                        "    consume(b)\n"
                                        "    consume(b)\n"
                                        "}\n"};
@@ -1380,8 +1380,8 @@ TEST(CheckCommand, StreamThatGrewPastTheLimitIsNx0002InBothForms) {
     // measured. The first chunk is already past the limit, so the read stops there.
     VirtualText text_buffer{kOverLimitSize};
     std::istream text_input{&text_buffer};
-    VirtualText json_buffer{kOverLimitSize};
-    std::istream json_input{&json_buffer};
+    VirtualText json_vec{kOverLimitSize};
+    std::istream json_input{&json_vec};
 
     const nex::CheckRun text = nex::check_stream("grew.nex", text_input, kLimit, kLimit, false);
     const nex::CheckRun json = nex::check_stream("grew.nex", json_input, kLimit, kLimit, true);
@@ -1399,8 +1399,8 @@ TEST(CheckCommand, StreamThatGrewPastTheLimitIsNx0002InBothForms) {
 TEST(CheckCommand, ReadThatFailsWithAnErrnoIsNx0001WithItsReasonInBothForms) {
     FailingText text_buffer;
     std::istream text_input{&text_buffer};
-    FailingText json_buffer;
-    std::istream json_input{&json_buffer};
+    FailingText json_vec;
+    std::istream json_input{&json_vec};
     const std::string reason = errno_reason(ENOSPC);
 
     const nex::CheckRun text = nex::check_stream("io.nex", text_input, 10, 100, false);
@@ -1428,8 +1428,8 @@ TEST(CheckCommand, ReadThatFailsWithAnErrnoIsNx0001WithItsReasonInBothForms) {
 TEST(CheckCommand, ShortReadThatEndsWithAnIoErrorIsNx0001WithItsReasonInBothForms) {
     ShortErrnoText text_buffer{"aaaaa"};
     std::istream text_input{&text_buffer};
-    ShortErrnoText json_buffer{"aaaaa"};
-    std::istream json_input{&json_buffer};
+    ShortErrnoText json_vec{"aaaaa"};
+    std::istream json_input{&json_vec};
     const std::string reason = errno_reason(EIO);
 
     const nex::CheckRun text = nex::check_stream("short.nex", text_input, 10, 100, false);

@@ -115,15 +115,15 @@ constexpr std::string_view kTypes{
     "    fn keep(crated: T) {}\n"
     "}\n"
     "fn scalars(a: u8, ok: bool, wide: f64, s: str, io: IoError, alloc: AllocError) {}\n"
-    "fn owners(v: View<u8>, edit m: ViewMut<u8>, arr: [u8; 2], buf: Buffer<u8>,\n"
+    "fn owners(v: View<u8>, edit m: ViewMut<u8>, arr: [u8; 2], buf: Vec<u8>,\n"
     "          text: String, file: File, p: P, flat: Flat, full: Full) {}\n"
-    "fn wrapped(o: Option<u8>, ob: Option<Buffer<u8>>, ov: Option<View<u8>>,\n"
+    "fn wrapped(o: Option<u8>, ob: Option<Vec<u8>>, ov: Option<View<u8>>,\n"
     "           rf: Result<File, IoError>, ru: Result<u8, IoError>,\n"
     "           rv: Result<View<u8>, IoError>) {}\n"
     "fn copied<T: Copy>(c: T, oc: Option<T>) {}\n"
     "fn both<T: Ordered + Copy>(c: T) {}\n"
     "fn generic<T: Ordered, U, S: Shape>(o: T, u: U, ou: Option<U>, s: S,\n"
-    "                                    mixed: Result<U, Buffer<u8>>) {}\n"};
+    "                                    mixed: Result<U, Vec<u8>>) {}\n"};
 
 // Types that hold a view where none may be: the field of Holder, the payload of Carried, `words`
 // and `bv` are NX0208, and the types of all the parameters are found all the same.
@@ -133,7 +133,7 @@ constexpr std::string_view kHolding{"struct Crate<T> { n: u8 }\n"
                                     "enum Carried { none, some(View<u8>) }\n"
                                     "fn holders(h: Holder, n: Nested, oh: Option<Holder>) {}\n"
                                     "fn elements(words: [str; 2], many: [Holder; 2],\n"
-                                    "            bv: Buffer<View<u8>>) {}\n"
+                                    "            bv: Vec<View<u8>>) {}\n"
                                     "fn others(e: Carried, boxed: Crate<u8>) {}\n"};
 
 [[nodiscard]] TypeRef parameter_type(const Typed& typed, std::string_view function,
@@ -274,7 +274,7 @@ constexpr std::string_view kCallees{"import util.{far}\n"
                                     "    fn plain(a: u8) {}\n"
                                     "    read fn look() {}\n"
                                     "    edit fn bump() {}\n"
-                                    "    take fn finish(take b: Buffer<u8>) {}\n"
+                                    "    take fn finish(take b: Vec<u8>) {}\n"
                                     "    static fn make() -> u8 { return 0 }\n"
                                     "}\n"
                                     "interface Shape { fn area() -> u8 }\n"
@@ -329,7 +329,7 @@ TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
                                          .symbol = std::nullopt,
                                          .builtin_member = "len",
                                          .type = {}},
-                                  "Buffer"));
+                                  "Vec"));
 }
 
 [[nodiscard]] std::optional<CallModes> built_in_modes(const Modes& modes, std::string_view owner,
@@ -368,11 +368,11 @@ TEST(FlowBuilder, BuiltInMethodModes) {
         expect_built_in_modes(modes, owner, name, receiver, params);
     };
     using enum ParamMode;
-    expect_modes("Buffer", "clear", edit, {});
-    expect_modes("Buffer", "try_reserve", edit, {read});
-    expect_modes("Buffer", "push_reserved", edit, {take});
-    expect_modes("Buffer", "try_push", edit, {take});
-    expect_modes("Buffer", "get", read, {read});
+    expect_modes("Vec", "clear", edit, {});
+    expect_modes("Vec", "reserve", edit, {read});
+    expect_modes("Vec", "push_reserved", edit, {take});
+    expect_modes("Vec", "push", edit, {take});
+    expect_modes("Vec", "get", read, {read});
     expect_modes("View", "get", read, {read});
     expect_modes("[T; n]", "get", read, {read});
     expect_modes("str", "bytes", read, {});
@@ -381,8 +381,8 @@ TEST(FlowBuilder, BuiltInMethodModes) {
     expect_modes("expect", "error", read, {read, read});
     expect_modes("expect", "equal", read, {read, read});
     // A field, and what the table does not name.
-    EXPECT_FALSE(modes_of("Buffer", "len"));
-    EXPECT_FALSE(modes_of("Buffer", "frob"));
+    EXPECT_FALSE(modes_of("Vec", "len"));
+    EXPECT_FALSE(modes_of("Vec", "frob"));
     EXPECT_FALSE(modes_of("", "clear"));
 }
 

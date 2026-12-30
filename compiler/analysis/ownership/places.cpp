@@ -53,7 +53,7 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
         switch (read.place.projections.back().kind) {
             case ProjectionKind::element:
                 return violation(kMoveOfBorrowed, at,
-                                 "an element cannot be moved out of its array or buffer");
+                                 "an element cannot be moved out of its array or Vec");
             case ProjectionKind::field:
             case ProjectionKind::open_field:
                 return violation(kPartialMove, at, "a field cannot be moved out of its value");

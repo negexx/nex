@@ -595,7 +595,7 @@ constexpr std::uint64_t kScratchStacks =
     std::tuple_size_v<nex::SyntaxTree::Pools> + kScratchStacksWithoutPool;
 constexpr std::uint64_t kDiagnosticVectors = 2;
 constexpr std::uint64_t kLibraryVectors = kScratchStacks + kDiagnosticVectors;
-constexpr std::uint64_t kSortBuffers = 1;
+constexpr std::uint64_t kSortVecs = 1;
 constexpr double kDoubling = 2.0;
 constexpr double kLibraryGrowth = 1.5;
 
@@ -633,7 +633,7 @@ struct Account {
     account.adjusted = account.raw > account.fixed ? account.raw - account.fixed : 0;
     account.growth_bound = (kTreeVectors * growth_steps(account.elements, kDoubling)) +
                            (kLibraryVectors * growth_steps(account.elements, kLibraryGrowth)) +
-                           kSortBuffers;
+                           kSortVecs;
     account.literal = account.nodes >= kLargeTree;
     account.budget = account.literal ? account.nodes / kNodesPerAllocation : account.growth_bound;
     return account;
@@ -651,7 +651,7 @@ struct Account {
     }
     return std::format("{} x {} + {} x {} + {} = {} (n = {})", kTreeVectors,
                        growth_steps(account.elements, kDoubling), kLibraryVectors,
-                       growth_steps(account.elements, kLibraryGrowth), kSortBuffers,
+                       growth_steps(account.elements, kLibraryGrowth), kSortVecs,
                        account.growth_bound, account.elements);
 }
 

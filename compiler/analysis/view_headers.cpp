@@ -38,7 +38,7 @@ using names::SymbolKind;
 // payload is reported there, and not again where it is named.
 struct ViewFacts {
     bool view{};       // contains a view (reference, Views stored in structs)
-    bool misplaced{};  // has a view in an array, a Buffer or the error of a Result, at any depth
+    bool misplaced{};  // has a view in an array, a Vec or the error of a Result, at any depth
     bool refused{};    // has a type argument that is NX0602
     bool reported{};   // has a struct or an enum with a view in it, at any depth
     // All of the above has been found: the entry of a type in the memo. A flag, and not an
@@ -219,7 +219,7 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type) {
             whole.view = true;
             break;
         case TypeKind::array:
-        case TypeKind::buffer:
+        case TypeKind::vec:
             whole.view = view;
             whole.misplaced = whole.misplaced || view;
             break;
@@ -314,7 +314,7 @@ void ViewRules::report_misplaced(ModuleId module, TypeId type, Placement placeme
         }
         const TypeKind kind = types.get(*typed).kind;
         const bool is_result = kind == TypeKind::result;
-        if (!is_result && kind != TypeKind::array && kind != TypeKind::buffer) {
+        if (!is_result && kind != TypeKind::array && kind != TypeKind::vec) {
             continue;
         }
         const TypeRef held = types.argument(*typed, is_result ? 1 : 0);
@@ -323,7 +323,7 @@ void ViewRules::report_misplaced(ModuleId module, TypeId type, Placement placeme
             report(context, module, kHeldView, span_of(module, part),
                    std::format("`{}` holds a view, which {} cannot", spell(held),
                                is_result ? "the error type of a `Result`"
-                                         : "an element of an array or a `Buffer`"),
+                                         : "an element of an array or a `Vec`"),
                    placement);
         }
     }

@@ -72,7 +72,7 @@ struct Reference {
     friend bool operator==(const Reference&, const Reference&) = default;
 };
 
-// A View or a ViewMut: a range of the elements of the array or Buffer at base. Two are equal when
+// A View or a ViewMut: a range of the elements of the array or Vec at base. Two are equal when
 // they are the same range of the same storage.
 struct Window {
     Location base;
@@ -118,17 +118,17 @@ struct FakeString {
 };
 
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so copying one copies its parts
-struct FakeBuffer {
+struct FakeVec {
     std::uint32_t resource{};
     std::uint64_t capacity{};  // in elements
     std::vector<Value> elements;
 
-    friend bool operator==(const FakeBuffer& a, const FakeBuffer& b);
+    friend bool operator==(const FakeVec& a, const FakeVec& b);
 };
 
 // What a value may be. A copy copies its parts too, so it recurses; eval.cpp defines it, once.
 struct ValueData : std::variant<std::monostate, Number, bool, Text, Reference, Window, Parts,
-                                Chosen, FakeFile, FakeString, FakeBuffer> {
+                                Chosen, FakeFile, FakeString, FakeVec> {
     using variant::variant;
 
     ValueData() = default;
@@ -163,11 +163,11 @@ struct Storage {
 // A caller's storage, to view, to lend and to look at after the run.
 [[nodiscard]] std::shared_ptr<Storage> store(Value value);
 [[nodiscard]] Value reference_to(std::shared_ptr<Storage> storage);
-// Of all elements of the array or Buffer in the storage.
+// Of all elements of the array or Vec in the storage.
 [[nodiscard]] Value view_of(std::shared_ptr<Storage> storage);
 
 // Which calls fail, each kind counted from 0 over the whole run. Only a call that needs more
-// memory is an allocation, and a Buffer grows to exactly what is asked for. A Buffer of more than
+// memory is an allocation, and a Vec grows to exactly what is asked for. A Vec of more than
 // kAddressableBytes fails with no allocation, whatever the script says.
 struct Script {
     // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
@@ -203,14 +203,14 @@ struct LimitReached {
 };
 
 // opened: an open that succeeds. closed: a close, whether it fails or not. cleaned: a drop, or the
-// cleanup by a built-in of what it took. allocated: a Buffer that grew. called: a function of the
+// cleanup by a built-in of what it took. allocated: a Vec that grew. called: a function of the
 // module is entered, the first one included. failed: a failure of a test is recorded.
 enum class EventKind : std::uint8_t { opened, closed, cleaned, allocated, called, failed };
 
 struct Event {
     EventKind kind{};
     std::uint32_t resource{};  // 0 for called; of failed, the place in Outcome::failures
-    std::string name;          // a File's path, "Buffer", "String" or the function; none of failed
+    std::string name;          // a File's path, "Vec", "String" or the function; none of failed
 
     friend bool operator==(const Event&, const Event&) = default;
 };

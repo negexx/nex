@@ -153,11 +153,11 @@ TEST(AnalysisDeclarations, TheWrittenTypesAreSpelledAsTheReferenceWritesThem) {
         {{.path = "main",
           .text = "import std.fs.{File, IoError}\n"
                   "struct Pair<T> { a: T }\n"
-                  "fn f<T>(a: T, b: Pair<Buffer<String>>, edit c: ViewMut<f32>,\n"
+                  "fn f<T>(a: T, b: Pair<Vec<String>>, edit c: ViewMut<f32>,\n"
                   "        d: Result<void, AllocError>, e: Option<[[str; 2]; 3]>, g: File,\n"
                   "        h: IoError, i: isize) {}\n"}});
     EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 8)),
-              (std::vector<std::string>{"T", "Pair<Buffer<String>>", "ViewMut<f32>",
+              (std::vector<std::string>{"T", "Pair<Vec<String>>", "ViewMut<f32>",
                                         "Result<void, AllocError>", "Option<[[str; 2]; 3]>", "File",
                                         "IoError", "isize"}));
 }
@@ -207,7 +207,7 @@ TEST(AnalysisDeclarations, EveryDeclaredTypeIsChecked) {
         {.source = "fn f() -> View { return 0 }", .line = 1},
         {.source = "fn f() throws(Option) {}", .line = 1},
         {.source = "struct S { a: View }", .line = 1},
-        {.source = "enum F { a(Buffer) }", .line = 1},
+        {.source = "enum F { a(Vec) }", .line = 1},
         {.source = "struct S {\n    fn get(a: View) {}\n}", .line = 2},
         {.source = "interface I {\n    fn a(x: Result<u8>)\n}", .line = 2},
         {.source = "interface I {\n    fn a() -> View\n}", .line = 2},
@@ -247,11 +247,11 @@ TEST(AnalysisDeclarations, AStructThatContainsItselfIsReportedOnce) {
         {.source = "struct Second<T, U> { u: U }\nstruct A { p: Second<u8, A> }", .line = 2},
     });
     expect_clean({
-        "struct D { xs: Buffer<D> }",
+        "struct D { xs: Vec<D> }",
         "struct Pair<T> { a: u8 }\nstruct A { p: Pair<A> }",
-        "struct Box<T> { v: T }\nstruct A { b: Box<Buffer<A>> }",
+        "struct Box<T> { v: T }\nstruct A { b: Box<Vec<A>> }",
         "struct Second<T, U> { u: U }\nstruct A { p: Second<A, u8> }",
-        "struct Ref<T> { v: Buffer<T> }\nstruct Box<T> { v: T }\nstruct A { b: Box<Ref<A>> }",
+        "struct Ref<T> { v: Vec<T> }\nstruct Box<T> { v: T }\nstruct A { b: Box<Ref<A>> }",
     });
     // Nor does one hold itself through a view, which no field holds (ADR 0022).
     for (const std::string_view source :
@@ -413,16 +413,16 @@ TEST(AnalysisDeclarations, TheHoldersOfBorrowableStorage) {
         "struct OfViewMut { v: ViewMut<u8> }\n"
         "struct OfStr { v: str }\n"
         "struct OfArray { v: [u8; 2] }\n"
-        "struct OfBuffer { v: Buffer<u8> }\n"
+        "struct OfVec { v: Vec<u8> }\n"
         "struct OfString { v: String }\n"
-        "enum OfPayload { none, some(u8, Buffer<u8>) }\n"
+        "enum OfPayload { none, some(u8, Vec<u8>) }\n"
         // Through Option, Result, another struct or enum, and a type argument that is held.
         "struct OfOption { v: Option<View<u8>> }\n"
         "struct OfResult { v: Result<u8, String> }\n"
         "struct OfStruct { n: u8, v: OfView }\n"
         "struct OfEnum { v: OfPayload }\n"
         "struct Box<T> { v: T }\n"
-        "struct OfArgument { v: Box<Buffer<u8>> }\n"
+        "struct OfArgument { v: Box<Vec<u8>> }\n"
         "struct OfArguments { v: Box<Box<Option<OfStr>>> }\n"
         // None of these: scalars, a File, a bare T, and an argument that is not held.
         "struct OfScalars { a: u8, b: bool, c: f32 }\n"
@@ -431,37 +431,37 @@ TEST(AnalysisDeclarations, TheHoldersOfBorrowableStorage) {
         "struct Maybe<T> { v: Option<T> }\n"
         "struct OfScalarArgument { v: Box<Maybe<u8>> }\n"
         "struct Tag<T> { n: u8 }\n"
-        "struct OfPhantom { v: Tag<Buffer<u8>> }\n");
+        "struct OfPhantom { v: Tag<Vec<u8>> }\n");
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
     declare_types(context);
 
     EXPECT_EQ(named_in(checked, context.result.storage.borrowable),
-              (std::vector<std::string_view>{"OfArgument", "OfArguments", "OfArray", "OfBuffer",
-                                             "OfEnum", "OfOption", "OfPayload", "OfResult", "OfStr",
-                                             "OfString", "OfStruct", "OfView", "OfViewMut"}));
+              (std::vector<std::string_view>{
+                  "OfArgument", "OfArguments", "OfArray", "OfEnum", "OfOption", "OfPayload",
+                  "OfResult", "OfStr", "OfString", "OfStruct", "OfVec", "OfView", "OfViewMut"}));
 }
 
-// A Buffer holds a view that is its element, though not by value, and a type argument counts only
+// A Vec holds a view that is its element, though not by value, and a type argument counts only
 // where the struct or enum holds its parameter by value.
 TEST(AnalysisDeclarations, TheHoldersOfViewsAndTheParametersHeldByValue) {
     const names_fixture::Checked checked =
         names_fixture::check_one("struct Direct { v: str }\n"
                                  "struct Through { d: Option<Direct> }\n"
-                                 "struct InBuffer { v: Buffer<Direct> }\n"
+                                 "struct InVec { v: Vec<Direct> }\n"
                                  "struct Box<T> { v: T }\n"
                                  "struct Tag<T> { n: u8 }\n"
-                                 "struct Row<T> { v: Buffer<T> }\n"
+                                 "struct Row<T> { v: Vec<T> }\n"
                                  "struct Second<A, B> { t: Tag<A>, r: Row<A>, b: [Box<B>; 2] }\n"
                                  "enum Either<A, B> { none, some(B), both(Second<B, A>) }\n"
                                  "struct Held { v: Box<Direct> }\n"
                                  "struct NotHeld { v: Tag<Direct>, w: Second<Direct, u8> }\n"
-                                 "struct Bytes { v: Buffer<u8> }\n");
+                                 "struct Bytes { v: Vec<u8> }\n");
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
     declare_types(context);
     EXPECT_EQ(named_in(checked, context.declared.view_holders),
-              (std::vector<std::string_view>{"Direct", "Held", "InBuffer", "Through"}));
+              (std::vector<std::string_view>{"Direct", "Held", "InVec", "Through"}));
 
     std::vector<std::string> held;
     held.reserve(context.result.storage.parameters.size());
@@ -488,18 +488,18 @@ TEST(AnalysisDeclarations, TheHoldersOfViewsAndTheParametersHeldByValue) {
 TEST(AnalysisDeclarations, WhatATypeHoldsThatCanBeBorrowed) {
     const names_fixture::Checked checked = names_fixture::check_one(
         "import std.fs.{File}\n"
-        "struct Owner { v: Buffer<u8> }\n"
+        "struct Owner { v: Vec<u8> }\n"
         "struct Box<T> { v: Option<T> }\n"
         "struct Tag<T> { n: u8 }\n"
-        "struct Row<T> { v: Buffer<T> }\n"
+        "struct Row<T> { v: Vec<T> }\n"
         "struct Second<A, B> { t: Tag<A>, b: Box<B> }\n"
         "enum Either<T> { none, some(u8, T) }\n"
-        "type Bytes = Option<Buffer<u8>>\n"
-        "fn f<T, U>(a0: u8, a1: File, a2: T, a3: View<T>, a4: str, a5: [T; 2], a6: Buffer<T>,\n"
+        "type Bytes = Option<Vec<u8>>\n"
+        "fn f<T, U>(a0: u8, a1: File, a2: T, a3: View<T>, a4: str, a5: [T; 2], a6: Vec<T>,\n"
         "    a7: String, a8: Owner, a9: Option<T>, a10: Option<Owner>, a11: Bytes,\n"
-        "    a12: Result<u8, Buffer<u8>>, a13: Result<Buffer<u8>, u8>, a14: Result<u8, T>,\n"
-        "    a15: Box<T>, a16: Box<u8>, a17: Box<Buffer<u8>>, a18: Tag<T>, a19: Tag<Buffer<u8>>,\n"
-        "    a20: Row<T>, a21: Second<Buffer<T>, u8>, a22: Second<u8, Box<T>>, a23: Either<T>,\n"
+        "    a12: Result<u8, Vec<u8>>, a13: Result<Vec<u8>, u8>, a14: Result<u8, T>,\n"
+        "    a15: Box<T>, a16: Box<u8>, a17: Box<Vec<u8>>, a18: Tag<T>, a19: Tag<Vec<u8>>,\n"
+        "    a20: Row<T>, a21: Second<Vec<T>, u8>, a22: Second<u8, Box<T>>, a23: Either<T>,\n"
         "    a24: Either<[u8; 2]>, a25: Box<Owner>) {}\n");
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
@@ -523,7 +523,7 @@ TEST(AnalysisDeclarations, WhatATypeHoldsThatCanBeBorrowed) {
 
 // Each alias names the one before it twice, so the type has 2^60 parts and 61 that differ.
 TEST(AnalysisDeclarations, ATypeThatSharesItsPartsIsAskedOnce) {
-    std::string text{"type A0 = Buffer<u8>\n"};
+    std::string text{"type A0 = Vec<u8>\n"};
     for (int level = 1; level <= 60; ++level) {
         text += std::format("type A{0} = Result<A{1}, A{1}>\n", level, level - 1);
     }

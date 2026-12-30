@@ -35,7 +35,7 @@ struct Tiny {
     SlotId option = b.slot(f, option_type);
     SlotId two = b.slot(f, b.array(u8_type, 2));
     SlotId window = b.slot(f, b.view(u8_type));
-    SlotId buffer = b.slot(f, b.buffer(u8_type));
+    SlotId buffer = b.slot(f, b.vec(u8_type));
     BlockId entry = b.block(f);
 };
 
@@ -378,11 +378,11 @@ TEST(IrVerify, BuiltinCalls) {
     };
     fault(Builtin::file_open, takes(&Tiny::byte));
     fault(Builtin::file_close, takes(&Tiny::byte));
-    // The Buffer itself where a reference to it is wanted.
-    fault(Builtin::buffer_clear, takes(&Tiny::buffer));
-    fault(Builtin::buffer_try_push, takes(&Tiny::buffer));
-    fault(Builtin::buffer_try_reserve, takes(&Tiny::buffer));
-    fault(Builtin::buffer_push_reserved, takes(&Tiny::buffer));
+    // The Vec itself where a reference to it is wanted.
+    fault(Builtin::vec_clear, takes(&Tiny::buffer));
+    fault(Builtin::vec_push, takes(&Tiny::buffer));
+    fault(Builtin::vec_reserve, takes(&Tiny::buffer));
+    fault(Builtin::vec_push_reserved, takes(&Tiny::buffer));
     fault(Builtin::get, takes(&Tiny::window));
     fault(Builtin::expect_error, takes(&Tiny::option));
     fault(Builtin::expect_equal,
@@ -431,7 +431,7 @@ TEST(IrVerify, BuiltinCallsThatFit) {
     const SlotId done_result = t.b.slot(t.f, done);
     const SlotId actual = t.b.slot(t.f, t.b.reference(done));
     const SlotId expected = t.b.slot(t.f, t.b.reference(error));
-    const SlotId borrowed = t.b.slot(t.f, t.b.reference(t.b.buffer(t.u8_type)));
+    const SlotId borrowed = t.b.slot(t.f, t.b.reference(t.b.vec(t.u8_type)));
     const SlotId count = t.b.slot(t.f, size);
     const auto call = [&t](Builtin builtin, std::optional<SlotId> dst,
                            std::vector<SlotId> arguments) {
@@ -441,10 +441,10 @@ TEST(IrVerify, BuiltinCallsThatFit) {
     };
     call(Builtin::file_open, open_result, {path});
     call(Builtin::file_close, done_result, {t.file});
-    call(Builtin::buffer_clear, std::nullopt, {borrowed});
-    call(Builtin::buffer_try_push, done_result, {borrowed, t.byte});
-    call(Builtin::buffer_try_reserve, done_result, {borrowed, count});
-    call(Builtin::buffer_push_reserved, std::nullopt, {borrowed, t.byte});
+    call(Builtin::vec_clear, std::nullopt, {borrowed});
+    call(Builtin::vec_push, done_result, {borrowed, t.byte});
+    call(Builtin::vec_reserve, done_result, {borrowed, count});
+    call(Builtin::vec_push_reserved, std::nullopt, {borrowed, t.byte});
     call(Builtin::get, t.option, {t.window, count});
     call(Builtin::expect_equal, std::nullopt, {t.byte, t.byte});
     call(Builtin::expect_error, std::nullopt, {actual, expected});
@@ -772,10 +772,10 @@ TEST(IrVerify, ATypeDoesNotHoldItselfByValue) {
     }
 }
 
-TEST(IrVerify, AViewAReferenceOrABufferBreaksTheCycle) {
+TEST(IrVerify, AViewAReferenceOrAVecBreaksTheCycle) {
     Builder b;
     const TypeId node = b.structure("m.S", {});
-    b.module().structs[0].fields = {{.name = "a", .type = b.buffer(node)},
+    b.module().structs[0].fields = {{.name = "a", .type = b.vec(node)},
                                     {.name = "b", .type = b.view(node)},
                                     {.name = "c", .type = b.reference(node)}};
     const std::vector<Problem> found = verify(b.module());
@@ -822,7 +822,7 @@ TEST(IrVerify, WhatNeedsCleanup) {
     Builder b;
     const TypeId u8 = b.type(TypeKind::u8);
     const TypeId file = b.type(TypeKind::file);
-    const TypeId bytes = b.buffer(u8);
+    const TypeId bytes = b.vec(u8);
     const TypeId plain = b.structure("m.Plain", {{.name = "a", .type = u8}});
     const TypeId holds =
         b.structure("m.Holds", {{.name = "a", .type = u8}, {.name = "f", .type = file}});
@@ -871,11 +871,11 @@ TEST(IrVerify, AMemoRemembersItsAnswers) {
     EXPECT_FALSE(memo.needs(plain));
 }
 
-// struct Node { children: Buffer<Node> }: a Buffer answers without a look inside.
-TEST(IrVerify, ATypeThatHoldsItselfInABufferNeedsCleanup) {
+// struct Node { children: Vec<Node> }: a Vec answers without a look inside.
+TEST(IrVerify, ATypeThatHoldsItselfInAVecNeedsCleanup) {
     Builder b;
     const TypeId node = b.structure("m.Node", {});
-    b.module().structs[0].fields = {{.name = "children", .type = b.buffer(node)}};
+    b.module().structs[0].fields = {{.name = "children", .type = b.vec(node)}};
     EXPECT_TRUE(needs_cleanup(b.module(), node));
 }
 

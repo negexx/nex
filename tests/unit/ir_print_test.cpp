@@ -11,7 +11,7 @@
 namespace nex::ir::fixture {
 namespace {
 
-constexpr std::string_view kEverything = R"(struct m.Pair { a: u8, b: Buffer<u8> }
+constexpr std::string_view kEverything = R"(struct m.Pair { a: u8, b: Vec<u8> }
 enum Option<u8> { some(u8), none }
 enum IoError { failed }
 enum Result<File, IoError> { ok(File), err(IoError) }
@@ -24,8 +24,8 @@ fn m.f(%0, %1) -> u8
   slot %4: u8
   slot %5: usize
   slot %6: View<u8>
-  slot %7: Buffer<u8>
-  slot %8: &Buffer<u8>
+  slot %7: Vec<u8>
+  slot %8: &Vec<u8>
   slot %9: str
   slot %10: Result<File, IoError>
   slot %11: Option<u8>
@@ -204,9 +204,8 @@ TEST(IrPrint, TheRemainingTypesAndWords) {
     }
     b.emit(f, only, CheckBound{.kind = TrapKind::range, .offset = a, .length = a});
     for (const Builtin builtin :
-         {Builtin::file_close, Builtin::buffer_clear, Builtin::buffer_try_push,
-          Builtin::buffer_try_reserve, Builtin::buffer_push_reserved, Builtin::get,
-          Builtin::expect_equal, Builtin::expect_error}) {
+         {Builtin::file_close, Builtin::vec_clear, Builtin::vec_push, Builtin::vec_reserve,
+          Builtin::vec_push_reserved, Builtin::get, Builtin::expect_equal, Builtin::expect_error}) {
         b.emit(f, only, CallBuiltin{.builtin = builtin, .arguments = {a}});
     }
 
@@ -233,10 +232,10 @@ TEST(IrPrint, TheRemainingTypesAndWords) {
                     "  %8 = ge %8, %8\n"
                     "  check_bound range %8, %8\n"
                     "  call_builtin file_close(%8)\n"
-                    "  call_builtin buffer_clear(%8)\n"
-                    "  call_builtin buffer_try_push(%8)\n"
-                    "  call_builtin buffer_try_reserve(%8)\n"
-                    "  call_builtin buffer_push_reserved(%8)\n"
+                    "  call_builtin vec_clear(%8)\n"
+                    "  call_builtin vec_push(%8)\n"
+                    "  call_builtin vec_reserve(%8)\n"
+                    "  call_builtin vec_push_reserved(%8)\n"
                     "  call_builtin get(%8)\n"
                     "  call_builtin expect_equal(%8)\n"
                     "  call_builtin expect_error(%8)\n"

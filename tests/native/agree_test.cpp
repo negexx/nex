@@ -342,7 +342,7 @@ TEST(NativeImage, RefusesAnArgumentThatDoesNotSuitItsType) {
     EXPECT_EQ(error_after(TypeKind::u8, boolean(true), nothing),
               "an argument does not suit the type of its parameter");
     EXPECT_EQ(error_after(TypeKind::string, ir::eval::string(0, "a"), nothing),
-              "native code has no Buffer or String yet");
+              "native code has no Vec or String yet");
     Builder b;
     const ir::Function function = signature(b, {b.type(TypeKind::u8)}, b.type(TypeKind::u8));
     const auto call = marshal(b.module(), function, {});
@@ -774,7 +774,7 @@ TEST_F(NativeAgree, FindsATestThatIsNotListedOrTwice) {
 
 TEST_F(NativeAgree, FindsAnEntryOfNoTest) {
     std::vector<slice9::Listed> stale = two_listed();
-    stale.push_back({.test = "Lower.Gone", .native = {}, .why_not = slice9::kBuffer});
+    stale.push_back({.test = "Lower.Gone", .native = {}, .why_not = slice9::kVec});
     EXPECT_EQ(faults_with(stale, kTwoTests), Strings{"Lower.Gone is no test"});
 }
 

@@ -367,15 +367,15 @@ private:
 
 TEST(OwnershipCleanup, ATypeHasCleanupWhereItHoldsAnOwnerByValue) {
     const Lowered made =
-        lowered("struct Node { children: Buffer<Node> }\n"
+        lowered("struct Node { children: Vec<Node> }\n"
                 "struct Plain { x: u8, side: Side }\n"
                 "struct Deep { x: u8, at: Option<Two> }\n"
                 "struct Box<T> { item: T }\n"
                 "struct Pair<T, S> { item: Box<S>, count: usize, other: Option<T> }\n"
-                "struct Stack<T> { items: Buffer<T> }\n"
+                "struct Stack<T> { items: Vec<T> }\n"
                 "enum Tree { leaf, node(u8, Deep) }\n"
                 "enum Flat { leaf, node(u8, Plain) }\n"
-                "fn f(yes0: File, yes1: Buffer<u8>, yes2: String, yes3: [File; 2],"
+                "fn f(yes0: File, yes1: Vec<u8>, yes2: String, yes3: [File; 2],"
                 " yes4: Option<File>, yes5: Result<File, IoError>, yes6: Result<u8, Fault>,"
                 " yes7: Two, yes8: Node, yes9: Deep, yes10: Tree, yes11: Fault, yes12: Box<File>,"
                 " yes13: Pair<u8, File>, yes14: Pair<File, u8>, yes15: Stack<u8>,"

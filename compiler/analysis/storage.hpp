@@ -19,10 +19,10 @@ public:
     // Whether it contains borrowable storage (reference, Borrowable storage). A bare T has none.
     [[nodiscard]] bool holds_storage(TypeRef type);
     // Whether it is a generic parameter or holds one by value, as Box<T> does. What is behind a
-    // view or in a Buffer is not held by value.
+    // view or in a Vec is not held by value.
     [[nodiscard]] bool holds_parameter(TypeRef type);
     // Whether the type itself says that it holds data, whatever a struct has in its fields: a view,
-    // an array, a Buffer or a String, an Option of one, or a Result with one as its success.
+    // an array, a Vec or a String, an Option of one, or a Result with one as its success.
     [[nodiscard]] bool visibly_holds(TypeRef type);
     // Whether a view may be borrowed from a value of it: it contains storage, or holds by value
     // what may have some. So may a type that a use has not solved yet.

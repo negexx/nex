@@ -689,7 +689,7 @@ TypeRef Walker::of_elements(TypeRef holder, TypeRef element) {
     if (kind == TypeKind::array) {
         return any_length(element);
     }
-    if (kind != TypeKind::view && kind != TypeKind::view_mut && kind != TypeKind::buffer) {
+    if (kind != TypeKind::view && kind != TypeKind::view_mut && kind != TypeKind::vec) {
         return holder;
     }
     TypeData data = data_of(holder);
@@ -791,7 +791,7 @@ void Walker::fill_indexed(const Filling& part, const Index& index, TypeRef type,
     const TypeKind kind = kind_of(type);
     const TypeRef base = type_of(index.base);
     const bool ranged = kind == TypeKind::array || kind == TypeKind::view ||
-                        kind == TypeKind::view_mut || kind == TypeKind::buffer;
+                        kind == TypeKind::view_mut || kind == TypeKind::vec;
     if (!index.subscript.is_range) {
         add_part(parts, part, holed, index.base, of_elements(base, type), ViewSite::none);
         return;

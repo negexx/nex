@@ -178,7 +178,7 @@ private:
     void declare_types();
     // None for a type that has no IR yet, and for one that holds such a type.
     [[nodiscard]] std::optional<ir::TypeId> type_of(analysis::TypeRef type);
-    // Finds these types and all that they lead to. A type may lead to itself, through a Buffer.
+    // Finds these types and all that they lead to. A type may lead to itself, through a Vec.
     void find_types(const std::vector<analysis::TypeRef>& roots);
     // Whether the type has IR where all of its parts have.
     [[nodiscard]] bool may_have_ir(analysis::TypeRef type) const;
@@ -258,7 +258,7 @@ private:
                                               flow::TempId value);
     // A reference to the value, which the temporary may be already. A Copy value is not lent.
     [[nodiscard]] ir::SlotId referred(flow::TempId value);
-    // A View of the array or Buffer, or the View that the temporary is.
+    // A View of the array or Vec, or the View that the temporary is.
     [[nodiscard]] ir::SlotId viewed(flow::TempId value);
 
     // ----- Drops and stores (cleanup.cpp) -----

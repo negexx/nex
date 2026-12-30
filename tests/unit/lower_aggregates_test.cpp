@@ -846,20 +846,19 @@ TEST(LowerAggregates, TheTypesAreInSourceOrder) {
         << text;
 }
 
-// A type may hold itself through a Buffer, and then every type that it leads to is found.
+// A type may hold itself through a Vec, and then every type that it leads to is found.
 TEST(LowerAggregates, TypesThatHoldThemselves) {
-    const Made made =
-        made_one("struct Node { children: Buffer<Node>, more: Option<Buffer<Node>> }\n"
-                 "struct Bad { others: Buffer<Bad>, x: f64 }\n"
-                 "struct Uses { bad: Buffer<Bad> }\n"
-                 "fn f(n: Node) { }\n"
-                 "fn g(u: Uses) { }\n"
-                 "fn h() -> u8 { return 1 }\n");
+    const Made made = made_one("struct Node { children: Vec<Node>, more: Option<Vec<Node>> }\n"
+                               "struct Bad { others: Vec<Bad>, x: f64 }\n"
+                               "struct Uses { bad: Vec<Bad> }\n"
+                               "fn f(n: Node) { }\n"
+                               "fn g(u: Uses) { }\n"
+                               "fn h() -> u8 { return 1 }\n");
     EXPECT_EQ(reports(made), Strings{left_out("u", "a value of type Uses")});
     const std::string text = printed(made);
     EXPECT_TRUE(text.starts_with(
-        "struct main.Node { children: Buffer<main.Node>, more: Option<Buffer<main.Node>> }\n"
-        "enum Option<Buffer<main.Node>> { some(Buffer<main.Node>), none }\n"))
+        "struct main.Node { children: Vec<main.Node>, more: Option<Vec<main.Node>> }\n"
+        "enum Option<Vec<main.Node>> { some(Vec<main.Node>), none }\n"))
         << text;
     EXPECT_EQ(end_of(made, run(made, "main.h", {})), "1");
 }

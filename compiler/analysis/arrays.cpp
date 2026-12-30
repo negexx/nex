@@ -434,7 +434,7 @@ TypeRef Walker::index_type(ExprId expr, const Index& index) {
             check_bounds(base, index);
             return base;
         case TypeKind::array:
-        case TypeKind::buffer:
+        case TypeKind::vec:
         case TypeKind::view:
         case TypeKind::view_mut:
             break;

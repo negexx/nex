@@ -320,12 +320,12 @@ TEST(AnalysisTypes, TypesAreSpelledAsTheyAreWritten) {
     EXPECT_EQ(
         (std::vector{types.spell(three, checked.resolution),
                      types.spell(unsized_array, checked.resolution), spell(TypeKind::view, {byte}),
-                     spell(TypeKind::view_mut, {byte}), spell(TypeKind::buffer, {byte}),
+                     spell(TypeKind::view_mut, {byte}), spell(TypeKind::vec, {byte}),
                      spell(TypeKind::option, {three}), spell(TypeKind::result, {byte, flag}),
                      spell(TypeKind::structure, {}, pair),
                      spell(TypeKind::structure, {byte, three}, pair)}),
-        (std::vector<std::string>{"[u8; 3]", "[[u8; 3]; _]", "View<u8>", "ViewMut<u8>",
-                                  "Buffer<u8>", "Option<[u8; 3]>", "Result<u8, bool>", "Pair",
+        (std::vector<std::string>{"[u8; 3]", "[[u8; 3]; _]", "View<u8>", "ViewMut<u8>", "Vec<u8>",
+                                  "Option<[u8; 3]>", "Result<u8, bool>", "Pair",
                                   "Pair<u8, [u8; 3]>"}));
     EXPECT_EQ(types.spell_arguments(types.list({}), checked.resolution), "");
     EXPECT_EQ(types.spell_arguments(types.list(std::vector{byte, flag}), checked.resolution),

@@ -175,7 +175,7 @@ Copyness Modes::copyness(TypeRef type) {
                 return std::nullopt;
             case view_mut:
             case array:
-            case buffer:
+            case vec:
             case string:
             case file:
             case structure:  // no struct is Copy until @derive(Copy) exists

@@ -7,9 +7,9 @@ order: 20
 ---
 `Vec<T>` is the growable, contiguous owner planned for slice 12. It owns its elements and storage and lends them as views. It is not `Copy` and has cleanup. The allocator is stored in the value, not in the type, so `Vec<u8>` is one type for every provider.
 
-ADR 0034 accepts the name `Vec<T>`, the stored allocator and `fn allocator() -> Allocator`, with no permanent `Buffer` alias. The rename and the code are later work. The compiler, reference, corpus and interpreter still say `Buffer<T>`, and `Vec` is rejected there with NX0301. The order is fixed: the rename comes first as its own change with no behaviour change, then the new operations.
+ADR 0034 accepts the name `Vec<T>`, the stored allocator and `fn allocator() -> Allocator`, with no permanent `Buffer` alias. The compiler, reference, corpus and interpreter use `Vec`. The new operations below are later work.
 
-`Buffer<T>` today has `len`, `get`, `clear`, `try_reserve`, `push_reserved` and `try_push`, plus indexing, ranges and view conversions. These carry over. Everything else on this page is a design proposal that no accepted decision binds, except `try_clone`, which ADR 0021 keeps.
+`Vec<T>` today has `len`, `get`, `clear`, `reserve`, `push_reserved` and `push`, plus indexing, ranges and view conversions. These carry over. Everything else on this page is a design proposal that no accepted decision binds, except `clone`, which ADR 0021 keeps under the name ADR 0048 gives it.
 
 Read a packet with `View<u8>`. Rewrite existing bytes with `edit ViewMut<u8>`. Append or remove with `edit Vec<u8>`. Keep the allocation with `take Vec<u8>`.
 
@@ -25,19 +25,19 @@ Read a packet with `View<u8>`. Rewrite existing bytes with `edit ViewMut<u8>`. A
 
 ## Naming rule
 
-A `try_` operation may request memory and returns a typed error on failure. A `_reserved` write requires room and traps on misuse. `push` is one element and `extend` is a borrowed range.
+An operation that may request memory is declared `throws(AllocError)`, so its call shows it with `?` or `catch`. A `_reserved` write requires room and traps on misuse. `push` is one element and `extend` is a borrowed range.
 
 ## View invalidation
 
-An `edit` call needs exclusive access even if it does nothing, fits in spare capacity or fails. A shared view may coexist with `try_clone`. An exclusive view prevents reading the owner.
+An `edit` call needs exclusive access even if it does nothing, fits in spare capacity or fails. A shared view may coexist with `clone`. An exclusive view prevents reading the owner.
 
 | Operation | Access | With a live view |
 |---|---|---|
-| `len`, `capacity`, `allocator`, `get`, `v[i]`, `try_clone` | read | Allowed with a `View`. Rejected with a `ViewMut` |
-| `try_push`, `try_extend`, `pop`, `truncate`, `clear` | edit | Rejected |
-| `try_reserve`, `try_reserve_exact`, `push_reserved`, `extend_reserved` | edit | Rejected |
+| `len`, `capacity`, `allocator`, `get`, `v[i]`, `clone` | read | Allowed with a `View`. Rejected with a `ViewMut` |
+| `push`, `extend`, `pop`, `truncate`, `clear` | edit | Rejected |
+| `reserve`, `reserve_exact`, `push_reserved`, `extend_reserved` | edit | Rejected |
 
-`v.try_push(v[0])?` is accepted for a `Copy` element in a nonempty vector, because the read finishes first. `v.try_extend(v[..])?` is rejected, because the source still borrows the vector during the edit. `allocator()` returns a value that holds no view, so it leaves no loan.
+`v.push(v[0])?` is accepted for a `Copy` element in a nonempty vector, because the read finishes first. `v.extend(v[..])?` is rejected, because the source still borrows the vector during the edit. `allocator()` returns a value that holds no view, so it leaves no loan.
 
 ## Growth
 
@@ -45,9 +45,9 @@ The layout is private. The prototype is a pointer, a length, a capacity and the 
 
 The proposed algorithm keeps `len <= capacity <= limit`. A request that fits succeeds with no provider call, including a request for zero. For elements with a size, `limit` is the smaller of the largest `isize` and the provider's `max_bytes`, divided by the element stride. A request past `limit` returns `AllocError` before any provider call. Otherwise the target is:
 
-- Exact (`try_reserve_exact`, a clone, or a bulk copy into zero capacity): `len + additional`.
-- Amortized (`try_reserve` and other bulk copies): the larger of what is needed and twice the old capacity, limited by `limit`.
-- Scalar push (`try_push`): as amortized, and for the first block of an element with a size at least eight slots for strides up to eight bytes, four up to 256 bytes and one beyond. So `try_reserve(1)` on an empty vector asks for one slot and `try_push` for eight.
+- Exact (`reserve_exact`, a clone, or a bulk copy into zero capacity): `len + additional`.
+- Amortized (`reserve` and other bulk copies): the larger of what is needed and twice the old capacity, limited by `limit`.
+- Scalar push (`push`): as amortized, and for the first block of an element with a size at least eight slots for strides up to eight bytes, four up to 256 bytes and one beyond. So `reserve(1)` on an empty vector asks for one slot and `push` for eight.
 
 The design asks for these cutoffs to be benchmarked before they are fixed, and to keep the factor private. A successful grow preserves the live bytes and retires the old block. A failed grow leaves it unchanged. Release uses the original provider, the alignment and the last requested size.
 
@@ -67,7 +67,7 @@ The design defers middle insertion and removal, partial shrinking, inline storag
 |---|---|
 | `resize(n, v)` | Grow with `append_fill(v, count)`, shrink with `truncate(n)` |
 | `swap_remove(i)` | `b.swap(i, b.len - 1)`, then `b.pop()` |
-| `with_capacity` | `new`, then `try_reserve_exact` |
+| `with_capacity` | `new`, then `reserve_exact` |
 | `is_empty`, `first`, `last` | `len`, `get` |
 | `shrink_to_fit` | Assign a new vector |
 | `retain`, `drain` | Wait for closures or iterators |
@@ -94,7 +94,7 @@ fn collect(input: View<u8>, limit: u8) -> Vec<u8> throws(AllocError) {
     var hits: Vec<u8> = Vec.new()
     for i in 0..input.len {
         if input[i] >= limit {
-            hits.try_push(input[i])?
+            hits.push(input[i])?
         }
     }
     return hits
@@ -127,7 +127,7 @@ It allocates nothing, calls no provider and cannot fail.
 ```nex
 fn archive(packet: View<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {
     var out: Vec<u8> = Vec.new_in(mem)
-    out.try_reserve_exact(packet.len)?
+    out.reserve_exact(packet.len)?
     out.extend_reserved(packet)
     return out
 }
@@ -138,13 +138,13 @@ fn archive(packet: View<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {
 |---|---|---|
 | `Vec::new_in(mem)` (nightly) | `std::pmr::vector<T> v{mem};` | Rust puts the allocator in the type. Nex keeps it in the value. |
 
-## try_from {status=proposed group="Construction"}
+## copy_of {status=proposed group="Construction"}
 ```sig
-static fn try_from(src: View<T>) -> Vec<T> throws(AllocError)
+static fn copy_of(src: View<T>) -> Vec<T> throws(AllocError)
 ```
 Creates a vector holding a copy of `src`.
 
-It is shorthand for a new heap vector followed by `try_extend(src)`. `T` must be `Copy`. It is for hosted programs. With another provider, use `new_in` and then `try_extend`. The source is not changed or consumed.
+It is shorthand for a new heap vector followed by `extend(src)`. `T` must be `Copy`. It is for hosted programs. With another provider, use `new_in` and then `extend`. The source is not changed or consumed.
 
 ### Parameters
 - `src`: the elements to copy. It also fixes `T`.
@@ -161,7 +161,7 @@ One allocation at most. It copies every element. The result holds no loan on `sr
 ### Example
 ```nex
 fn keep(packet: View<u8>) -> Vec<u8> throws(AllocError) {
-    let saved = Vec.try_from(packet)?
+    let saved = Vec.copy_of(packet)?
     return saved
 }
 ```
@@ -177,7 +177,7 @@ len: usize
 ```
 The number of live elements.
 
-It is read-only and written without parentheses. It checks today as `Buffer.len`.
+It is read-only and written without parentheses. It checks today as `Vec.len`.
 
 ### Returns
 The count of initialized elements.
@@ -203,7 +203,7 @@ capacity: usize
 ```
 The number of elements the current storage can hold.
 
-It is read-only. `len <= capacity` always holds. A new vector has capacity zero. `Buffer` has no such member today.
+It is read-only. `len <= capacity` always holds. A new vector has capacity zero. `Vec` has no such member today.
 
 ### Returns
 The slot count, live and spare.
@@ -255,7 +255,7 @@ fn get(i: usize) -> Option<T>
 ```
 Copies the element at `i`, or returns `.none` when `i` is past the end.
 
-`T` must be `Copy`. Arrays are never `Copy`, and no struct is until `@derive(Copy)` exists, so `Vec<[u8; 4]>` has no `get`. It checks today as `Buffer.get`, which rejects a non-`Copy` element with NX0401.
+`T` must be `Copy`. Arrays are never `Copy`, and no struct is until `@derive(Copy)` exists, so `Vec<[u8; 4]>` has no `get`. It checks today as `Vec.get`, which rejects a non-`Copy` element with NX0401.
 
 ### Parameters
 - `i`: zero-based position.
@@ -287,7 +287,7 @@ v[i] -> T
 ```
 Reads or assigns the element at `i`, and traps when `i` is past the end.
 
-The design keeps the existing indexing. A non-`Copy` element cannot be moved out. A `let` borrow of an element is decided by ADR 0021 and is not implemented. Assigning to a slot evaluates the replacement before the old value is cleaned up. To take an owner out in place, use `replace(edit v[0], fresh)`, which the design describes and nothing implements. It checks today on `Buffer`.
+The design keeps the existing indexing. A non-`Copy` element cannot be moved out. A `let` borrow of an element is decided by ADR 0021 and is not implemented. Assigning to a slot evaluates the replacement before the old value is cleaned up. To take an owner out in place, use `replace(edit v[0], fresh)`, which the design describes and nothing implements. It checks today on `Vec`.
 
 ### Parameters
 - `i`: a `usize`.
@@ -318,7 +318,7 @@ v[a..b], v[a..], v[..b], v[..]
 ```
 Lends a part of the vector as a view, without copying.
 
-The design keeps the existing ranges and view conversions. Only `0..len` can be reached. It also says a `ViewMut` method on a mutable vector borrows it exclusively, as in `v[2..].sort()`. No such method is specified yet. It checks today on `Buffer`.
+The design keeps the existing ranges and view conversions. Only `0..len` can be reached. It also says a `ViewMut` method on a mutable vector borrows it exclusively, as in `v[2..].sort()`. No such method is specified yet. It checks today on `Vec`.
 
 ### Parameters
 - `a`, `b`: half-open bounds as `usize`.
@@ -347,13 +347,13 @@ fn header(v: Vec<u8>) -> usize {
 |---|---|---|
 | `&v[a..b]` | `std::span(v).subspan(a, b - a)` | Nex rejects growth while the view is live. |
 
-## try_reserve {status=proposed group="Capacity"}
+## reserve {status=proposed group="Capacity"}
 ```sig
-edit fn try_reserve(additional: usize) throws(AllocError)
+edit fn reserve(additional: usize) throws(AllocError)
 ```
 Ensures room for at least `additional` more elements.
 
-The length stays fixed. Growth is amortized, so the capacity can exceed what was asked. For example, at length 6 and capacity 8, `try_reserve(3)` needs 9 slots and doubling could give 16. `Buffer` has this operation today with no growth promise.
+The length stays fixed. Growth is amortized, so the capacity can exceed what was asked. For example, at length 6 and capacity 8, `reserve(3)` needs 9 slots and doubling could give 16. `Vec` has this operation today with no growth promise.
 
 ### Parameters
 - `additional`: elements beyond the current length, not a total.
@@ -362,7 +362,7 @@ The length stays fixed. Growth is amortized, so the capacity can exceed what was
 `AllocError`. The vector stays intact. A request past the limit fails before any provider call.
 
 ### Traps
-The caller's own arithmetic, such as `try_reserve(n + 1)`, can trap before the method runs.
+The caller's own arithmetic, such as `reserve(n + 1)`, can trap before the method runs.
 
 ### Cost
 At most one provider request and up to `len` elements relocated, and no request when the room is already there. This is an edit use.
@@ -370,7 +370,7 @@ At most one provider request and up to `len` elements relocated, and no request 
 ### Example
 ```nex
 fn frame(tag: u8, body: View<u8>, edit out: Vec<u8>) throws(AllocError) {
-    out.try_reserve(body.len + 1)?
+    out.reserve(body.len + 1)?
     out.push_reserved(tag)
     out.extend_reserved(body)
 }
@@ -381,13 +381,13 @@ fn frame(tag: u8, body: View<u8>, edit out: Vec<u8>) throws(AllocError) {
 |---|---|---|
 | `v.try_reserve(n)?` | `v.reserve(v.size() + n)` | C++ takes a total. |
 
-## try_reserve_exact {status=proposed group="Capacity"}
+## reserve_exact {status=proposed group="Capacity"}
 ```sig
-edit fn try_reserve_exact(additional: usize) throws(AllocError)
+edit fn reserve_exact(additional: usize) throws(AllocError)
 ```
 Grows to exactly `len + additional` slots when more room is needed.
 
-It uses the same additional count as `try_reserve`. It never shrinks. The allocator may round the physical block up. For length 6 and capacity 8, `try_reserve_exact(3)` requests 9 slots. Use it when the final size is known.
+It uses the same additional count as `reserve`. It never shrinks. The allocator may round the physical block up. For length 6 and capacity 8, `reserve_exact(3)` requests 9 slots. Use it when the final size is known.
 
 ### Parameters
 - `additional`: elements beyond the current length.
@@ -401,7 +401,7 @@ At most one provider request and up to `len` elements relocated. Calling it befo
 ### Example
 ```nex
 fn copy_all(src: View<u8>, edit out: Vec<u8>) throws(AllocError) {
-    out.try_reserve_exact(src.len)?
+    out.reserve_exact(src.len)?
     out.extend_reserved(src)
 }
 ```
@@ -411,13 +411,13 @@ fn copy_all(src: View<u8>, edit out: Vec<u8>) throws(AllocError) {
 |---|---|---|
 | `v.try_reserve_exact(n)?` | `v.reserve(v.size() + n)` | C++ `reserve` may give more than asked and throws. |
 
-## try_push {status=proposed group="Adding"}
+## push {status=proposed group="Adding"}
 ```sig
-edit fn try_push(take value: T) throws(AllocError)
+edit fn push(take value: T) throws(AllocError)
 ```
 Appends one element, growing if the vector is full.
 
-The call consumes `value`. On failure it cleans the incoming value up once. It checks today as `Buffer.try_push`. To keep the value on failure, call `try_reserve(1)` and then `push_reserved`.
+The call consumes `value`. On failure it cleans the incoming value up once. It checks today as `Vec.push`. To keep the value on failure, call `reserve(1)` and then `push_reserved`.
 
 ### Parameters
 - `value`: the element. A non-`Copy` value moves even when the call fails.
@@ -432,7 +432,7 @@ Amortized constant time. One push may request storage and relocate every element
 ```nex
 fn squares(n: u32, edit out: Vec<u32>) throws(AllocError) {
     for i in 0..n {
-        out.try_push(i * i)?
+        out.push(i * i)?
     }
 }
 ```
@@ -448,7 +448,7 @@ edit fn push_reserved(take value: T)
 ```
 Stores one element into spare capacity and advances the length.
 
-It never calls the provider. A fresh vector has no capacity, so it traps there. It checks today as `Buffer.push_reserved`.
+It never calls the provider. A fresh vector has no capacity, so it traps there. It checks today as `Vec.push_reserved`.
 
 ### Parameters
 - `value`: the element. It moves in.
@@ -462,7 +462,7 @@ Constant time, with no allocation. An edit use.
 ### Example
 ```nex
 fn two(edit out: Vec<u8>) throws(AllocError) {
-    out.try_reserve(2)?
+    out.reserve(2)?
     out.push_reserved(1)
     out.push_reserved(2)
 }
@@ -473,9 +473,9 @@ fn two(edit out: Vec<u8>) throws(AllocError) {
 |---|---|---|
 | `v.push(x)` after `try_reserve` | `v.push_back(x)` after `reserve` | Only Nex traps instead of reallocating. |
 
-## try_extend {status=proposed group="Adding"}
+## extend {status=proposed group="Adding"}
 ```sig
-edit fn try_extend(values: View<T>) throws(AllocError)
+edit fn extend(values: View<T>) throws(AllocError)
 ```
 Appends a copy of every element of `values`.
 
@@ -493,7 +493,7 @@ At most one provider request, then a copy of `values.len` elements. An empty sou
 ### Example
 ```nex
 fn record(edit history: Vec<u8>, frame: View<u8>) throws(AllocError) {
-    history.try_extend(frame)?
+    history.extend(frame)?
 }
 ```
 
@@ -522,7 +522,7 @@ Copies `values.len` elements without a provider call, as an edit use.
 ### Example
 ```nex
 fn append(edit out: Vec<u8>, body: View<u8>) throws(AllocError) {
-    out.try_reserve(body.len)?
+    out.reserve(body.len)?
     out.extend_reserved(body)
 }
 ```
@@ -593,7 +593,7 @@ edit fn clear()
 ```
 Destroys every element and keeps the block and provider for reuse.
 
-It is `truncate(0)`. Elements are destroyed from the last to the first. It checks today as `Buffer.clear`. A view of the contents must be dead, even though the storage stays.
+It is `truncate(0)`. Elements are destroyed from the last to the first. It checks today as `Vec.clear`. A view of the contents must be dead, even though the storage stays.
 
 ### Cost
 Linear in the number of elements that need cleanup. No provider call and no typed failure.
@@ -602,7 +602,7 @@ Linear in the number of elements that need cleanup. No provider call and no type
 ```nex
 fn reuse(edit scratch: Vec<u8>, frame: View<u8>) throws(AllocError) {
     scratch.clear()
-    scratch.try_extend(frame)?
+    scratch.extend(frame)?
 }
 ```
 
@@ -611,13 +611,13 @@ fn reuse(edit scratch: Vec<u8>, frame: View<u8>) throws(AllocError) {
 |---|---|---|
 | `v.clear()` | `v.clear()` | All three keep the capacity. |
 
-## try_clone {status=decided group="Copying"}
+## clone {status=decided group="Copying"}
 ```sig
-fn try_clone(mem: Allocator) -> Vec<T> throws(AllocError)
+fn clone(mem: Allocator) -> Vec<T> throws(AllocError)
 ```
 Builds an independent copy of the live elements, using `mem`.
 
-ADR 0021 keeps `try_clone` when the elements can be cloned. The rules that follow are proposed. A legal `Copy` element is cloneable, `String` is, and `Vec<U>` is when `U` is. `Vec<File>.try_clone` is rejected even on an empty vector. A user method of the same name grants no copying rights. The signature of `String.try_clone` is not designed yet.
+ADR 0021 keeps `clone` when the elements can be cloned. The rules that follow are proposed. A legal `Copy` element is cloneable, `String` is, and `Vec<U>` is when `U` is. `Vec<File>.clone` is rejected even on an empty vector. A user method of the same name grants no copying rights. The signature of `String.clone` is not designed yet.
 
 Only the initialized prefix is cloned. An empty clone keeps the handle and allocates nothing. For strings and nested vectors, children are cloned in index order with the same handle at every level.
 
@@ -636,7 +636,7 @@ One reservation for the prefix, plus the cost of each child. Plain elements are 
 ### Example
 ```nex
 fn snapshot(v: Vec<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {
-    return v.try_clone(mem)?
+    return v.clone(mem)?
 }
 ```
 

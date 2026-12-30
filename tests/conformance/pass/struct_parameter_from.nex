@@ -1,7 +1,7 @@
 //! expect: ok
 //! covers: rule.origin-struct-needs-from
 
-struct Packet { bytes: Buffer<u8> }
+struct Packet { bytes: Vec<u8> }
 
 fn head(packet: Packet) -> View<u8> from packet {
     return packet.bytes[..1]

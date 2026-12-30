@@ -198,7 +198,7 @@ void Walker::assign(const Assignment& assignment) {
         TypeRef at = *whole;
         for (std::size_t step = 0; step < local->depth; ++step) {
             const TypeKind kind = kind_of(at);
-            if (kind == TypeKind::array || kind == TypeKind::buffer || kind == TypeKind::view ||
+            if (kind == TypeKind::array || kind == TypeKind::vec || kind == TypeKind::view ||
                 kind == TypeKind::view_mut) {
                 layers.push_back(at);
                 at = type_table().argument(at, 0);
@@ -247,7 +247,7 @@ void Walker::agree_assigned(const AssignedLocal& local, TypeRef part, ExprId val
         std::size_t depth = 0;
         for (; depth < local.depth; ++depth) {
             const TypeKind kind = kind_of(said);
-            if (kind != TypeKind::array && kind != TypeKind::buffer && kind != TypeKind::view &&
+            if (kind != TypeKind::array && kind != TypeKind::vec && kind != TypeKind::view &&
                 kind != TypeKind::view_mut) {
                 break;
             }

@@ -5,7 +5,7 @@ status: partly
 summary: When owned values are released, in what order, and the planned `drop` hook.
 order: 70
 ---
-A value with cleanup is a `Buffer`, a `String`, a `File`, or a type that contains one. Each has one current owner, and that owner releases it. A move transfers the duty. A borrow leaves it with the original owner. No tracing collector or reference counting is involved.
+A value with cleanup is a `Vec`, a `String`, a `File`, or a type that contains one. Each has one current owner, and that owner releases it. A move transfers the duty. A borrow leaves it with the original owner. No tracing collector or reference counting is involved.
 
 Cleanup is observable only when a program runs, and nothing runs today. It never makes a program accepted or rejected, except through the move and view rules on [access modes](access-modes.html) and [views](views-and-origins.html). `nex check --emit=cfg` shows the scope ends that a backend would use. There is no `defer` or `errdefer`: an owning value carries its obligation with it.
 
@@ -73,11 +73,11 @@ If `return`, `throw` or a failing `?` leaves the statement early, its temporarie
 
 ### Example
 ```nex check
-fn pass(take b: Buffer<u8>) -> Buffer<u8> {
+fn pass(take b: Vec<u8>) -> Vec<u8> {
     return b
 }
 
-fn temp_len(take b: Buffer<u8>) -> usize {
+fn temp_len(take b: Vec<u8>) -> usize {
     return pass(b)[..1].len
 }
 ```
@@ -93,9 +93,9 @@ The `var` keeps its place in the cleanup order. If evaluating the new value fail
 
 ### Example
 ```nex check
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn refill(take first: Buffer<u8>, take second: Buffer<u8>) {
+fn refill(take first: Vec<u8>, take second: Vec<u8>) {
     var current = first
     current = second
     consume(current)
@@ -103,9 +103,9 @@ fn refill(take first: Buffer<u8>, take second: Buffer<u8>) {
 ```
 
 ```nex fails=NX0203
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn refill(take first: Buffer<u8>) {
+fn refill(take first: Vec<u8>) {
     var current = first
     consume(current)
     consume(current)
@@ -116,19 +116,19 @@ fn refill(take first: Buffer<u8>) {
 ```sig
 struct S { a: A, b: B }      // b, then a
 ```
-Fields are released in reverse declaration order, and array and `Buffer` elements from the last to the first.
+Fields are released in reverse declaration order, and array and `Vec` elements from the last to the first.
 
-A `Buffer` is released after its elements. An enum releases the payloads of the case it holds, last to first. The reference marks this Draft. For a partly built struct, only completed fields are released in reverse actual initialization order, which the ownership proposal recommends and no accepted record decides.
+A `Vec` is released after its elements. An enum releases the payloads of the case it holds, last to first. The reference marks this Draft. For a partly built struct, only completed fields are released in reverse actual initialization order, which the ownership proposal recommends and no accepted record decides.
 
 ### Example
 ```nex
-struct Pair { first: Buffer<u8>, second: Buffer<u8> }
+struct Pair { first: Vec<u8>, second: Vec<u8> }
 // a Pair releases second, then first
 ```
 
 ## Consuming calls {status=checks group="Order"}
 ```sig
-file.close()?      files.try_push(file)?
+file.close()?      files.push(file)?
 ```
 A consuming call transfers the duty to the callee, on success and on failure.
 

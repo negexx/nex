@@ -170,8 +170,8 @@ Done drop_value(Program& program, llvm::IRBuilder<>& builder, llvm::Value* addre
         return {};
     }
     const ir::TypeKind kind = program.module->types.get(type).kind;
-    if (kind == ir::TypeKind::buffer || kind == ir::TypeKind::string) {
-        return not_lowered("the cleanup of a Buffer or String");
+    if (kind == ir::TypeKind::vec || kind == ir::TypeKind::string) {
+        return not_lowered("the cleanup of a Vec or String");
     }
     if (kind != ir::TypeKind::file) {
         builder.CreateCall(drop_function(program, type), {address});

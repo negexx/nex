@@ -468,7 +468,7 @@ edit fn add_all(other: View<K>) throws(AllocError)
 ```
 Adds every element of `other` to the set, which is a union in place, for `Copy` items.
 
-It takes `Copy` items only. For `String`, write a loop with `try_clone`, so that copying text stays visible. It may reserve room once.
+It takes `Copy` items only. For `String`, write a loop with `clone`, so that copying text stays visible. It may reserve room once.
 
 ### Parameters
 - `other`: elements to add. For another set pass `other.items`.

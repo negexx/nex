@@ -314,8 +314,8 @@ private:
     void put(const Item& item) {
         using enum TypeKind;
         const TypeKind kind = types_.get(item.type).kind;
-        if (kind == buffer || kind == TypeKind::string) {
-            refuse("native code has no Buffer or String yet");
+        if (kind == vec || kind == TypeKind::string) {
+            refuse("native code has no Vec or String yet");
         } else if (!std::visit([&](const auto& data) { return put(item, kind, data); },
                                item.value->data)) {
             refuse_type();
@@ -413,7 +413,7 @@ private:
     }
 
     [[nodiscard]] static bool put(const Item& /*item*/, TypeKind /*kind*/,
-                                  const ir::eval::FakeBuffer& /*buffer*/) {
+                                  const ir::eval::FakeVec& /*vec*/) {
         return false;
     }
 
@@ -580,7 +580,7 @@ private:
             case enumeration:
                 return expand_enum(held);
             default:
-                return Fault("native code has no Buffer or String yet");
+                return Fault("native code has no Vec or String yet");
         }
     }
 
@@ -875,8 +875,8 @@ private:
         return leaf("a String");
     }
 
-    [[nodiscard]] static Node<Item> expand(const ir::eval::FakeBuffer& /*buffer*/) {
-        return leaf("a Buffer");
+    [[nodiscard]] static Node<Item> expand(const ir::eval::FakeVec& /*vec*/) {
+        return leaf("a Vec");
     }
 
     const Types* types_;

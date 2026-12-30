@@ -160,7 +160,7 @@ TEST(AnalysisInstances, ThePayloadOfAReachedEnumInstanceIsReached) {
 
 TEST(AnalysisInstances, AWrittenTypeInsideAnArgumentIsReached) {
     EXPECT_EQ(listed("struct Box<T> {\n    v: T\n}\n"
-                     "fn f(o: Option<Box<u8>>, b: Buffer<Box<u16>>) {\n}\n"),
+                     "fn f(o: Option<Box<u8>>, b: Vec<Box<u16>>) {\n}\n"),
               "type main.Box<u16>\n"
               "type main.Box<u8>\n");
 }
@@ -252,7 +252,7 @@ TEST(AnalysisInstances, ARecursionThatGrowsItsTypeStopsAtTheLimit) {
 TEST(AnalysisInstances, ATypeThatHoldsALargerOneOfItselfStops) {
     const Typed typed = type_check({{.path = "main",
                                      .text = "struct L<T> {\n"
-                                             "    next: Buffer<L<Option<T>>>\n"
+                                             "    next: Vec<L<Option<T>>>\n"
                                              "}\n"
                                              "fn f(l: L<u8>) {\n"
                                              "}\n"}});

@@ -518,18 +518,18 @@ TEST_F(NativeBuild, APackageWithADiagnosticIsNotBuilt) {
     expect_refused({L"none.nex"}, "error[NX0001]: ");
 }
 
-TEST_F(NativeBuild, ABufferIsReportedWhereItIsUsed) {
+TEST_F(NativeBuild, AVecIsReportedWhereItIsUsed) {
     write_text(work() / "a.nex", "fn main() {\n"
-                                 "    let a: Option<Buffer<u8>> = .none\n"
+                                 "    let a: Option<Vec<u8>> = .none\n"
                                  "}\n");
     expect_nothing_made({L"a.nex"});
     expect_refused({L"a.nex"},
-                   "error[NX1002]: a Buffer is not supported in native code yet: a limit of this "
+                   "error[NX1002]: a Vec is not supported in native code yet: a limit of this "
                    "compiler, not a rule of the language\n"
                    " --> a.nex:2:5\n"
                    "  |\n"
-                   "2 |     let a: Option<Buffer<u8>> = .none\n"
-                   "  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n");
+                   "2 |     let a: Option<Vec<u8>> = .none\n"
+                   "  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n");
 }
 
 // So many functions with one report each, one on a line.

@@ -24,12 +24,11 @@ struct Member {
 constexpr std::array kMembers{
     Member{.owner = "File", .name = "open", .builtin = ir::Builtin::file_open},
     Member{.owner = "File", .name = "close", .builtin = ir::Builtin::file_close},
-    Member{.owner = "Buffer", .name = "clear", .builtin = ir::Builtin::buffer_clear},
-    Member{.owner = "Buffer", .name = "try_push", .builtin = ir::Builtin::buffer_try_push},
-    Member{.owner = "Buffer", .name = "try_reserve", .builtin = ir::Builtin::buffer_try_reserve},
-    Member{
-        .owner = "Buffer", .name = "push_reserved", .builtin = ir::Builtin::buffer_push_reserved},
-    Member{.owner = "Buffer", .name = "get", .builtin = ir::Builtin::get},
+    Member{.owner = "Vec", .name = "clear", .builtin = ir::Builtin::vec_clear},
+    Member{.owner = "Vec", .name = "push", .builtin = ir::Builtin::vec_push},
+    Member{.owner = "Vec", .name = "reserve", .builtin = ir::Builtin::vec_reserve},
+    Member{.owner = "Vec", .name = "push_reserved", .builtin = ir::Builtin::vec_push_reserved},
+    Member{.owner = "Vec", .name = "get", .builtin = ir::Builtin::get},
     Member{.owner = "View", .name = "get", .builtin = ir::Builtin::get},
     Member{.owner = "[T; n]", .name = "get", .builtin = ir::Builtin::get},
     Member{.owner = "expect", .name = "equal", .builtin = ir::Builtin::expect_equal},
@@ -77,10 +76,10 @@ ir::SlotId Lowerer::builtin_argument(ir::Builtin builtin, std::size_t at, flow::
             return at == 0 ? viewed(value) : operand(value);
         case expect_error:
             return referred(value);
-        case buffer_clear:
-        case buffer_try_push:
-        case buffer_try_reserve:
-        case buffer_push_reserved:
+        case vec_clear:
+        case vec_push:
+        case vec_reserve:
+        case vec_push_reserved:
             return at == 0 ? referred(value) : operand(value);
         case file_open:
         case file_close:

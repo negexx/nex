@@ -111,7 +111,7 @@ struct Marshalled {
 
 // The image of a call. A reference must lead to a whole storage, and a view to elements of one. The
 // error is a fault of the test: another view or reference, a value that does not suit its type, or
-// a Buffer or String, which native code does not have yet.
+// a Vec or String, which native code does not have yet.
 [[nodiscard]] std::expected<Marshalled, std::string>
 marshal(const ir::Module& module, const ir::Function& function,
         std::span<const ir::eval::Value> arguments);

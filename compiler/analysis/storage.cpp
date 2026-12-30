@@ -52,7 +52,7 @@ StorageFacts::Facts StorageFacts::facts_from_parts(TypeRef type,
         case TypeKind::view_mut:
         case TypeKind::str:
         case TypeKind::string:
-        case TypeKind::buffer:
+        case TypeKind::vec:
             found.storage = true;
             found.visible = true;
             break;

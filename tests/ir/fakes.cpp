@@ -26,8 +26,8 @@ namespace {
     if (const auto* string = std::get_if<FakeString>(&value.data)) {
         return string->resource;
     }
-    if (const auto* buffer = std::get_if<FakeBuffer>(&value.data)) {
-        return buffer->resource;
+    if (const auto* vec = std::get_if<FakeVec>(&value.data)) {
+        return vec->resource;
     }
     return std::nullopt;
 }
@@ -87,9 +87,9 @@ bool Fakes::close(const FakeFile& file) {
 }
 
 // Nothing here can wrap: length is at most capacity, and most is found by a division.
-bool Fakes::reserve(FakeBuffer& buffer, std::uint64_t additional, std::uint64_t element_bytes) {
-    const std::uint64_t length = buffer.elements.size();
-    if (additional <= buffer.capacity - length) {
+bool Fakes::reserve(FakeVec& vec, std::uint64_t additional, std::uint64_t element_bytes) {
+    const std::uint64_t length = vec.elements.size();
+    if (additional <= vec.capacity - length) {
         return true;
     }
     const std::uint64_t most = element_bytes == 0 ? std::numeric_limits<std::uint64_t>::max()
@@ -98,9 +98,8 @@ bool Fakes::reserve(FakeBuffer& buffer, std::uint64_t additional, std::uint64_t 
         std::ranges::contains(script_.failing_allocations, allocations_++)) {
         return false;
     }
-    buffer.capacity = length + additional;
-    events_.push_back(
-        {.kind = EventKind::allocated, .resource = buffer.resource, .name = "Buffer"});
+    vec.capacity = length + additional;
+    events_.push_back({.kind = EventKind::allocated, .resource = vec.resource, .name = "Vec"});
     return true;
 }
 
@@ -113,9 +112,9 @@ Value string(std::uint32_t resource, std::string bytes) {
                                .bytes = std::make_shared<const std::string>(std::move(bytes))}};
 }
 
-Value buffer(std::uint32_t resource, std::vector<Value> elements, std::uint64_t spare) {
+Value vec(std::uint32_t resource, std::vector<Value> elements, std::uint64_t spare) {
     const std::uint64_t capacity = elements.size() + spare;
-    return {.data = FakeBuffer{
+    return {.data = FakeVec{
                 .resource = resource, .capacity = capacity, .elements = std::move(elements)}};
 }
 
@@ -145,8 +144,8 @@ std::span<const Value> parts_of(const Value& value) noexcept {
     if (const auto* chosen = std::get_if<Chosen>(&value.data)) {
         return chosen->payloads;
     }
-    if (const auto* buffer = std::get_if<FakeBuffer>(&value.data)) {
-        return buffer->elements;
+    if (const auto* vec = std::get_if<FakeVec>(&value.data)) {
+        return vec->elements;
     }
     return {};
 }
@@ -182,9 +181,9 @@ void Fakes::clean(const Value& value) {
             cleaned(string->resource, "String");
             continue;
         }
-        if (const auto* buffer = std::get_if<FakeBuffer>(&visited->data)) {
+        if (const auto* vec = std::get_if<FakeVec>(&visited->data)) {
             if (parts_are_done) {
-                cleaned(buffer->resource, "Buffer");
+                cleaned(vec->resource, "Vec");
                 continue;
             }
             left.push_back({.value = visited, .parts_are_done = true});

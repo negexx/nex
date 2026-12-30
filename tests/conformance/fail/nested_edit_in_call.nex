@@ -6,11 +6,11 @@ fn put(edit cell: u8, ignored: usize) {
     cell = 1
 }
 
-fn empty_out(edit packet: Buffer<u8>) -> usize {
+fn empty_out(edit packet: Vec<u8>) -> usize {
     packet.clear()
     return 0
 }
 
-fn nested_edit(edit p: Buffer<u8>) {
+fn nested_edit(edit p: Vec<u8>) {
     put(p[0], empty_out(p))
 }

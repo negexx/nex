@@ -1,4 +1,4 @@
-// The scripted File, Buffer and String of the test interpreter, and the events they record.
+// The scripted File, Vec and String of the test interpreter, and the events they record.
 #pragma once
 
 #include "ir/eval.hpp"
@@ -17,10 +17,10 @@ namespace nex::ir::eval {
 // Owners to pass as arguments. Each needs a resource of its own.
 [[nodiscard]] Value file(std::uint32_t resource, std::string name);
 [[nodiscard]] Value string(std::uint32_t resource, std::string bytes);
-[[nodiscard]] Value buffer(std::uint32_t resource, std::vector<Value> elements = {},
-                           std::uint64_t spare = 0);
+[[nodiscard]] Value vec(std::uint32_t resource, std::vector<Value> elements = {},
+                        std::uint64_t spare = 0);
 
-// The most bytes that one Buffer may hold: what an isize counts. It is the most that a native
+// The most bytes that one Vec may hold: what an isize counts. It is the most that a native
 // backend can address in one object, as the distance between two elements must fit an isize.
 inline constexpr std::uint64_t kAddressableBytes = std::numeric_limits<std::int64_t>::max();
 
@@ -35,7 +35,7 @@ public:
     // Records the failure of this number.
     void failed(std::uint32_t failure);
 
-    // Cleans up what the value holds: its parts from the last to the first, and a Buffer after its
+    // Cleans up what the value holds: its parts from the last to the first, and a Vec after its
     // elements.
     void clean(const Value& value);
 
@@ -47,8 +47,7 @@ public:
 
     // Whether there is room for that many more elements of that size, after an allocation where it
     // is needed.
-    [[nodiscard]] bool reserve(FakeBuffer& buffer, std::uint64_t additional,
-                               std::uint64_t element_bytes);
+    [[nodiscard]] bool reserve(FakeVec& vec, std::uint64_t additional, std::uint64_t element_bytes);
 
     [[nodiscard]] std::vector<Event> take_events() { return std::move(events_); }
 

@@ -170,7 +170,7 @@ TypeLayout Layouts::lay_out(const Module& module, const Type& type) {
         case view_mut:
         case str:
             return {.size = std::uint64_t{2} * kPointer, .align = kPointer};
-        case buffer:
+        case vec:
         case string:
             return {.size = std::uint64_t{3} * kPointer, .align = kPointer};
         case array: {

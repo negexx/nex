@@ -62,8 +62,8 @@ using analysis::TypeRef;
             return ir::TypeKind::view;
         case TypeKind::view_mut:
             return ir::TypeKind::view_mut;
-        case TypeKind::buffer:
-            return ir::TypeKind::buffer;
+        case TypeKind::vec:
+            return ir::TypeKind::vec;
         case TypeKind::array:
             return ir::TypeKind::array;
         default:
@@ -80,7 +80,7 @@ using analysis::TypeRef;
 
 [[nodiscard]] constexpr bool holds_element(TypeKind kind) noexcept {
     using enum TypeKind;
-    return kind == array || kind == view || kind == view_mut || kind == buffer;
+    return kind == array || kind == view || kind == view_mut || kind == vec;
 }
 
 [[nodiscard]] constexpr bool is_view(ir::TypeKind kind) noexcept {

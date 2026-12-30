@@ -113,8 +113,8 @@ std::expected<llvm::SmallVector<llvm::Type*, 2>, std::string> scalars_of(llvm::L
         case view_mut:
         case str:
             return Types{llvm::PointerType::getUnqual(context), llvm::Type::getInt64Ty(context)};
-        case buffer:
-            return not_lowered("a Buffer");
+        case vec:
+            return not_lowered("a Vec");
         case ir::TypeKind::string:
             return not_lowered("a String");
         default:

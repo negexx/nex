@@ -23,7 +23,7 @@ using analysis_fixture::type_errors;
 using analysis_fixture::Typed;
 using names_fixture::Reported;
 
-constexpr std::string_view kTypes{"struct Owner { data: Buffer<u8> }\n"
+constexpr std::string_view kTypes{"struct Owner { data: Vec<u8> }\n"
                                   "struct Pair<A, B> { a: A, b: B }\n"
                                   "struct Tag<T> { n: u8 }\n"
                                   "enum Flat { a, b }\n"};
@@ -60,7 +60,7 @@ TEST(AnalysisViewHeaders, AnEditParameterHoldsNoView) {
         {.text = "type V = View<u8>\nfn f(edit s: V) {}", .expected = one("NX0208", 2)},
         {.text = "fn f(edit s: ViewMut<u8>) {}", .expected = {}},
         {.text = "fn f(edit s: ViewMut<str>) {}", .expected = {}},
-        {.text = "fn f(edit s: Owner, edit b: Buffer<u8>, edit a: [u8; 2]) {}", .expected = {}},
+        {.text = "fn f(edit s: Owner, edit b: Vec<u8>, edit a: [u8; 2]) {}", .expected = {}},
         {.text = "fn f(s: View<u8>, read t: str, u: Option<View<u8>>) {}", .expected = {}},
         // The parameter is reported, not the line that the signature begins on.
         {.text = "fn f(\n    a: u8,\n    edit s: str,\n) {}", .expected = one("NX0208", 3)},
@@ -80,7 +80,7 @@ TEST(AnalysisViewHeaders, AViewIsNotTaken) {
         {.text = "interface I { fn n(take v: View<u8>) }", .expected = held},
         // An owner is taken, and so is what a type parameter stands for.
         {.text = "fn f<T>(take x: T, take o: Owner, take s: String, take a: [u8; 2],\n"
-                 "        take b: Option<Buffer<u8>>) {}",
+                 "        take b: Option<Vec<u8>>) {}",
          .expected = {}},
     });
 }
@@ -154,7 +154,7 @@ TEST(AnalysisViewHeaders, NoFieldHoldsAView) {
              {"View<u8>", "ViewMut<u8>", "str", "Option<View<u8>>", "Option<Option<str>>",
               "Result<View<u8>, Flat>", "View<str>", "View<ViewMut<u8>>",
               // Each of these has its report already, and gets no second one.
-              "[View<u8>; 2]", "Buffer<str>", "Result<u8, View<u8>>"}) {
+              "[View<u8>; 2]", "Vec<str>", "Result<u8, View<u8>>"}) {
             const std::string text = std::format("{}struct H {{ v: {} }}", word, type);
             expect_cases({{.text = text, .expected = one("NX0208")}});
         }
@@ -163,7 +163,7 @@ TEST(AnalysisViewHeaders, NoFieldHoldsAView) {
             expect_cases({{.text = text, .expected = one("NX0602")}});
         }
         const std::string owners = std::format(
-            "{}struct H {{ a: u8, v: Buffer<u8>, o: Owner, s: Option<String>, p: Pair<Owner, u8> }}",
+            "{}struct H {{ a: u8, v: Vec<u8>, o: Owner, s: Option<String>, p: Pair<Owner, u8> }}",
             word);
         expect_cases({{.text = owners, .expected = {}}});
     }
@@ -196,7 +196,7 @@ TEST(AnalysisViewHeaders, AStructWithAViewFieldIsReportedAtTheFieldAlone) {
               "fn f() throws(Parts) {}",
               "fn f() -> Result<u8, Parts> { return .ok(0) }",
               "fn f(a: [Parts; 2]) {}",
-              "fn f(b: Buffer<Parts>) {}",
+              "fn f(b: Vec<Parts>) {}",
               "enum E { a(Parts) }",
               "struct H { p: Parts }",
               "pub struct H { p: Option<Parts> }",
@@ -219,7 +219,7 @@ TEST(AnalysisViewHeaders, AStructWithAViewFieldIsReportedAtTheFieldAlone) {
     expect_cases({
         {.text = "fn f(o: Owner, p: Pair<Owner, u8>) {}", .expected = {}},
         {.text = "fn f() -> Option<View<u8>> { return .none }", .expected = {}},
-        {.text = "struct H {\n    v: Buffer<u8>\n    edit fn n() {}\n}", .expected = {}},
+        {.text = "struct H {\n    v: Vec<u8>\n    edit fn n() {}\n}", .expected = {}},
         {.text = "interface I { fn n() }\nimpl I for Owner {\n    fn n() {}\n}", .expected = {}},
         // What is wrong with the use itself is still said.
         {.text = "struct Parts { head: View<u8> }\nfn f(edit s: str, p: Parts) {}",
@@ -275,8 +275,8 @@ TEST(AnalysisViewHeaders, NoElementAndNoPayloadHoldsAView) {
     const std::vector<Reported> held = one("NX0208");
     expect_cases({
         {.text = "fn f(a: [View<u8>; 2]) {}", .expected = held},
-        {.text = "fn f(a: Buffer<str>) {}", .expected = held},
-        {.text = "fn f(edit a: Buffer<Option<str>>) {}", .expected = held},
+        {.text = "fn f(a: Vec<str>) {}", .expected = held},
+        {.text = "fn f(edit a: Vec<Option<str>>) {}", .expected = held},
         {.text = "fn f(a: View<[str; 2]>) {}", .expected = held},
         {.text = "fn f(edit a: View<[str; 2]>) {}", .expected = held},
         // One mistake, however deep, is one report.
@@ -286,8 +286,8 @@ TEST(AnalysisViewHeaders, NoElementAndNoPayloadHoldsAView) {
         {.text = "enum E { a(u8), b(u8, Option<str>) }", .expected = held},
         // The enum is what is wrong, not what names it.
         {.text = "enum E { a(View<u8>) }\nfn f(e: E) throws(E) {}", .expected = held},
-        {.text = "enum E { a(Buffer<u8>), b(Owner) }", .expected = {}},
-        {.text = "fn f(a: [[u8; 2]; 2], b: Buffer<Owner>) {}", .expected = {}},
+        {.text = "enum E { a(Vec<u8>), b(Owner) }", .expected = {}},
+        {.text = "fn f(a: [[u8; 2]; 2], b: Vec<Owner>) {}", .expected = {}},
         // A view of views is accepted (ADR 0019).
         {.text = "fn f(a: View<str>, b: View<View<u8>>, edit c: ViewMut<str>) {}", .expected = {}},
     });
@@ -300,7 +300,7 @@ TEST(AnalysisViewHeaders, ATypeArgumentWinsOverAHeldView) {
         {.text = "fn f(x: Pair<[View<u8>; 2], u8>) {}", .expected = one("NX0602")},
         {.text = "fn f(x: Option<Pair<str, u8>>) {}", .expected = one("NX0602")},
         {.text = "type P = Pair<View<u8>, u8>\nfn f(edit x: P) {}", .expected = one("NX0602")},
-        {.text = "fn f(x: Pair<Buffer<u8>, u8>) {}", .expected = {}},
+        {.text = "fn f(x: Pair<Vec<u8>, u8>) {}", .expected = {}},
     });
 }
 
@@ -317,24 +317,22 @@ TEST(AnalysisViewHeaders, AStructThatContainsItselfAndAViewIsReportedForBoth) {
 TEST(AnalysisViewHeaders, AViewMutResultNeedsAnEditOrigin) {
     const std::vector<Reported> origin = one("NX0206");
     expect_cases({
-        {.text = "fn f(edit b: Buffer<u8>) -> ViewMut<u8> { return b }", .expected = {}},
-        {.text = "fn f(b: Buffer<u8>) -> ViewMut<u8> { return b }", .expected = origin},
-        {.text = "fn f(take b: Buffer<u8>) -> ViewMut<u8> { return b }", .expected = origin},
+        {.text = "fn f(edit b: Vec<u8>) -> ViewMut<u8> { return b }", .expected = {}},
+        {.text = "fn f(b: Vec<u8>) -> ViewMut<u8> { return b }", .expected = origin},
+        {.text = "fn f(take b: Vec<u8>) -> ViewMut<u8> { return b }", .expected = origin},
         {.text = "fn f() -> ViewMut<u8> {\n    var a: [u8; 1] = [0]\n    return a\n}",
          .expected = origin},
         {.text = "fn f(edit n: u8) -> Option<ViewMut<u8>> { return .none }", .expected = origin},
-        {.text = "fn f(b: Buffer<u8>) -> Option<ViewMut<u8>> { return .none }", .expected = origin},
-        {.text = "fn f(b: Buffer<u8>) -> Result<ViewMut<u8>, Flat> { return .err(.a) }",
+        {.text = "fn f(b: Vec<u8>) -> Option<ViewMut<u8>> { return .none }", .expected = origin},
+        {.text = "fn f(b: Vec<u8>) -> Result<ViewMut<u8>, Flat> { return .err(.a) }",
          .expected = origin},
-        {.text = "fn f(b: Buffer<u8>) -> ViewMut<u8> throws(Flat) { throw .a }",
-         .expected = origin},
-        {.text = "fn f(edit b: Buffer<u8>) -> ViewMut<u8> throws(Flat) { throw .a }",
-         .expected = {}},
+        {.text = "fn f(b: Vec<u8>) -> ViewMut<u8> throws(Flat) { throw .a }", .expected = origin},
+        {.text = "fn f(edit b: Vec<u8>) -> ViewMut<u8> throws(Flat) { throw .a }", .expected = {}},
         // A view of mutable views is a shared view.
-        {.text = "fn f(b: Buffer<u8>) -> View<ViewMut<u8>> { return [] }", .expected = {}},
-        {.text = "fn f(b: Buffer<u8>) -> View<u8> { return b }", .expected = {}},
+        {.text = "fn f(b: Vec<u8>) -> View<ViewMut<u8>> { return [] }", .expected = {}},
+        {.text = "fn f(b: Vec<u8>) -> View<u8> { return b }", .expected = {}},
         // The line that holds the arrow.
-        {.text = "fn f(\n    b: Buffer<u8>,\n) ->\n    ViewMut<u8> { return b }",
+        {.text = "fn f(\n    b: Vec<u8>,\n) ->\n    ViewMut<u8> { return b }",
          .expected = one("NX0206", 3)},
     });
 }
@@ -342,26 +340,24 @@ TEST(AnalysisViewHeaders, AViewMutResultNeedsAnEditOrigin) {
 TEST(AnalysisViewHeaders, FromOrTheOneEligibleParameterIsTheOrigin) {
     const std::vector<Reported> origin = one("NX0206");
     expect_cases({
-        {.text = "fn f(edit a: Buffer<u8>, b: str) -> ViewMut<u8> { return a }",
-         .expected = origin},
-        {.text = "fn f(edit a: Buffer<u8>, b: str) -> ViewMut<u8> from a { return a }",
+        {.text = "fn f(edit a: Vec<u8>, b: str) -> ViewMut<u8> { return a }", .expected = origin},
+        {.text = "fn f(edit a: Vec<u8>, b: str) -> ViewMut<u8> from a { return a }",
          .expected = {}},
-        {.text = "fn f(edit a: Buffer<u8>, b: Buffer<u8>) -> ViewMut<u8> from b { return b }",
+        {.text = "fn f(edit a: Vec<u8>, b: Vec<u8>) -> ViewMut<u8> from b { return b }",
          .expected = origin},
-        {.text = "fn f(edit a: Buffer<u8>, take b: Buffer<u8>) -> ViewMut<u8> from b { return b }",
+        {.text = "fn f(edit a: Vec<u8>, take b: Vec<u8>) -> ViewMut<u8> from b { return b }",
          .expected = origin},
-        {.text = "fn f(edit a: Buffer<u8>) -> ViewMut<u8> from c { return a }", .expected = origin},
-        {.text = "fn f(edit a: Buffer<u8>) -> ViewMut<u8> from self { return a }",
-         .expected = origin},
-        {.text = "fn f(edit a: Buffer<u8>, edit n: u8) -> ViewMut<u8> from n { return a }",
+        {.text = "fn f(edit a: Vec<u8>) -> ViewMut<u8> from c { return a }", .expected = origin},
+        {.text = "fn f(edit a: Vec<u8>) -> ViewMut<u8> from self { return a }", .expected = origin},
+        {.text = "fn f(edit a: Vec<u8>, edit n: u8) -> ViewMut<u8> from n { return a }",
          .expected = origin},
         // Neither a scalar, a take parameter, a File nor a bare T is inferred beside the origin.
         {.text =
-             "import std.fs.{File}\nfn f<T>(edit a: Buffer<u8>, n: u8, take b: String, c: File, t: T)\n"
+             "import std.fs.{File}\nfn f<T>(edit a: Vec<u8>, n: u8, take b: String, c: File, t: T)\n"
              "    -> ViewMut<u8> { return a }",
          .expected = {}},
         // Nor is a struct, whatever it holds: alone it leaves no origin, and `from` has to name it.
-        {.text = "fn f(edit a: Buffer<u8>, b: Pair<u8, String>) -> ViewMut<u8> { return a }",
+        {.text = "fn f(edit a: Vec<u8>, b: Pair<u8, String>) -> ViewMut<u8> { return a }",
          .expected = {}},
         {.text = "fn f(edit o: Owner) -> ViewMut<u8> { return o.data }", .expected = origin},
         {.text = "fn f(edit o: Owner) -> ViewMut<u8> from o { return o.data }", .expected = {}},
@@ -376,19 +372,19 @@ TEST(AnalysisViewHeaders, FromStaticNamesNoParameter) {
         {.text = "fn f() -> str from static { return \"\" }", .expected = {}},
         {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> from static { return [] }",
          .expected = {}},
-        {.text = "fn f(take p: Buffer<u8>, n: u8) -> Option<str> from static { return .none }",
+        {.text = "fn f(take p: Vec<u8>, n: u8) -> Option<str> from static { return .none }",
          .expected = {}},
         {.text = "interface I { static fn s() -> str from static }", .expected = {}},
         {.text = "fn f() -> u8 from static { return 0 }", .expected = origin},
         {.text = "fn f() -> ViewMut<u8> from static { return f() }", .expected = origin},
-        {.text = "fn f(edit b: Buffer<u8>) -> Option<ViewMut<u8>> from static { return .none }",
+        {.text = "fn f(edit b: Vec<u8>) -> Option<ViewMut<u8>> from static { return .none }",
          .expected = origin},
     });
 }
 
 TEST(AnalysisViewHeaders, AReceiverIsAnOrigin) {
     const auto method = [](std::string_view text) {
-        return std::format("struct S {{\n    b: Buffer<u8>\n    {}\n}}", text);
+        return std::format("struct S {{\n    b: Vec<u8>\n    {}\n}}", text);
     };
     const std::string edit = method("edit fn m() -> ViewMut<u8> { return b }");
     const std::string read = method("fn m() -> ViewMut<u8> { return b }");
@@ -396,7 +392,7 @@ TEST(AnalysisViewHeaders, AReceiverIsAnOrigin) {
     const std::string fixed = method("static fn m() -> ViewMut<u8> from self { return none() }");
     const std::string both = method("edit fn m(x: str) -> ViewMut<u8> { return b }");
     const std::string named = method("edit fn m(x: str) -> ViewMut<u8> from self { return b }");
-    const std::string other = method("fn m(edit x: Buffer<u8>) -> ViewMut<u8> from x { return x }");
+    const std::string other = method("fn m(edit x: Vec<u8>) -> ViewMut<u8> from x { return x }");
     expect_cases({
         {.text = edit, .expected = {}},
         {.text = read, .expected = one("NX0206", 3)},
@@ -404,11 +400,11 @@ TEST(AnalysisViewHeaders, AReceiverIsAnOrigin) {
         {.text = both, .expected = one("NX0206", 3)},
         {.text = named, .expected = {}},
         {.text = other, .expected = {}},
-        {.text = "fn none(edit b: Buffer<u8>) -> ViewMut<u8> { return b }\n" + fixed,
+        {.text = "fn none(edit b: Vec<u8>) -> ViewMut<u8> { return b }\n" + fixed,
          .expected = one("NX0206", 4)},
         // A receiver with nothing to view is not eligible.
         {.text = "struct N {\n    n: u8\n    edit fn m() -> ViewMut<u8> { return x() }\n}\n"
-                 "fn x(edit b: Buffer<u8>) -> ViewMut<u8> { return b }",
+                 "fn x(edit b: Vec<u8>) -> ViewMut<u8> { return b }",
          .expected = one("NX0206", 3)},
         {.text = "interface I { edit fn all() -> ViewMut<u8> }\nimpl I for String {\n"
                  "    edit fn all() -> ViewMut<u8> { return self.all() }\n}",
@@ -426,8 +422,7 @@ TEST(AnalysisViewHeaders, AnInterfaceSignatureIsAHeader) {
         {.text = "interface I { take fn all() -> ViewMut<u8> }", .expected = origin},
         {.text = "interface I { static fn all() -> ViewMut<u8> }", .expected = origin},
         {.text = "interface I { edit fn all(b: str) -> ViewMut<u8> }", .expected = origin},
-        {.text = "interface I { fn all(edit b: Buffer<u8>) -> ViewMut<u8> from b }",
-         .expected = {}},
+        {.text = "interface I { fn all(edit b: Vec<u8>) -> ViewMut<u8> from b }", .expected = {}},
         {.text = "interface I { fn all(edit b: View<u8>) }", .expected = held},
         {.text = "interface I { fn all() throws(str) }", .expected = held},
         {.text = "interface I { fn all() -> View<u8> throws(Flat) }", .expected = {}},
@@ -439,9 +434,9 @@ TEST(AnalysisViewHeaders, ARejectedSignatureIsReportedAlone) {
         // One report for the signature, and no body.
         {.text = "fn f(edit s: View<u8>) -> ViewMut<u8> { return 1 }\nfn g() -> u8 { return true }",
          .expected = one("NX0208")},
-        {.text = "fn f(b: Buffer<u8>) -> ViewMut<u8> { return 1 }\nfn g() -> u8 { return true }",
+        {.text = "fn f(b: Vec<u8>) -> ViewMut<u8> { return 1 }\nfn g() -> u8 { return true }",
          .expected = one("NX0206")},
-        {.text = "fn f(b: Buffer<u8>) -> ViewMut<u8> throws(str) {}", .expected = one("NX0208")},
+        {.text = "fn f(b: Vec<u8>) -> ViewMut<u8> throws(str) {}", .expected = one("NX0208")},
     });
 }
 
@@ -507,7 +502,7 @@ TEST(AnalysisViewHeaders, ATypeThatSharesItsPartsIsJudgedOnce) {
         }
         return text + "fn f(edit a: A60) {}\n";
     };
-    EXPECT_EQ(type_errors(shared("Buffer<u8>")), std::vector<Reported>{});
+    EXPECT_EQ(type_errors(shared("Vec<u8>")), std::vector<Reported>{});
     // Only the first alias with a view in an error writes one: the others name it.
     EXPECT_EQ(type_errors(shared("View<u8>")), one("NX0208", 2));
 }
@@ -576,9 +571,9 @@ TEST(AnalysisViewHeaders, TheOneParameterThatVisiblyHoldsDataIsTheOrigin) {
         {.text = "fn f(n: u8, s: str) -> str { return s }", .expected = {"f: 1"}},
         {.text = "fn f(edit w: ViewMut<u8>) -> ViewMut<u8> { return w }", .expected = {"f: 0"}},
         {.text = "fn f(a: [u8; 2]) -> View<u8> { return a }", .expected = {"f: 0"}},
-        {.text = "fn f(edit b: Buffer<u8>) -> View<u8> { return b }", .expected = {"f: 0"}},
+        {.text = "fn f(edit b: Vec<u8>) -> View<u8> { return b }", .expected = {"f: 0"}},
         {.text = "fn f(s: String) -> str { return \"\" }", .expected = {"f: 0"}},
-        {.text = "fn f(o: Option<Buffer<u8>>) -> View<u8> { return [] }", .expected = {"f: 0"}},
+        {.text = "fn f(o: Option<Vec<u8>>) -> View<u8> { return [] }", .expected = {"f: 0"}},
         {.text = "fn f(o: Option<Option<str>>) -> str { return \"\" }", .expected = {"f: 0"}},
         {.text = "fn f(r: Result<View<u8>, Flat>) -> View<u8> { return [] }", .expected = {"f: 0"}},
         {.text = "type V = Option<View<u8>>\nfn f(v: V) -> View<u8> { return [] }",
@@ -599,17 +594,17 @@ TEST(AnalysisViewHeaders, TheOneParameterThatVisiblyHoldsDataIsTheOrigin) {
 TEST(AnalysisViewHeaders, WhatDoesNotVisiblyHoldDataIsNotInferred) {
     expect_origins({
         {.text = "fn f(o: Owner) -> View<u8> { return [] }", .expected = {}},
-        {.text = "fn f(p: Pair<u8, Buffer<u8>>) -> View<u8> { return [] }", .expected = {}},
+        {.text = "fn f(p: Pair<u8, Vec<u8>>) -> View<u8> { return [] }", .expected = {}},
         {.text = "fn f(o: Option<Owner>) -> View<u8> { return [] }", .expected = {}},
         {.text = "fn f(o: Owner, v: View<u8>) -> View<u8> { return v }", .expected = {"f: 1"}},
         {.text = "fn f(v: View<u8>, edit o: Owner) -> View<u8> { return v }", .expected = {"f: 0"}},
         // The error of a Result does not count.
-        {.text = "fn f(r: Result<u8, Buffer<u8>>, v: View<u8>) -> View<u8> { return v }",
+        {.text = "fn f(r: Result<u8, Vec<u8>>, v: View<u8>) -> View<u8> { return v }",
          .expected = {"f: 1"}},
         {.text = "fn f<T>(t: T, o: Option<T>, v: View<u8>) -> View<u8> { return v }",
          .expected = {"f: 2"}},
         {.text = "fn f<T>(t: T) -> str { return \"\" }", .expected = {}},
-        {.text = "fn f(take b: Buffer<u8>) -> View<u8> { return [] }", .expected = {}},
+        {.text = "fn f(take b: Vec<u8>) -> View<u8> { return [] }", .expected = {}},
         {.text = "fn f(n: u8, e: Flat) -> str { return \"\" }", .expected = {}},
         {.text = "fn f() -> str { return \"\" }", .expected = {}},
     });
@@ -620,9 +615,9 @@ TEST(AnalysisViewHeaders, TwoParametersThatVisiblyHoldDataNeedFrom) {
     expect_cases({
         {.text = "fn f(a: View<u8>, b: View<u8>) -> View<u8> { return a }", .expected = origin},
         {.text = "fn f(a: str, b: [u8; 2]) -> Option<str> { return .some(a) }", .expected = origin},
-        {.text = "fn f(a: String, n: u8, b: Buffer<u8>) -> str throws(Flat) { return \"\" }",
+        {.text = "fn f(a: String, n: u8, b: Vec<u8>) -> str throws(Flat) { return \"\" }",
          .expected = origin},
-        {.text = "fn f(a: Option<str>, b: Result<Buffer<u8>, Flat>) -> str { return \"\" }",
+        {.text = "fn f(a: Option<str>, b: Result<Vec<u8>, Flat>) -> str { return \"\" }",
          .expected = origin},
         // A result without a view has no origin to choose.
         {.text = "fn f(a: View<u8>, b: View<u8>) -> usize { return a.len }", .expected = {}},
@@ -646,20 +641,20 @@ TEST(AnalysisViewHeaders, FromNamesAnyReadOrEditParameterWithStorage) {
          .expected = {"f: 0"}},
         {.text = "fn f(v: View<u8>, o: Owner) -> View<u8> from o { return o.data }",
          .expected = {"f: 1"}},
-        {.text = "fn f(p: Pair<u8, Buffer<u8>>) -> View<u8> from p { return p.b }",
+        {.text = "fn f(p: Pair<u8, Vec<u8>>) -> View<u8> from p { return p.b }",
          .expected = {"f: 0"}},
         {.text = "fn f(o: Option<Owner>) -> View<u8> from o { return [] }", .expected = {"f: 0"}},
         {.text = "fn f(r: Result<u8, Owner>) -> View<u8> from r { return [] }",
          .expected = {"f: 0"}},
     });
     expect_cases({
-        {.text = "fn f(take b: Buffer<u8>) -> View<u8> from b { return [] }", .expected = origin},
+        {.text = "fn f(take b: Vec<u8>) -> View<u8> from b { return [] }", .expected = origin},
         {.text = "fn f(take o: Owner, v: View<u8>) -> View<u8> from o { return v }",
          .expected = origin},
         {.text = "fn f(n: usize) -> View<u8> from n { return [] }", .expected = origin},
         {.text = "fn f(n: usize, v: View<u8>) -> View<u8> from n { return v }", .expected = origin},
         {.text = "fn f(e: Flat) -> str from e { return \"\" }", .expected = origin},
-        {.text = "fn f(t: Tag<Buffer<u8>>) -> View<u8> from t { return [] }", .expected = origin},
+        {.text = "fn f(t: Tag<Vec<u8>>) -> View<u8> from t { return [] }", .expected = origin},
         {.text = "fn f<T>(take t: T) -> View<u8> from t { return [] }", .expected = origin},
         {.text = "fn f<T>(t: T, m: Tag<T>) -> View<u8> from m { return [] }", .expected = origin},
         {.text = "fn f(v: View<u8>) -> View<u8> from other { return v }", .expected = origin},
@@ -706,11 +701,11 @@ TEST(AnalysisViewHeaders, FromNeedsAViewInTheResult) {
     const std::vector<Reported> origin = one("NX0206");
     expect_cases({
         {.text = "fn f(v: View<u8>) -> usize from v { return v.len }", .expected = origin},
-        {.text = "fn f(edit b: Buffer<u8>) -> Buffer<u8> from b { return b }", .expected = origin},
+        {.text = "fn f(edit b: Vec<u8>) -> Vec<u8> from b { return b }", .expected = origin},
         {.text = "fn f(v: View<u8>) -> Option<u8> from v throws(Flat) { return .none }",
          .expected = origin},
         {.text = "fn f(v: View<u8>) -> usize from other { return v.len }", .expected = origin},
-        {.text = "fn f<T>(b: Buffer<T>, take t: T) -> T from b { return t }", .expected = origin},
+        {.text = "fn f<T>(b: Vec<T>, take t: T) -> T from b { return t }", .expected = origin},
         {.text = "interface I { fn n() -> u8 from self }", .expected = origin},
     });
 }
@@ -719,11 +714,10 @@ TEST(AnalysisViewHeaders, FromNeedsAViewInTheResult) {
 TEST(AnalysisViewHeaders, FromOnAResultThatHoldsAReportedViewIsNotReported) {
     for (const std::string_view declared :
          {"struct H { v: str }", "struct H { v: Option<View<u8>> }", "enum H { a(View<u8>) }",
-          "struct H { v: Buffer<str> }",
-          "struct Slice<T> { v: View<T> }\nstruct H { v: Slice<u8> }",
+          "struct H { v: Vec<str> }", "struct Slice<T> { v: View<T> }\nstruct H { v: Slice<u8> }",
           "enum E { a(str) }\nstruct H { e: Option<E> }"}) {
         for (const std::string_view result :
-             {"H", "Option<H>", "Result<H, Flat>", "Pair<H, u8>", "Buffer<H>", "[H; 2]"}) {
+             {"H", "Option<H>", "Result<H, Flat>", "Pair<H, u8>", "Vec<H>", "[H; 2]"}) {
             const std::string text =
                 std::format("{}\nfn f(s: str) -> {} from s {{ return f(s) }}", declared, result);
             expect_cases({{.text = text, .expected = one("NX0208")}});
@@ -743,16 +737,15 @@ TEST(AnalysisViewHeaders, AReceiverWithStorageIsInferredAndNamed) {
     const auto method = [](std::string_view field, std::string_view text) {
         return std::format("struct S {{\n    a: {}\n    {}\n}}", field, text);
     };
-    const std::string only = method("Buffer<u8>", "fn m() -> View<u8> { return a }");
-    const std::string named = method("Buffer<u8>", "fn m() -> View<u8> from self { return a }");
-    const std::string edited = method("Buffer<u8>", "edit fn m() -> View<u8> { return a }");
-    const std::string beside_struct =
-        method("Buffer<u8>", "fn m(o: Owner) -> View<u8> { return a }");
-    const std::string other = method("Buffer<u8>", "fn m(x: str) -> str from x { return x }");
+    const std::string only = method("Vec<u8>", "fn m() -> View<u8> { return a }");
+    const std::string named = method("Vec<u8>", "fn m() -> View<u8> from self { return a }");
+    const std::string edited = method("Vec<u8>", "edit fn m() -> View<u8> { return a }");
+    const std::string beside_struct = method("Vec<u8>", "fn m(o: Owner) -> View<u8> { return a }");
+    const std::string other = method("Vec<u8>", "fn m(x: str) -> str from x { return x }");
     const std::string empty = method("u8", "fn m() -> str { return \"\" }");
     const std::string empty_beside = method("u8", "fn m(x: str) -> str { return x }");
-    const std::string fixed = method("Buffer<u8>", "static fn m(x: str) -> str { return x }");
-    const std::string taken = method("Buffer<u8>", "take fn m(x: str) -> str { return x }");
+    const std::string fixed = method("Vec<u8>", "static fn m(x: str) -> str { return x }");
+    const std::string taken = method("Vec<u8>", "take fn m(x: str) -> str { return x }");
     expect_origins({
         {.text = only, .expected = {"m: self"}},
         {.text = named, .expected = {"m: self"}},
@@ -766,12 +759,11 @@ TEST(AnalysisViewHeaders, AReceiverWithStorageIsInferredAndNamed) {
         {.text = taken, .expected = {"m: 0"}},
     });
 
-    const std::string both = method("Buffer<u8>", "fn m(x: str) -> str { return x }");
+    const std::string both = method("Vec<u8>", "fn m(x: str) -> str { return x }");
     const std::string no_storage = method("u8", "fn m() -> str from self { return \"\" }");
     const std::string no_receiver =
-        method("Buffer<u8>", "static fn m() -> str from self { return \"\" }");
-    const std::string take_self =
-        method("Buffer<u8>", "take fn m() -> str from self { return \"\" }");
+        method("Vec<u8>", "static fn m() -> str from self { return \"\" }");
+    const std::string take_self = method("Vec<u8>", "take fn m() -> str from self { return \"\" }");
     for (const std::string& wrong : {both, no_storage, no_receiver, take_self}) {
         expect_cases({{.text = wrong, .expected = one("NX0206", 3)}});
     }
@@ -819,8 +811,7 @@ TEST(AnalysisViewHeaders, OriginsAreRecordedForEachSoundHeaderOfEveryModule) {
                   "fn right(h: Held, s: str) -> str { return s }\n"
                   "fn named(h: Held) -> View<u8> from h { return h.bytes }\n"},
          {.path = "other",
-          .text =
-              "pub struct Held { pub bytes: Buffer<u8> }\nfn far(s: str) -> str { return s }\n"}});
+          .text = "pub struct Held { pub bytes: Vec<u8> }\nfn far(s: str) -> str { return s }\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               (std::vector<Reported>{{.code = "NX0206", .module = "main", .line = 2}}));
     std::vector<std::string> found = origins_of(typed);
@@ -834,7 +825,7 @@ TEST(AnalysisViewHeaders, TheMessageOfAnOriginNamesTheChoice) {
     EXPECT_TRUE(two.contains("`first`") && two.contains("`second`") && two.contains("`from`"))
         << two;
     EXPECT_FALSE(two.contains("`n`")) << two;
-    const std::string taken = said("fn f(take b: Buffer<u8>) -> str from b { return \"\" }");
+    const std::string taken = said("fn f(take b: Vec<u8>) -> str from b { return \"\" }");
     EXPECT_TRUE(taken.contains("`b`")) << taken;
 }
 

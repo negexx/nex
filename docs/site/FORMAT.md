@@ -66,7 +66,7 @@ fn main() {
 
 Only these, from `compiler/names/builtins.cpp`; anything else is at best `decided` or `proposed`:
 `bool`, the integer and float types, `void`, `str` (`len`, `bytes()`), `String` (no members), `View<T>` (`len`, `get`),
-`ViewMut<T>` (`len`), `Buffer<T>` (`len`, `get`, `clear`, `try_reserve`, `push_reserved`, `try_push`; no constructor),
+`ViewMut<T>` (`len`), `Vec<T>` (`len`, `get`, `clear`, `reserve`, `push_reserved`, `push`; no constructor),
 `[T; n]` (`len`, `get`), `Option`, `Result`, `AllocError`, `print`, `assert`, `expect.equal`, `expect.error`,
 `std.fs.{File, IoError}` (`File.open`, `close`), indexing and range forms.
 

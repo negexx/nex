@@ -25,13 +25,12 @@ namespace {
 
 namespace ownership = nex::analysis::ownership;
 
-constexpr std::string_view kHelpers{
-    "struct Pair { first: Buffer<u8>, second: Buffer<u8> }\n"
-    "struct Outer { a: Pair, b: Pair }\n"
-    "fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }\n"
-    "fn three(a: Buffer<u8>, b: Buffer<u8>, edit c: Buffer<u8>) { }\n"
-    "fn resize(edit packet: Buffer<u8>, n: usize) { }\n"
-    "fn empty_out(edit packet: Buffer<u8>) -> usize { return 0 }\n"};
+constexpr std::string_view kHelpers{"struct Pair { first: Vec<u8>, second: Vec<u8> }\n"
+                                    "struct Outer { a: Pair, b: Pair }\n"
+                                    "fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }\n"
+                                    "fn three(a: Vec<u8>, b: Vec<u8>, edit c: Vec<u8>) { }\n"
+                                    "fn resize(edit packet: Vec<u8>, n: usize) { }\n"
+                                    "fn empty_out(edit packet: Vec<u8>) -> usize { return 0 }\n"};
 
 // All that a diagnostic says, to compare two lists of them.
 [[nodiscard]] std::vector<std::string> said(const std::vector<nex::Diagnostic>& diagnostics) {
@@ -167,7 +166,7 @@ TEST(OwnershipCorpus, EachErrorIsCountedByItself) {
                  " exchange(p.first, p.first)\n}\n",
          .errors = 2,
          .disjoint_fields = 1},
-        {.text = "fn f(take p: Buffer<u8>) {\n let q = p\n print(p.len)\n}\n",
+        {.text = "fn f(take p: Vec<u8>) {\n let q = p\n print(p.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
         {.text = "fn f(edit p: Pair) { resize(p.first, 0) }\n", .errors = 0, .disjoint_fields = 0},
@@ -209,8 +208,8 @@ TEST(OwnershipCorpus, AReturnFromAnotherEligibleParameterIsConservative) {
 TEST(OwnershipCorpus, ACallThatMayStoreAViewAddsNoCause) {
     constexpr std::string_view kPut{
         "fn put(edit w: ViewMut<View<u8>>, v: View<u8>) { }\n"
-        "fn put_all(edit w: ViewMut<View<u8>>, b: Buffer<u8>) { }\n"
-        "fn f(edit w: ViewMut<View<u8>>, edit p: Pair, take q: Buffer<u8>) {\n "};
+        "fn put_all(edit w: ViewMut<View<u8>>, b: Vec<u8>) { }\n"
+        "fn f(edit w: ViewMut<View<u8>>, edit p: Pair, take q: Vec<u8>) {\n "};
     for (const std::string_view store :
          {"w[0] = p.first[..]", "put(w, p.first[..])", "put(w, p.first)", "put_all(w, p.first)"}) {
         const std::string same = std::format("{}{}\n p.first.clear()\n}}\n", kPut, store);

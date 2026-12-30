@@ -32,7 +32,7 @@ The proposal asks for injected short reads, interrupted calls, partial writes, z
 
 ## fs.read {status=proposed group="Whole files"}
 ```sig
-fn read(path: str, limit: usize) -> Buffer<u8> throws(IoError)
+fn read(path: str, limit: usize) -> Vec<u8> throws(IoError)
 ```
 Reads the whole file at `path` into a new buffer, up to `limit` bytes.
 
@@ -43,7 +43,7 @@ The limit is enforced on the bytes actually read, not on the size the file syste
 - `limit`: the most bytes to accept. It is required.
 
 ### Returns
-An owned `Buffer<u8>` with the contents.
+An owned `Vec<u8>` with the contents.
 
 ### Errors
 `IoError`. How an allocation failure is reported is not specified, since the signature names only `IoError`.
@@ -53,7 +53,7 @@ Allocates the result buffer. The growth strategy is not specified.
 
 ### Example
 ```nex
-fn config(path: str) -> Buffer<u8> throws(IoError) {
+fn config(path: str) -> Vec<u8> throws(IoError) {
     return fs.read(path, 65_536)?
 }
 ```

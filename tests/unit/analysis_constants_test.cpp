@@ -498,8 +498,8 @@ TEST(AnalysisConstants, ADeclarationIsTypedAfterWhatItsLengthsNeed) {
          .code = "NX0401",
          .line = 2},
         // Types that name each other need no more than the lengths of each.
-        {.source = "struct A { x: [u8; 1 + 1], next: Option<Buffer<B>> }\n"
-                   "struct B { y: [u8; a.x.len], prev: Option<Buffer<A>> }\n"
+        {.source = "struct A { x: [u8; 1 + 1], next: Option<Vec<B>> }\n"
+                   "struct B { y: [u8; a.x.len], prev: Option<Vec<A>> }\n"
                    "const a = A { x: [0, 0], next: .none }\n"
                    "fn f(b: B) { let x: [u8; 2] = b.y }\n",
          .code = ""},
@@ -547,7 +547,7 @@ TEST(AnalysisConstants, ACycleThroughALengthIsNX0701) {
         {.source = "const k: usize = f([])\nfn f(a: [u8; k]) -> usize { return 1 }\n",
          .code = "NX0701"},
         // No cycle: a type that a constant names need not hold the length that uses it.
-        {.source = "struct S { a: [u8; n], next: Option<Buffer<S>> }\n"
+        {.source = "struct S { a: [u8; n], next: Option<Vec<S>> }\n"
                    "const n: usize = 2\n"
                    "const s = S { a: [0, 0], next: .none }\n",
          .code = ""},
@@ -606,10 +606,10 @@ void expect_in_every_order(
 // declarations name each other.
 TEST(AnalysisConstants, LengthsDoNotDependOnTheOrderOfDeclarations) {
     expect_in_every_order(
-        {"struct B { y: [u8; a.x.len], prev: Option<Buffer<A>> }",
-         "struct A { x: [u8; c.n], next: Option<Buffer<B>> }",
+        {"struct B { y: [u8; a.x.len], prev: Option<Vec<A>> }",
+         "struct A { x: [u8; c.n], next: Option<Vec<B>> }",
          "const a = A { x: [0, 0], next: .none }", "const c = C { n: 2, b: .none }",
-         "struct C { n: usize, b: Option<Buffer<B>> }"},
+         "struct C { n: usize, b: Option<Vec<B>> }"},
         "fn f(b: B) {\n    let z: [u8; 3] = b.y\n}\n",
         [](std::span<const std::string_view>) { return one_in_main("NX0401", 7); });
 }
@@ -665,10 +665,10 @@ TEST(AnalysisConstants, LengthsThroughAliasesElementsAndDefaults) {
 TEST(AnalysisConstants, ATypeThatIsOnlyMentionedIsNoCycle) {
     const auto clean = [](std::span<const std::string_view>) { return std::vector<Reported>{}; };
     expect_in_every_order(
-        {"struct S { a: [u8; n.len] }", "const n: [Option<Buffer<S>>; 2] = [.none, .none]"},
+        {"struct S { a: [u8; n.len] }", "const n: [Option<Vec<S>>; 2] = [.none, .none]"},
         "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n", clean);
-    expect_in_every_order({"struct S { a: [u8; h.n], next: Option<Buffer<H>> }",
-                           "struct H { n: usize, s: Option<Buffer<S>> }",
+    expect_in_every_order({"struct S { a: [u8; h.n], next: Option<Vec<H>> }",
+                           "struct H { n: usize, s: Option<Vec<S>> }",
                            "const h = H { n: 2, s: .none }"},
                           "fn f(s: S) {\n    let x: [u8; 2] = s.a\n}\n", clean);
     // A field that is given needs no default, whatever the default names.

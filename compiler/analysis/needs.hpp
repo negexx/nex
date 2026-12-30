@@ -125,7 +125,7 @@ private:
         unknown,
         structure,
         enumeration,
-        sequence,     // an array, a view or a Buffer of element
+        sequence,     // an array, a view or a Vec of element
         option,       // of element
         result,       // of element or error
         function,     // a function or method, which a call takes
