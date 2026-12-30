@@ -435,11 +435,6 @@ struct Analysis {
     std::vector<bool> static_results;
     StorageHolders storage;
     bool signatures_rejected{};
-
-    [[nodiscard]] bool says_static(names::SymbolId symbol) const noexcept {
-        return symbol.index < static_results.size() && static_results[symbol.index];
-    }
-
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
     // reported before the step, or the package has no generic use.
     std::vector<Instance> instances;
@@ -451,6 +446,11 @@ struct Analysis {
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;
     std::vector<Diagnostic> diagnostics;  // ordered and limited
 };
+
+// Whether the signature of the function or method says `from static`.
+[[nodiscard]] inline bool says_static(const Analysis& analysis, names::SymbolId symbol) noexcept {
+    return symbol.index < analysis.static_results.size() && analysis.static_results[symbol.index];
+}
 
 inline constexpr std::uint64_t kMatchWorkLimit = 100'000;
 

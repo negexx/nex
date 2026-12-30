@@ -158,7 +158,7 @@ Loans::Loans(const Graph& graph, const Analysis& analysis, const names::Resoluti
 
 bool Loans::says_static() const noexcept {
     const std::optional<names::SymbolId> symbol = graph_.get().symbol;
-    return symbol && analysis_.get().says_static(*symbol);
+    return symbol && analysis::says_static(analysis_.get(), *symbol);
 }
 
 std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,

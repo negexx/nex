@@ -135,6 +135,7 @@ private:
     // right but for them. Records the origin, where there is one.
     void report_several_origins(ModuleId module, const Header& header, TypeId result,
                                 const std::vector<Origin>& origins);
+    void record_static(SymbolId symbol);
     void check_origin(ModuleId module, const Header& header, TypeId result);
     // What `from` may name: what is not taken and may lend, so also what holds a type parameter by
     // value.
@@ -635,6 +636,14 @@ void ViewRules::report_several_origins(ModuleId module, const Header& header, Ty
                               choices));
 }
 
+void ViewRules::record_static(SymbolId symbol) {
+    std::vector<bool>& said = context_.get().result.static_results;
+    if (symbol.index >= said.size()) {
+        said.resize(symbol.index + std::size_t{1});
+    }
+    said[symbol.index] = true;
+}
+
 void ViewRules::check_origin(ModuleId module, const Header& header, TypeId result) {
     const std::optional<TypeRef> type = known_type(module, result);
     const std::optional<FromClause>& from = header.signature->from;
@@ -658,11 +667,7 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
                           "a `ViewMut` result needs an `edit` origin, and static data is never "
                           "edited");
         } else if (header.symbol) {
-            std::vector<bool>& said = context_.get().result.static_results;
-            if (header.symbol->index >= said.size()) {
-                said.resize(header.symbol->index + std::size_t{1});
-            }
-            said[header.symbol->index] = true;
+            record_static(*header.symbol);
         }
         return;
     }

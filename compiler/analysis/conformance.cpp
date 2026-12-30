@@ -325,7 +325,7 @@ struct Lookup {
 
 // Whether the signature says `from static`. A built-in method has none to say it in.
 [[nodiscard]] bool says_static(const Context& context, const Method& method) {
-    return method.symbol && context.result.says_static(*method.symbol);
+    return method.symbol && analysis::says_static(context.result, *method.symbol);
 }
 
 // The signature of an interface method, as a method.
