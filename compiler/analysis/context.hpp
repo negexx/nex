@@ -68,7 +68,7 @@ struct BuiltinShape {
     std::size_t arguments{};
 };
 
-inline constexpr std::array<BuiltinShape, 24> kBuiltinShapes{{
+inline constexpr std::array<BuiltinShape, 25> kBuiltinShapes{{
     {.kind = TypeKind::boolean, .name = "bool", .arguments = 0},
     {.kind = TypeKind::i8, .name = "i8", .arguments = 0},
     {.kind = TypeKind::i16, .name = "i16", .arguments = 0},
@@ -93,6 +93,7 @@ inline constexpr std::array<BuiltinShape, 24> kBuiltinShapes{{
     {.kind = TypeKind::alloc_error, .name = "AllocError", .arguments = 0},
     {.kind = TypeKind::file, .name = "File", .arguments = 0},
     {.kind = TypeKind::io_error, .name = "IoError", .arguments = 0},
+    {.kind = TypeKind::allocator, .name = "Allocator", .arguments = 0},
 }};
 
 // What a Diagnostic is made of if it is kept: a diagnostic of the checker is an error with one

@@ -148,11 +148,12 @@ void expect_modes_agree(const nex::names::BuiltinMember& member) {
 
 }  // namespace
 
-TEST(NamesBuiltins, PreludeTypesAreTheTwentyTwoOfTheAppendixInOrder) {
-    EXPECT_EQ(names_of_home(BuiltinHome::prelude),
-              (Names{"bool", "i8",      "i16",   "i32",    "i64",    "u8",        "u16", "u32",
-                     "u64",  "isize",   "usize", "f32",    "f64",    "void",      "str", "String",
-                     "View", "ViewMut", "Vec",   "Option", "Result", "AllocError"}));
+TEST(NamesBuiltins, PreludeTypesAreTheTwentyThreeInOrder) {
+    EXPECT_EQ(
+        names_of_home(BuiltinHome::prelude),
+        (Names{"bool", "i8",      "i16",   "i32",    "i64",    "u8",         "u16",      "u32",
+               "u64",  "isize",   "usize", "f32",    "f64",    "void",       "str",      "String",
+               "View", "ViewMut", "Vec",   "Option", "Result", "AllocError", "Allocator"}));
 }
 
 TEST(NamesBuiltins, NumericTypesAreTheIntegersAndFloats) {
@@ -175,6 +176,7 @@ TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
               (Lines{"len field usize", "get method Option", "clear method void",
                      "reserve method void AllocError", "push_reserved method void",
                      "push method void AllocError"}));
+    EXPECT_EQ(members_of("Allocator"), (Lines{"heap static Allocator"}));
     EXPECT_EQ(members_of("File"), (Lines{"open static File IoError", "close method void IoError"}));
     EXPECT_EQ(members_of("[T; n]"), (Lines{"len field usize", "get method Option"}));
     EXPECT_EQ(members_of("expect"), (Lines{"error method void", "equal method void"}));
@@ -184,7 +186,7 @@ TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
 
 TEST(NamesBuiltins, NoOtherTypeHasAMemberOrACase) {
     EXPECT_EQ(types_where([](const BuiltinType& type) { return !type.members.empty(); }),
-              (Names{"str", "View", "ViewMut", "Vec", "File", "[T; n]", "expect"}));
+              (Names{"str", "View", "ViewMut", "Vec", "Allocator", "File", "[T; n]", "expect"}));
     EXPECT_EQ(types_where([](const BuiltinType& type) { return !type.cases.empty(); }),
               (Names{"Option", "Result"}));
 }
@@ -217,6 +219,7 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
         {.name = "Vec.reserve", .result = "void", .element = "", .params = {"usize"}},
         {.name = "Vec.push_reserved", .result = "void", .element = "", .params = {"T"}},
         {.name = "Vec.push", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Allocator.heap", .result = "Allocator", .element = "", .params = {}},
         {.name = "File.open", .result = "File", .element = "", .params = {"str"}},
         {.name = "File.close", .result = "void", .element = "", .params = {}},
         {.name = "[T; n].len", .result = "usize", .element = "", .params = {}},
@@ -267,6 +270,7 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
         "Vec.reserve edit read",
         "Vec.push_reserved edit take",
         "Vec.push edit take",
+        "Allocator.heap static",
         "File.open static read",
         "File.close take",
         "[T; n].len -",

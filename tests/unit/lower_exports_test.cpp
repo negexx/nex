@@ -280,6 +280,9 @@ TEST(LowerExports, ATypeThatCDoesNotHave) {
                                     type == "File" ? "import std.fs.{File}\n" : "", type),
                         {parameter(type)});
     }
+    // An allocator has no IR yet, which is said too.
+    expect_rejected("@export(C)\npub fn f(x: Allocator) {}\n",
+                    {parameter("Allocator"), limit("x", "a value of type Allocator")});
     expect_rejected("@export(C)\npub fn f() -> str { return \"a\" }\n",
                     {invalid("str", "a result of type str has no C type, so the function cannot be "
                                     "exported")});

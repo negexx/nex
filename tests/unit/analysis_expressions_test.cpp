@@ -215,6 +215,16 @@ TEST(AnalysisExpressions, PrintTakesTheErrorEnumsOfTheLibrary) {
 }
 
 // No constraint gives a type parameter a printed form.
+// An allocator is opaque: it is copied, and neither printed nor compared (ADR 0050, row 5).
+TEST(AnalysisExpressions, AnAllocatorIsCopiedAndNeitherPrintedNorCompared) {
+    EXPECT_EQ(type_errors("fn f(a: Allocator) {\n    print(a)\n}\n"), one_in_main("NX0401", 2));
+    EXPECT_EQ(type_errors("fn f(a: Allocator) -> bool {\n    return a == a\n}\n"),
+              one_in_main("NX0404", 2));
+    EXPECT_EQ(type_errors("fn g<T: Copy>(x: T) {}\n"
+                          "fn f(a: Allocator) {\n    g(a)\n    g(Allocator.heap())\n}\n"),
+              std::vector<names_fixture::Reported>{});
+}
+
 TEST(AnalysisExpressions, APrintOfAGenericParameterIsNX0404) {
     EXPECT_EQ(type_errors("fn f<T>(x: T) {\n    print(x)\n}\n"), one_in_main("NX0404", 2));
 }

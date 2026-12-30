@@ -67,6 +67,7 @@ enum class TypeKind : std::uint8_t {
     alloc_error,
     file,
     io_error,
+    allocator,
     structure,
     enumeration,
     generic_param,

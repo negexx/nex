@@ -325,6 +325,7 @@ struct Listed {
 
 inline constexpr std::array kPrograms{
     out_of_scope("pass/add_hot_loop.nex", kNotLowered),
+    out_of_scope("pass/allocator_heap.nex", kNotLowered),
     out_of_scope("pass/append_marker.nex", kNotSupported),
     out_of_scope("pass/call_arguments_accepted.nex", kNotSupported),
     built("pass/catch_block_converts_error.nex", catch_block_converts_error),

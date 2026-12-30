@@ -85,6 +85,8 @@ namespace analysis_fixture {
             return "File";
         case io_error:
             return "IoError";
+        case allocator:
+            return "Allocator";
         case structure:
             return "struct";
         case enumeration:

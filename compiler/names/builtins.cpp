@@ -101,6 +101,10 @@ constexpr std::array kVecMembers{
     method("push", "void", Receiver::edit, kElement, kTake, "AllocError"),
 };
 
+constexpr std::array kAllocatorMembers{
+    static_method("heap", "Allocator", {}, {}, {}),
+};
+
 constexpr std::array kFileMembers{
     static_method("open", "File", kStr, kRead, "IoError"),
     method("close", "void", Receiver::take, {}, {}, "IoError"),
@@ -154,6 +158,7 @@ constexpr std::array kTypes{
     prelude_type("Option", {}, kOptionCases),
     prelude_type("Result", {}, kResultCases),
     prelude_type("AllocError"),
+    prelude_type("Allocator", kAllocatorMembers),
     type_in(BuiltinHome::std_fs, "File", kFileMembers),
     type_in(BuiltinHome::std_fs, "IoError"),
     type_in(BuiltinHome::hidden, "[T; n]", kViewMembers),
