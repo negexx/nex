@@ -1,6 +1,6 @@
 # Slice 12: resources and collections
 
-**Status** · Draft, 30 December 2026. Not approved. Nothing is implemented. Mode: critical. Baseline: d4b2b5b. Revised after an independent design review, and again for [ADR 0048](../decisions/0048-vec-operation-names.md).
+**Status** · Draft, 30 December 2026. Not approved. Nothing is implemented. Mode: critical. Baseline: d4b2b5b, now behind `origin/main` (8e14da0, PR #40); the plan starts from the newer commit. Revised after an independent design review, and again for [ADR 0048](../decisions/0048-vec-operation-names.md).
 
 ## Goal
 
@@ -33,6 +33,8 @@ A Nex program can create a growable `Vec`, grow it through a stored allocator, g
 | `fn clone(mem: Allocator) -> Vec<T> throws(AllocError)`, for `Copy` `T` only | Name decided (ADR 0048, was `try_clone`). Signature proposed. The `Copy` limit narrows ruling 37: no `Vec<Vec<u8>>`, array or struct elements yet |
 | `edit fn insert(i: usize, take value: T) throws(AllocError)` | Decided (ADR 0048) |
 | `edit fn remove(i: usize) -> T` | Decided (ADR 0048) |
+| `edit fn extend(values: View<T>) throws(AllocError)`, `T` is `Copy` | Name decided (ADR 0048). Signature proposed, from the [design](../proposals/api/collections/vec.md). Asked for by the owner |
+| `edit fn pop() -> Option<T>` | Proposed, from the design. Asked for by the owner |
 | `fn replace<T>(edit place: T, take fresh: T) -> T`, `T` holds no view | Decided (ADR 0036) |
 | `edit` written at a call argument | Decided (ruling 1). The interim form below is proposed |
 | `drop { }` in a struct | Decided (rulings 17 and 40, ADR 0042) |
@@ -61,7 +63,7 @@ Section 12 also asks for swap, fixed-capacity overflow, `str` conversion and num
 | `static fn str.from_utf8(bytes: View<u8>) -> str throws(Utf8Error)`, from `bytes` | Later. It adds `Utf8Error` and a static method on `str` |
 | `format_into(edit dst: ViewMut<u8>, f"...") -> Option<str> from dst` | Later. It needs `f"..."` literals and `Show`, which [formatting](../proposals/api/text/formatting.md) says are not approved until measured |
 | `swap` | Later. ADR 0036 leaves it a proposal |
-| `Vec`: `capacity`, `copy_of`, `extend`, `extend_reserved`, `reserve_exact`, `pop`, `truncate` | Later. ADR 0048 fixes the names of `copy_of`, `extend` and `reserve_exact` only |
+| `Vec`: `capacity`, `copy_of`, `extend_reserved`, `reserve_exact`, `truncate` | Later. ADR 0048 fixes the names of `copy_of` and `reserve_exact` only |
 | Fixed-capacity containers | Later. Only the trap of a full `push_reserved` is tested |
 | `File` read, write and seek; `String` members | Later. No new file or text signature |
 
@@ -78,6 +80,8 @@ Its own commit, with no behaviour change except the new spelling in messages and
 - The element type of `new` comes from the expected type or through `?`. A bare `var v = Vec.new()` is NX0405.
 - `reserve` leaves the vector unchanged on failure, and returns `AllocError` before any size arithmetic wraps. `push` consumes its value also when it fails. `push_reserved` traps when full.
 - `insert` and `remove` behave as ADR 0048 says: they keep the order, `insert` traps when `i > len` before it allocates and consumes `value` also on `AllocError`, and `remove` traps when `i >= len` and never allocates. Both need exclusive access. For loans, `insert` can store a view as `push` can, and the result of `remove` has the origin of the elements.
+- `extend` reserves `values.len` once, then copies in order. On `AllocError` the vector is unchanged, with no partial append. The source is not consumed, and `b.extend(b[..])` is rejected because the source still borrows `b`. For loans it can store a view as `push` can.
+- `pop` moves the last element into `.some` in constant time, keeps the capacity and never allocates. It is `.none` on an empty vector. A popped element that is not `Copy` can be taken out of the `Option` only with the payload modes of step 5. Until then it can be discarded, which releases it once.
 - The vector stores a private pointer to a provider descriptor. Growth and release use the vector's own provider.
 - The growth schedule is private, and the same in the interpreter and the native code, so the same allocation points exist in both. An element of size zero needs no provider call.
 - The native runtime uses Win32 directly ([ADR 0029](../decisions/0029-native-runtime.md)).
@@ -132,7 +136,7 @@ Counting and failing providers are test code, not Nex API. The interpreter suppl
 Each step is a change of its own with its own plan, review and tests. Steps 2 to 6 each start with the ADR that amends the records they change ([0018](../decisions/0018-move-checking.md), [0024](../decisions/0024-cleanup-plan.md), [0025](../decisions/0025-ir-form-and-interpreter.md), [0028](../decisions/0028-native-code.md)) and assigns the diagnostic codes, for the owner to accept.
 
 1. Rename `Buffer` to `Vec`, `try_reserve` to `reserve` and `try_push` to `push`.
-2. Generic built-in statics, then `Allocator`, `Vec`, `insert` and `remove` through the checker, IR, interpreter, native backend and runtime, with allocation-failure tests and the `payload` and `inspect` programs of `Nex.md`.
+2. Generic built-in statics, then `Allocator`, `Vec`, `insert`, `remove`, `extend` and `pop` through the checker, IR, interpreter, native backend and runtime, with allocation-failure tests and the `payload` and `inspect` programs of `Nex.md`.
 3. Call-site `edit`.
 4. Field moves, then `replace`.
 5. Payload modes.
@@ -151,7 +155,7 @@ None of these is the owner's decision.
 
 | Risk | Handling |
 |---|---|
-| Double release or leak in growth, `insert`, `remove`, partial construction, `replace`, `match take` or `drop` | Interpreter and native tests that fail each allocation point in turn and count every release |
+| Double release or leak in growth, `insert`, `remove`, `extend`, `pop`, partial construction, `replace`, `match take` or `drop` | Interpreter and native tests that fail each allocation point in turn and count every release |
 | A move that the checker accepts and lowering cleans twice | The same event drives moves and cleanup. A test for every accepted form in both |
 | A hook in a value that owns nothing is missed without being seen | Hook tests observe an effect of the block itself |
 | Per-field move state costs checker time and memory | Measure against the slice 8 bounds. No claim without the measurement |
@@ -170,6 +174,8 @@ None of these is the owner's decision.
 - [ ] With two providers, a vector assigned over one of the other, a clone and a nested vector each release through their own provider.
 - [ ] `reserve` beyond addressable capacity returns `AllocError` before any wrap.
 - [ ] `insert` and `remove` work at the first, a middle and the last index, keep the order, trap out of range, and release each owned element exactly once, also when `insert` fails to grow. A live view of the vector rejects both.
+- [ ] `extend` appends a view in order, allocates at most once, leaves the vector unchanged when that fails, and rejects a source that borrows the vector. A non-`Copy` element type is rejected.
+- [ ] `pop` returns the elements last first and `.none` when empty, makes no provider call, and each popped owner is released exactly once. A live view of the vector rejects it.
 - [ ] Every row of the field-move table has a corpus case, and each accepted row a test that counts cleanup.
 - [ ] `match edit` changes a payload, `match take` cleans each payload once, bound or not, and a change of a lent scrutinee is rejected.
 - [ ] `replace` works in check and build on a local, an `edit` parameter, a field, an element and an `Option` slot, and drops nothing itself.
