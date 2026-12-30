@@ -543,16 +543,16 @@ std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound,
     return value ? value->as_unsigned() : std::nullopt;
 }
 
-// ----- get -----
+// ----- Members that copy elements -----
 
-void Walker::require_copy_element(TypeRef receiver, ExprId call) {
+void Walker::require_copy_element(TypeRef receiver, ExprId call, std::string_view name) {
     if (type_table().arity(receiver) == 0) {
         return;
     }
     const TypeRef element = type_table().argument(receiver, 0);
     if (!is_copy(element)) {
         report(kTypeMismatch, span_of(call),
-               std::format("`get` needs a `Copy` element, and `{}` is not", spell(element)));
+               std::format("`{}` needs a `Copy` element, and `{}` is not", name, spell(element)));
     }
 }
 

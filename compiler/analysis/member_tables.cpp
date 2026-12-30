@@ -42,10 +42,26 @@ TypeRef result_type(TypeTable& types, TypeRef success, TypeRef failure) {
                                  .symbol = {}});
 }
 
+TypeRef builtin_type(TypeTable& types, TypeRef receiver, std::string_view name) {
+    const auto element = [&types, receiver] {
+        return types.arity(receiver) == 0 ? types.of(TypeKind::error) : types.argument(receiver, 0);
+    };
+    if (name == "T") {
+        return element();
+    }
+    if (name == "View<T>") {
+        const ListRef list = types.list(std::array{element()});
+        return types.intern(
+            TypeData{.kind = TypeKind::view, .arguments = list, .length = {}, .symbol = {}});
+    }
+    const BuiltinShape* shape = shape_named(name);
+    return types.of(shape == nullptr ? TypeKind::error : shape->kind);
+}
+
 MemberTables::MemberTables(Context& context) : context_{context} {}
 
-// In the built-in table, T is the element of the receiver and a result with an element is made of
-// it.
+// In the built-in table, T is the element of the receiver, View<T> a view of it, and a result with
+// an element is made of it.
 const BuiltinSignature& MemberTables::builtin_signature(TypeRef receiver,
                                                         const names::BuiltinMember& member) {
     const auto [at, added] = signatures_.try_emplace({receiver, member.name});
@@ -55,12 +71,7 @@ const BuiltinSignature& MemberTables::builtin_signature(TypeRef receiver,
     Context& context = context_;
     TypeTable& types = context.result.types;
     const auto named = [&types, receiver](std::string_view name) {
-        if (name == "T") {
-            return types.arity(receiver) == 0 ? types.of(TypeKind::error)
-                                              : types.argument(receiver, 0);
-        }
-        const BuiltinShape* shape = shape_named(name);
-        return types.of(shape == nullptr ? TypeKind::error : shape->kind);
+        return builtin_type(types, receiver, name);
     };
     const BuiltinShape* made = shape_named(member.result);
     TypeRef result{};

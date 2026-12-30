@@ -175,7 +175,7 @@ TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
     EXPECT_EQ(members_of("Vec"),
               (Lines{"len field usize", "get method Option", "clear method void",
                      "reserve method void AllocError", "push_reserved method void",
-                     "push method void AllocError"}));
+                     "push method void AllocError", "new static Vec", "new_in static Vec"}));
     EXPECT_EQ(members_of("Allocator"), (Lines{"heap static Allocator"}));
     EXPECT_EQ(members_of("File"), (Lines{"open static File IoError", "close method void IoError"}));
     EXPECT_EQ(members_of("[T; n]"), (Lines{"len field usize", "get method Option"}));
@@ -219,6 +219,8 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
         {.name = "Vec.reserve", .result = "void", .element = "", .params = {"usize"}},
         {.name = "Vec.push_reserved", .result = "void", .element = "", .params = {"T"}},
         {.name = "Vec.push", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Vec.new", .result = "Vec", .element = "T", .params = {}},
+        {.name = "Vec.new_in", .result = "Vec", .element = "T", .params = {"Allocator"}},
         {.name = "Allocator.heap", .result = "Allocator", .element = "", .params = {}},
         {.name = "File.open", .result = "File", .element = "", .params = {"str"}},
         {.name = "File.close", .result = "void", .element = "", .params = {}},
@@ -270,6 +272,8 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
         "Vec.reserve edit read",
         "Vec.push_reserved edit take",
         "Vec.push edit take",
+        "Vec.new static",
+        "Vec.new_in static read",
         "Allocator.heap static",
         "File.open static read",
         "File.close take",

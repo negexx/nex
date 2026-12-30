@@ -147,7 +147,7 @@ void expect_rule_never_acts(std::string_view label, std::string_view lf_text) {
 }
 
 // How many files of pass/ the corpus has: 53 programs, nine of them directories.
-constexpr std::size_t kPassFiles = 65;
+constexpr std::size_t kPassFiles = 66;
 
 TEST(LexerRecoveryValid, EveryFileOfThePassCorpusLexesTheSameWithAndWithoutTheRule) {
     const std::filesystem::path pass = nex_test::repo_root() / "tests" / "conformance" / "pass";

@@ -381,6 +381,7 @@ inline constexpr std::array kPrograms{
     out_of_scope("pass/type_parameter_from.nex", kNotLowered),
     out_of_scope("pass/unused_values.nex", kNotSupported),
     built("pass/unwrap_result_take.nex", unwrap_result_take),
+    out_of_scope("pass/vec_new.nex", kNotLowered),
     out_of_scope("pass/view_rebound_before_edit.nex", kNotSupported),
     built("pass/viewmut_edit_parameter_passed_on.nex", viewmut_edit_parameter_passed_on),
     built("pass/viewmut_part_as_edit_argument.nex", viewmut_part_as_edit_argument),

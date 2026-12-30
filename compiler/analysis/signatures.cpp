@@ -7,9 +7,11 @@
 #include "analysis/declarations.hpp"
 #include "analysis/member_tables.hpp"
 #include "frontend/syntax.hpp"
+#include "names/builtins.hpp"
 #include "names/resolution.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -17,6 +19,7 @@
 #include <optional>
 #include <set>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -98,6 +101,13 @@ Signatures::of(names::SymbolId declared, bool owner_fixed) {
         return of_nominal(declared);
     }
     const bool is_case = named.kind == SymbolKind::enum_case && named.parent;
+    if (!named.module && named.kind == SymbolKind::method && named.is_static && !owner_fixed) {
+        const Key key{declared, false};
+        if (const auto found = signatures_.find(key); found != signatures_.end()) {
+            return found->second;
+        }
+        return keep(key, made_builtin(named, declared));
+    }
     if (!named.module ||
         (named.kind != SymbolKind::function && named.kind != SymbolKind::method && !is_case)) {
         return std::nullopt;
@@ -146,6 +156,35 @@ std::optional<GenericSignature> Signatures::made_nominal(names::SymbolId nominal
     signature.owner_count = static_cast<std::uint32_t>(count);
     signature.declared_owner = signature.declared;
     signature.declared = context.result.types.list({});
+    return signature;
+}
+
+std::optional<GenericSignature> Signatures::made_builtin(const names::Symbol& named,
+                                                         names::SymbolId declared) {
+    Context& context = context_;
+    TypeTable& types = context.result.types;
+    if (!named.parent) {
+        return std::nullopt;
+    }
+    const std::string_view owner = names::symbol(context.resolution, *named.parent).name;
+    const auto shape = std::ranges::find(kBuiltinShapes, owner, &BuiltinShape::name);
+    const auto member = names::find_builtin_member(owner, named.name);
+    if (shape == kBuiltinShapes.end() || shape->arguments != 1 || !member) {
+        return std::nullopt;
+    }
+    const TypeRef element = types.intern(
+        TypeData{.kind = TypeKind::generic_param, .arguments = {}, .length = {}, .symbol = {}});
+    GenericSignature signature{};
+    signature.symbol = declared;
+    signature.declared_owner = types.list({});
+    signature.declared = types.list(std::array{element});
+    signature.own = {element};
+    signature.index = {0};
+    // No parameter of one mentions the element, so only what is expected fixes it.
+    signature.generic.assign(member->params.size(), false);
+    signature.in_result = true;
+    signature.result_unfixed = true;
+    signature.built_in = true;
     return signature;
 }
 

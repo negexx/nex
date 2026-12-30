@@ -425,7 +425,8 @@ using SpellWork = std::variant<TypeRef, std::string, SpellRest>;
 [[nodiscard]] std::string spelled_name(const names::Resolution& resolution, const TypeData& data,
                                        bool qualified) {
     if (!data.symbol) {
-        return std::string{kind_name(data.kind)};
+        // The one parameter with no declaration is the element of a built-in static.
+        return std::string{data.kind == TypeKind::generic_param ? "T" : kind_name(data.kind)};
     }
     const names::Symbol& named = names::symbol(resolution, *data.symbol);
     if (!qualified || !named.module) {

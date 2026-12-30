@@ -50,6 +50,8 @@ struct GenericSignature {
     bool wraps{};           // the result is no parameter of its own, but puts them into a type
     // Of a constructor or a case: a use of it is one of the struct or enum, its owner.
     bool of_type{};
+    // Of a static of a built-in type: it has no body, so a use of it is no instance.
+    bool built_in{};
     // Of a constructor: its number, which tells its solutions from those for another order of
     // the fields.
     std::uint32_t variant{};
@@ -101,9 +103,9 @@ public:
     Signatures& operator=(Signatures&&) = delete;
     ~Signatures() = default;
 
-    // Of a function, method, struct, enum or enum case; nullopt for one that declares no type
-    // parameters and has no generic owner. owner_fixed: an alias gives the arguments of the owner,
-    // as a receiver does for every method that has one.
+    // Of a function, method, struct, enum, enum case or static of a built-in type; nullopt for one
+    // that declares no type parameters and has no generic owner. owner_fixed: an alias gives the
+    // arguments of the owner, as a receiver does for every method that has one.
     [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
     of(names::SymbolId declared, bool owner_fixed = false);
     // The signature of a struct or enum: its parameters.
@@ -123,6 +125,9 @@ private:
     [[nodiscard]] std::optional<GenericSignature> made(const names::Symbol& named,
                                                        names::SymbolId declared, bool fixed);
     [[nodiscard]] std::optional<GenericSignature> made_nominal(names::SymbolId nominal);
+    // Of a static of a built-in type that has an element: the element is its one parameter.
+    [[nodiscard]] std::optional<GenericSignature> made_builtin(const names::Symbol& named,
+                                                               names::SymbolId declared);
     // Keeps what was made under a key that has nothing yet.
     [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>
     keep(const Key& key, std::optional<GenericSignature> signature);

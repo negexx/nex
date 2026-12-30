@@ -15,6 +15,7 @@ namespace {
 // The types of the parameters, as BuiltinMember describes them.
 using Params = std::span<const std::string_view>;
 
+constexpr std::array<std::string_view, 1> kAllocator{"Allocator"};
 constexpr std::array<std::string_view, 1> kBool{"bool"};
 constexpr std::array<std::string_view, 1> kElement{"T"};
 constexpr std::array<std::string_view, 1> kStr{"str"};
@@ -58,7 +59,8 @@ using Modes = std::span<const AccessMode>;
 // A method whose result has an element: an Option or a View. It reads its receiver.
 [[nodiscard]] constexpr BuiltinMember method_of(std::string_view name, std::string_view result,
                                                 std::string_view element, Params params = {},
-                                                Modes modes = {}) noexcept {
+                                                Modes modes = {},
+                                                bool copy_element = false) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
                          .is_static = false,
@@ -67,18 +69,20 @@ using Modes = std::span<const AccessMode>;
                          .element = element,
                          .params = params,
                          .receiver = Receiver::read,
-                         .modes = modes};
+                         .modes = modes,
+                         .copy_element = copy_element};
 }
 
 [[nodiscard]] constexpr BuiltinMember static_method(std::string_view name, std::string_view result,
                                                     Params params, Modes modes,
-                                                    std::string_view error) noexcept {
+                                                    std::string_view error,
+                                                    std::string_view element = {}) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
                          .is_static = true,
                          .result = result,
                          .error = error,
-                         .element = {},
+                         .element = element,
                          .params = params,
                          .receiver = Receiver::static_fn,
                          .modes = modes};
@@ -88,17 +92,19 @@ constexpr std::array kStrMembers{field("len", "usize"), method_of("bytes", "View
 
 // The members of View<T>, which the array type has too.
 constexpr std::array kViewMembers{field("len", "usize"),
-                                  method_of("get", "Option", "T", kUsize, kRead)};
+                                  method_of("get", "Option", "T", kUsize, kRead, true)};
 
 constexpr std::array kViewMutMembers{field("len", "usize")};
 
 constexpr std::array kVecMembers{
     field("len", "usize"),
-    method_of("get", "Option", "T", kUsize, kRead),
+    method_of("get", "Option", "T", kUsize, kRead, true),
     method("clear", "void", Receiver::edit),
     method("reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
     method("push_reserved", "void", Receiver::edit, kElement, kTake),
     method("push", "void", Receiver::edit, kElement, kTake, "AllocError"),
+    static_method("new", "Vec", {}, {}, {}, "T"),
+    static_method("new_in", "Vec", kAllocator, kRead, {}, "T"),
 };
 
 constexpr std::array kAllocatorMembers{

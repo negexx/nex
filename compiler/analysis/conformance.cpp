@@ -6,6 +6,7 @@
 #include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
+#include "analysis/member_tables.hpp"
 #include "frontend/syntax.hpp"
 #include "names/builtins.hpp"
 #include "names/queries.hpp"
@@ -128,8 +129,7 @@ struct Lookup {
                   .built_in = {}};
 }
 
-// The signature of a built-in member for one receiver type, in the terms of FnTypes. "T" is the
-// element of the receiver, and a result with an element is made of it (see
+// The signature of a built-in member for one receiver type, in the terms of FnTypes (see
 // MemberTables::builtin_signature).
 [[nodiscard]] Method built_in_method(Context& context, TypeRef receiver,
                                      const names::BuiltinMember& member) {
@@ -137,13 +137,8 @@ struct Lookup {
     const auto shape_of = [](std::string_view name) {
         return std::ranges::find(kBuiltinShapes, name, &BuiltinShape::name);
     };
-    const auto named = [&](std::string_view name) {
-        if (name == "T") {
-            return types.arity(receiver) == 0 ? types.of(TypeKind::error)
-                                              : types.argument(receiver, 0);
-        }
-        const auto shape = shape_of(name);
-        return types.of(shape == kBuiltinShapes.end() ? TypeKind::error : shape->kind);
+    const auto named = [&types, receiver](std::string_view name) {
+        return builtin_type(types, receiver, name);
     };
     FnTypes signature{.params = {},
                       .modes = {},
@@ -190,8 +185,8 @@ struct Lookup {
         if (!built_in || !built_in->method) {
             return {.method = std::nullopt, .why = "has a field of that name, not a method"};
         }
-        // A member that gives the element out needs a Copy one (G5).
-        if (built_in->element == "T" && context.result.types.arity(type) != 0 &&
+        // A member that copies an element out needs a Copy one (G5).
+        if (built_in->copy_element && context.result.types.arity(type) != 0 &&
             !(context.walker &&
               context.walker->get().copyable(context.result.types.argument(type, 0)))) {
             return {.method = std::nullopt, .why = "needs an element that is `Copy`"};

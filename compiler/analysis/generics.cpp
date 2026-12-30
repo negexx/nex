@@ -320,7 +320,9 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
         agree_arguments(callee, signature, arguments);
     }
     retype(use.expr, generic_result(inference, callee.result, poisoned));
-    const std::optional<GenericUse> recorded = record_use(use.expr, inference);
+    // A static of a built-in type has no body to instantiate.
+    const std::optional<GenericUse> recorded =
+        signature.built_in ? std::nullopt : record_use(use.expr, inference);
     // What is wrong is reported already where there is a report, so nothing more is compared.
     const bool quiet = context.reports.size() != inference.reports;
     if (recorded && !quiet && !poisoned) {
