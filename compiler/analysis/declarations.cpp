@@ -287,6 +287,11 @@ void declare_enum(Context& context, ModuleId module, EnumId id, Nominals& nomina
             context.declared.payloads.insert_or_assign(*own, std::move(payload));
         }
     }
+    for (const MemberId member : syntax.list(declaration.methods)) {
+        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
+            declare_function(context, module, method->fn, self, *symbol, method->receiver);
+        }
+    }
     nominals.declarations.push_back(
         Nominal{.module = module,
                 .symbol = *symbol,

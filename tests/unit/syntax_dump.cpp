@@ -471,7 +471,7 @@ private:
         field(entry, "pub", declaration.pub ? "true" : "false");
         field(entry, "name", name_at(declaration.name));
         field(entry, "generics", generics_of(declaration.generics));
-        field(entry, "conformance", conformance_of(declaration.conformance));
+        field(entry, "conformance", conformances_of(declaration.conformances));
         members_of(declaration.members, "members", entry);
     }
 
@@ -484,8 +484,11 @@ private:
         field(entry, "pub", declaration.pub ? "true" : "false");
         field(entry, "name", name_at(declaration.name));
         field(entry, "generics", generics_of(declaration.generics));
-        field(entry, "conformance", conformance_of(declaration.conformance));
+        field(entry, "conformance", conformances_of(declaration.conformances));
         cases_of(declaration.cases, entry);
+        if (declaration.methods.count != 0) {
+            members_of(declaration.methods, "methods", entry);
+        }
     }
 
     void describe(nex::InterfaceId id, Entry& entry) const {
@@ -873,9 +876,21 @@ private:
         return out;
     }
 
-    // The conformance of a struct or an enum: its path, or none.
-    [[nodiscard]] std::string conformance_of(const std::optional<nex::Path>& conformance) const {
-        return conformance.has_value() ? names_of(*conformance) : std::string{"none"};
+    // The conformances of a struct or an enum: the path, several in brackets, or none.
+    [[nodiscard]] std::string conformances_of(nex::ConstraintListId handle) const {
+        if (!tree().contains(handle)) {
+            return "<bad list>";
+        }
+        const std::span<const nex::Path> paths = tree().list(handle);
+        if (paths.empty()) {
+            return "none";
+        }
+        std::string out = names_of(paths.front());
+        for (const nex::Path& path : paths.subspan(1)) {
+            out += '+';
+            out += names_of(path);
+        }
+        return out;
     }
 
     // The members of a struct or the methods of an impl: their number on the line and each a child.

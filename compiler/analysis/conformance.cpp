@@ -394,16 +394,18 @@ void declare_one(Context& context, ModuleId module, const Path& path, std::optio
                                       .repeated = false});
 }
 
-// The conformance clause of a struct or an enum, which declares it for all the instances.
+// The conformance clause of a struct or an enum, which declares each for all the instances.
 template <typename Id>
 void declare_clause(Context& context, ModuleId module, SymbolKind kind, Id id,
-                    const std::optional<Path>& conformance) {
-    if (!conformance) {
+                    std::span<const Path> conformances) {
+    if (conformances.empty()) {
         return;
     }
     const auto symbol = context.queries.declared(module, kind, id);
-    declare_one(context, module, *conformance,
-                symbol ? declared_type(context, *symbol) : std::nullopt, false);
+    for (const Path& conformance : conformances) {
+        declare_one(context, module, conformance,
+                    symbol ? declared_type(context, *symbol) : std::nullopt, false);
+    }
 }
 
 // Finds the declarations of one module, in the order of the source.
@@ -413,10 +415,10 @@ void declare_in(Context& context, ModuleId module) {
         const DeclData& data = syntax.decl(syntax.declaration_of(item)).data;
         if (const auto* structure = std::get_if<StructId>(&data)) {
             declare_clause(context, module, SymbolKind::struct_type, *structure,
-                           syntax.struct_decl(*structure).conformance);
+                           syntax.list(syntax.struct_decl(*structure).conformances));
         } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
             declare_clause(context, module, SymbolKind::enum_type, *enumeration,
-                           syntax.enum_decl(*enumeration).conformance);
+                           syntax.list(syntax.enum_decl(*enumeration).conformances));
         } else if (const auto* impl = std::get_if<ImplId>(&data)) {
             const ImplDecl& declaration = syntax.impl_decl(*impl);
             const TypeRef target =

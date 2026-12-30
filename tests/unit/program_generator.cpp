@@ -952,6 +952,10 @@ private:
         use(Prod::conformance);
         out.glue(":");
         type_path(out);
+        while (rng_.get().chance(25)) {
+            out.tok("+");
+            type_path(out);
+        }
     }
 
     void struct_decl(Out& out, Ctx ctx) {
@@ -983,7 +987,24 @@ private:
         if (rng_.get().chance(15)) {
             conformance(out);
         }
-        body(out, ctx, Sym::enum_case, 4);
+        enum_body(out, ctx);
+    }
+
+    // Cases, and after at least one of them, methods.
+    void enum_body(Out& out, Ctx ctx) {
+        out.tok("{");
+        const std::size_t cases = lean(ctx) ? rng_.get().below(2) : rng_.get().below(5);
+        const std::size_t methods = cases == 0 || lean(ctx) ? 0 : rng_.get().below(3);
+        for (std::size_t index = 0; index < cases + methods; ++index) {
+            if (index >= cases && rng_.get().chance(12)) {
+                out.sym(Sym::attributes, ctx);
+            }
+            out.sym(index < cases ? Sym::enum_case : Sym::method_decl, ctx);
+            if (index + 1 < cases + methods || rng_.get().chance(40)) {
+                list_sep(out);
+            }
+        }
+        out.tok("}");
     }
 
     void interface_decl(Out& out, Ctx ctx) {

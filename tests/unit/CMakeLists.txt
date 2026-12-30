@@ -91,6 +91,11 @@ add_executable(lower_exports_test lower_exports_test.cpp)
 target_link_libraries(lower_exports_test PRIVATE nex_lower nex_ir_eval nex_options
     GTest::gtest_main)
 gtest_discover_tests(lower_exports_test PROPERTIES TIMEOUT 60)
+# The methods of an enum body, from names to the lowering (ADR 0039).
+add_executable(enum_methods_test enum_methods_test.cpp)
+target_link_libraries(enum_methods_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(enum_methods_test PROPERTIES TIMEOUT 60)
 # The corpus in the IR. It links nex_cli for the package loader.
 add_executable(lower_corpus_test lower_corpus_test.cpp)
 target_link_libraries(lower_corpus_test PRIVATE nex_lower nex_ir_eval nex_cli

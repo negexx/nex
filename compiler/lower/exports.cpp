@@ -98,10 +98,14 @@ void Lowerer::find_exports() {
                 continue;
             }
             misplaced(marks);
+            std::span<const MemberId> members;
             if (const auto* structure = std::get_if<StructId>(&data)) {
-                for (const MemberId member : syntax.list(syntax.struct_decl(*structure).members)) {
-                    misplaced(export_marks(syntax.list(syntax.member(member).attributes)));
-                }
+                members = syntax.list(syntax.struct_decl(*structure).members);
+            } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
+                members = syntax.list(syntax.enum_decl(*enumeration).methods);
+            }
+            for (const MemberId member : members) {
+                misplaced(export_marks(syntax.list(syntax.member(member).attributes)));
             }
         }
     }

@@ -164,6 +164,10 @@ void Lowerer::declare_item(names::ModuleId module, DeclId id) {
         const StructDecl& declared = syntax.struct_decl(*structure);
         declare_members(module, syntax.list(declared.members) | std::ranges::to<std::vector>(),
                         !syntax.list(declared.generics).empty());
+    } else if (const auto* enumeration = std::get_if<EnumId>(&node.data)) {
+        const EnumDecl& declared = syntax.enum_decl(*enumeration);
+        declare_members(module, syntax.list(declared.methods) | std::ranges::to<std::vector>(),
+                        !syntax.list(declared.generics).empty());
     } else if (const auto* implementation = std::get_if<ImplId>(&node.data)) {
         declare_members(module,
                         syntax.list(syntax.impl_decl(*implementation).methods) |

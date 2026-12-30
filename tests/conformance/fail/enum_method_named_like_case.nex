@@ -1,0 +1,12 @@
+//! expect: NX0303 line 9
+//! covers: rule.enum-methods
+// ADR 0039 (a method of an enum may not have the name of a case).
+
+enum Door {
+    open,
+    closed,
+
+    fn open() -> bool {
+        return true
+    }
+}

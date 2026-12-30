@@ -209,13 +209,14 @@ namespace examples {
                    "pub struct Config<T> {\n    port: u16,\n    retries: u8 = max_retries,\n}"),
         parser_row(Production::enum_decl, module,
                    "enum Lookup {\n    found(UserId),\n    missing,\n    unavailable,\n}"),
-        // The conformance is the `: Closable` of the struct.
-        parser_row(Production::conformance, module, "struct File: Closable { handle: Handle }"),
+        // The conformance is the `: Closable + Debug` of the struct.
+        parser_row(Production::conformance, module,
+                   "struct File: Closable + Debug { handle: Handle }"),
         parser_row(Production::struct_body, module, "struct S { a: u8, b: u8 }"),
         parser_row(Production::struct_member, struct_member,
                    "@a pub take fn close() throws(IoError) {\n        handle.close()?\n    }"),
         parser_row(Production::field, struct_member, "pub count: usize = 0"),
-        parser_row(Production::enum_body, module, "enum E { a, b(u8) }"),
+        parser_row(Production::enum_body, module, "enum E { a, b(u8), pub take fn close() { } }"),
         parser_row(Production::enum_case, enum_case, "found(UserId, u8,)"),
         parser_row(Production::interface_decl, module,
                    "pub interface Closable {\n    take fn close() throws(IoError)\n}"),

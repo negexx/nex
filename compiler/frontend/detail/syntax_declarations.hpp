@@ -334,14 +334,13 @@ struct ImplMethodTag;
 using ImplMethodKind = ListKind<ImplMethodTag, MemberIdCodec>;
 using ImplMethodListId = ListId<ImplMethodKind>;
 
-// [ "pub" ] "struct" IDENT [ generics ] [ ":" path ] "{" ... "}". The conformance is the one
-// interface that the struct declares (reference: conformance = ":" path), or nothing. The span
-// is the declaration node's.
+// [ "pub" ] "struct" IDENT [ generics ] [ ":" path { "+" path } ] "{" ... "}". The conformances
+// are the interfaces that the struct declares, in order. The span is the declaration node's.
 struct StructDecl {
     bool pub{};
     LocalSpan name;
     GenericListId generics;
-    std::optional<Path> conformance;
+    ConstraintListId conformances;
     StructMemberListId members;
 };
 
@@ -382,13 +381,19 @@ using EnumCaseKind = ListKind<EnumCaseTag, EnumCaseCodec>;
 using EnumCaseListId = ListId<EnumCaseKind>;
 using EnumCaseList = LocalList<EnumCaseCodec>;
 
-// [ "pub" ] "enum" IDENT [ generics ] [ ":" path ] "{" ... "}"
+// The methods of an enum, in order. A kind of list of its own, as the members of a struct are.
+struct EnumMethodTag;
+using EnumMethodKind = ListKind<EnumMethodTag, MemberIdCodec>;
+using EnumMethodListId = ListId<EnumMethodKind>;
+
+// [ "pub" ] "enum" IDENT [ generics ] [ ":" path { "+" path } ] "{" cases, then methods "}"
 struct EnumDecl {
     bool pub{};
     LocalSpan name;
     GenericListId generics;
-    std::optional<Path> conformance;
+    ConstraintListId conformances;
     EnumCaseListId cases;
+    EnumMethodListId methods;
 };
 
 // [ receiver_mode ] "fn" fn_sig: a method of an interface, which has no body. It has no FnDecl,

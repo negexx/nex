@@ -393,6 +393,10 @@ void visit_graphs(const SourceMap& map, const names::Package& package,
                 for (const MemberId member : tree.list(tree.struct_decl(*structure).members)) {
                     add_method(member);
                 }
+            } else if (const auto* enumeration = std::get_if<EnumId>(&node.data)) {
+                for (const MemberId member : tree.list(tree.enum_decl(*enumeration).methods)) {
+                    add_method(member);
+                }
             } else if (const auto* implementation = std::get_if<ImplId>(&node.data)) {
                 for (const MemberId member : tree.list(tree.impl_decl(*implementation).methods)) {
                     add_method(member);
