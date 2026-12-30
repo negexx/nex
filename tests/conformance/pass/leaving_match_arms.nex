@@ -1,0 +1,26 @@
+//! expect: ok
+//! covers: rule.leaving-arms
+// ADR 0039 (an arm of a value match whose block returns or throws adds no type).
+
+enum Sample {
+    value(u8),
+    empty,
+    broken,
+}
+
+enum SampleError {
+    broken,
+}
+
+fn read(sample: Sample) -> u8 throws(SampleError) {
+    let byte = match sample {
+        .value(found) => found,
+        .empty => {
+            return 0
+        },
+        .broken => {
+            throw SampleError.broken
+        },
+    }
+    return byte
+}

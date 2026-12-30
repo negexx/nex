@@ -35,6 +35,15 @@ struct Part {
 struct Matrix {
     std::vector<std::uint32_t> rows;
     bool covered{};
+    std::optional<std::uint32_t> from{};  // the decision that leads to it; none for the first
+};
+
+// How a matrix was split off: the case that its first columns are the payload of, or that no row
+// names, and the decision before. The first of these columns is the column that was split.
+struct Decision {
+    std::optional<std::uint32_t> parent;
+    std::optional<std::uint32_t> constructor;  // none for any value
+    std::uint32_t arity{};                     // the columns that the case added
 };
 
 // The rows of a matrix in the order of their arms, each with its arm. None follows one that covers
@@ -50,7 +59,7 @@ public:
     Search(std::vector<PatternShape> shapes, std::uint64_t limit)
         : shapes_{std::move(shapes)}, limit_{limit} {}
 
-    [[nodiscard]] Coverage run(const std::vector<std::uint32_t>& arms);
+    [[nodiscard]] Covered run(const std::vector<std::uint32_t>& arms);
     [[nodiscard]] std::optional<std::vector<bool>> reach(const std::vector<std::uint32_t>& arms);
 
 private:
@@ -77,9 +86,15 @@ private:
     [[nodiscard]] Row tail(std::uint32_t row);
     [[nodiscard]] Row payload(std::uint32_t owner, std::uint32_t at, Row next);
     [[nodiscard]] Row wildcards(std::uint32_t count, Row next);
-    // Puts the matrices that the rows of a matrix are split into on the stack; false past the
-    // limit.
-    [[nodiscard]] bool split(const std::vector<std::uint32_t>& rows);
+    // Puts the matrices that a matrix is split into on the stack; false past the limit.
+    [[nodiscard]] bool split(const Matrix& matrix);
+    // The first case of the enum of the first column that no row names; nullopt where no row names
+    // one.
+    [[nodiscard]] std::optional<std::uint32_t>
+    unnamed_case(const std::vector<std::uint32_t>& rows) const;
+    // A value for a matrix with no row: any value in each of its columns, taken back through the
+    // decisions that lead to it.
+    [[nodiscard]] std::vector<Witness> witness(std::optional<std::uint32_t> from) const;
     // The payload values of each case of the enum of the first column, where there is a row for
     // every case; else empty.
     [[nodiscard]] std::vector<std::optional<std::uint32_t>>
@@ -112,6 +127,7 @@ private:
     std::vector<std::uint32_t> wild_at_;  // by shape: its payload from here on names no case
     std::vector<Part> parts_;
     std::vector<Matrix> stack_;
+    std::vector<Decision> decisions_;
     std::uint64_t limit_;
     std::uint64_t units_{};
 };
@@ -171,7 +187,7 @@ std::vector<Row> Search::arm_rows(const std::vector<std::uint32_t>& arms) {
     return rows;
 }
 
-Coverage Search::run(const std::vector<std::uint32_t>& arms) {
+Covered Search::run(const std::vector<std::uint32_t>& arms) {
     Matrix first;
     first.rows.reserve(arms.size());
     for (const Row row : arm_rows(arms)) {
@@ -186,13 +202,65 @@ Coverage Search::run(const std::vector<std::uint32_t>& arms) {
             continue;
         }
         if (matrix.rows.empty()) {
-            return Coverage::missing;
+            return {.coverage = Coverage::missing, .missing = witness(matrix.from)};
         }
-        if (!split(matrix.rows)) {
-            return Coverage::over_limit;
+        if (!split(matrix)) {
+            return {.coverage = Coverage::over_limit, .missing = {}};
         }
     }
-    return Coverage::complete;
+    return {.coverage = Coverage::complete, .missing = {}};
+}
+
+std::optional<std::uint32_t> Search::unnamed_case(const std::vector<std::uint32_t>& rows) const {
+    std::vector<std::uint32_t> named;
+    std::uint32_t total = 0;
+    for (const std::uint32_t row : rows) {
+        const std::optional<std::uint32_t> shape = head(row);
+        if (!shape) {
+            continue;
+        }
+        if (const std::optional<std::uint32_t> constructor = shapes_[*shape].constructor) {
+            named.push_back(*constructor);
+            total = shapes_[*shape].constructors;
+        }
+    }
+    std::ranges::sort(named);
+    std::uint32_t first = 0;
+    for (const std::uint32_t constructor : named) {
+        if (constructor > first) {
+            break;
+        }
+        first = constructor + 1;
+    }
+    return first < total ? std::optional{first} : std::nullopt;
+}
+
+std::vector<Witness> Search::witness(std::optional<std::uint32_t> from) const {
+    std::vector<Witness> nodes;
+    std::vector<std::uint32_t> columns;  // the first column last
+    const auto add = [&nodes](Witness node) {
+        nodes.push_back(std::move(node));
+        return static_cast<std::uint32_t>(nodes.size() - 1);
+    };
+    while (from) {
+        const Decision& made = decisions_[*from];
+        Witness node{.constructor = made.constructor, .payload = {}};
+        node.payload.reserve(made.arity);
+        for (std::uint32_t at = 0; at < made.arity; ++at) {
+            if (columns.empty()) {
+                node.payload.push_back(add(Witness{}));
+            } else {
+                node.payload.push_back(columns.back());
+                columns.pop_back();
+            }
+        }
+        columns.push_back(add(std::move(node)));
+        from = made.parent;
+    }
+    if (nodes.empty()) {
+        nodes.emplace_back();
+    }
+    return nodes;
 }
 
 // The first row of a matrix is reached where it names no case from there on, and where it is alone.
@@ -335,7 +403,8 @@ bool Search::place_wildcard(std::vector<Matrix>& into, std::vector<std::size_t>&
 // Else a case is missing, and only the rows with a wildcard there can cover it. The rows that name
 // a case go first: they alone can cover a matrix, which then takes no wildcard, whatever the order
 // of the arms.
-bool Search::split(const std::vector<std::uint32_t>& rows) {
+bool Search::split(const Matrix& matrix) {
+    const std::vector<std::uint32_t>& rows = matrix.rows;
     const std::vector<std::optional<std::uint32_t>> arity = arities(rows);
     std::vector<Matrix> split_into(arity.empty() ? 1 : arity.size());
     std::vector<std::uint32_t> unnamed;
@@ -357,7 +426,18 @@ bool Search::split(const std::vector<std::uint32_t>& rows) {
             return false;
         }
     }
-    for (Matrix& each : split_into | std::views::reverse) {
+    for (std::size_t at = split_into.size(); at-- > 0;) {
+        Matrix& each = split_into[at];
+        if (!each.covered) {
+            const auto position = static_cast<std::uint32_t>(at);
+            each.from = static_cast<std::uint32_t>(decisions_.size());
+            decisions_.push_back(
+                arity.empty()
+                    ? Decision{.parent = matrix.from, .constructor = unnamed_case(rows), .arity = 0}
+                    : Decision{.parent = matrix.from,
+                               .constructor = position,
+                               .arity = arity[at].value_or(0)});
+        }
         stack_.push_back(std::move(each));
     }
     return true;
@@ -365,8 +445,8 @@ bool Search::split(const std::vector<std::uint32_t>& rows) {
 
 }  // namespace
 
-Coverage coverage(std::vector<PatternShape> shapes, const std::vector<std::uint32_t>& arms,
-                  std::uint64_t limit) {
+Covered coverage(std::vector<PatternShape> shapes, const std::vector<std::uint32_t>& arms,
+                 std::uint64_t limit) {
     return Search{std::move(shapes), limit}.run(arms);
 }
 

@@ -443,8 +443,16 @@ void Walker::match_shape(Shape& shape, ExprRef at, const Match& match) {
             shape.waits = match.scrutinee;
         }
     }
-    for (const Arm arm : tree(context, at.module).list(match.arms)) {
-        shape.parts.push_back(ExprRef{.module = at.module, .expr = arm.body});
+    // A block gives no type where another arm gives one, and whether it leaves is not known yet.
+    const SyntaxTree& syntax_tree = tree(context, at.module);
+    const auto is_block = [&syntax_tree](Arm arm) {
+        return std::holds_alternative<BlockExpr>(syntax_tree.expr(arm.body).data);
+    };
+    const bool blocks_alone = std::ranges::all_of(syntax_tree.list(match.arms), is_block);
+    for (const Arm arm : syntax_tree.list(match.arms)) {
+        if (blocks_alone || !is_block(arm)) {
+            shape.parts.push_back(ExprRef{.module = at.module, .expr = arm.body});
+        }
     }
     shape.passes_array = true;
 }

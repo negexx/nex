@@ -732,7 +732,9 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
         fill_elements(part, *array, type, holed, parts);
     } else if (const auto* match = std::get_if<Match>(&data)) {
         for (const Arm arm : syntax().list(match->arms)) {
-            add_part(parts, part, holed, arm.body, type, part.site);
+            if (!leaves(arm.body)) {
+                add_part(parts, part, holed, arm.body, type, part.site);
+            }
         }
     } else if (const auto* index = std::get_if<Index>(&data)) {
         fill_indexed(part, *index, type, holed, parts);

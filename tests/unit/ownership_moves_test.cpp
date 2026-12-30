@@ -245,6 +245,41 @@ fn read_after_last_use(edit packet: Buffer<u8>) {
     }
 }
 
+TEST(OwnershipMoves, AValueMovedOnlyInALeavingArmStaysUsable) {
+    const std::vector<Program> programs{
+        {.name = "return", .text = R"(fn f(take a: Buffer<u8>, o: Option<u8>) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            return },
+    }
+    peek(a)
+})"},
+        {.name = "throw", .text = R"(fn f(take a: Buffer<u8>, o: Option<u8>) throws(DecodeError) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            throw DecodeError.truncated },
+    }
+    peek(a)
+})"},
+        {.name = "a dead arm inside", .text = R"(fn f(take a: Buffer<u8>, o: Option<u8>) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            match o {
+                _ => { return },
+                .none => {},
+            } },
+    }
+    peek(a)
+})"},
+    };
+    for (const auto& [name, text] : programs) {
+        EXPECT_EQ(found_in(text), Founds{}) << name;
+    }
+}
+
 TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
     const std::vector<Rejected> programs{
         {.name = "Copy types",
