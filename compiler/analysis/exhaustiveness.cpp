@@ -35,7 +35,7 @@ struct Part {
 struct Matrix {
     std::vector<std::uint32_t> rows;
     bool covered{};
-    std::optional<std::uint32_t> from{};  // the decision that leads to it; none for the first
+    std::optional<std::uint32_t> from;  // the decision that leads to it; none for the first
 };
 
 // How a matrix was split off: the case that its first columns are the payload of, or that no row

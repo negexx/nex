@@ -851,6 +851,8 @@ private:
 
     // Matches (patterns.cpp).
     void expression(const ExprWork& work, const Match& match);
+    [[nodiscard]] bool starts_arms(const ExprWork& work, std::span<const ArrayElement> bodies);
+    void join_arms(const ExprWork& work, std::span<const ArrayElement> arms, TypeRef type);
     void expression(const ExprWork& work, const BlockExpr& block);
     // Whether an arm is a block that cannot complete, which adds no type. The block is typed.
     [[nodiscard]] bool leaves(ExprId body);
@@ -900,7 +902,7 @@ private:
     [[nodiscard]] TypeRef propagated_type(ExprId expr, ExprId operand);
     // The `from` case of the error type that takes exactly the failure, or none.
     [[nodiscard]] std::optional<names::SymbolId> from_case(TypeRef error, TypeRef failure);
-    void report_failure(Span at, TypeRef failure);
+    void report_failure(Span at, TypeRef error, TypeRef failure);
     [[nodiscard]] std::pair<TypeRef, TypeRef> caught_types(ExprId caught);
     // Records the type of the |name| of a catch.
     void bind_error(ExprId expr, TypeRef type);

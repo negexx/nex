@@ -141,18 +141,23 @@ std::optional<TypeRef> Walker::wrong_arm_type(std::span<const ArrayElement> bodi
     return common;
 }
 
+namespace {
+
+[[nodiscard]] ExprWork at_step(const ExprWork& work, std::uint32_t step) {
+    return ExprWork{.expr = work.expr,
+                    .step = step,
+                    .expected = work.expected,
+                    .site = work.site,
+                    .returned = work.returned};
+}
+
+}  // namespace
+
 // The steps: 1 types the patterns, 4 follows the block arms where nothing is expected, since only
 // a typed block says whether it leaves, 2 follows the arm that leads, and 3 checks every arm. An
 // array of any length is not the type of a match: the arms give it, and it is asked of the one that
 // leads.
 void Walker::expression(const ExprWork& work, const Match& match) {
-    const auto at_step = [&work](std::uint32_t step) {
-        return ExprWork{.expr = work.expr,
-                        .step = step,
-                        .expected = work.expected,
-                        .site = work.site,
-                        .returned = work.returned};
-    };
     if (work.step == 0) {
         resume(work);
         push(match.scrutinee);
@@ -160,54 +165,25 @@ void Walker::expression(const ExprWork& work, const Match& match) {
     }
     const bool given = work.expected && !is_open(*work.expected);
     const std::vector<ArrayElement> bodies = bodies_of(syntax(), match);
-    if (work.step == 1) {
-        bind_patterns(work.expr);
-        if (bodies.empty()) {
-            set_type(work.expr, given ? *work.expected : of(TypeKind::void_type));
-            return;
-        }
-        if (given) {
-            work_.emplace_back(at_step(3));
-            push_arms(bodies, *work.expected, work.site, work.returned);
-            return;
-        }
-        std::vector<ExprId> values;
-        values.reserve(bodies.size());
-        for (const ArrayElement body : bodies) {
-            values.push_back(body.value);
-        }
-        if (awaits_sources(Work{work}, values)) {
-            return;
-        }
-        const auto is_block = [this](ArrayElement body) {
-            return std::holds_alternative<BlockExpr>(syntax().expr(body.value).data);
-        };
-        if (std::ranges::any_of(bodies, is_block)) {
-            work_.emplace_back(at_step(4));
-            for (const ArrayElement body : bodies | std::views::reverse) {
-                if (is_block(body)) {
-                    push(body.value, std::nullopt, ViewSite::none);
-                }
-            }
-            return;
-        }
+    if (work.step == 1 && starts_arms(work, bodies)) {
+        return;
     }
     // Every block arm is typed by now.
     const std::vector<ArrayElement> staying = staying_arms(bodies);
     const std::span<const ArrayElement> arms = staying.empty() ? bodies : staying;
     if (work.step == 1 || work.step == 4) {
         if (const std::optional<ExprId> lead = lead_arm(arms)) {
-            work_.emplace_back(at_step(2));
+            work_.emplace_back(at_step(work, 2));
             push(*lead, work.expected, work.site, work.returned);
             return;
         }
-        work_.emplace_back(at_step(3));
+        work_.emplace_back(at_step(work, 3));
         push_arms(bodies, literal_element(arms), work.site, work.returned);
         return;
     }
     const TypeRef type = given ? *work.expected : arm_type(work, arms);
     if (work.step == 2) {
-        work_.emplace_back(at_step(3));
+        work_.emplace_back(at_step(work, 3));
         push_arms(bodies, type, work.site, work.returned);  // the one that leads is typed already
         return;
     }
@@ -217,6 +193,47 @@ void Walker::expression(const ExprWork& work, const Match& match) {
             return;
         }
     }
+    join_arms(work, arms, type);
+}
+
+// Step 1. True where there is nothing more to do now: no arm, or the arms or their blocks are
+// waited for. False where the arm that leads can be chosen at once.
+bool Walker::starts_arms(const ExprWork& work, std::span<const ArrayElement> bodies) {
+    const bool given = work.expected && !is_open(*work.expected);
+    bind_patterns(work.expr);
+    if (bodies.empty()) {
+        set_type(work.expr, given ? *work.expected : of(TypeKind::void_type));
+        return true;
+    }
+    if (given) {
+        work_.emplace_back(at_step(work, 3));
+        push_arms(bodies, *work.expected, work.site, work.returned);
+        return true;
+    }
+    std::vector<ExprId> values;
+    values.reserve(bodies.size());
+    for (const ArrayElement body : bodies) {
+        values.push_back(body.value);
+    }
+    if (awaits_sources(Work{work}, values)) {
+        return true;
+    }
+    const auto is_block = [this](ArrayElement body) {
+        return std::holds_alternative<BlockExpr>(syntax().expr(body.value).data);
+    };
+    if (std::ranges::none_of(bodies, is_block)) {
+        return false;
+    }
+    work_.emplace_back(at_step(work, 4));
+    for (const ArrayElement body : bodies | std::views::reverse) {
+        if (is_block(body)) {
+            push(body.value, std::nullopt, ViewSite::none);
+        }
+    }
+    return true;
+}
+
+void Walker::join_arms(const ExprWork& work, std::span<const ArrayElement> arms, TypeRef type) {
     TypeRef joined = type;
     std::optional<Agreement> agreed = agreement_of(type);
     const bool later = may_view_later(type, work.site);
@@ -299,7 +316,7 @@ void Walker::bind_patterns(ExprId expr) {
 }
 
 NamedCase Walker::case_at(TypeRef type, std::uint32_t position) {
-    Context& context = context_;
+    const Context& context = context_;
     const TypeKind kind = kind_of(type);
     if (kind == TypeKind::option || kind == TypeKind::result) {
         const std::string_view name =

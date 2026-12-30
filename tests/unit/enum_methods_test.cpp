@@ -3,16 +3,17 @@
 #include "analysis/analysis.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "lower_fixture.hpp"
 #include "names/render.hpp"
-#include "names/resolution.hpp"
 #include "names_fixture.hpp"
-#include "support/diagnostic.hpp"
 
 #include <gtest/gtest.h>
 
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace {

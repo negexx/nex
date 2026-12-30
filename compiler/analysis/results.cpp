@@ -161,7 +161,7 @@ TypeRef Walker::propagated_type(ExprId expr, ExprId operand) {
                                                     .builtin_member = {},
                                                     .type = {}});
         } else {
-            report_failure(mark, failure);
+            report_failure(mark, *body_.propagated, failure);
         }
     }
     return success;
@@ -176,8 +176,7 @@ std::optional<names::SymbolId> Walker::from_case(TypeRef error, TypeRef failure)
     return context.declared.from_cases.find(std::array{owner->index, failure.index});
 }
 
-void Walker::report_failure(Span at, TypeRef failure) {
-    const TypeRef error = *body_.propagated;
+void Walker::report_failure(Span at, TypeRef error, TypeRef failure) {
     std::string message = std::format("the error is `{}`, and the function returns `{}`",
                                       spell(failure), spell(error));
     // Only an enum can be given a case, and only a case can be thrown.

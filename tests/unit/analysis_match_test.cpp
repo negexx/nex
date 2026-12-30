@@ -844,6 +844,7 @@ TEST(AnalysisMatch, ALeavingArmLetsAViewBeReturned) {
 [[nodiscard]] std::vector<std::string> messages_of(std::string_view program) {
     const Typed typed = checked_main(std::string{program});
     std::vector<std::string> found;
+    found.reserve(typed.analysis.diagnostics.size());
     for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
         found.push_back(diagnostic.message);
     }
