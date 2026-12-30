@@ -61,6 +61,8 @@ target_link_libraries(c_header_test PRIVATE nex_ir)
 nex_add_unit_test(ir_layout_test ir_layout_test.cpp)
 target_link_libraries(ir_layout_test PRIVATE nex_ir)
 # The test interpreter (tests/ir/). A run that did not stop would run past the timeout.
+nex_add_unit_test(vec_growth_test vec_growth_test.cpp)
+target_include_directories(vec_growth_test PRIVATE "${PROJECT_SOURCE_DIR}")
 add_executable(ir_eval_test ir_eval_test.cpp)
 target_link_libraries(ir_eval_test PRIVATE nex_ir_eval nex_options GTest::gtest_main)
 gtest_discover_tests(ir_eval_test PROPERTIES TIMEOUT 60)

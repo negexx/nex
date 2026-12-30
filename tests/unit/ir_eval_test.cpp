@@ -10,6 +10,7 @@
 #include <array>
 #include <cstdint>
 #include <format>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -1754,6 +1755,206 @@ TEST(IrEval, ABlockHasTheStrideAndAlignmentOfTheLayout) {
 TEST(IrEval, AVecOfSizeZeroRecordsNoBlock) {
     const auto empty = [](Body& body) { return body.b.array(body.u8, 0); };
     EXPECT_EQ(reserve_and_drop(empty), (Lines{"called m.f", "cleaned 0 Vec"}));
+}
+
+// ----- The operations of a Vec (ADR 0050, rows 15 to 21) -----
+
+using MakeType = std::function<TypeId(Body&)>;
+
+TypeId byte_type(Body& body) { return body.u8; }
+
+TypeId file_type(Body& body) { return body.file; }
+
+TypeId size_type(Body& body) { return body.usize; }
+
+TypeId allocator_type(Body& body) { return body.b.type(TypeKind::allocator); }
+
+TypeId view_type(Body& body) { return body.b.view(body.u8); }
+
+TypeId done_type(Body& body) { return body.done; }
+
+TypeId cloned_type(Body& body) {
+    return body.b.enumeration("Result<Vec<u8>, IoError>",
+                              {{.name = "ok", .payloads = {body.b.vec(body.u8)}},
+                               {.name = "err", .payloads = {body.error}}});
+}
+
+TypeId popped_type(Body& body) {
+    return body.b.enumeration(
+        "Option<u8>", {{.name = "some", .payloads = {body.u8}}, {.name = "none", .payloads = {}}});
+}
+
+struct Passed {
+    MakeType type;
+    Value value;
+};
+
+// One built-in on a Vec that the caller keeps. The result of the built-in is that of the function.
+OnVec operate(const MakeType& element, Value vec, Builtin builtin, std::vector<Passed> passed,
+              const MakeType& result = {}, const Script& script = {}) {
+    Body body;
+    const SlotId held = body.parameter(body.b.reference(body.b.vec(element(body))), "held");
+    const std::shared_ptr<eval::Storage> storage = eval::store(std::move(vec));
+    std::vector<SlotId> arguments{held};
+    std::vector<Value> values{eval::reference_to(storage)};
+    for (Passed& one : passed) {
+        arguments.push_back(body.parameter(one.type(body)));
+        values.push_back(std::move(one.value));
+    }
+    std::optional<Place> dst;
+    if (result) {
+        dst = at(body.result(result(body)));
+    }
+    body.emit(CallBuiltin{.dst = dst, .builtin = builtin, .arguments = arguments});
+    Outcome outcome = body.run(std::move(values), script);
+    return {.vec = storage, .outcome = std::move(outcome)};
+}
+
+Value byte_vec(std::uint32_t resource, const std::vector<std::uint64_t>& of,
+               std::uint64_t spare = 0, std::uint32_t provider = 0) {
+    std::vector<Value> elements;
+    for (const std::uint64_t byte : of) {
+        elements.push_back(plus(byte));
+    }
+    Value made = eval::vec(resource, std::move(elements), spare);
+    std::get<eval::FakeVec>(made.data).provider = provider;
+    return made;
+}
+
+Value some(Value value) { return eval::chosen(kOptionSome, {std::move(value)}); }
+
+TEST(IrEval, AGrowthTakesTwiceTheCapacity) {
+    const OnVec ran = operate(byte_type, byte_vec(0, {1, 2, 3}), Builtin::vec_push,
+                              {{.type = byte_type, .value = plus(4)}}, done_type);
+    EXPECT_EQ(result_of(ran), done_result()) << summary(ran.outcome);
+    EXPECT_EQ(ran.vec->value, byte_vec(0, {1, 2, 3, 4}, 2));
+    EXPECT_EQ(lines(ran.outcome), (Lines{"called m.f", "allocated 1 provider 0 size 6 align 1",
+                                         "released 0 provider 0 size 3 align 1"}));
+}
+
+// No request is made for elements of size zero, so none can fail, and the capacity is counted to
+// the largest usize.
+TEST(IrEval, AVecOfSizeZeroAsksForNothing) {
+    const auto empty = [](Body& body) { return body.b.array(body.u8, 0); };
+    constexpr std::uint64_t most = 18446744073709551615U;
+    const OnVec grown = operate(empty, eval::vec(0), Builtin::vec_reserve,
+                                {{.type = size_type, .value = plus(most)}}, done_type,
+                                {.failing_allocations = {0}});
+    EXPECT_EQ(result_of(grown), done_result()) << summary(grown.outcome);
+    EXPECT_EQ(grown.vec->value, eval::vec(0, {}, most));
+    EXPECT_EQ(lines(grown.outcome), Lines{"called m.f"});
+
+    const OnVec past = operate(empty, eval::vec(0, {eval::parts({})}), Builtin::vec_reserve,
+                               {{.type = size_type, .value = plus(most)}}, done_type);
+    EXPECT_EQ(result_of(past), failed_result()) << summary(past.outcome);
+    EXPECT_EQ(past.vec->value, eval::vec(0, {eval::parts({})}));
+}
+
+TEST(IrEval, AllocatorsAreTheOnesGiven) {
+    const OnVec asked =
+        operate(byte_type, byte_vec(0, {}, 0, 3), Builtin::vec_allocator, {}, allocator_type);
+    EXPECT_EQ(result_of(asked), eval::allocator(3)) << summary(asked.outcome);
+
+    Body body;
+    const SlotId heap = body.slot(allocator_type(body));
+    const SlotId made = body.result(body.b.vec(body.u8));
+    body.emit(CallBuiltin{.dst = at(heap), .builtin = Builtin::allocator_heap, .arguments = {}});
+    body.emit(CallBuiltin{.dst = at(made), .builtin = Builtin::vec_new, .arguments = {heap}});
+    const Outcome outcome = body.run();
+    const auto* value = std::get_if<Value>(&outcome.end);
+    ASSERT_NE(value, nullptr) << summary(outcome);
+    EXPECT_EQ(*value, byte_vec(0, {}));
+    EXPECT_EQ(lines(outcome), Lines{"called m.f"});
+}
+
+// Exactly the length, through the allocator that is given, and nothing for an empty one.
+TEST(IrEval, ACloneHasTheLengthAndTheGivenAllocator) {
+    const auto clone = [](Value of, const Script& script = {}) {
+        return operate(byte_type, std::move(of), Builtin::vec_clone,
+                       {{.type = allocator_type, .value = eval::allocator(2)}}, cloned_type,
+                       script);
+    };
+    const OnVec copied = clone(byte_vec(0, {7, 8}, 3));
+    EXPECT_EQ(result_of(copied), eval::chosen(kResultOk, {byte_vec(1, {7, 8}, 0, 2)}))
+        << summary(copied.outcome);
+    EXPECT_EQ(copied.vec->value, byte_vec(0, {7, 8}, 3));
+    EXPECT_EQ(lines(copied.outcome),
+              (Lines{"called m.f", "allocated 1 provider 2 size 2 align 1"}));
+
+    const OnVec nothing = clone(byte_vec(0, {}, 3), {.failing_allocations = {0}});
+    EXPECT_EQ(result_of(nothing), eval::chosen(kResultOk, {byte_vec(1, {}, 0, 2)}));
+    EXPECT_EQ(lines(nothing.outcome), Lines{"called m.f"});
+
+    const OnVec failed = clone(byte_vec(0, {7}), {.failing_allocations = {0}});
+    EXPECT_EQ(result_of(failed), failed_result()) << summary(failed.outcome);
+    EXPECT_EQ(failed.vec->value, byte_vec(0, {7}));
+    EXPECT_EQ(lines(failed.outcome), Lines{"called m.f"});
+}
+
+TEST(IrEval, AnInsertPutsTheValueAtTheIndex) {
+    const auto insert = [](std::uint64_t index, const Script& script = {}) {
+        return operate(
+            file_type, eval::vec(0, {file(1, "a"), file(2, "b")}), Builtin::vec_insert,
+            {{.type = size_type, .value = plus(index)}, {.type = file_type, .value = file(3, "c")}},
+            done_type, script);
+    };
+    const std::vector<std::vector<Value>> at{
+        {file(3, "c"), file(1, "a"), file(2, "b")},
+        {file(1, "a"), file(3, "c"), file(2, "b")},
+        {file(1, "a"), file(2, "b"), file(3, "c")},
+    };
+    for (std::uint64_t index = 0; index < 3; ++index) {
+        const OnVec ran = insert(index);
+        EXPECT_EQ(result_of(ran), done_result()) << summary(ran.outcome);
+        EXPECT_EQ(ran.vec->value, eval::vec(0, at[index], 1)) << index;
+    }
+    const OnVec failed = insert(1, {.failing_allocations = {0}});
+    EXPECT_EQ(result_of(failed), failed_result()) << summary(failed.outcome);
+    EXPECT_EQ(lines(failed.outcome), (Lines{"called m.f", "cleaned 3 c"}));
+    EXPECT_EQ(failed.vec->value, eval::vec(0, {file(1, "a"), file(2, "b")}));
+    // Past the length it traps before it asks for memory.
+    const OnVec past = insert(3);
+    EXPECT_EQ(summary(past.outcome), "trap index");
+    EXPECT_EQ(lines(past.outcome), Lines{"called m.f"});
+}
+
+TEST(IrEval, ARemoveGivesTheElementAndClosesTheGap) {
+    const auto remove = [](std::uint64_t index) {
+        return operate(file_type, eval::vec(0, {file(1, "a"), file(2, "b"), file(3, "c")}),
+                       Builtin::vec_remove, {{.type = size_type, .value = plus(index)}}, file_type);
+    };
+    const OnVec middle = remove(1);
+    EXPECT_EQ(result_of(middle), file(2, "b")) << summary(middle.outcome);
+    EXPECT_EQ(middle.vec->value, eval::vec(0, {file(1, "a"), file(3, "c")}, 1));
+    EXPECT_EQ(lines(middle.outcome), Lines{"called m.f"});
+    for (const std::uint64_t index : {std::uint64_t{3}, std::uint64_t{18446744073709551615U}}) {
+        EXPECT_EQ(summary(remove(index).outcome), "trap index") << index;
+    }
+}
+
+TEST(IrEval, APopTakesTheLastElementOrNone) {
+    const OnVec full = operate(byte_type, byte_vec(0, {1, 2}), Builtin::vec_pop, {}, popped_type);
+    EXPECT_EQ(result_of(full), some(plus(2))) << summary(full.outcome);
+    EXPECT_EQ(full.vec->value, byte_vec(0, {1}, 1));
+    const OnVec none = operate(byte_type, byte_vec(0, {}), Builtin::vec_pop, {}, popped_type);
+    EXPECT_EQ(result_of(none), eval::chosen(kOptionNone)) << summary(none.outcome);
+}
+
+TEST(IrEval, AnExtendCopiesWhatTheViewHolds) {
+    const std::shared_ptr<eval::Storage> source =
+        eval::store(eval::parts({plus(7), plus(8), plus(9)}));
+    const auto extend = [&source](const Script& script = {}) {
+        return operate(byte_type, byte_vec(0, {1}), Builtin::vec_extend,
+                       {{.type = view_type, .value = eval::view_of(source)}}, done_type, script);
+    };
+    const OnVec ran = extend();
+    EXPECT_EQ(result_of(ran), done_result()) << summary(ran.outcome);
+    EXPECT_EQ(ran.vec->value, byte_vec(0, {1, 7, 8, 9}));
+    EXPECT_EQ(lines(ran.outcome), (Lines{"called m.f", "allocated 1 provider 0 size 4 align 1",
+                                         "released 0 provider 0 size 1 align 1"}));
+    const OnVec failed = extend({.failing_allocations = {0}});
+    EXPECT_EQ(result_of(failed), failed_result()) << summary(failed.outcome);
+    EXPECT_EQ(failed.vec->value, byte_vec(0, {1}));
 }
 
 // ----- get and expect -----

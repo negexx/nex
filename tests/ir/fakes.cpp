@@ -1,6 +1,7 @@
 #include "ir/fakes.hpp"
 
 #include "ir/eval.hpp"
+#include "runtime/vec_growth.hpp"
 
 #include <algorithm>
 #include <cstdint>
@@ -109,32 +110,48 @@ void Fakes::adopt(FakeVec& vec, const TypeLayout& element) {
     }
 }
 
-// Nothing here can wrap: length is at most capacity, and most is found by a division.
-bool Fakes::reserve(FakeVec& vec, std::uint64_t additional, const TypeLayout& element) {
-    const std::uint64_t length = vec.elements.size();
-    if (additional <= vec.capacity - length) {
-        return true;
-    }
-    const std::uint64_t most = element.too_large   ? 0
-                               : element.size == 0 ? std::numeric_limits<std::uint64_t>::max()
-                                                   : kAddressableBytes / element.size;
-    if (length > most || additional > most - length) {
-        return false;
-    }
+Value Fakes::new_vec(std::uint32_t provider) {
+    return {.data = FakeVec{
+                .resource = next_resource_++, .capacity = 0, .elements = {}, .provider = provider}};
+}
+
+bool Fakes::move_to(FakeVec& vec, std::uint64_t capacity, const TypeLayout& element) {
     if (element.size != 0) {
         if (std::ranges::contains(script_.failing_allocations, allocations_++)) {
             return false;
         }
-        const VecBlock block = new_block(length + additional, element);
+        const VecBlock block = new_block(capacity, element);
         record(EventKind::allocated, block, vec.provider);
         if (vec.block) {
             record(EventKind::released, *vec.block, vec.provider);
         }
         vec.block = block;
     }
-    vec.capacity = length + additional;
+    vec.capacity = capacity;
     return true;
 }
+
+// An element that is too large has the greatest size, of which no Vec holds one.
+bool Fakes::reserve(FakeVec& vec, std::uint64_t additional, const TypeLayout& element) {
+    const rt::VecGrowth grown =
+        rt::vec_growth(vec.elements.size(), vec.capacity, additional, element.size);
+    return grown.possible &&
+           (grown.capacity == vec.capacity || move_to(vec, grown.capacity, element));
+}
+
+// A clone that fails makes no Vec, and so takes no number.
+std::optional<Value> Fakes::clone_vec(std::vector<Value> elements, std::uint32_t provider,
+                                      const TypeLayout& element) {
+    FakeVec made{.resource = next_resource_, .capacity = 0, .elements = {}, .provider = provider};
+    if (!elements.empty() && !move_to(made, elements.size(), element)) {
+        return std::nullopt;
+    }
+    ++next_resource_;
+    made.elements = std::move(elements);
+    return Value{.data = std::move(made)};
+}
+
+Value allocator(std::uint32_t provider) { return {.data = FakeAllocator{provider}}; }
 
 Value file(std::uint32_t resource, std::string name) {
     return {.data = FakeFile{.resource = resource, .name = std::move(name)}};

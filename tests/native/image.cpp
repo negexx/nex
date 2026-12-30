@@ -417,6 +417,11 @@ private:
         return false;
     }
 
+    [[nodiscard]] static bool put(const Item& /*item*/, TypeKind /*kind*/,
+                                  const ir::eval::FakeAllocator& /*allocator*/) {
+        return false;
+    }
+
     Types types_;
     Marshalled made_;
     std::vector<Item> left_;  // the next one last, so that objects are in the order of the values
@@ -877,6 +882,10 @@ private:
 
     [[nodiscard]] static Node<Item> expand(const ir::eval::FakeVec& /*vec*/) {
         return leaf("a Vec");
+    }
+
+    [[nodiscard]] static Node<Item> expand(const ir::eval::FakeAllocator& /*allocator*/) {
+        return leaf("an Allocator");
     }
 
     const Types* types_;

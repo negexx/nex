@@ -199,7 +199,8 @@ TEST(LowerBuiltins, ACopyValueStaysUsableAfterAPush) {
     const std::shared_ptr<Storage> out = store(vec(0, {number(1)}));
     EXPECT_EQ(value_of(made, run(made, {reference_to(out), number(5)})),
               chosen(kResultOk, {number(5)}));
-    EXPECT_EQ(out->value, vec(0, {number(1), number(5), number(7)}));
+    // The second push doubles the two slots, of which one is spare.
+    EXPECT_EQ(out->value, vec(0, {number(1), number(5), number(7)}, 1));
 }
 
 // An argument that fails after the others are made leaves nothing pushed.

@@ -5,7 +5,6 @@
 #include "ir/layout.hpp"
 
 #include <cstdint>
-#include <limits>
 #include <optional>
 #include <span>
 #include <string>
@@ -20,10 +19,6 @@ namespace nex::ir::eval {
 [[nodiscard]] Value string(std::uint32_t resource, std::string bytes);
 [[nodiscard]] Value vec(std::uint32_t resource, std::vector<Value> elements = {},
                         std::uint64_t spare = 0);
-
-// The most bytes that one Vec may hold: what an isize counts. It is the most that a native
-// backend can address in one object, as the distance between two elements must fit an isize.
-inline constexpr std::uint64_t kAddressableBytes = std::numeric_limits<std::int64_t>::max();
 
 // What the outside world does in one run, and the events of it.
 class Fakes {
@@ -49,6 +44,13 @@ public:
     // Whether the close succeeds. The File is gone either way.
     [[nodiscard]] bool close(const FakeFile& file);
 
+    // An empty Vec of the provider.
+    [[nodiscard]] Value new_vec(std::uint32_t provider);
+
+    // A Vec of the elements with room for no more, or none where the script makes the request fail.
+    [[nodiscard]] std::optional<Value> clone_vec(std::vector<Value> elements,
+                                                 std::uint32_t provider, const TypeLayout& element);
+
     // Whether there is room for that many more elements of that layout, after an allocation where
     // it is needed. A new block is filled before the old one is released.
     [[nodiscard]] bool reserve(FakeVec& vec, std::uint64_t additional, const TypeLayout& element);
@@ -56,6 +58,9 @@ public:
     [[nodiscard]] std::vector<Event> take_events() { return std::move(events_); }
 
 private:
+    // Whether the Vec can have the capacity, which needs a request unless its elements have no
+    // size.
+    [[nodiscard]] bool move_to(FakeVec& vec, std::uint64_t capacity, const TypeLayout& element);
     [[nodiscard]] VecBlock new_block(std::uint64_t capacity, const TypeLayout& element);
     void record(EventKind kind, const VecBlock& block, std::uint32_t provider);
 

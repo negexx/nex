@@ -125,6 +125,13 @@ struct VecBlock {
 };
 
 // Two are equal whatever their blocks are, which the events tell.
+// An Allocator: the number of its provider, 0 for the heap.
+struct FakeAllocator {
+    std::uint32_t provider{};
+
+    friend bool operator==(const FakeAllocator&, const FakeAllocator&) = default;
+};
+
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so copying one copies its parts
 struct FakeVec {
     std::uint32_t resource{};
@@ -141,7 +148,7 @@ struct FakeVec {
 
 // What a value may be. A copy copies its parts too, so it recurses; eval.cpp defines it, once.
 struct ValueData : std::variant<std::monostate, Number, bool, Text, Reference, Window, Parts,
-                                Chosen, FakeFile, FakeString, FakeVec> {
+                                Chosen, FakeFile, FakeString, FakeVec, FakeAllocator> {
     using variant::variant;
 
     ValueData() = default;
@@ -172,6 +179,7 @@ struct Storage {
 [[nodiscard]] Value text(std::string bytes);
 [[nodiscard]] Value parts(std::vector<Value> values);
 [[nodiscard]] Value chosen(std::uint32_t case_index, std::vector<Value> payloads = {});
+[[nodiscard]] Value allocator(std::uint32_t provider);
 
 // A caller's storage, to view, to lend and to look at after the run.
 [[nodiscard]] std::shared_ptr<Storage> store(Value value);
@@ -179,9 +187,9 @@ struct Storage {
 // Of all elements of the array or Vec in the storage.
 [[nodiscard]] Value view_of(std::shared_ptr<Storage> storage);
 
-// Which calls fail, each kind counted from 0 over the whole run. Only a call that needs more
-// memory is an allocation, and a Vec grows to exactly what is asked for. A Vec of more than
-// kAddressableBytes fails with no allocation, whatever the script says.
+// Which calls fail, each kind counted from 0 over the whole run. An allocation is one request for
+// a block: a Vec grows as runtime/vec_growth.hpp says, and one that cannot, or that needs no
+// memory, asks for none, whatever the script says.
 struct Script {
     // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::vector<std::uint32_t> failing_opens = {};
