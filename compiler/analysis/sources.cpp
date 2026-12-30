@@ -1,6 +1,7 @@
 // Where the type of an expression can come from: one post-order pass over its parts, and over the
 // initializers of the unannotated constants that it names, memoized for the whole package.
 #include "analysis/analysis.hpp"
+#include "analysis/block_endings.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/integer.hpp"
@@ -446,7 +447,7 @@ void Walker::match_shape(Shape& shape, ExprRef at, const Match& match) {
     // A block gives no type where another arm gives one, and whether it leaves is not known yet.
     const SyntaxTree& syntax_tree = tree(context, at.module);
     const auto is_block = [&syntax_tree](Arm arm) {
-        return std::holds_alternative<BlockExpr>(syntax_tree.expr(arm.body).data);
+        return is_blocks_alone(syntax_tree, arm.body);
     };
     const bool blocks_alone = std::ranges::all_of(syntax_tree.list(match.arms), is_block);
     for (const Arm arm : syntax_tree.list(match.arms)) {

@@ -2,6 +2,7 @@
 // is typed first, then the patterns, which give the bindings their types, and then the arms, which
 // have one type. Exhaustiveness is in exhaustiveness.cpp.
 #include "analysis/analysis.hpp"
+#include "analysis/block_endings.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
@@ -58,10 +59,7 @@ void Walker::expression(const ExprWork& work, const BlockExpr& block) {
     push(block.block);
 }
 
-bool Walker::leaves(ExprId body) {
-    const auto* block = std::get_if<BlockExpr>(&syntax().expr(body).data);
-    return block != nullptr && !endings_.completes(body_.module, block->block);
-}
+bool Walker::leaves(ExprId body) { return !endings_.completes(body_.module, body); }
 
 std::vector<ArrayElement> Walker::staying_arms(std::span<const ArrayElement> bodies) {
     const auto left = [this](ArrayElement body) { return leaves(body.value); };
@@ -72,11 +70,12 @@ std::vector<ArrayElement> Walker::staying_arms(std::span<const ArrayElement> bod
     return staying;
 }
 
-// A block arm leads, since its type is known to be void. Else the arms lead as the elements of an
-// array literal do; nullopt where literals and untyped constants alone give the type.
+// A block arm, or a match of them, leads, since its type is known to be void. Else the arms lead as
+// the elements of an array literal do; nullopt where literals and untyped constants alone give the
+// type.
 std::optional<ExprId> Walker::lead_arm(std::span<const ArrayElement> bodies) {
     for (const ArrayElement body : bodies) {
-        if (std::holds_alternative<BlockExpr>(syntax().expr(body.value).data)) {
+        if (is_blocks_alone(syntax(), body.value)) {
             return body.value;
         }
     }
@@ -168,7 +167,11 @@ void Walker::expression(const ExprWork& work, const Match& match) {
     if (work.step == 1 && starts_arms(work, bodies)) {
         return;
     }
-    // Every block arm is typed by now.
+    // Every block arm is typed by now. Where each one leaves, nothing asks for the expected type.
+    if (given && std::ranges::all_of(bodies, [this](ArrayElement b) { return leaves(b.value); })) {
+        set_type(work.expr, *work.expected);
+        return;
+    }
     const std::vector<ArrayElement> staying = staying_arms(bodies);
     const std::span<const ArrayElement> arms = staying.empty() ? bodies : staying;
     if (work.step == 1 || work.step == 4) {
@@ -219,7 +222,7 @@ bool Walker::starts_arms(const ExprWork& work, std::span<const ArrayElement> bod
         return true;
     }
     const auto is_block = [this](ArrayElement body) {
-        return std::holds_alternative<BlockExpr>(syntax().expr(body.value).data);
+        return is_blocks_alone(syntax(), body.value);
     };
     if (std::ranges::none_of(bodies, is_block)) {
         return false;

@@ -799,6 +799,41 @@ TEST(AnalysisMatch, AnArmThatLeavesAddsNoType) {
               std::vector<Reported>{});
 }
 
+TEST(AnalysisMatch, AMatchWhoseArmsAllLeaveTakesTheExpectedType) {
+    expect_rows(
+        {
+            {.statements = "let r: u8 = match x { .a => { return }, _ => { return } }\n_ = r",
+             .code = ""},
+        },
+        kLeaving);
+    EXPECT_EQ(type_errors(std::format("{}fn f(x: C) -> u8 {{\n"
+                                      "    return match x {{ .a => {{ return 1 }}, "
+                                      "_ => {{ return 2 }} }}\n}}\n",
+                                      kLeaving)),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisMatch, AnArmThatIsAMatchWhoseArmsAllLeaveAddsNoType) {
+    expect_rows(
+        {
+            {.statements = "let r = match x { .a => match x { _ => { return } }, _ => n }\n"
+                           "let s: u8 = r",
+             .code = ""},
+            {.statements = "let r = match x { _ => n, .a => (match x { .a => { return }, "
+                           "_ => match x { _ => { return } } }) }\nlet s: u8 = r",
+             .code = ""},
+            {.statements = "let r: u8 = match x { .a => match x { _ => { return } }, _ => 1 }\n"
+                           "_ = r",
+             .code = ""},
+            {.statements = "let r = id(match x { .a => match x { _ => { return } }, _ => n })\n"
+                           "let s: u8 = r",
+             .code = ""},
+            {.statements = "_ = match x { .a => match x { .a => {}, _ => { return } }, _ => n }",
+             .code = "NX0401"},
+        },
+        kLeaving);
+}
+
 TEST(AnalysisMatch, ABlockThatMayCompleteStillHasNoValue) {
     expect_rows(
         {
