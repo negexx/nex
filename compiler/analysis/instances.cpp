@@ -121,8 +121,8 @@ void add_function_region(RegionScan& scan, FnId fn, LocalSpan span) {
     }
 }
 
-// The methods of a struct or an impl: all of them where the owner is generic, else those with type
-// parameters of their own.
+// The methods of a struct, an enum or an impl: all of them where the owner is generic, else those
+// with type parameters of their own.
 void add_method_regions(RegionScan& scan, const auto& members, bool generic_owner) {
     for (const MemberId member : members) {
         const auto* method = std::get_if<MethodDecl>(&scan.syntax.get().member(member).data);
@@ -144,6 +144,18 @@ void add_struct_regions(RegionScan& scan, StructId structure, LocalSpan span) {
     add_method_regions(scan, scan.syntax.get().list(declaration.members), generic);
 }
 
+void add_enum_regions(RegionScan& scan, EnumId enumeration, LocalSpan span) {
+    const EnumDecl& declaration = scan.syntax.get().enum_decl(enumeration);
+    const bool generic = !scan.syntax.get().list(declaration.generics).empty();
+    if (generic) {
+        add_region(
+            scan,
+            scan.context.get().queries.declared(scan.module, SymbolKind::enum_type, enumeration),
+            span);
+    }
+    add_method_regions(scan, scan.syntax.get().list(declaration.methods), generic);
+}
+
 // Notes an item, and the methods that it holds.
 void add_item_regions(RegionScan& scan, const DeclNode& node) {
     if (const auto* fn = std::get_if<FnId>(&node.data)) {
@@ -153,12 +165,7 @@ void add_item_regions(RegionScan& scan, const DeclNode& node) {
     } else if (const auto* structure = std::get_if<StructId>(&node.data)) {
         add_struct_regions(scan, *structure, node.span);
     } else if (const auto* enumeration = std::get_if<EnumId>(&node.data)) {
-        if (!scan.syntax.get().list(scan.syntax.get().enum_decl(*enumeration).generics).empty()) {
-            add_region(scan,
-                       scan.context.get().queries.declared(scan.module, SymbolKind::enum_type,
-                                                           *enumeration),
-                       node.span);
-        }
+        add_enum_regions(scan, *enumeration, node.span);
     } else if (const auto* impl = std::get_if<ImplId>(&node.data)) {
         add_method_regions(scan, scan.syntax.get().list(scan.syntax.get().impl_decl(*impl).methods),
                            false);

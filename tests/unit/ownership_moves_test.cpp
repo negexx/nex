@@ -245,6 +245,41 @@ fn read_after_last_use(edit packet: Buffer<u8>) {
     }
 }
 
+TEST(OwnershipMoves, AValueMovedOnlyInALeavingArmStaysUsable) {
+    const std::vector<Program> programs{
+        {.name = "return", .text = R"(fn f(take a: Buffer<u8>, o: Option<u8>) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            return },
+    }
+    peek(a)
+})"},
+        {.name = "throw", .text = R"(fn f(take a: Buffer<u8>, o: Option<u8>) throws(DecodeError) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            throw DecodeError.truncated },
+    }
+    peek(a)
+})"},
+        {.name = "a dead arm inside", .text = R"(fn f(take a: Buffer<u8>, o: Option<u8>) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            match o {
+                _ => { return },
+                .none => {},
+            } },
+    }
+    peek(a)
+})"},
+    };
+    for (const auto& [name, text] : programs) {
+        EXPECT_EQ(found_in(text), Founds{}) << name;
+    }
+}
+
 TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
     const std::vector<Rejected> programs{
         {.name = "Copy types",
@@ -397,6 +432,21 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
 }
 
 // ----- The other sites that move -----
+
+// ADR 0044: an error that owns memory is moved out of the Result into the case, once. The IR
+// verifier runs on the graph in found_in.
+TEST(OwnershipMoves, AnErrorThatOwnsMemoryIsMovedIntoItsFromCase) {
+    EXPECT_EQ(found_in(R"(enum Held { kept(Buffer<u8>) }
+enum Wider { held(from Held) }
+fn step() -> u8 throws(Held) => step()?
+fn run(take p: Buffer<u8>) -> u8 throws(Wider) {
+    let a = step()?
+    let b = step()?
+    consume(p)
+    return a + b
+})"),
+              Founds{});
+}
 
 TEST(OwnershipMoves, AnAssignmentAndALiteralSayWhereTheyMoved) {
     EXPECT_EQ(found_in(R"(fn f(take a: Buffer<u8>, take b: Buffer<u8>) {

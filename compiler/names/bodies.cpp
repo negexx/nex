@@ -214,6 +214,17 @@ void walk_struct(Context& context, BodyFacts& facts, ModuleId module, StructId i
     }
 }
 
+// The method bodies of an impl or an enum.
+void walk_methods(Context& context, BodyFacts& facts, ModuleId module,
+                  std::span<const MemberId> methods) {
+    const SyntaxTree& syntax = tree(context, module);
+    for (const MemberId member : methods) {
+        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
+            walk_function(context, facts, module, method->fn);
+        }
+    }
+}
+
 void walk_item(Context& context, BodyFacts& facts, ModuleId module, DeclId id) {
     const SyntaxTree& syntax = tree(context, module);
     const DeclData& data = syntax.decl(id).data;
@@ -223,11 +234,9 @@ void walk_item(Context& context, BodyFacts& facts, ModuleId module, DeclId id) {
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
         walk_struct(context, facts, module, *structure);
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
-        for (const MemberId member : syntax.list(syntax.impl_decl(*impl).methods)) {
-            if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-                walk_function(context, facts, module, method->fn);
-            }
-        }
+        walk_methods(context, facts, module, syntax.list(syntax.impl_decl(*impl).methods));
+    } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
+        walk_methods(context, facts, module, syntax.list(syntax.enum_decl(*enumeration).methods));
     } else if (const auto* test = std::get_if<TestDecl>(&data)) {
         BodyContext body = module_scope(module, types);
         body.in_test = true;

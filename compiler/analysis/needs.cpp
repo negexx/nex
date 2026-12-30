@@ -65,6 +65,7 @@ void Needs::index_declarations() {
                 methods(syntax.list(syntax.impl_decl(*impl).methods));
             } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
                 index_payloads(module, *enumeration);
+                methods(syntax.list(syntax.enum_decl(*enumeration).methods));
             }
         }
     }

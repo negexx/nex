@@ -215,6 +215,16 @@ void Walker::solve(const ExprWork& work, std::span<const ExprId> arguments, Infe
             // A result that does not fit is reported by the place that expects the type.
             solution.expected_refused =
                 !engine_.unify(inference.bindings, callee.result, *work.expected, Side::result);
+            // An error that a from case takes is converted at the ? (ADR 0044), so only the
+            // success can be refused.
+            if (solution.expected_refused && kind_of(callee.result) == TypeKind::result &&
+                kind_of(*work.expected) == TypeKind::result &&
+                from_case(type_table().argument(*work.expected, 1),
+                          type_table().argument(callee.result, 1))) {
+                solution.expected_refused =
+                    !engine_.unify(inference.bindings, type_table().argument(callee.result, 0),
+                                   type_table().argument(*work.expected, 0), Side::result);
+            }
         }
         solution.state = inference.bindings.state;
     }
@@ -732,7 +742,9 @@ void Walker::fill_parts(const Filling& part, TypeRef type, bool holed,
         fill_elements(part, *array, type, holed, parts);
     } else if (const auto* match = std::get_if<Match>(&data)) {
         for (const Arm arm : syntax().list(match->arms)) {
-            add_part(parts, part, holed, arm.body, type, part.site);
+            if (!leaves(arm.body)) {
+                add_part(parts, part, holed, arm.body, type, part.site);
+            }
         }
     } else if (const auto* index = std::get_if<Index>(&data)) {
         fill_indexed(part, *index, type, holed, parts);

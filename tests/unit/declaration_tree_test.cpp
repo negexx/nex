@@ -196,7 +196,8 @@ private:
             nex::StructDecl{.pub = false,
                             .name = part("struct S", 7, 1),
                             .generics = {},
-                            .conformance = nex_test::path_of(tree_, std::array{part(": I", 2, 1)}),
+                            .conformances = tree_.add_list<nex::ConstraintKind>(std::array{
+                                nex_test::path_of(tree_, std::array{part(": I", 2, 1)})}),
                             .members = tree_.add_list<nex::StructMemberKind>(members)});
         const nex::DeclId inner =
             tree_.add(nex::DeclNode{.span = at("struct S", 0, "\n}"), .data = id});
@@ -233,8 +234,9 @@ private:
             tree_.add(nex::EnumDecl{.pub = false,
                                     .name = part("enum E", 5, 1),
                                     .generics = {},
-                                    .conformance = std::nullopt,
-                                    .cases = tree_.add_list<nex::EnumCaseKind>(cases)});
+                                    .conformances = {},
+                                    .cases = tree_.add_list<nex::EnumCaseKind>(cases),
+                                    .methods = {}});
         return tree_.add(nex::DeclNode{.span = at("enum E", 0, "d }"), .data = id});
     }
 

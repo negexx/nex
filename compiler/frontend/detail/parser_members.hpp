@@ -26,16 +26,17 @@ inline Parsed<TypeHead> Parser::parse_type_head() {
     if (!generics) {
         return stop();
     }
-    std::optional<Path> conformance;
+    ConstraintListId conformances;
     if (cursor_.peek().kind == Kind::colon) {
         cursor_.advance();
-        const Parsed<Path> path = parse_path(PathEnd::whole);
-        if (!path) {
+        const Parsed<ConstraintListId> paths = parse_path_sum();
+        if (!paths) {
             return stop();
         }
-        conformance = *path;
+        conformances = *paths;
     }
-    return TypeHead{.name = token_range(*name), .generics = *generics, .conformance = conformance};
+    return TypeHead{
+        .name = token_range(*name), .generics = *generics, .conformances = conformances};
 }
 
 // The receiver that a method names before its "fn": nothing consumed when "fn" is next, the
@@ -75,7 +76,7 @@ inline std::optional<Receiver> Parser::receiver_of(const Token& token) const noe
     std::unreachable();
 }
 
-// struct_decl = [ "pub" ] "struct" IDENT [ generics ] [ ":" path ] struct_body. At "struct".
+// struct_decl = [ "pub" ] "struct" IDENT [ generics ] [ conformance ] struct_body. At "struct".
 inline Parsed<DeclId> Parser::parse_struct(std::uint32_t begin, bool pub) {
     const Parsed<TypeHead> head = parse_type_head();
     if (!head) {
@@ -106,7 +107,7 @@ inline Parsed<DeclId> Parser::parse_struct(std::uint32_t begin, bool pub) {
         tree_.add(StructDecl{.pub = pub,
                              .name = head->name,
                              .generics = head->generics,
-                             .conformance = head->conformance,
+                             .conformances = head->conformances,
                              .members = tree_.add_list<StructMemberKind>(members.elements())});
     return tree_.add(DeclNode{.span = range_from(begin), .data = id});
 }
@@ -167,7 +168,9 @@ inline Parsed<MemberId> Parser::parse_method(std::uint32_t begin, AttributeListI
                                 .data = MethodDecl{.receiver = receiver, .fn = *fn}});
 }
 
-// enum_decl = [ "pub" ] "enum" IDENT [ generics ] [ ":" path ] enum_body. At "enum".
+// enum_decl = [ "pub" ] "enum" IDENT [ generics ] [ conformance ] enum_body. At "enum".
+// enum_body = "{" [ enum_case { list_sep enum_case }
+//                   { list_sep { attribute [ NL ] } method_decl } [ list_sep ] ] "}"
 inline Parsed<DeclId> Parser::parse_enum(std::uint32_t begin, bool pub) {
     const Parsed<TypeHead> head = parse_type_head();
     if (!head || !expect(Kind::l_brace, "`{`")) {
@@ -175,15 +178,27 @@ inline Parsed<DeclId> Parser::parse_enum(std::uint32_t begin, bool pub) {
     }
     const BodyScope scope{body_, Body::type_body};
     Gathered<EnumCase> cases{scratch_cases_};
+    Gathered<MemberId> methods{scratch_members_};
     while (cursor_.peek().kind != Kind::r_brace) {
         if (at_body_end()) {
             return report_unclosed_body();
         }
-        const Parsed<EnumCase> enum_case = parse_enum_case();
-        if (!enum_case) {
-            return stop();
+        // Methods come after all the cases, of which there is at least one.
+        if (!cases.elements().empty() && starts_enum_method()) {
+            const Parsed<MemberId> method = parse_enum_method();
+            if (!method) {
+                return stop();
+            }
+            methods.push(*method);
+        } else if (!methods.elements().empty()) {
+            return report(Problem::unexpected_token, cursor_.peek(), "a method");
+        } else {
+            const Parsed<EnumCase> enum_case = parse_enum_case();
+            if (!enum_case) {
+                return stop();
+            }
+            cases.push(*enum_case);
         }
-        cases.push(*enum_case);
         if (!take_list_separator()) {
             break;
         }
@@ -191,23 +206,30 @@ inline Parsed<DeclId> Parser::parse_enum(std::uint32_t begin, bool pub) {
     if (!expect(Kind::r_brace, "`,`, a line break or `}`")) {
         return stop();
     }
-    const EnumId id = tree_.add(EnumDecl{.pub = pub,
-                                         .name = head->name,
-                                         .generics = head->generics,
-                                         .conformance = head->conformance,
-                                         .cases = tree_.add_list<EnumCaseKind>(cases.elements())});
+    const EnumId id =
+        tree_.add(EnumDecl{.pub = pub,
+                           .name = head->name,
+                           .generics = head->generics,
+                           .conformances = head->conformances,
+                           .cases = tree_.add_list<EnumCaseKind>(cases.elements()),
+                           .methods = tree_.add_list<EnumMethodKind>(methods.elements())});
     return tree_.add(DeclNode{.span = range_from(begin), .data = id});
 }
 
-// enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
+// enum_case = IDENT [ "(" ( "from" type | type { "," type } ) [ "," ] ")" ]
 inline Parsed<EnumCase> Parser::parse_enum_case() {
     const Parsed<Token> name = expect_name();
     if (!name) {
         return stop();
     }
     PayloadTypeListId payload;
+    bool from = false;
     if (cursor_.peek().kind == Kind::l_paren) {
         cursor_.advance();
+        from = cursor_.peek().kind == Kind::kw_from;
+        if (from) {
+            cursor_.advance();
+        }
         Gathered<TypeId> types{scratch_types_};
         while (true) {
             const Parsed<TypeId> type = parse_type();
@@ -222,13 +244,16 @@ inline Parsed<EnumCase> Parser::parse_enum_case() {
             if (cursor_.peek().kind == Kind::r_paren) {
                 break;
             }
+            if (from) {
+                break;  // a second payload: `)` was expected
+            }
         }
-        if (!expect(Kind::r_paren, "`,` or `)`")) {
+        if (!expect(Kind::r_paren, from ? "`)`" : "`,` or `)`")) {
             return stop();
         }
         payload = tree_.add_list<PayloadTypeKind>(types.elements());
     }
-    return EnumCase{.name = token_span(*name), .payload = payload};
+    return EnumCase{.name = token_span(*name), .payload = payload, .from = from};
 }
 
 // interface_decl = [ "pub" ] "interface" IDENT "{" [ method_sig { list_sep method_sig }
@@ -318,11 +343,10 @@ inline Parsed<DeclId> Parser::parse_impl(std::uint32_t begin) {
     return tree_.add(DeclNode{.span = range_from(begin), .data = id});
 }
 
-// method_decl = [ "pub" ] [ receiver_mode ] "fn" fn_sig fn_body, with no attribute: the
-// grammar gives an attribute to an item and to a struct member only.
-inline Parsed<MemberId> Parser::parse_impl_method() {
-    const Token first = cursor_.peek();
-    const bool pub = first.kind == Kind::kw_pub;
+// method_decl = [ "pub" ] [ receiver_mode ] "fn" fn_sig fn_body, after the attributes of the
+// member, which begins at begin.
+inline Parsed<MemberId> Parser::parse_method_decl(std::uint32_t begin, AttributeListId attributes) {
+    const bool pub = cursor_.peek().kind == Kind::kw_pub;
     if (pub) {
         cursor_.advance();
     }
@@ -330,7 +354,32 @@ inline Parsed<MemberId> Parser::parse_impl_method() {
     if (!receiver) {
         return report(Problem::unexpected_token, cursor_.peek(), "a method");
     }
-    return parse_method(first.begin, AttributeListId{}, pub, *receiver);
+    return parse_method(begin, attributes, pub, *receiver);
+}
+
+// A method of an impl has no attribute: the grammar gives an attribute to an item and to a member
+// of a struct or an enum only.
+inline Parsed<MemberId> Parser::parse_impl_method() {
+    return parse_method_decl(cursor_.peek().begin, AttributeListId{});
+}
+
+// Whether what follows in an enum body is a method and no case: an attribute, "pub", "fn", or a
+// receiver word before "fn". A case called take stays a case.
+inline bool Parser::starts_enum_method() noexcept {
+    const Token first = cursor_.peek();
+    if (first.kind == Kind::at || first.kind == Kind::kw_pub || first.kind == Kind::kw_fn) {
+        return true;
+    }
+    return cursor_.peek(1).kind == Kind::kw_fn && receiver_of(first).has_value();
+}
+
+inline Parsed<MemberId> Parser::parse_enum_method() {
+    const std::uint32_t begin = cursor_.peek().begin;
+    const Parsed<AttributeListId> attributes = parse_attributes();
+    if (!attributes) {
+        return stop();
+    }
+    return parse_method_decl(begin, *attributes);
 }
 
 }  // namespace nex::detail

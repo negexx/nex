@@ -291,7 +291,7 @@ struct ConstParts {
 struct TypeHead {
     LocalSpan name;
     GenericListId generics;
-    std::optional<Path> conformance;
+    ConstraintListId conformances;
 };
 
 // One "if" of a chain of "else if": where it begins, its condition and its block. The chain is

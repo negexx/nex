@@ -522,16 +522,39 @@ void Lowerer::finish_propagate(const ExprFrame& frame, ExprId operand) {
     const Access taken =
         access_at(Site::transfer, modes_.copyness(failure), modes_.holds_view(failure));
     builder_.emit(Read{.result = error, .access = taken, .place = payload_of(result, "err")}, span);
+    // Through a `from` case the function's error is the case that holds this one (ADR 0044). It is
+    // of this edge alone, as the error is.
+    const std::optional<Target>& wrapping = tables().targets[frame.expr.index];
+    std::optional<TempId> wrapped;
+    bool wrapped_owned = false;
+    if (wrapping && graph_.result) {
+        const TypeRef whole = result_part(graph_.locals[graph_.result->index].type, 1);
+        wrapped_owned = modes_.copyness(whole) != Copyness::yes;
+        wrapped = builder_.temp(whole, span, TempKind::value, wrapped_owned);
+        if (wrapped_owned) {
+            builder_.begin(*wrapped, span);
+        }
+        builder_.emit(Aggregate{.result = *wrapped,
+                                .kind = AggregateKind::enum_case,
+                                .symbol = wrapping->symbol,
+                                .parts = {Part{.value = error, .name = {}}}},
+                      span);
+    }
     if (graph_.kind == GraphKind::test) {
         builder_.emit(FailTest{.error = error}, span);
     } else if (graph_.result) {
-        builder_.emit(Init{.local = *graph_.result, .value = error, .wrap = Wrap::err}, span);
+        builder_.emit(
+            Init{.local = *graph_.result, .value = wrapped.value_or(error), .wrap = Wrap::err},
+            span);
     }
     // A function with no $ret cannot take the error. The checker lets ? stand in one only where the
     // operand is open, so the edge just leaves.
     builder_.exit(span);
+    if (wrapped_owned) {
+        builder_.end(*wrapped, span);  // pops it, and emits nothing
+    }
     if (owned) {
-        builder_.end(error, span);  // pops it, and emits nothing
+        builder_.end(error, span);  // likewise
     }
 
     builder_.switch_to(on_ok);

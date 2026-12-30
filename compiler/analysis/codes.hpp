@@ -46,6 +46,8 @@ inline constexpr DiagnosticCode kUnhandledResult = DiagnosticCode::code<501>();
 inline constexpr DiagnosticCode kBadPropagate = DiagnosticCode::code<502>();
 inline constexpr DiagnosticCode kBadThrow = DiagnosticCode::code<503>();
 inline constexpr DiagnosticCode kBadReturn = DiagnosticCode::code<504>();
+// A `from` case that shares its type, or whose type has a type parameter (ADR 0044).
+inline constexpr DiagnosticCode kBadFrom = DiagnosticCode::code<505>();
 // Generics and constraints (slice 6): a type argument that misses a constraint, one that holds a
 // view, a method that a declared conformance lacks or has with another signature, and a
 // conformance to Copy or Ordered.

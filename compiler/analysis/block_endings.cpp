@@ -92,6 +92,52 @@ enum class Ending : std::uint8_t { always, never, if_all, if_any };
 
 }  // namespace
 
+bool is_blocks_alone(const SyntaxTree& syntax, ExprId body) {
+    // Most arms are a value or a block, which take no stack.
+    const ExprData& root = syntax.expr(body).data;
+    if (std::holds_alternative<BlockExpr>(root)) {
+        return true;
+    }
+    if (!std::holds_alternative<Paren>(root) && !std::holds_alternative<Match>(root)) {
+        return false;
+    }
+    std::vector<ExprId> stack{body};
+    while (!stack.empty()) {
+        const ExprData& data = syntax.expr(stack.back()).data;
+        stack.pop_back();
+        if (const auto* paren = std::get_if<Paren>(&data)) {
+            stack.push_back(paren->inner);
+        } else if (const auto* match = std::get_if<Match>(&data)) {
+            const auto arms = syntax.list(match->arms);
+            if (arms.empty()) {
+                return false;
+            }
+            for (const Arm arm : arms) {
+                stack.push_back(arm.body);
+            }
+        } else if (!std::holds_alternative<BlockExpr>(data)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool BlockEndings::completes(names::ModuleId module, ExprId value) {
+    const SyntaxTree& syntax_tree = tree(context_, module);
+    const ExprData& data = syntax_tree.expr(value).data;
+    if (const auto* block = std::get_if<BlockExpr>(&data)) {
+        return completes(module, block->block);
+    }
+    if (!std::holds_alternative<Paren>(data) && !std::holds_alternative<Match>(data)) {
+        return true;
+    }
+    std::vector<StmtId> parts;
+    if (match_ending(syntax_tree, context_, module, value, parts) == Ending::always) {
+        return true;
+    }
+    return std::ranges::any_of(parts, [&](StmtId part) { return completes(module, part); });
+}
+
 BlockEndings::BlockEndings(const Context& context) : context_{context} {
     for (const names::ParsedModule& parsed : context.package.get().modules) {
         known_.emplace_back(parsed.tree.stmt_count());

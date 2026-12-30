@@ -146,6 +146,12 @@ One iterative walk with one stack of work types the constants and bodies ([ADR 0
 - `handling.cpp` checks that the results of a typed body are handled. The walker keeps one `HandlingChecker`, whose storage is emptied and used again for the next body.
 - What is kept for each expression only during the walk is two bytes of marks, and a log of typed expressions that is emptied before each function, test and assertion.
 
+### Enum methods, leaving arms and `from` cases
+
+[ADR 0039](decisions/0039-enum-methods-and-leaving-arms.md): an `EnumDecl` keeps its methods in a list apart from its cases, with the same `MethodDecl` node as a struct, so a case index is unchanged. Every pass that walks the methods of a struct walks those of an enum too: names, declarations, lengths, inference needs, bodies, view headers, instances, flow graphs, lowering and exports. A block arm that cannot complete (`block_endings.cpp`) is left out of the type of its `match`; that question is asked only of a typed block, because the answer is memoised. The search of `exhaustiveness.cpp` returns a pattern that no arm covers, which NX0402 prints.
+
+[ADR 0044](decisions/0044-error-conversion-from-cases.md): the check of `?` (`results.cpp`) records the `from` case it chose as the target of the `?` expression. Flow lowering then builds that case from the error on the error edge and returns it, so lowering and the native backend need no new instruction.
+
 ### Substitution and use records (slice 6, generic types)
 
 Generic inference is in three parts beside the walk ([ADR 0032](decisions/0032-generic-inference-boundary.md)). `Signatures` (`signatures.hpp`) holds what a generic declaration says of its type parameters. `BindingEngine` (`bindings.hpp`) holds the binding states, matching and substitution and their memos. `InferenceState` (`inference.hpp`) holds the calls under way and what waits for them. The first two do not use the `Walker`, which has one member of each of the three; the steps of a call and the filling of what it solves are members of the walk (`generics.cpp`).

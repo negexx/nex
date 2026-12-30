@@ -31,7 +31,7 @@ The layout of a type in memory is not specified beyond that the native represent
 
 ## struct declaration {status=checks group="Structs"}
 ```sig
-[pub] struct Name [<T, ...>] [: Interface] { field: Type [= default], ... methods }
+[pub] struct Name [<T, ...>] [: A + B] { field: Type [= default], ... methods }
 ```
 Declares a nominal type with named fields and optional methods.
 
@@ -165,7 +165,7 @@ fn move_x(p: Point) {
 ```
 A function inside a struct body, with a receiver chosen by the modifier.
 
-See [access modes](access-modes.html#method-receivers). `Type.name(...)` calls a `static fn`, `value.name(...)` calls the others. Functions are not overloaded. Enums have no methods in the body, and an `impl` block gives them one.
+See [access modes](access-modes.html#method-receivers). `Type.name(...)` calls a `static fn`, `value.name(...)` calls the others. Functions are not overloaded. An enum body takes methods after its cases, with the same rules.
 
 ### Example
 ```nex check
@@ -201,14 +201,14 @@ fn f(c: Counter) -> Counter {
 
 ## enum declaration {status=checks group="Enums"}
 ```sig
-[pub] enum Name [<T, ...>] [: Interface] { case, case(T1, T2), ... }
+[pub] enum Name [<T, ...>] [: A + B] { case, case(T1, T2), case(from T), ... methods }
 ```
 Declares a type whose value is exactly one of its cases.
 
 A case lists its payload types in parentheses. There is no discriminant syntax, and no explicit numbering. Cases are as visible as the enum. Two cases cannot share a name, and an enum cannot contain itself by value or hold a view. A payload-free enum is `Copy` and can be printed. An enum with a payload is not `Copy`.
 
 ### Errors
-- `NX0303`: a duplicate case.
+- `NX0303`: a duplicate case, or a method with the name of a case.
 - `NX0208`: a payload holds a view.
 - `NX0102`: `a = 1` or a missing separator.
 
@@ -220,6 +220,24 @@ enum Lookup {
     found(UserId),
     missing,
     unavailable,
+}
+```
+
+An enum body may declare methods after its cases, and a local enum states its interfaces in the declaration.
+
+```nex check
+interface Sized { fn size() -> u8 }
+
+enum Shape: Sized {
+    dot,
+    line(u8),
+
+    fn size() -> u8 {
+        return match self {
+            .dot => 1,
+            .line(n) => n,
+        }
+    }
 }
 ```
 

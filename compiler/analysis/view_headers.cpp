@@ -124,6 +124,7 @@ private:
     [[nodiscard]] std::optional<SymbolId> symbol_of(ModuleId module, FnId fn) const;
     void check_struct(ModuleId module, StructId id);
     void check_enum(ModuleId module, EnumId id);
+    void check_method(ModuleId module, const MethodDecl& method, std::optional<TypeRef> self);
     void check_impl(ModuleId module, ImplId id);
     void check_signature(ModuleId module, const Header& header);
     // What the view, or the Option or Result of one, is; nullopt for any other type.
@@ -379,10 +380,7 @@ void ViewRules::check_struct(ModuleId module, StructId id) {
         const MemberData& data = syntax.member(member).data;
         if (const auto* method = std::get_if<MethodDecl>(&data)) {
             if (self) {
-                check_signature(module, Header{.symbol = symbol_of(module, method->fn),
-                                               .signature = &syntax.fn(method->fn).signature,
-                                               .receiver = method->receiver,
-                                               .self = self});
+                check_method(module, *method, self);
             }
             continue;
         }
@@ -406,6 +404,14 @@ void ViewRules::check_struct(ModuleId module, StructId id) {
     }
 }
 
+void ViewRules::check_method(ModuleId module, const MethodDecl& method,
+                             std::optional<TypeRef> self) {
+    check_signature(module, Header{.symbol = symbol_of(module, method.fn),
+                                   .signature = &tree(context_, module).fn(method.fn).signature,
+                                   .receiver = method.receiver,
+                                   .self = self});
+}
+
 void ViewRules::check_enum(ModuleId module, EnumId id) {
     const SyntaxTree& syntax = tree(context_, module);
     for (const EnumCase enum_case : syntax.list(syntax.enum_decl(id).cases)) {
@@ -419,6 +425,16 @@ void ViewRules::check_enum(ModuleId module, EnumId id) {
             }
         }
     }
+    const std::optional<SymbolId> symbol =
+        context_.get().queries.declared(module, SymbolKind::enum_type, id);
+    const std::optional<TypeRef> self =
+        symbol ? context_.get().declared.symbols[symbol->index] : std::nullopt;
+    for (const MemberId member : syntax.list(syntax.enum_decl(id).methods)) {
+        const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data);
+        if (method != nullptr && self) {
+            check_method(module, *method, self);
+        }
+    }
 }
 
 void ViewRules::check_impl(ModuleId module, ImplId id) {
@@ -430,10 +446,7 @@ void ViewRules::check_impl(ModuleId module, ImplId id) {
     const std::optional<TypeRef> self = known_type(module, declaration.type);
     for (const MemberId member : syntax.list(declaration.methods)) {
         if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-            check_signature(module, Header{.symbol = symbol_of(module, method->fn),
-                                           .signature = &syntax.fn(method->fn).signature,
-                                           .receiver = method->receiver,
-                                           .self = self});
+            check_method(module, *method, self);
         }
     }
 }

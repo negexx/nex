@@ -314,6 +314,7 @@ public:
           struct_members_used_{unclaimed<nex::StructMemberKind>(syntax)},
           impl_methods_used_{unclaimed<nex::ImplMethodKind>(syntax)},
           enum_cases_used_{unclaimed<nex::EnumCaseKind>(syntax)},
+          enum_methods_used_{unclaimed<nex::EnumMethodKind>(syntax)},
           payload_types_used_{unclaimed<nex::PayloadTypeKind>(syntax)},
           sig_lists_used_{unclaimed<nex::SigListKind>(syntax)} {}
 
@@ -600,9 +601,7 @@ private:
     void children(const nex::StructDecl& declaration, Group& group) {
         span_child(group, Subject{.kind = "name", .index = std::nullopt}, declaration.name);
         generic_params(declaration.generics, group);
-        if (declaration.conformance.has_value()) {
-            segments(*declaration.conformance, group);
-        }
+        paths(declaration.conformances, group);
         member_list(struct_members_used_, declaration.members, group, false);
     }
 
@@ -612,14 +611,12 @@ private:
         }
     }
 
-    // The name, the generics, the conformance, and the cases: each case is its name and then its
-    // payload types.
+    // The name, the generics, the conformances, the cases (each its name and then its payload
+    // types) and the methods.
     void children(const nex::EnumDecl& declaration, Group& group) {
         span_child(group, Subject{.kind = "name", .index = std::nullopt}, declaration.name);
         generic_params(declaration.generics, group);
-        if (declaration.conformance.has_value()) {
-            segments(*declaration.conformance, group);
-        }
+        paths(declaration.conformances, group);
         if (!claim(enum_cases_used_, declaration.cases, group.owner, group.span.begin)) {
             return;
         }
@@ -628,10 +625,14 @@ private:
             if (!claim(payload_types_used_, enum_case.payload, group.owner, group.span.begin)) {
                 continue;
             }
+            if (enum_case.from && tree().list(enum_case.payload).size() != 1) {
+                report(group.owner, enum_case.name.begin, "is marked `from` and has no one type");
+            }
             for (const TypeId payload : tree().list(enum_case.payload)) {
                 node_child(group, payload);
             }
         }
+        member_list(enum_methods_used_, declaration.methods, group, false);
     }
 
     void children(nex::InterfaceId id, Group& group) {
@@ -703,12 +704,17 @@ private:
         for (const nex::GenericParam param : tree().list(handle)) {
             span_child(group, Subject{.kind = "generic parameter name", .index = std::nullopt},
                        param.name);
-            if (!claim(constraints_used_, param.constraints, group.owner, group.span.begin)) {
-                continue;
-            }
-            for (const nex::Path& constraint : tree().list(param.constraints)) {
-                segments(constraint, group);
-            }
+            paths(param.constraints, group);
+        }
+    }
+
+    // The paths of a list: the constraints of a parameter or the conformances of a type.
+    void paths(nex::ConstraintListId handle, Group& group) {
+        if (!claim(constraints_used_, handle, group.owner, group.span.begin)) {
+            return;
+        }
+        for (const nex::Path& path : tree().list(handle)) {
+            segments(path, group);
         }
     }
 
@@ -1244,9 +1250,9 @@ private:
     }
 
     // Every element of a pool is named by a node: the coverage of the reached handles is total.
-    // The six pools are the ones the tree has (its Pools tuple), and a new pool needs a check.
+    // The pools are the ones the tree has (its Pools tuple), and a new pool needs a check.
     void check_pools() {
-        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 19,
+        static_assert(std::tuple_size_v<SyntaxTree::Pools> == 20,
                       "a pool of the tree has no coverage check in syntax_check.cpp");
         report_orphans<nex::SegmentKind>(segments_used_, "path segment");
         report_orphans<nex::TypeArgKind>(type_args_used_, "type argument");
@@ -1265,6 +1271,7 @@ private:
         report_orphans<nex::StructMemberKind>(struct_members_used_, "struct member");
         report_orphans<nex::ImplMethodKind>(impl_methods_used_, "impl method");
         report_orphans<nex::EnumCaseKind>(enum_cases_used_, "enum case");
+        report_orphans<nex::EnumMethodKind>(enum_methods_used_, "enum method");
         report_orphans<nex::PayloadTypeKind>(payload_types_used_, "payload type");
         report_orphans<nex::SigListKind>(sig_lists_used_, "method signature in a list");
     }
@@ -1435,6 +1442,7 @@ private:
     std::vector<bool> struct_members_used_;
     std::vector<bool> impl_methods_used_;
     std::vector<bool> enum_cases_used_;
+    std::vector<bool> enum_methods_used_;
     std::vector<bool> payload_types_used_;
     std::vector<bool> sig_lists_used_;
     // The expressions that are a catch handler or an arm body, the only places of a BlockExpr.
@@ -1986,11 +1994,13 @@ void digest_attributes(Digest& hash, const SyntaxTree& tree, nex::AttributeListI
     }
 }
 
-void digest_conformance(Digest& hash, const SyntaxTree& tree,
-                        const std::optional<nex::Path>& conformance) {
-    hash.number(conformance.has_value() ? 1U : 0U);
-    if (conformance.has_value()) {
-        digest_path(hash, tree, *conformance);
+// The count of the conformances, then each path: with one or none, the numbers that the digest of
+// an optional path gave.
+void digest_conformances(Digest& hash, const SyntaxTree& tree, nex::ConstraintListId handle) {
+    const std::span<const nex::Path> conformances = tree.list(handle);
+    hash.number(conformances.size());
+    for (const nex::Path& conformance : conformances) {
+        digest_path(hash, tree, conformance);
     }
 }
 
@@ -2006,7 +2016,7 @@ void digest_data(Digest& hash, const SyntaxTree& tree, nex::StructId id, std::ve
     hash.number(declaration.pub ? 1U : 0U);
     hash.span(declaration.name);
     digest_generics(hash, tree, declaration.generics);
-    digest_conformance(hash, tree, declaration.conformance);
+    digest_conformances(hash, tree, declaration.conformances);
     const std::span<const MemberId> members = tree.list(declaration.members);
     hash.number(members.size());
     for (const MemberId member : std::views::reverse(members)) {
@@ -2019,7 +2029,7 @@ void digest_data(Digest& hash, const SyntaxTree& tree, nex::EnumId id, std::vect
     hash.number(declaration.pub ? 1U : 0U);
     hash.span(declaration.name);
     digest_generics(hash, tree, declaration.generics);
-    digest_conformance(hash, tree, declaration.conformance);
+    digest_conformances(hash, tree, declaration.conformances);
     const nex::EnumCaseList cases = tree.list(declaration.cases);
     hash.number(cases.size());
     std::vector<TypeId> payloads;
@@ -2027,7 +2037,19 @@ void digest_data(Digest& hash, const SyntaxTree& tree, nex::EnumId id, std::vect
         hash.span(enum_case.name);
         const std::span<const TypeId> types = tree.list(enum_case.payload);
         hash.number(types.size());
+        // Hashed only where it is written, so that an enum without `from` keeps its digest.
+        if (enum_case.from) {
+            hash.number(1U);
+        }
         payloads.insert(payloads.end(), types.begin(), types.end());
+    }
+    // The methods are hashed where there are some, so that an enum without them keeps its digest.
+    const std::span<const MemberId> methods = tree.list(declaration.methods);
+    if (!methods.empty()) {
+        hash.number(methods.size());
+    }
+    for (const MemberId method : std::views::reverse(methods)) {
+        stack.emplace_back(method);
     }
     for (const TypeId payload : std::views::reverse(payloads)) {
         stack.emplace_back(payload);

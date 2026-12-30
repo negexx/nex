@@ -20,6 +20,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <string>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -153,11 +154,40 @@ TypeRef Walker::propagated_type(ExprId expr, ExprId operand) {
     if (!body_.propagated) {
         report(kBadPropagate, mark, "`?` needs a function that returns a `Result`");
     } else if (!goes_with(failure, *body_.propagated)) {
-        report(kBadPropagate, mark,
-               std::format("the error is `{}`, and the function returns `{}`", spell(failure),
-                           spell(*body_.propagated)));
+        // The lowering reads the target: ? wraps the error in the case (ADR 0044).
+        if (const auto wrapping = from_case(*body_.propagated, failure)) {
+            tables().targets.set(expr.index, Target{.kind = TargetKind::enum_case,
+                                                    .symbol = *wrapping,
+                                                    .builtin_member = {},
+                                                    .type = {}});
+        } else {
+            report_failure(mark, *body_.propagated, failure);
+        }
     }
     return success;
+}
+
+std::optional<names::SymbolId> Walker::from_case(TypeRef error, TypeRef failure) {
+    const Context& context = context_;
+    const std::optional<names::SymbolId> owner = owner_of(error);
+    if (kind_of(error) != TypeKind::enumeration || !owner) {
+        return std::nullopt;
+    }
+    return context.declared.from_cases.find(std::array{owner->index, failure.index});
+}
+
+void Walker::report_failure(Span at, TypeRef error, TypeRef failure) {
+    std::string message = std::format("the error is `{}`, and the function returns `{}`",
+                                      spell(failure), spell(error));
+    // Only an enum can be given a case, and only a case can be thrown.
+    if (kind_of(error) == TypeKind::enumeration) {
+        std::format_to(std::back_inserter(message),
+                       ": no `from` case takes it; mark a case `(from {})` in `{}`, or write "
+                       "`catch |e| {{ {} }}`",
+                       spell(failure), spell(error),
+                       body_.thrown ? "throw .case(e)" : "return .err(.case(e))");
+    }
+    report(kBadPropagate, at, std::move(message));
 }
 
 // ----- catch -----

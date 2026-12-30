@@ -70,6 +70,33 @@ TEST(FlowHandling, QuestionMarkAndEarlyReturn) {
                                     "  jump c1\n");
 }
 
+// ADR 0044: the case is built on the error edge alone, from the error that leaves the Result.
+TEST(FlowHandling, AWrappedErrorIsBuiltOnTheErrorEdge) {
+    const Lowered made = lowered_main("enum Io { failed }\n"
+                                      "enum E { io(from Io) }\n"
+                                      "fn open() throws(Io) {}\n"
+                                      "fn run() throws(E) { open()? }\n");
+    EXPECT_EQ(printed(made, "run"), "fn main.run\n"
+                                    "  local $ret: Result<void, E>\n"
+                                    "b0:\n"
+                                    "  %1: Result<void, Io> = call main.open()\n"
+                                    "  case %1 .ok -> b1, b2\n"
+                                    "b1:\n"
+                                    "  init $ret = .ok\n"
+                                    "  jump c1\n"
+                                    "b2:\n"
+                                    "  %2: Io = copy %1.err\n"
+                                    "  begin %3\n"
+                                    "  %3: E = aggregate main.E.io(%2)\n"
+                                    "  init $ret = .err(%3)\n"
+                                    "  jump c2\n"
+                                    "c1:\n"
+                                    "  return\n"
+                                    "c2:\n"
+                                    "  end-scope %3\n"
+                                    "  jump c1\n");
+}
+
 // The payload leaves the Result for a temporary and enters the binding; the Result then ends with
 // nothing in it.
 TEST(FlowHandling, OwnershipLeavesAResultPayloadForABinding) {

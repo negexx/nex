@@ -471,8 +471,8 @@ static_assert(sizeof(nex::PatternNode) == 32);
 // them: change them with the recorded rows.
 static_assert(sizeof(nex::FnDecl) == 68);
 static_assert(sizeof(nex::FnSignature) == 56);
-static_assert(sizeof(nex::StructDecl) == 40);
-static_assert(sizeof(nex::EnumDecl) == 40);
+static_assert(sizeof(nex::StructDecl) == 36);
+static_assert(sizeof(nex::EnumDecl) == 44);
 static_assert(sizeof(nex::InterfaceDecl) == 20);
 static_assert(sizeof(nex::ImplDecl) == 20);
 static_assert(sizeof(nex::MemberNode) == 44);
@@ -892,18 +892,20 @@ struct DeclarationBaseline {
 // above: the nodes and the payloads hold an 8-byte LocalSpan where they held a 16-byte Span, which
 // takes 16% to 25% off every workload in each of the three builds. The allocation counts were not
 // touched: they are the ones of step 8, and the digests above are unchanged.
+// The live bytes of the enums workload grew by 65,536 with ADR 0039: an EnumDecl holds its list of
+// methods and went from 40 to 44 bytes, in an arena of 16,384.
 constexpr std::array<DeclarationBaseline, 3> kDeclarationBaselines{{
     {.build = "msvc-stl, iterator debugging on",
      .tree_allocations = {249, 311, 278, 295, 263, 305, 432},
-     .live_bytes = {2006998, 8192998, 5571464, 6030263, 3474265, 6685670, 3237355},
+     .live_bytes = {2006998, 8192998, 5571464, 6030263, 3539801, 6685670, 3237355},
      .empty_live_bytes = 528},
     {.build = "msvc-stl, iterator debugging off",
      .tree_allocations = {100, 162, 129, 146, 114, 156, 283},
-     .live_bytes = {2006422, 8192390, 5570872, 6029663, 3473681, 6685062, 3236659},
+     .live_bytes = {2006422, 8192390, 5570872, 6029663, 3539217, 6685062, 3236659},
      .empty_live_bytes = 0},
     {.build = "libstdc++",
      .tree_allocations = {91, 162, 129, 146, 114, 156, 283},
-     .live_bytes = {2006188, 8192000, 5570560, 6029312, 3473408, 6684672, 3235840},
+     .live_bytes = {2006188, 8192000, 5570560, 6029312, 3538944, 6684672, 3235840},
      .empty_live_bytes = 0},
 }};
 

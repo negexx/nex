@@ -226,6 +226,12 @@ struct PatternItem {
            kind == io_error;
 }
 
+// A case as a pattern writes it, and the types of its values.
+struct NamedCase {
+    std::string_view name;
+    std::span<const TypeRef> payload;
+};
+
 // The segment at a position of a path.
 [[nodiscard]] inline Span segment_at(const SegmentList& segments, std::size_t index) noexcept {
     return segments[static_cast<std::ptrdiff_t>(index)];
@@ -845,7 +851,14 @@ private:
 
     // Matches (patterns.cpp).
     void expression(const ExprWork& work, const Match& match);
+    [[nodiscard]] bool starts_arms(const ExprWork& work, std::span<const ArrayElement> bodies);
+    void join_arms(const ExprWork& work, std::span<const ArrayElement> arms, TypeRef type);
     void expression(const ExprWork& work, const BlockExpr& block);
+    // Whether an arm is a block that cannot complete, which adds no type. The block is typed.
+    [[nodiscard]] bool leaves(ExprId body);
+    // The arms that give the match its type where one of them leaves; empty where all of them give
+    // it, which they also do where each one leaves.
+    [[nodiscard]] std::vector<ArrayElement> staying_arms(std::span<const ArrayElement> bodies);
     // The arm whose type the others take when nothing is expected; nullopt where literals and
     // untyped constants alone give it.
     [[nodiscard]] std::optional<ExprId> lead_arm(std::span<const ArrayElement> bodies);
@@ -859,6 +872,10 @@ private:
     [[nodiscard]] bool may_view_later(TypeRef type, ViewSite site) const noexcept;
     // Types the patterns of a match, whose scrutinee is typed, and checks that they cover it.
     void bind_patterns(ExprId expr);
+    // A value of the type that is missing, written as a pattern and cut short where it is long.
+    [[nodiscard]] std::string missing_pattern(std::vector<Witness> missing, TypeRef type);
+    // The case at a position of a type that has cases.
+    [[nodiscard]] NamedCase case_at(TypeRef type, std::uint32_t position);
     [[nodiscard]] TypeRef scrutinee_type(ExprId scrutinee, PatternTyping& typing);
     [[nodiscard]] std::uint32_t type_pattern(PatternId pattern, TypeRef type,
                                              PatternTyping& typing);
@@ -883,6 +900,9 @@ private:
     [[nodiscard]] std::optional<TypeRef>
     asked_of_result(ExprId operand, std::optional<TypeRef> success, TypeRef failure);
     [[nodiscard]] TypeRef propagated_type(ExprId expr, ExprId operand);
+    // The `from` case of the error type that takes exactly the failure, or none.
+    [[nodiscard]] std::optional<names::SymbolId> from_case(TypeRef error, TypeRef failure);
+    void report_failure(Span at, TypeRef error, TypeRef failure);
     [[nodiscard]] std::pair<TypeRef, TypeRef> caught_types(ExprId caught);
     // Records the type of the |name| of a catch.
     void bind_error(ExprId expr, TypeRef type);

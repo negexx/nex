@@ -44,7 +44,7 @@
     <span class="kw">return</span> <span class="kw">match</span> <span class="fun">load</span>() {
         .<span class="fun">ok</span>(v) =&gt; v,
     }
-}</code></pre><pre class="diag"><code><b>error[NX0402]</b>: the `match` does not cover every case of `Result&lt;u8, E&gt;`
+}</code></pre><pre class="diag"><code><b>error[NX0402]</b>: the `match` on `Result&lt;u8, E&gt;` does not cover `.err(_)`
  --&gt; main.nex:8:12
   |
 8 |     return match load() {

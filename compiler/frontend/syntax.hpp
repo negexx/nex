@@ -80,7 +80,7 @@ public:
                    ListPool<StmtListKind>, ListPool<ArmKind>, ListPool<PatternListKind>,
                    ListPool<AttributeKind>, ListPool<AttrArgKind>, ListPool<StructMemberKind>,
                    ListPool<ImplMethodKind>, ListPool<EnumCaseKind>, ListPool<PayloadTypeKind>,
-                   ListPool<SigListKind>>;
+                   ListPool<SigListKind>, ListPool<EnumMethodKind>>;
 
     // Where the size of the pool of a kind is in Mark::lists.
     template <typename Kind> [[nodiscard]] static consteval std::size_t pool_index() noexcept {
@@ -456,6 +456,8 @@ static_assert(!std::is_convertible_v<PatternListId, CallArgListId>);
 // TypeId: the tags keep the handles apart.
 static_assert(!std::is_same_v<StructMemberListId, ImplMethodListId>);
 static_assert(!std::is_convertible_v<StructMemberListId, ImplMethodListId>);
+static_assert(!std::is_convertible_v<EnumMethodListId, StructMemberListId>);
+static_assert(!std::is_convertible_v<EnumMethodListId, ImplMethodListId>);
 static_assert(!std::is_same_v<PayloadTypeListId, TypeListId>);
 static_assert(!std::is_convertible_v<PayloadTypeListId, TypeListId>);
 static_assert(!std::is_convertible_v<AttributeListId, AttrArgListId>);

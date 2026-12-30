@@ -47,6 +47,16 @@ TEST(BoundaryPublicSignatures, PrivateTypeInParameterResultAndThrows) {
               at_lines({3, 4, 5}));
 }
 
+TEST(BoundaryPublicSignatures, APublicEnumMethodIsChecked) {
+    EXPECT_EQ(errors_of("struct Hidden { n: u32 }\n"
+                        "pub enum E {\n"
+                        "    a,\n"
+                        "    pub fn make() -> Hidden { return Hidden { n: 1 } }\n"
+                        "    fn keep() -> Hidden { return Hidden { n: 1 } }\n"
+                        "}\n"),
+              at_lines({4}));
+}
+
 TEST(BoundaryPublicSignatures, PrivateSignaturesMayNamePrivateTypes) {
     EXPECT_EQ(errors_of("struct Hidden { n: u32 }\n"
                         "fn make() -> Hidden { return Hidden { n: 1 } }\n"),
@@ -286,6 +296,18 @@ TEST(BoundaryCheckedInterface, AnEditThatACallerCanDependOnChangesIt) {
         Edit{.what = "static origin of a method",
              .before = "pub struct P { pub static fn g() -> str { return \"p\" } }\n",
              .after = "pub struct P { pub static fn g() -> str from static { return \"p\" } }\n"},
+        Edit{.what = "enum method",
+             .before = "pub enum E { a }\n",
+             .after = "pub enum E { a, pub fn f() {} }\n"},
+        Edit{.what = "from case",
+             .before = "pub enum A { x }\npub enum E { a(A) }\n",
+             .after = "pub enum A { x }\npub enum E { a(from A) }\n"},
+        Edit{.what = "second conformance of an enum",
+             .before = "pub interface I {}\npub interface J {}\npub enum E: I { a }\n",
+             .after = "pub interface I {}\npub interface J {}\npub enum E: I + J { a }\n"},
+        Edit{.what = "second conformance of a struct",
+             .before = "pub interface I {}\npub interface J {}\npub struct S: I {}\n",
+             .after = "pub interface I {}\npub interface J {}\npub struct S: I + J {}\n"},
         Edit{.what = "constant visibility",
              .before = "pub struct S { pub a: u8 = 1 }\npub const k: u8 = 1\n",
              .after = "pub struct S { pub a: u8 = 1 }\nconst k: u8 = 1\n"},
