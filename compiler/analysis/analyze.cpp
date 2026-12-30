@@ -50,7 +50,9 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
             detail::report(context, module, detail::kNotConstant, at,
                            "this length cannot be evaluated");
         }
-        detail::check_public_constants(context);
+        if (!context.result.signatures_rejected) {
+            detail::check_public_constants(context);
+        }
         detail::record_impl_edges(context);
         if (options.keep_interface) {
             detail::render_checked_interface(context, walker.constants());

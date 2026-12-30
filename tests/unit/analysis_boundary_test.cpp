@@ -169,6 +169,41 @@ TEST(BoundaryPublicSignatures, ARejectedSignatureStopsBeforeTheBodies) {
     }
 }
 
+TEST(BoundaryPublicSignatures, NoPublicConstantIsCheckedAfterARejectedSignature) {
+    // The length types the constant although the signatures are rejected.
+    EXPECT_EQ(errors_of("struct Hidden { n: usize }\n"
+                        "pub const h: Hidden = Hidden { n: 1 }\n"
+                        "pub fn f(a: [u8; h.n]) {}\n"
+                        "pub fn g(x: Hidden) {}\n"),
+              at_lines({4}));
+}
+
+TEST(BoundaryPublicSignatures, CasesOfAPrivateEnumBehindAnAliasAreNotChecked) {
+    EXPECT_EQ(errors_of("struct Hidden { n: u32 }\n"
+                        "enum E { one(Hidden) }\n"
+                        "pub type Token = E\n"),
+              at_lines({}));
+    // Its cases are private, so that a caller reaches no payload.
+    const Typed typed = type_check(
+        {{.path = "lib",
+          .text = "struct Hidden { n: u32 }\nenum E { one(Hidden) }\npub type Token = E\n"},
+         {.path = "main",
+          .text = "import lib.{Token}\n"
+                  "fn f(t: Token) {\n"
+                  "    match t { .one(_) => {} }\n"
+                  "}\n"}});
+    EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
+              (std::vector<Reported>{{.code = "NX0302", .module = "main", .line = 3}}));
+}
+
+TEST(BoundaryPublicSignatures, ConstraintsOfAPrivateGenericBehindAnAliasAreNotChecked) {
+    EXPECT_EQ(errors_of("interface Secret { fn get() -> u32 }\n"
+                        "impl Secret for u8 { pub fn get() -> u32 { return 0 } }\n"
+                        "struct Hidden<T: Secret> { item: T }\n"
+                        "pub type Token = Hidden<u8>\n"),
+              at_lines({}));
+}
+
 // ----- impl edges of --emit=deps -----
 
 [[nodiscard]] std::string deps_of(std::vector<Module> modules) {

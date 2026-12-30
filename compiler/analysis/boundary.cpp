@@ -264,7 +264,10 @@ private:
             return;
         }
         const std::optional<TypeRef> own = type_of(own_symbol);
-        check_generics(module, declaration.generics);
+        // An alias gives one instance, so only a pub declaration can be given arguments.
+        if (declaration.pub) {
+            check_generics(module, declaration.generics);
+        }
         if (declaration.conformance) {
             check_interface_path(module, *declaration.conformance);
         }
@@ -288,9 +291,15 @@ private:
             return;
         }
         const std::optional<TypeRef> own = type_of(own_symbol);
-        check_generics(module, declaration.generics);
+        // An alias gives one instance, so only a pub declaration can be given arguments.
+        if (declaration.pub) {
+            check_generics(module, declaration.generics);
+        }
         if (declaration.conformance) {
             check_interface_path(module, *declaration.conformance);
+        }
+        if (!declaration.pub) {
+            return;
         }
         const SyntaxTree& syntax = tree(context_, module);
         std::uint32_t index = 0;
