@@ -429,6 +429,10 @@ struct Analysis {
     // result is borrowed from, named by `from` or inferred. A signature with a view in its result
     // and no entry gives static data to every caller. One that is rejected has no entry either.
     std::map<names::SymbolId, Origin> origins;
+    // By SymbolId.index, whether the signature says `from static`; empty where none does, so that
+    // it costs no allocation then. Such a signature has no entry in origins, so to a caller and to
+    // the ownership checker its result is static data; conformance asks what was written.
+    std::vector<bool> static_results;
     StorageHolders storage;
     bool signatures_rejected{};
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
@@ -442,6 +446,11 @@ struct Analysis {
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;
     std::vector<Diagnostic> diagnostics;  // ordered and limited
 };
+
+// Whether the signature of the function or method says `from static`.
+[[nodiscard]] inline bool says_static(const Analysis& analysis, names::SymbolId symbol) noexcept {
+    return symbol.index < analysis.static_results.size() && analysis.static_results[symbol.index];
+}
 
 inline constexpr std::uint64_t kMatchWorkLimit = 100'000;
 

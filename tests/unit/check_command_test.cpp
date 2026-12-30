@@ -769,6 +769,29 @@ TEST(CheckCommand, TypeErrorIsNx0401WithExitOneAndNoEmittedForm) {
     EXPECT_TRUE(emit.err.starts_with("error[NX0401]: ")) << emit.err;
 }
 
+// The interface says `from static` where it is written, and no origin where there is none.
+TEST(CheckCommand, TheInterfaceSaysFromStatic) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), "pub fn kind(a: View<u8>) -> str from static => \"k\"\n"
+                                   "pub fn name() -> str => \"n\"\n"
+                                   "pub interface I { fn tag() -> str from static }\n"
+                                   "pub struct S { pub fn m() -> str from static => \"m\" }\n"
+                                   "impl I for S { pub fn tag() -> str from static => \"t\" }\n");
+
+    const nex::CheckRun emit = run({"check", "--emit=interface", dir.file("t.nex")});
+
+    EXPECT_EQ(emit.status, 0);
+    EXPECT_EQ(emit.out, "module t\n"
+                        "  pub fn kind(a: View<u8>) -> str from static\n"
+                        "  pub fn name() -> str\n"
+                        "  pub interface I\n"
+                        "    fn tag() -> str from static\n"
+                        "  pub struct S\n"
+                        "    pub fn m() -> str from static\n"
+                        "  impl t.I for t.S\n"
+                        "    pub fn tag() -> str from static\n");
+}
+
 // A checker diagnostic with a related location: the place where the generic drops its parameter.
 TEST(CheckCommand, ResultThroughATypeParameterIsNx0501WithTheDropAsARelatedLocation) {
     constexpr std::string_view kSource{"import std.fs.{File, IoError}\n"

@@ -146,8 +146,8 @@ void expect_rule_never_acts(std::string_view label, std::string_view lf_text) {
     expect_rule_never_acts_in(label, crlf_form(lf_text));
 }
 
-// How many files of pass/ the corpus has: 51 programs, nine of them directories.
-constexpr std::size_t kPassFiles = 59;
+// How many files of pass/ the corpus has: 52 programs, nine of them directories.
+constexpr std::size_t kPassFiles = 60;
 
 TEST(LexerRecoveryValid, EveryFileOfThePassCorpusLexesTheSameWithAndWithoutTheRule) {
     const std::filesystem::path pass = nex_test::repo_root() / "tests" / "conformance" / "pass";
@@ -169,7 +169,7 @@ TEST(LexerRecoveryValid, EveryFileOfThePassCorpusLexesTheSameWithAndWithoutTheRu
 
 TEST(LexerRecoveryValid, EveryAcceptedExampleOfTheReferenceLexesTheSameWithAndWithoutTheRule) {
     const std::vector<nex_test::Example> rows = nex_test::grammar_examples();
-    EXPECT_EQ(rows.size(), 116U);
+    EXPECT_EQ(rows.size(), 117U);
     for (const nex_test::Example& row : rows) {
         const nex_test::ProductionInfo& info =
             nex_test::kProductions.at(std::to_underlying(row.production));

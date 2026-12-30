@@ -502,7 +502,7 @@ private:
         }
         if (signature.from.has_value()) {
             const Subject from{.kind = "from name", .index = std::nullopt};
-            if (signature.from->self) {
+            if (signature.from->self || signature.from->static_data) {
                 token_child(group, from, signature.from->name);
             } else {
                 span_child(group, from, signature.from->name);
@@ -1659,6 +1659,7 @@ void digest_signature(Digest& hash, const SyntaxTree& tree, const nex::FnSignatu
     if (signature.from.has_value()) {
         hash.span(signature.from->name);
         hash.number(signature.from->self ? 1U : 0U);
+        hash.number(signature.from->static_data ? 1U : 0U);
     }
     hash.number(signature.throws.has_value() ? 1U : 0U);
 }

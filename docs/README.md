@@ -3,6 +3,7 @@
 - [Library reference](site/index.html) is one page per type with every method. `python -I docs/site/build.py` rebuilds it from [site/src](site/FORMAT.md) and runs its examples through `nex check`.
 - [Language reference](reference.md) covers the basic concepts, syntax and examples.
 - [Proposals](proposals/README.md) lists every proposed feature, API and tool, with its rating and state.
+- [Feature evaluation](feature-evaluation.md) gives the rules, questions and scores for judging one feature.
 - [Feature audit](https://github.com/negexx/nex/blob/765a180/docs/reviews/feature-audit.md#owner-decisions) records the 47 owner decisions of 23 December 2026, and [ADR 0021](decisions/0021-feature-audit-rulings.md) (accepted) records them as rulings.
 - [Overview](../Nex.md) explains the goals of Nex.
 - [Decision records](decisions/0003-language-surface.md) preserve the rationale for accepted choices.

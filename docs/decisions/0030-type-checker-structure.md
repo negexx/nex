@@ -1,6 +1,6 @@
 # 0030. The structure of the type checker
 
-- Status: proposed
+- Status: accepted by the owner on 29 December 2026
 - Date: 2026-12-27
 
 ## Context
@@ -16,7 +16,7 @@ One class, `Walker`, holds the walk of the bodies and most rules of slices 5 and
 - **Every node kind of an expression and a statement is named by an overload.** `ErrorExpr` gets the error type and `ErrorStmt` does nothing. A new kind does not compile until it has an overload.
 - **Rules that need no walk own their memos.** Each is a class whose header does not include `walker.hpp`: `BlockEndings` (whether a block completes), `CopyTypes` (whether a type is `Copy`, and whether an enum has no payload) and `MemberTables` (the members that a built-in type and the constraints of a type parameter give). The walker owns one of each, and keeps functions of the old names where the generic files call them.
 - **The declarations are three files:** `written_types.cpp`, `declarations.cpp` and `containment.cpp`. `declarations.hpp` still declares what others call, and `containment.hpp` the one check that `declarations.cpp` asks for.
-- **`walker.hpp` keeps the generic, inference and requirement types** under their names until slice 6 moves them.
+- **`walker.hpp` keeps the generic, inference and requirement types** under their names until slice 6 moves them. Done: slice 6 moved them ([ADR 0032](0032-generic-inference-boundary.md)), and `walker.hpp` includes their headers.
 
 ## Alternatives
 

@@ -2,6 +2,8 @@
 
 **Accepted** · 13 December 2026 · Nex Draft 0.2
 
+Amended by [ADR 0021](0021-feature-audit-rulings.md), rulings 3, 6, 28, 30, 33 and 35. Not implemented.
+
 ## Context
 
 The [grammar](../reference.md#grammar) takes its spellings from `Nex.md`, [features.md](https://github.com/negexx/nex/blob/765a180/docs/language/features.md), and ADRs [0003](0003-language-surface.md), [0005](0005-statement-continuation.md) and [0006](0006-origin-clause.md). Where those documents are silent or disagree, the grammar makes a choice and marks it Draft. This record covers the choices that a reader could decide differently and that the corpus and the slice 3 parser depend on. Other Draft labels, such as the whitespace and escape sets and the import forms, are not recorded here. Each row gives the cost if its choice is wrong, so that a reviewer can overturn a row on purpose.
@@ -46,4 +48,4 @@ A row that the blind review (plan step 6) or the slice 3 parser overturns is rep
 
 ## Verification
 
-Nothing runs this grammar yet. The [grammar](../reference.md#grammar) says so itself. Each row was checked by reading its cited section against the row. The slice 3 parser and the conformance corpus are the executable checks that the reference names. No compiler or tool checks these rows today.
+When this record was written, nothing ran this grammar. The slice 3 parser does now. Each row was checked by reading its cited section against the row. The slice 3 parser and the conformance corpus are the executable checks that the reference names. No compiler or tool checked these rows then.

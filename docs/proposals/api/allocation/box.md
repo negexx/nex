@@ -1,5 +1,7 @@
 # Box
 
+[ADR 0047](../../../decisions/0047-unique-heap-ownership.md) names this type `Unique<T>`. The rest of this page is still a proposal.
+
 **Status:** prototype hypothesis, not built · **Rating:** not rated. Nothing here binds the project unless an accepted decision record says so.
 
 ## What it is

@@ -1,12 +1,17 @@
 # 0023 · Origins of signatures and loans through calls
 
-**Proposed** · 23 December 2026 · Slice 8, part 3. Rows marked "owner" were answered by the owner on that date.
+**Accepted** by the owner on 29 December 2026 · 23 December 2026 · Slice 8, part 3. Rows marked "owner" were answered by the owner on that date. The acceptance covers the rows marked "proposed" too.
 
-This record covers part 3a, the origin of a signature, and part 3b, loans through calls. Rows of part 3b are marked (3b). The [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-23-slice-8-part-3.md) is approved. It extends [ADR 0020](0020-loan-checking.md) and [ADR 0022](0022-view-cuts.md), both still proposed.
+This record covers part 3a, the origin of a signature, and part 3b, loans through calls. Rows of part 3b are marked (3b). The [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-23-slice-8-part-3.md) is approved. It extends [ADR 0020](0020-loan-checking.md) and [ADR 0022](0022-view-cuts.md), both accepted.
 
 ## Context
 
 A caller must learn what a returned view borrows from the signature alone. [ADR 0006](0006-origin-clause.md), clarification 1 of [ADR 0017](0017-slice-8-rulings.md) and decision 9 of [ADR 0021](0021-feature-audit-rulings.md) give the rules. They leave open where the origin is computed, how a return is checked against it, and what a caller learns of a view that a callee stores.
+
+**Changed by [ADR 0038](0038-static-origin-and-receiver-borrows.md), not implemented.** Its row "The caller's side (3b)" is replaced for receivers once 0038 is built.
+
+- A `read` or `edit` receiver is a possible origin whatever its type holds. This changes the rows "Visibly holds data" and "Nothing to infer from" for receivers, and the last bullet of [Consequences](#consequences).
+- It adds `from static`. The "Conformance" row covers it: a method that borrows nothing conforms to any interface origin. Where the interface says `from static`, the implementation must say it too.
 
 ## Decision
 
@@ -59,12 +64,12 @@ What is stored through a `ViewMut` stays with the caller, and the checker shows 
 
 ## Consequences
 
-- A private field no longer changes what a signature means. A function that borrows from a struct parameter needs `from`.
+- A private field no longer changes what a signature means for parameters. A function that borrows from a struct parameter needs `from`. For receivers this holds only once [ADR 0038](0038-static-origin-and-receiver-borrows.md) is built: today a receiver's origin is inferred only if its type holds storage, private fields included.
 - `return whole(scratch)` in a function with `from input` is NX0205, and the examples of the reference that clear a packet under `payload(packet)?` are rejected. No corpus case is pending, and the machinery for pending cases is gone.
 - Only a signature decides what a caller may do, so changing a body changes no diagnostic of a caller, in this module or another.
 - A function that keeps views in a `ViewMut` of views and also needs scratch space has to get that scratch from its caller, and can lend it for editing to one such call only.
 - The second cause of the counter, always 0 in ADR 0020, now counts.
-- A type with no storage cannot implement `fn f(v: View<u8>) -> View<u8> from self`: its method infers `v`, and may not write `from self`.
+- A type with no storage cannot implement `fn f(v: View<u8>) -> View<u8> from self`: its method infers `v`, and may not write `from self`. ADR 0038 (not implemented) changes this: the receiver then counts, so the method has two possible origins. Without `from` it is NX0206, and `from self` may be written.
 
 ## Rejected
 

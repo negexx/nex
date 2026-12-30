@@ -72,6 +72,8 @@ private:
         std::variant<Handover, Blocked> at;  // the handover, or the block that ended
     };
 
+    // Whether the signature of the graph says `from static`.
+    [[nodiscard]] bool says_static() const noexcept;
     // The local that a report names as the owner; none for a temporary.
     [[nodiscard]] std::optional<flow::LocalId> owner_of(RootId root) const;
     void explain_late(Violation& violation, const Late& late) const;
