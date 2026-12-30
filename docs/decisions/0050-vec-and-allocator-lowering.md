@@ -1,8 +1,8 @@
 # 0050. `Vec` and `Allocator` in the checker and the backends
 
-- Status: proposed. Nothing is implemented, and no code of [slice 12](../specs/2026-12-30-slice-12-resources.md) step 2 starts before the owner accepts it
+- Status: accepted by the owner on 30 December 2026 ("Accept ADR 0050"), with the recommended answers to O2 to O7. Not implemented yet
 - Date: 2026-12-30
-- Amends if accepted: [ADR 0025](0025-ir-form-and-interpreter.md) (growth in the interpreter), [ADR 0028](0028-native-code.md) (`Vec` layout, drop functions, the unsupported list), [ADR 0029](0029-native-runtime.md) (runtime functions)
+- Amends: [ADR 0025](0025-ir-form-and-interpreter.md) (growth in the interpreter), [ADR 0028](0028-native-code.md) (`Vec` layout, drop functions, the unsupported list), [ADR 0029](0029-native-runtime.md) (runtime functions)
 - Follows: [ADR 0034](0034-vec-and-stored-allocator.md), [ADR 0048](0048-vec-operation-names.md), [ADR 0049](0049-scoped-allocators-tied-owners.md) (its three signature rules only)
 
 ## Context
@@ -13,7 +13,7 @@ Step 2 makes `Vec` usable: constructors and operations in the checker, IR, inter
 
 ### The owner's choices
 
-Each has a recommendation, taken by the tables below unless the owner says otherwise.
+The owner accepted each recommendation.
 
 | # | Question | Recommendation | Reason |
 |---|---|---|---|

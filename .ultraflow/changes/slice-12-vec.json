@@ -1,0 +1,444 @@
+{
+  "schema": 1,
+  "id": "slice-12-vec",
+  "title": "Slice 12 step 2: Allocator and Vec",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "checker",
+      "text": "Programs using Vec and Allocator are accepted or rejected as ADR 0050 says",
+      "check": "ctest --preset clang-cl-release -j 3 -R nex_corpus"
+    },
+    {
+      "id": "same-events",
+      "text": "Interpreter and native code make the same events",
+      "check": "ctest --preset clang-cl-native -j 3"
+    },
+    {
+      "id": "released-once",
+      "text": "Every block is released once by its provider with its size and alignment, at each failure",
+      "check": "ctest --preset clang-cl-native -j 3"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "allocator-type",
+      "title": "Allocator type and Allocator.heap()",
+      "check": "ctest --preset clang-cl-release -j 3 -R nex_corpus",
+      "after": [],
+      "covers": [
+        "checker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/names",
+        "compiler/analysis",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "allocator-args",
+      "title": "NX0602 for Allocator type arguments",
+      "check": "ctest --preset clang-cl-release -j 3 -R nex_corpus",
+      "after": [
+        "allocator-type"
+      ],
+      "covers": [
+        "checker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "high"
+    },
+    {
+      "id": "owner-from",
+      "title": "from on an owner result and NX0206",
+      "check": "ctest --preset clang-cl-release -j 3 -R nex_corpus",
+      "after": [
+        "allocator-args"
+      ],
+      "covers": [
+        "checker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "statics",
+      "title": "Generic built-in statics and Vec constructors",
+      "check": "ctest --preset clang-cl-release -j 3 -R nex_corpus",
+      "after": [
+        "allocator-type"
+      ],
+      "covers": [
+        "checker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/names",
+        "compiler/analysis",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "operations",
+      "title": "allocator, clone, insert, remove, extend, pop in the checker",
+      "check": "ctest --preset clang-cl-release -j 3 -R nex_corpus",
+      "after": [
+        "statics"
+      ],
+      "covers": [
+        "checker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/names",
+        "compiler/analysis",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "ir",
+      "title": "IR type, layout, built-ins, verifier, printer",
+      "check": "ctest --preset clang-cl-release -j 3 -R Ir",
+      "after": [],
+      "covers": [
+        "same-events"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir",
+        "tests/unit",
+        "tests/native/layout_host.c"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "interpreter",
+      "title": "Growth header and interpreter",
+      "check": "ctest --preset clang-cl-release -j 3",
+      "after": [
+        "ir"
+      ],
+      "covers": [
+        "same-events"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "runtime/vec_growth.hpp",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "lowering",
+      "title": "Lowering",
+      "check": "ctest --preset clang-cl-release -j 3",
+      "after": [
+        "operations",
+        "interpreter"
+      ],
+      "covers": [
+        "same-events"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "runtime",
+      "title": "Runtime providers and growth",
+      "check": "ctest --preset clang-cl-native -j 3 -R NativeRuntime",
+      "after": [
+        "interpreter"
+      ],
+      "covers": [
+        "released-once"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "runtime",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "native-vec",
+      "title": "Native harness, access, drop, reserve, push, clear",
+      "check": "ctest --preset clang-cl-native -j 3",
+      "after": [
+        "lowering",
+        "runtime"
+      ],
+      "covers": [
+        "same-events"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "native-ops",
+      "title": "Native clone, insert, remove, extend, pop",
+      "check": "ctest --preset clang-cl-native -j 3",
+      "after": [
+        "native-vec"
+      ],
+      "covers": [
+        "same-events"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm",
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "sweep",
+      "title": "Fail each allocation in turn with two providers",
+      "check": "ctest --preset clang-cl-native -j 3",
+      "after": [
+        "native-ops"
+      ],
+      "covers": [
+        "released-once"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "programs",
+      "title": "payload and inspect of Nex.md, built",
+      "check": "ctest --preset clang-cl-native -j 3 -R NativeBuild",
+      "after": [
+        "native-vec"
+      ],
+      "covers": [
+        "same-events"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    },
+    {
+      "id": "docs",
+      "title": "Documents and final gate",
+      "check": "ctest --preset clang-cl-native -j 3",
+      "after": [
+        "sweep",
+        "programs",
+        "owner-from"
+      ],
+      "covers": [
+        "checker",
+        "same-events",
+        "released-once"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs",
+        "Nex.md",
+        "tests/conformance/coverage.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-30T21:42:57.043Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-30T21:42:57.053Z",
+      "action": "criterion",
+      "key": "checker"
+    },
+    {
+      "at": "2026-12-30T21:42:57.053Z",
+      "action": "criterion",
+      "key": "same-events"
+    },
+    {
+      "at": "2026-12-30T21:42:57.053Z",
+      "action": "criterion",
+      "key": "released-once"
+    },
+    {
+      "at": "2026-12-30T21:42:57.054Z",
+      "action": "task",
+      "key": "allocator-type"
+    },
+    {
+      "at": "2026-12-30T21:42:57.055Z",
+      "action": "task",
+      "key": "allocator-args"
+    },
+    {
+      "at": "2026-12-30T21:42:57.055Z",
+      "action": "task",
+      "key": "owner-from"
+    },
+    {
+      "at": "2026-12-30T21:42:57.056Z",
+      "action": "task",
+      "key": "statics"
+    },
+    {
+      "at": "2026-12-30T21:42:57.056Z",
+      "action": "task",
+      "key": "operations"
+    },
+    {
+      "at": "2026-12-30T21:42:57.056Z",
+      "action": "task",
+      "key": "ir"
+    },
+    {
+      "at": "2026-12-30T21:42:57.056Z",
+      "action": "task",
+      "key": "interpreter"
+    },
+    {
+      "at": "2026-12-30T21:42:57.057Z",
+      "action": "task",
+      "key": "lowering"
+    },
+    {
+      "at": "2026-12-30T21:42:57.057Z",
+      "action": "task",
+      "key": "runtime"
+    },
+    {
+      "at": "2026-12-30T21:42:57.058Z",
+      "action": "task",
+      "key": "native-vec"
+    },
+    {
+      "at": "2026-12-30T21:42:57.058Z",
+      "action": "task",
+      "key": "native-ops"
+    },
+    {
+      "at": "2026-12-30T21:42:57.058Z",
+      "action": "task",
+      "key": "sweep"
+    },
+    {
+      "at": "2026-12-30T21:42:57.059Z",
+      "action": "task",
+      "key": "programs"
+    },
+    {
+      "at": "2026-12-30T21:42:57.059Z",
+      "action": "task",
+      "key": "docs"
+    }
+  ],
+  "challengeRequired": true
+}

@@ -1,6 +1,6 @@
 # Slice 12, step 2: `Allocator` and `Vec`
 
-Spec: [slice 12](../specs/2026-12-30-slice-12-resources.md). Record: [ADR 0050](../decisions/0050-vec-and-allocator-lowering.md), proposed. Mode: critical. No task starts before the record is accepted. No edit in `compiler/analysis/flow` is planned: stop and report if one is needed.
+Spec: [slice 12](../specs/2026-12-30-slice-12-resources.md). Record: [ADR 0050](../decisions/0050-vec-and-allocator-lowering.md), accepted. Mode: critical. No edit in `compiler/analysis/flow` is planned: stop and report if one is needed.
 
 Each task starts with its failing test, is its own commit, and runs `format-check`. `tidy` runs once, in the last.
 
