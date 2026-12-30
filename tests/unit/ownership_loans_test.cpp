@@ -291,6 +291,22 @@ TEST(OwnershipLoans, TwoArgumentsOfOneRootConflictWhereOneEdits) {
     });
 }
 
+// insert takes its value, and a source of extend that borrows the Vec cannot be given to it, while
+// what is copied out of the Vec is read before it is lent (ADR 0048).
+TEST(OwnershipLoans, TheEditingMembersOfAVecLendIt) {
+    expect_rejected({
+        {.text = "fn f(edit p: Vec<u8>) throws(AllocError) {\n    p.extend(p)?\n}\n",
+         .found = {{.line = 2, .at = "p", .code = "NX0204"}}},
+        {.text = "fn f(edit p: Vec<u8>) throws(AllocError) {\n    p.extend(p[1..])?\n}\n",
+         .found = {{.line = 2, .at = "p[1..]", .code = "NX0204"}}},
+        {.text = "fn f(edit all: Vec<Vec<u8>>, take one: Vec<u8>) throws(AllocError) {\n"
+                 "    all.insert(0, one)?\n    _ = one.len\n}\n",
+         .found = {{.line = 3, .at = "one.len", .code = "NX0203"}}},
+    });
+    expect_clean({"fn f(edit p: Vec<usize>, q: Vec<usize>) throws(AllocError) {\n"
+                  "    p.insert(p.len, p.len)?\n    _ = p.remove(p.len)\n    p.extend(q)?\n}\n"});
+}
+
 TEST(OwnershipLoans, AViewMutBindingIsTheRootOfWhatItIsPassedFor) {
     expect_rejected({
         {.text = "fn f(edit p: Vec<u8>) {\n    let w: ViewMut<u8> = p\n    write_both(w, w)\n}\n",

@@ -1,0 +1,8 @@
+//! expect: ok
+//! covers: rule.vec-operations
+// Reference: a Vec gives the allocator that it was made with.
+
+fn another(values: Vec<u8>) -> Vec<u8> {
+    let mem = values.allocator()
+    return Vec.new_in(mem)
+}

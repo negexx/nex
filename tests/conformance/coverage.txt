@@ -110,6 +110,9 @@ rule.origin-from-static A from static result borrows nothing from the receiver o
 rule.origin-static-conformance Where the interface says from static, the method says it too
 rule.two-allocators Two Allocator parameters and a result that holds an owner need from
 rule.vec-element The element of a new Vec comes from its context, and nothing to fix it is an error
+rule.vec-operations The allocator, clone, insert, remove, extend and pop of a Vec
+rule.vec-live-view A live view of a Vec denies insert, remove, extend and pop
+rule.vec-copy-elements clone and extend need Copy elements
 rule.origin-of-owner from on a result that holds an owner names where its allocator comes from
 rule.origin-static-return A from static function that returns a view of a parameter is rejected
 rule.origin-mismatch A returned view must have the declared origin

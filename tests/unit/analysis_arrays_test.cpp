@@ -1021,4 +1021,53 @@ TEST(AnalysisArrays, ACompoundAssignmentGivesAValueOfTheVariablesType) {
     EXPECT_EQ(with_no_type(with_real_types("var z = [b.a, flag]\nz[0][0] = 5")).size(), 1U);
 }
 
+// ----- The operations of Vec -----
+
+// The members that ADR 0048 and the slice 12 spec give, by the types of their parameters and
+// results.
+TEST(AnalysisArrays, TheOperationsOfAVecHaveTheTypesOfItsElement) {
+    constexpr std::string_view kDeclarations{
+        "fn f(edit v: Vec<u8>, w: Vec<u8>, part: View<u8>, edit owners: Vec<Vec<u8>>,\n"
+        "     take one: Vec<u8>, mem: Allocator) throws(AllocError) {\n"};
+    const auto checked = [kDeclarations](std::string_view statements) {
+        return type_errors(std::format("{}{}\n}}\n", kDeclarations, statements));
+    };
+    for (const std::string_view accepted :
+         {"let m: Allocator = v.allocator()", "let c: Vec<u8> = v.clone(mem)?",
+          "v.insert(v.len, 7)?", "let x: u8 = v.remove(0)", "let x: Option<u8> = v.pop()",
+          "v.extend(w)?", "v.extend(part)?", "v.extend([1, 2, 3])?",
+          "let a: [u8; 4] = [1, 2, 3, 4]\nv.extend(a)?\nv.extend(a[1..])?",
+          "owners.insert(0, one)?", "let x: Vec<u8> = owners.remove(0)",
+          "let x: Option<Vec<u8>> = owners.pop()", "let m = owners.allocator()"}) {
+        SCOPED_TRACE(accepted);
+        EXPECT_EQ(checked(accepted), std::vector<Reported>{});
+    }
+    for (const std::string_view mismatched :
+         {"v.insert(0, true)?", "v.insert(true, 0)?", "let x: u16 = v.remove(0)",
+          "let c = v.clone()?", "v.extend(7)?", "v.extend([true])?", "let x: u8 = v.pop()"}) {
+        SCOPED_TRACE(mismatched);
+        EXPECT_EQ(checked(mismatched), one_in_main("NX0401", 3));
+    }
+    EXPECT_EQ(checked("_ = owners.clone(mem)?"), one_in_main("NX0401", 3));
+    EXPECT_EQ(checked("owners.extend([])?"), one_in_main("NX0401", 3));
+}
+
+// Inside a generic body only a `Copy` element can be copied out.
+TEST(AnalysisArrays, CloneAndExtendOfATypeParameterNeedCopy) {
+    constexpr std::string_view kBody{
+        "(edit v: Vec<T>, part: View<T>, m: Allocator) throws(AllocError) {\n"
+        "    v.extend(part)?\n    _ = v.clone(m)?\n}\n"};
+    EXPECT_EQ(type_errors(std::format("fn g<T: Copy>{}", kBody)), std::vector<Reported>{});
+    EXPECT_EQ(type_errors(std::format("fn g<T>{}", kBody)),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2},
+                                     {.code = "NX0401", .module = "main", .line = 3}}));
+    const Typed typed =
+        type_check({{.path = "main",
+                     .text = "fn g(v: Vec<Vec<u8>>, m: Allocator) throws(AllocError) {\n"
+                             "    _ = v.clone(m)?\n}\n"}});
+    ASSERT_EQ(typed.analysis.diagnostics.size(), 1U);
+    EXPECT_EQ(typed.analysis.diagnostics.front().message,
+              "`clone` needs a `Copy` element, and `Vec<u8>` is not");
+}
+
 }  // namespace

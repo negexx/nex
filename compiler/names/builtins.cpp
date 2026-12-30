@@ -20,11 +20,14 @@ constexpr std::array<std::string_view, 1> kBool{"bool"};
 constexpr std::array<std::string_view, 1> kElement{"T"};
 constexpr std::array<std::string_view, 1> kStr{"str"};
 constexpr std::array<std::string_view, 1> kUsize{"usize"};
+constexpr std::array<std::string_view, 1> kViewOfElements{"View<T>"};
+constexpr std::array<std::string_view, 2> kUsizeAndElement{"usize", "T"};
 constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
 
 constexpr std::array<AccessMode, 1> kRead{AccessMode::read};
 constexpr std::array<AccessMode, 1> kTake{AccessMode::take};
 constexpr std::array<AccessMode, 2> kReadRead{AccessMode::read, AccessMode::read};
+constexpr std::array<AccessMode, 2> kReadTake{AccessMode::read, AccessMode::take};
 
 using Modes = std::span<const AccessMode>;
 
@@ -43,17 +46,19 @@ using Modes = std::span<const AccessMode>;
 
 [[nodiscard]] constexpr BuiltinMember method(std::string_view name, std::string_view result,
                                              Receiver receiver, Params params = {},
-                                             Modes modes = {},
-                                             std::string_view error = {}) noexcept {
+                                             Modes modes = {}, std::string_view error = {},
+                                             std::string_view element = {},
+                                             bool copy_element = false) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
                          .is_static = false,
                          .result = result,
                          .error = error,
-                         .element = {},
+                         .element = element,
                          .params = params,
                          .receiver = receiver,
-                         .modes = modes};
+                         .modes = modes,
+                         .copy_element = copy_element};
 }
 
 // A method whose result has an element: an Option or a View. It reads its receiver.
@@ -103,6 +108,12 @@ constexpr std::array kVecMembers{
     method("reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
     method("push_reserved", "void", Receiver::edit, kElement, kTake),
     method("push", "void", Receiver::edit, kElement, kTake, "AllocError"),
+    method("allocator", "Allocator", Receiver::read),
+    method("clone", "Vec", Receiver::read, kAllocator, kRead, "AllocError", "T", true),
+    method("insert", "void", Receiver::edit, kUsizeAndElement, kReadTake, "AllocError"),
+    method("remove", "T", Receiver::edit, kUsize, kRead),
+    method("extend", "void", Receiver::edit, kViewOfElements, kRead, "AllocError", {}, true),
+    method("pop", "Option", Receiver::edit, {}, {}, {}, "T"),
     static_method("new", "Vec", {}, {}, {}, "T"),
     static_method("new_in", "Vec", kAllocator, kRead, {}, "T"),
 };

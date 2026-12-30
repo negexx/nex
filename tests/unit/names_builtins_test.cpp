@@ -167,6 +167,19 @@ TEST(NamesBuiltins, FileAndIoErrorLiveInStdFsNotInThePrelude) {
     EXPECT_EQ(names_of_home(BuiltinHome::hidden), (Names{"[T; n]", "expect"}));
 }
 
+TEST(NamesBuiltins, GetCloneAndExtendNeedCopyElements) {
+    std::vector<std::string> marked;
+    for (const BuiltinType& type : nex::names::builtin_types()) {
+        for (const nex::names::BuiltinMember& member : type.members) {
+            if (member.copy_element) {
+                marked.push_back(std::format("{}.{}", type.name, member.name));
+            }
+        }
+    }
+    EXPECT_EQ(marked, (std::vector<std::string>{"View.get", "Vec.get", "Vec.clone", "Vec.extend",
+                                                "[T; n].get"}));
+}
+
 TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
     using Lines = std::vector<std::string>;
     EXPECT_EQ(members_of("str"), (Lines{"len field usize", "bytes method View"}));
@@ -175,7 +188,10 @@ TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
     EXPECT_EQ(members_of("Vec"),
               (Lines{"len field usize", "get method Option", "clear method void",
                      "reserve method void AllocError", "push_reserved method void",
-                     "push method void AllocError", "new static Vec", "new_in static Vec"}));
+                     "push method void AllocError", "allocator method Allocator",
+                     "clone method Vec AllocError", "insert method void AllocError",
+                     "remove method T", "extend method void AllocError", "pop method Option",
+                     "new static Vec", "new_in static Vec"}));
     EXPECT_EQ(members_of("Allocator"), (Lines{"heap static Allocator"}));
     EXPECT_EQ(members_of("File"), (Lines{"open static File IoError", "close method void IoError"}));
     EXPECT_EQ(members_of("[T; n]"), (Lines{"len field usize", "get method Option"}));
@@ -219,6 +235,12 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
         {.name = "Vec.reserve", .result = "void", .element = "", .params = {"usize"}},
         {.name = "Vec.push_reserved", .result = "void", .element = "", .params = {"T"}},
         {.name = "Vec.push", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Vec.allocator", .result = "Allocator", .element = "", .params = {}},
+        {.name = "Vec.clone", .result = "Vec", .element = "T", .params = {"Allocator"}},
+        {.name = "Vec.insert", .result = "void", .element = "", .params = {"usize", "T"}},
+        {.name = "Vec.remove", .result = "T", .element = "", .params = {"usize"}},
+        {.name = "Vec.extend", .result = "void", .element = "", .params = {"View<T>"}},
+        {.name = "Vec.pop", .result = "Option", .element = "T", .params = {}},
         {.name = "Vec.new", .result = "Vec", .element = "T", .params = {}},
         {.name = "Vec.new_in", .result = "Vec", .element = "T", .params = {"Allocator"}},
         {.name = "Allocator.heap", .result = "Allocator", .element = "", .params = {}},
@@ -272,6 +294,12 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
         "Vec.reserve edit read",
         "Vec.push_reserved edit take",
         "Vec.push edit take",
+        "Vec.allocator read",
+        "Vec.clone read read",
+        "Vec.insert edit read take",
+        "Vec.remove edit read",
+        "Vec.extend edit read",
+        "Vec.pop edit",
         "Vec.new static",
         "Vec.new_in static read",
         "Allocator.heap static",
