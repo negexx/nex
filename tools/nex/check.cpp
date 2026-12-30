@@ -248,7 +248,7 @@ parse_request(std::span<const std::string_view> args) {
         case Emit::interface:
             return emit_interface(map, package, resolution, analysis);
         case Emit::deps:
-            return printed(names::render_dependencies(package, resolution));
+            return printed(names::render_dependencies(package, resolution, analysis.impl_edges));
         case Emit::cfg:
             return emit_graphs(map, package, resolution, analysis);
         case Emit::instances:

@@ -248,6 +248,7 @@ namespace examples {
         parser_row(Production::result, signature_tail, "-> usize"),
         parser_row(Production::from_clause, signature_tail, "-> View<u8> from input"),
         parser_row(Production::from_clause, signature_tail, "-> View<u8> from self"),
+        parser_row(Production::from_clause, signature_tail, "-> str from static"),
         parser_row(Production::throws_clause, signature_tail, "throws(IoError)"),
         parser_row(Production::generics, generics, "<T: Ordered + Copy, U,>"),
         parser_row(Production::generic_param, generics, "<T: Ordered>"),

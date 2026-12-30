@@ -9,7 +9,9 @@
 #include <cstdint>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
+#include <utility>
 
 namespace nex::names {
 
@@ -34,7 +36,10 @@ using OriginOf = std::function<std::optional<PrintedOrigin>(ModuleId, SymbolSite
                                            const Resolution& resolution,
                                            const OriginOf& origin_of = {});
 
-// One line for each module by path, with the modules it imports, sorted and without repeats.
-[[nodiscard]] std::string render_dependencies(const Package& package, const Resolution& resolution);
+// One line for each module by path, with the modules it imports or relies on for an impl, sorted
+// and without repeats. impl_edges holds (from, to) pairs, which only the type checker knows.
+[[nodiscard]] std::string
+render_dependencies(const Package& package, const Resolution& resolution,
+                    std::span<const std::pair<ModuleId, ModuleId>> impl_edges = {});
 
 }  // namespace nex::names

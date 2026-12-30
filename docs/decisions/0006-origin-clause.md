@@ -2,7 +2,7 @@
 
 **Accepted** · 13 December 2026 · Nex Draft 0.2
 
-Amended by [ADR 0021](0021-feature-audit-rulings.md), ruling 9 (implemented, [ADR 0023](0023-call-loans.md)), and by [ADR 0038](0038-static-origin-and-receiver-borrows.md) (not implemented). ADR 0038 makes a `read` or `edit` receiver a possible origin whatever its type holds. It also adds `from static`, which may be written where no parameter is eligible, so `from` is then no longer always an error there. See the rows on eligible parameters below.
+Amended by [ADR 0021](0021-feature-audit-rulings.md), ruling 9 (implemented, [ADR 0023](0023-call-loans.md)), and by [ADR 0038](0038-static-origin-and-receiver-borrows.md) (`from static` implemented, the receiver rule not). ADR 0038 makes a `read` or `edit` receiver a possible origin whatever its type holds. It also adds `from static`, which may be written where no parameter is eligible, so `from` is then no longer always an error there. See the rows on eligible parameters below.
 
 ## Context
 

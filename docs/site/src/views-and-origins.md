@@ -445,10 +445,13 @@ fn unnamed(packet: Packet) -> View<u8> {
 ```sig
 fn f(a: View<u8>, edit b: Buffer<u8>) -> View<u8> from a
 fn m() -> View<u8> from self
+fn kind(bytes: View<u8>) -> str from static
 ```
 `from` names the one eligible parameter, or `self`, whose storage a view result borrows.
 
 It is needed when two or more parameters visibly hold data. It may name a struct or a type parameter. `from` cannot name a `take` parameter, a type with no borrowable storage, a name that is not a parameter, or `self` outside a method with an eligible receiver. A result with no view cannot have `from`. `from a, b` is a syntax error. A method that names its `self` through a bare field borrows the receiver.
+
+`from static` names no parameter: every return is static data and the caller's result borrows nothing. It may be written whatever parameters the function has, but not on a `ViewMut` result.
 
 ### Errors
 - `NX0206`: missing or invalid origin, at the `->` line.
@@ -556,7 +559,7 @@ fn rest_of(input: View<u8>) -> usize throws(str) {
 
 ## Return origin matching {status=checks group="Signatures"}
 ```sig
-return view     // must be the declared or inferred origin, or static data
+return view     // must be the declared or inferred origin, or static data (only that under `from static`)
 ```
 Every `return` of a view must return the declared or inferred origin, or static data.
 

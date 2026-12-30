@@ -15,6 +15,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -204,10 +205,10 @@ void append_generics(std::string& out, const ModuleView& view, GenericListId gen
 }
 
 // The name after `from`: the origin that the caller of the printer gives for the site, or else the
-// one written.
+// one written. A written `static` is no origin that was checked, so it is asked for first.
 [[nodiscard]] std::optional<std::string_view>
 origin_name(const ModuleView& view, const FnSignature& signature, SymbolSite site) {
-    if (!view.origin_of.get()) {
+    if (!view.origin_of.get() || (signature.from && signature.from->static_data)) {
         return signature.from ? std::optional{text_of(view, signature.from->name)} : std::nullopt;
     }
     const std::optional<PrintedOrigin> origin = view.origin_of.get()(view.module, site);
@@ -522,11 +523,15 @@ std::string render_interface(const SourceMap& map, const Package& package,
     return out;
 }
 
-std::string render_dependencies(const Package& package, const Resolution& resolution) {
+std::string render_dependencies(const Package& package, const Resolution& resolution,
+                                std::span<const std::pair<ModuleId, ModuleId>> impl_edges) {
     // The names of the imported modules of each module. They view the symbols of the resolution.
     std::vector<std::vector<std::string_view>> imported(package.modules.size());
     for (const DependencyEdge& edge : resolution.edges) {
         imported[edge.from.index].emplace_back(symbol(resolution, edge.to).name);
+    }
+    for (const auto& [from, to] : impl_edges) {
+        imported[from.index].emplace_back(package.modules[to.index].path);
     }
     std::string out;
     for (auto&& [parsed, names] : std::views::zip(package.modules, imported)) {

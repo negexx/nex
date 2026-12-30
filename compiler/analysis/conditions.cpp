@@ -403,6 +403,11 @@ void Solver::run() {
         spread(parameter, std::nullopt);
     }
     report_all();
+    for (const auto& [parameter, witness] : claimed_) {
+        if (const std::optional<SymbolId> id = types().get(parameter).symbol) {
+            context_.get().conditioned.push_back(*id);
+        }
+    }
 }
 
 }  // namespace
