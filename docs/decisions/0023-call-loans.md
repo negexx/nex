@@ -8,7 +8,7 @@ This record covers part 3a, the origin of a signature, and part 3b, loans throug
 
 A caller must learn what a returned view borrows from the signature alone. [ADR 0006](0006-origin-clause.md), clarification 1 of [ADR 0017](0017-slice-8-rulings.md) and decision 9 of [ADR 0021](0021-feature-audit-rulings.md) give the rules. They leave open where the origin is computed, how a return is checked against it, and what a caller learns of a view that a callee stores.
 
-**Changed by [ADR 0038](0038-static-origin-and-receiver-borrows.md), not implemented.** Its row "The caller's side (3b)" is replaced for receivers once 0038 is built.
+**Changed by [ADR 0038](0038-static-origin-and-receiver-borrows.md), not implemented.** Its rows "What `from` may name" and "The caller's side (3b)" are replaced once the receiver rule is built.
 
 - A `read` or `edit` receiver is a possible origin whatever its type holds. This changes the rows "Visibly holds data" and "Nothing to infer from" for receivers, and the last bullet of [Consequences](#consequences).
 - It adds `from static`. The "Conformance" row covers it: a method that borrows nothing conforms to any interface origin. Where the interface says `from static`, the implementation must say it too.

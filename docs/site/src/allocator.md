@@ -76,7 +76,7 @@ enum AllocError
 ```
 Reports that storage could not be provided.
 
-`AllocError` is a payload-free enum, so it is `Copy`. It needs no import and belongs to the `alloc` layer of a hosted program. No case name is given in the reference: the corpus matches it with `_`. `try_reserve` and `try_push` on [Buffer](buffer.html) return it, for failed allocation and for a reserve beyond addressable capacity.
+`AllocError` is a payload-free enum, so it is `Copy`. It needs no import and belongs to the `alloc` layer of a hosted program. No case name is given in the reference: the corpus matches it with `_`. `try_reserve` and `try_push` on `Buffer`, the name [Vec](vec.html) replaces, return it, for failed allocation and for a reserve beyond addressable capacity.
 
 ### Cost
 The reference does not specify its size. It carries no payload.
