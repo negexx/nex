@@ -36,6 +36,7 @@ A Nex program can create a growable `Vec`, grow it through a stored allocator, g
 | `edit fn extend(values: View<T>) throws(AllocError)`, `T` is `Copy` | Name decided (ADR 0048). Signature proposed, from the [design](../proposals/api/collections/vec.md). Asked for by the owner |
 | `edit fn pop() -> Option<T>` | Proposed, from the design. Asked for by the owner |
 | `fn replace<T>(edit place: T, take fresh: T) -> T`, `T` holds no view | Decided (ADR 0036) |
+| Three rules on signatures for allocators, [below](#allocators-in-signatures) | From ADR 0049, which is proposed. The owner confirmed these three for slice 12 |
 | `edit` written at a call argument | Decided (ruling 1). The interim form below is proposed |
 | `drop { }` in a struct | Decided (rulings 17 and 40, ADR 0042) |
 | `match x`, `match edit x`, `match take x` | Decided (ruling 12) |
@@ -86,6 +87,18 @@ Its own commit, with no behaviour change except the new spelling in messages and
 - The growth schedule is private, and the same in the interpreter and the native code, so the same allocation points exist in both. An element of size zero needs no provider call.
 - The native runtime uses Win32 directly ([ADR 0029](../decisions/0029-native-runtime.md)).
 
+### Allocators in signatures
+
+Three rules of ADR 0049 (proposed; `docs/decisions/0049-scoped-allocators-tied-owners.md`, not yet on this branch). They read signatures only, with no flow analysis. They let a later rule, that ties owners to scoped providers, break less code.
+
+A result *holds an owner* if it is a `Vec`, or a struct, enum, array, `Option` or `Result` with an allocator inside.
+
+1. `from` is accepted on a result that holds an owner.
+2. With such a result, two `Allocator` parameters with none named in `from` is NX0206. With exactly one, the result is from it without saying so.
+3. `Allocator` is not a type argument, except of `Option` and `Result`, and this holds inside a `Copy` type too (NX0602). So there is no `Vec<Allocator>`.
+
+The body is not checked against the clause. The tie rule, `Arena` and a `TestAllocator` written in Nex are not in this slice.
+
 ### `replace`
 
 A built-in, lowered for each concrete `T`, so it works in `nex build` although user generics do not. A program that declares its own `replace` keeps its meaning.
@@ -122,7 +135,7 @@ Counting and failing providers are test code, not Nex API. The interpreter suppl
 
 ## Non-goals
 
-`@must_finish` and the rest of ADR 0042, closures, `Unique<T>` (ADR 0047), ADRs 0038, 0039, 0041 and 0044, all of ruling 1, user-defined providers and arenas, `@derive(Copy)`, `for x in items`, `break`, `continue`, generic user code in `nex build`, and any benchmark claim.
+`@must_finish` and the rest of ADR 0042, closures, `Unique<T>` (ADR 0047), ADRs 0038, 0039, 0041 and 0044, all of ruling 1, user-defined providers and arenas, the rest of ADR 0049 (the tie rule, `Arena`, `TestAllocator`, `from` on an `edit` parameter), `@derive(Copy)`, `for x in items`, `break`, `continue`, generic user code in `nex build`, and any benchmark claim.
 
 ## Constraints
 
@@ -172,6 +185,7 @@ None of these is the owner's decision.
 - [ ] `Vec.new`, `new_in`, `allocator` and `clone` work in `nex check` and `nex build` as written, and a bare `Vec.new()` is NX0405.
 - [ ] Failing each allocation point in turn leaves no leak and no double release, in the interpreter and in a native test.
 - [ ] With two providers, a vector assigned over one of the other, a clone and a nested vector each release through their own provider.
+- [ ] Corpus cases show each signature rule: an accepted `from` on an owner result, NX0206 for two unnamed `Allocator` parameters, an accepted single one, and NX0602 for `Vec<Allocator>`, with `Option<Allocator>` accepted.
 - [ ] `reserve` beyond addressable capacity returns `AllocError` before any wrap.
 - [ ] `insert` and `remove` work at the first, a middle and the last index, keep the order, trap out of range, and release each owned element exactly once, also when `insert` fails to grow. A live view of the vector rejects both.
 - [ ] `extend` appends a view in order, allocates at most once, leaves the vector unchanged when that fails, and rejects a source that borrows the vector. A non-`Copy` element type is rejected.
