@@ -1,6 +1,6 @@
 # Slice 12: resources and collections
 
-**Status** · Draft, 30 December 2026. Not approved. Nothing is implemented. Mode: critical. Baseline: d4b2b5b, now behind `origin/main` (8e14da0, PR #40); the plan starts from the newer commit. Revised after an independent design review, and again for [ADR 0048](../decisions/0048-vec-operation-names.md).
+**Status** · Approved by the owner on 30 December 2026, with the recommended answers to the open questions (relayed by the coordinating session, in the owner's words: "ok u can update slice 12 and tell it to start"). No push or pull request. Mode: critical. Baseline: `origin/main` at fe8f3a3 (PR #41). Revised after an independent design review, and again for [ADR 0048](../decisions/0048-vec-operation-names.md).
 
 ## Goal
 
@@ -148,14 +148,16 @@ Counting and failing providers are test code, not Nex API. The interpreter suppl
 
 Each step is a change of its own with its own plan, review and tests. Steps 2 to 6 each start with the ADR that amends the records they change ([0018](../decisions/0018-move-checking.md), [0024](../decisions/0024-cleanup-plan.md), [0025](../decisions/0025-ir-form-and-interpreter.md), [0028](../decisions/0028-native-code.md)) and assigns the diagnostic codes, for the owner to accept.
 
-1. Rename `Buffer` to `Vec`, `try_reserve` to `reserve` and `try_push` to `push`.
-2. Generic built-in statics, then `Allocator`, `Vec`, `insert`, `remove`, `extend` and `pop` through the checker, IR, interpreter, native backend and runtime, with allocation-failure tests and the `payload` and `inspect` programs of `Nex.md`.
+1. Rename `Buffer` to `Vec`, `try_reserve` to `reserve` and `try_push` to `push`, in the checked interface too.
+2. Generic built-in statics, then `Allocator`, the three signature rules, `Vec`, `insert`, `remove`, `extend` and `pop` through the checker, IR, interpreter, native backend and runtime, with allocation-failure tests and the `payload` and `inspect` programs of `Nex.md`.
 3. Call-site `edit`.
 4. Field moves, then `replace`.
 5. Payload modes.
 6. The `drop` block.
 
 Steps 1 and 2 do not wait. Steps 3 to 6 start after slice 7 is merged.
+
+The items under "Not added" are scheduled in the library slices of the roadmap (17 text and formatting; 20 `swap`, fixed capacity and the other `Vec` calls; 21 arenas and the tie rule). That roadmap text is not yet committed.
 
 ## Assumptions
 
@@ -197,7 +199,9 @@ None of these is the owner's decision.
 - [ ] `payload` and `inspect` pass `nex check` and `nex build` against `Vec`.
 - [ ] The full suite and `format-check` pass, `tidy` runs once, and the reference, contracts and architecture match.
 
-## Open questions
+## Questions settled at approval
+
+Each was approved as recommended.
 
 1. **API.** Approve the two tables of signatures, and leave the items under "Not added" for a later spec? Recommended: yes.
 2. **New rules.** Approve what this spec adds where the records are silent: the field-move table, the payload-mode rules, the limit on `self` inside `drop`, and `clone` for `Copy` elements only? Recommended: yes.
