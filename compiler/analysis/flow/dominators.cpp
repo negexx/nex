@@ -31,6 +31,8 @@ struct DepthFirst {
 
 // The bytes that the scratch of one tree may take from the stack.
 constexpr std::size_t kScratchBytes = 4096;
+// The bytes that the walk that numbers a tree may take from the stack: enough for 62 blocks.
+constexpr std::size_t kWalkBytes = 512;
 
 [[nodiscard]] DepthFirst depth_first(const Graph& graph, std::pmr::memory_resource* memory) {
     DepthFirst walk{.blocks = std::pmr::vector<BlockId>{memory},
@@ -217,9 +219,17 @@ void Dominators::number() {
     }
     std::uint32_t clock = 0;
     // A block that is waiting, and whether its children are done.
-    std::vector<std::pair<BlockId, bool>> waiting{{BlockId{.index = 0}, false}};
+    using Waiting = std::pair<BlockId, bool>;
+    const std::size_t most = children_.size() + 2;
+    // On the stack for a small tree, else one block of the heap of just that size.
+    std::array<std::byte, kWalkBytes> buffer{};
+    std::pmr::monotonic_buffer_resource scratch{buffer.data(), buffer.size()};
+    std::pmr::memory_resource* const memory =
+        most * sizeof(Waiting) < kWalkBytes ? &scratch : std::pmr::new_delete_resource();
+    std::pmr::vector<Waiting> waiting{memory};
     preorder_.reserve(children_.size() + 1);
-    waiting.reserve(children_.size() + 2);
+    waiting.reserve(most);
+    waiting.emplace_back(BlockId{.index = 0}, false);
     while (!waiting.empty()) {
         const auto [block, done] = waiting.back();
         waiting.pop_back();

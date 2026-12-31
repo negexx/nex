@@ -193,6 +193,11 @@ nex_add_analysis_test(flow_aggregate_test flow_aggregate_test.cpp)
 nex_add_analysis_test(flow_index_test flow_index_test.cpp)
 # The lowering of match, ?, catch, throw and test blocks.
 nex_add_analysis_test(flow_handling_test flow_handling_test.cpp)
+# What a graph says and its text leaves out, and bodies one after another (slice 7 refactor, step 1).
+nex_add_analysis_test(flow_fields_test flow_fields_test.cpp)
+# The allocations of lowering and of verification (slice 7 refactor, step 1), in its own executable,
+# as analysis_alloc_test is.
+nex_add_analysis_test(flow_alloc_test flow_alloc_test.cpp alloc_counter.cpp)
 # The graphs of every accepted program, of the corpus and of accepted_programs.hpp. It links nex_cli
 # for the package loader.
 nex_add_analysis_test(flow_closure_test flow_closure_test.cpp)

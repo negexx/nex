@@ -1,0 +1,529 @@
+{
+  "schema": 1,
+  "id": "slice-7-refactor",
+  "title": "Slice 7 refactor: the control-flow form",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "same-output",
+      "text": "Same output, graphs and verifier problems as a0de373",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice7-tools/harness.py compare"
+    },
+    {
+      "id": "gate",
+      "text": "Release build, tests and format-check",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow"
+    },
+    {
+      "id": "cheaper",
+      "text": "Goals measured by contract M",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice7-tools/harness.py measure"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "s0",
+      "title": "Freeze baseline and build harness",
+      "check": "python C:/Users/dagda/AppData/Local/Claude-Data/claude_pzs8sxrjxfjjc/side-session-notes/local_7bb07874-d492-4552-b145-e84c47662679/slice7-tools/harness.py selfcheck",
+      "after": [],
+      "covers": [
+        "same-output",
+        "cheaper"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "756c2abc-e6c1-4e2f-abb5-68515ee20dec",
+      "evidence": "a0de373, harness.py selfcheck exit 0 (31,344 runs, 21 faults caught); compare on same sources 0 different in 3,680 inputs (exit 4); ultraflow:reviewer found 5 major + 2 minor, all fixed. Timings still provisional."
+    },
+    {
+      "id": "s1",
+      "title": "Tests first",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s0"
+      ],
+      "covers": [
+        "gate"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/flow_fields_test.cpp",
+        "tests/unit/flow_alloc_test.cpp",
+        "tests/unit/flow_verify_test.cpp",
+        "tests/unit/flow_scaling_test.cpp",
+        "tests/unit/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "28443a6d-2441-41ad-a912-f1c91bfc6ca5",
+      "evidence": "uncommitted on a0de373; gate.cmd . -LE slow exit 0 (build, format-check, 2898 tests, known baseline test excluded); FlowScaling 6/6; ultraflow:reviewer pass after its major and minors were fixed"
+    },
+    {
+      "id": "s2",
+      "title": "Storage of the lowering",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s1"
+      ],
+      "covers": [
+        "cheaper"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "compiler/analysis/flat_map.hpp",
+        "tests/unit/flat_map_test.cpp",
+        "tests/unit/flow_builder_test.cpp",
+        "tests/unit/flow_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "82b15366-ff3d-43eb-b128-f11317757c5e",
+      "evidence": "gate.cmd exit 0; harness compare 0 different (tree 3898927edf19010f); ultraflow:reviewer pass; lowering allocations -26.7% mixed; M: clean runs measure-1229-192706 (locals_short, results) and -210833 (mixed, functions) within limits, third run at the owner's request"
+    },
+    {
+      "id": "s3",
+      "title": "Operand lists",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s2"
+      ],
+      "covers": [
+        "cheaper"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "tests/unit/flow_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "b7939e76-56ee-4b17-86c1-27b31f5f8d69",
+      "evidence": "a0de373+uncommitted tree 5a02dbf240486c08; gate via ledger 2901 tests pass; FlowScaling 6/6; harness compare 0 of 31344 runs differ; reviewer: no behaviour change; measure mixed repeated once, verify +0.96% upper 1.13%"
+    },
+    {
+      "id": "s4",
+      "title": "Storage of the verifier",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s3"
+      ],
+      "covers": [
+        "cheaper"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "tests/unit/flow_alloc_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "a98a8e14-50e4-4d86-9bad-afbc7363f942",
+      "evidence": "a0de373+uncommitted tree 4f438c6e7cef9ecb; gate 2902 tests pass; FlowScaling 6/6; harness compare 0 of 31344 differ; reviewer pass; verify allocations 121200->88880; timing undecided (busy machine), no interval over 2% vs a0de373, accepted by the owner in chat 30 Dec 2026"
+    },
+    {
+      "id": "s5",
+      "title": "Name every instruction kind",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s4"
+      ],
+      "covers": [
+        "same-output"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "cf8c1630-6d19-4914-a859-6f626bf0f392",
+      "evidence": "a0de373+uncommitted tree 77d428086036a531; gate 2902 tests pass; FlowScaling 6/6; harness compare 0 of 31344 differ; reviewer pass; mixed verify +1.93% upper 2.17 vs step4, -2.02% vs a0de373; kept by the owner in chat 31 Dec 2026"
+    },
+    {
+      "id": "s6",
+      "title": "State of one body",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s5"
+      ],
+      "covers": [
+        "same-output"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "d0c40a08-e688-470c-9503-1cb8688ac83b",
+      "evidence": "a0de373 worktree, tree e2fca9d0f58e0610: gate 2902 pass, FlowScaling 6/6, format-check pass, compare 0 of 31344 differ, measure main shapes no loss over 2% vs a0de373 and step5, allocations equal to step5. Reviewer a5a58e30421fd02e0 pass, one comment-only minor."
+    },
+    {
+      "id": "s7",
+      "title": "Split the verifier",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s6"
+      ],
+      "covers": [
+        "same-output"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "compiler/analysis/CMakeLists.txt"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "05a892f7-a380-43e2-a262-b60f41e27bb8",
+      "evidence": "a0de373 worktree, tree 1130994a47e3b233: gate pass, FlowScaling 6/6, compare 0 of 31344 differ (B, D, V), measure main shapes no loss over 2% vs a0de373 and step6. Reviewer a8e3ba45b1114b9a4: missing direct includes (major) and two minors fixed before the gate and timing."
+    },
+    {
+      "id": "s8",
+      "title": "Close",
+      "check": "cmd /c C:\\Users\\dagda\\AppData\\Local\\Claude-Data\\claude_pzs8sxrjxfjjc\\side-session-notes\\local_7bb07874-d492-4552-b145-e84c47662679\\slice7-tools\\gate.cmd . -LE slow",
+      "after": [
+        "s7"
+      ],
+      "covers": [
+        "same-output",
+        "gate",
+        "cheaper"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/architecture.md",
+        "docs/reviews/nex-check-performance.md",
+        "docs/cpp-style.md",
+        "docs/plans/2026-12-29-slice-7-refactor.md"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "2fcd79ad-a434-42a8-841b-68545deb9f0a",
+      "evidence": "a0de373 worktree, tree d458fc51c057d167: suite 2903 + 287 slow pass, format-check, tidy (whole project before the last test and comment edits), B D V 0 of 31344 differ, msvc-release same 19 failing objects as a0de373. M on 43 shapes; exceptions accepted by the owner. Branch review a32e59c6784b9eb78: PASS."
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-29T07:38:37.422Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-29T07:38:37.423Z",
+      "action": "criterion",
+      "key": "same-output"
+    },
+    {
+      "at": "2026-12-29T07:38:37.424Z",
+      "action": "criterion",
+      "key": "gate"
+    },
+    {
+      "at": "2026-12-29T07:38:37.424Z",
+      "action": "criterion",
+      "key": "cheaper"
+    },
+    {
+      "at": "2026-12-29T07:38:37.425Z",
+      "action": "task",
+      "key": "s0"
+    },
+    {
+      "at": "2026-12-29T07:38:37.427Z",
+      "action": "task",
+      "key": "s1"
+    },
+    {
+      "at": "2026-12-29T07:38:37.427Z",
+      "action": "task",
+      "key": "s2"
+    },
+    {
+      "at": "2026-12-29T07:38:37.428Z",
+      "action": "task",
+      "key": "s3"
+    },
+    {
+      "at": "2026-12-29T07:38:37.429Z",
+      "action": "task",
+      "key": "s4"
+    },
+    {
+      "at": "2026-12-29T07:38:37.429Z",
+      "action": "task",
+      "key": "s5"
+    },
+    {
+      "at": "2026-12-29T07:38:37.430Z",
+      "action": "task",
+      "key": "s6"
+    },
+    {
+      "at": "2026-12-29T07:38:37.431Z",
+      "action": "task",
+      "key": "s7"
+    },
+    {
+      "at": "2026-12-29T07:38:37.431Z",
+      "action": "task",
+      "key": "s8"
+    },
+    {
+      "at": "2026-12-29T07:38:37.615Z",
+      "action": "approve",
+      "note": "Owner: 'accpet automatically the plan and spec once they are ready', then 'start dtep 0 and continue' (29 December 2026)"
+    },
+    {
+      "at": "2026-12-29T07:38:37.966Z",
+      "action": "start",
+      "key": "s0"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T15:48:28.121Z",
+      "key": "s0",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T15:48:31.178Z",
+      "action": "done",
+      "key": "s0",
+      "note": "a0de373, harness.py selfcheck exit 0 (31,344 runs, 21 faults caught); compare on same sources 0 different in 3,680 inputs (exit 4); ultraflow:reviewer found 5 major + 2 minor, all fixed. Timings still provisional."
+    },
+    {
+      "at": "2026-12-29T15:48:31.428Z",
+      "action": "start",
+      "key": "s1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T16:31:13.756Z",
+      "key": "s1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T16:45:17.766Z",
+      "key": "s1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T16:45:17.961Z",
+      "action": "done",
+      "key": "s1",
+      "note": "uncommitted on a0de373; gate.cmd . -LE slow exit 0 (build, format-check, 2898 tests, known baseline test excluded); FlowScaling 6/6; ultraflow:reviewer pass after its major and minors were fixed"
+    },
+    {
+      "at": "2026-12-29T16:45:18.290Z",
+      "action": "start",
+      "key": "s2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T17:35:29.506Z",
+      "key": "s2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T20:08:56.456Z",
+      "action": "done",
+      "key": "s2",
+      "note": "gate.cmd exit 0; harness compare 0 different (tree 3898927edf19010f); ultraflow:reviewer pass; lowering allocations -26.7% mixed; M: clean runs measure-1229-192706 (locals_short, results) and -210833 (mixed, functions) within limits, third run at the owner's request"
+    },
+    {
+      "at": "2026-12-29T20:09:06.815Z",
+      "action": "start",
+      "key": "s3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T20:39:54.996Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T21:59:18.413Z",
+      "key": "s3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-29T22:35:07.036Z",
+      "action": "done",
+      "key": "s3",
+      "note": "a0de373+uncommitted tree 5a02dbf240486c08; gate via ledger 2901 tests pass; FlowScaling 6/6; harness compare 0 of 31344 runs differ; reviewer: no behaviour change; measure mixed repeated once, verify +0.96% upper 1.13%"
+    },
+    {
+      "at": "2026-12-29T22:35:12.474Z",
+      "action": "start",
+      "key": "s4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-29T22:48:27.271Z",
+      "key": "s4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-30T17:08:37.120Z",
+      "action": "done",
+      "key": "s4",
+      "note": "a0de373+uncommitted tree 4f438c6e7cef9ecb; gate 2902 tests pass; FlowScaling 6/6; harness compare 0 of 31344 differ; reviewer pass; verify allocations 121200->88880; timing undecided (busy machine), no interval over 2% vs a0de373, accepted by the owner in chat 30 Dec 2026"
+    },
+    {
+      "at": "2026-12-30T17:08:49.736Z",
+      "action": "start",
+      "key": "s5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-30T17:31:40.661Z",
+      "key": "s5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T06:46:43.559Z",
+      "action": "done",
+      "key": "s5",
+      "note": "a0de373+uncommitted tree 77d428086036a531; gate 2902 tests pass; FlowScaling 6/6; harness compare 0 of 31344 differ; reviewer pass; mixed verify +1.93% upper 2.17 vs step4, -2.02% vs a0de373; kept by the owner in chat 31 Dec 2026"
+    },
+    {
+      "at": "2026-12-31T06:46:54.864Z",
+      "action": "start",
+      "key": "s6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T06:56:12.615Z",
+      "key": "s6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T08:57:27.572Z",
+      "action": "done",
+      "key": "s6",
+      "note": "a0de373 worktree, tree e2fca9d0f58e0610: gate 2902 pass, FlowScaling 6/6, format-check pass, compare 0 of 31344 differ, measure main shapes no loss over 2% vs a0de373 and step5, allocations equal to step5. Reviewer a5a58e30421fd02e0 pass, one comment-only minor."
+    },
+    {
+      "at": "2026-12-31T08:58:03.513Z",
+      "action": "start",
+      "key": "s7"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T09:05:57.126Z",
+      "key": "s7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T09:48:58.221Z",
+      "action": "done",
+      "key": "s7",
+      "note": "a0de373 worktree, tree 1130994a47e3b233: gate pass, FlowScaling 6/6, compare 0 of 31344 differ (B, D, V), measure main shapes no loss over 2% vs a0de373 and step6. Reviewer a8e3ba45b1114b9a4: missing direct includes (major) and two minors fixed before the gate and timing."
+    },
+    {
+      "at": "2026-12-31T09:49:11.754Z",
+      "action": "start",
+      "key": "s8"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T13:13:16.344Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T15:50:57.807Z",
+      "key": "s8",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T16:01:44.345Z",
+      "action": "decision",
+      "key": "m-exceptions",
+      "note": "Owner, 31 December 2026, 'Accept and close': keep the refactor although contract M fails on big_struct, else_if and views_loop lowering and mixed lowering plus verification is 9.0% against the 10% goal. This covers only these.",
+      "status": "accepted"
+    },
+    {
+      "at": "2026-12-31T16:01:44.524Z",
+      "action": "done",
+      "key": "s8",
+      "note": "a0de373 worktree, tree d458fc51c057d167: suite 2903 + 287 slow pass, format-check, tidy (whole project before the last test and comment edits), B D V 0 of 31344 differ, msvc-release same 19 failing objects as a0de373. M on 43 shapes; exceptions accepted by the owner. Branch review a32e59c6784b9eb78: PASS."
+    }
+  ],
+  "challengeRequired": true,
+  "decisions": [
+    {
+      "id": "m-exceptions",
+      "status": "accepted",
+      "note": "Owner, 31 December 2026, 'Accept and close': keep the refactor although contract M fails on big_struct, else_if and views_loop lowering and mixed lowering plus verification is 9.0% against the 10% goal. This covers only these."
+    }
+  ]
+}

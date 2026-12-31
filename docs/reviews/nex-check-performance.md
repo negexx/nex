@@ -271,3 +271,27 @@ Three goals of the refactor are missed, each by little: the peak and the retaine
 Output is byte-identical to 765a180 over 32,285 runs. The state of the tests, `tidy` and MSVC is in the plan.
 
 What is left in type checking: the memory that stays after it is mostly the tables that later stages read. A smaller `ExprInfo` could save 4 bytes for each expression, but it changes readers in `flow/` and `compiler/lower/`. `generic_signature` belongs to the slice 6 refactor.
+
+## The slice 7 refactor
+
+29 to 31 December 2026, on a0de373. Lowering and the verifier of the control-flow graphs only: storage kept from one body to the next, operand lists read in place, the verifier's short-lived lists on the stack, and the verifier split into files ([plan and results](../plans/2026-12-29-slice-7-refactor.md)). Measured in pairs, both sides in turn, on a quiet machine. Compare the two sides of a row only.
+
+| Program | Lowering | Verification | Both | `nex check` | Peak memory, a0de373 to now |
+|---|---:|---:|---:|---:|---:|
+| Mixed, 81,608 lines | -10.6% | -6.4% | -9.0% | -2.6% | 45.7 to 45.7 MB |
+| Many functions | -11.4% | -7.7% | -10.0% | -3.4% | 99.0 to 99.0 MB |
+| Many types | -13.1% | -6.5% | -11.2% | -1.3% | 74.7 to 74.7 MB |
+| 400 modules | -10.7% | -6.6% | -9.1% | -2.3% | 36.3 to 36.3 MB |
+
+Allocations on mixed code: lowering 426,685 to 295,015 (-31%), verification 121,200 to 88,880 (-27%).
+
+43 shapes were measured. The time exponents, from each shape and twice its size, are those of a0de373 within 0.06 (most are below 1 because start-up weighs on small shapes; the largest is 1.05, one function full of short-lived locals). Output, graph dumps and verifier problems are byte-identical over 31,344 runs.
+
+Missed or not shown:
+
+- Lowering and verification together on mixed code are 9.0% faster; the goal was 10%.
+- Lowering of one large struct literal (`big_struct`) is about 3% slower (interval 1.2 to 4.1% on the repeat), under 0.2 ms of a 50 ms run. The whole run is unchanged.
+- Lowering of a long `else if` chain and of views in a loop could not be judged: the phases take about 2 ms or less. On the repeat the worst statistic of the runner reaches a loss of 6.5% and 11.8%, so a loss over 5% is not ruled out (the same statistic reaches 10.4% on `big_struct`); the paired medians are +1.9% and -7.6%. Whole runs are unchanged.
+- Peak live bytes of a phase are higher by 4, 64 and 640 bytes on three shapes.
+
+Not measured: `constants` and the five `err_*` shapes that stop before a graph is built.

@@ -13,10 +13,10 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <optional>
-#include <ranges>
 #include <stdexcept>
 #include <utility>
 #include <variant>
@@ -40,6 +40,22 @@ namespace {
             return std::nullopt;
     }
     std::unreachable();
+}
+
+// Starts on the graph that the state now holds, and drops what the body before left. The containers
+// keep their storage.
+void clear(BodyState& state) {
+    state.builder.reset(state.graph);
+    state.values.clear();
+    state.bound.clear();
+    state.locals.clear();
+    state.bindings.clear();
+    state.self.reset();
+    state.body.reset();
+    state.throws = false;
+    state.succeeds_empty = false;
+    state.used.clear();
+    state.converted.clear();
 }
 
 // The checker interns bool, usize and handed_off, and the table is const here.
@@ -66,8 +82,8 @@ Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver>
     const names::Signature signature = given(queries_.function(module, fn));
     const FnDecl& declared = tree().fn(fn);
     const Span name = tree().span(declared.signature.name);
-    graph_.symbol = signature.symbol;
-    throws_ = declared.signature.throws.has_value();
+    state_.graph.symbol = signature.symbol;
+    state_.throws = declared.signature.throws.has_value();
 
     if (receiver && signature.self_value) {
         add_self(signature, *receiver, name);
@@ -76,24 +92,24 @@ Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver>
     const TypeTable& types = analysis_.get().types;
     const TypeRef returned = analysis_.get().returned.at(signature.symbol);
     if (types.get(returned).kind != TypeKind::void_type) {
-        graph_.result =
-            builder_.local({.kind = LocalKind::result, .name = {}, .type = returned, .span = name});
+        state_.graph.result = state_.builder.local(
+            {.kind = LocalKind::result, .name = {}, .type = returned, .span = name});
     }
-    succeeds_empty_ = throws_ && types.get(returned).kind == TypeKind::result &&
-                      types.get(types.argument(returned, 0)).kind == TypeKind::void_type;
+    state_.succeeds_empty = state_.throws && types.get(returned).kind == TypeKind::result &&
+                            types.get(types.argument(returned, 0)).kind == TypeKind::void_type;
 
     const auto* block = std::get_if<StmtId>(&declared.body);
     const Span body = block != nullptr ? tree().span(tree().stmt(*block).span)
                                        : span_of(std::get<ExprId>(declared.body));
-    builder_.switch_to(builder_.new_block(body));
-    for (const LocalId parameter : graph_.parameters) {
-        if (graph_.locals[parameter.index].mode == AccessMode::take) {
-            builder_.begin(parameter, graph_.locals[parameter.index].span);
+    state_.builder.switch_to(state_.builder.new_block(body));
+    for (const LocalId parameter : state_.graph.parameters) {
+        if (state_.graph.locals[parameter.index].mode == AccessMode::take) {
+            state_.builder.begin(parameter, state_.graph.locals[parameter.index].span);
         }
     }
     if (block != nullptr) {
-        body_ = *block;
-        work_.emplace_back(StmtFrame{.stmt = *block});
+        state_.body = *block;
+        state_.work.emplace_back(StmtFrame{.stmt = *block});
         run();
     } else {
         expression_body(std::get<ExprId>(declared.body));
@@ -104,10 +120,11 @@ Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver>
 Graph Lowerer::test(names::ModuleId module, DeclId test) {
     start(GraphKind::test, module, test);
     const auto& declared = std::get<TestDecl>(tree().decl(test).data);
-    graph_.name = spelled(tree().span(declared.name));
-    body_ = declared.body;
-    builder_.switch_to(builder_.new_block(tree().span(tree().stmt(declared.body).span)));
-    work_.emplace_back(StmtFrame{.stmt = declared.body});
+    state_.graph.name = spelled(tree().span(declared.name));
+    state_.body = declared.body;
+    state_.builder.switch_to(
+        state_.builder.new_block(tree().span(tree().stmt(declared.body).span)));
+    state_.work.emplace_back(StmtFrame{.stmt = declared.body});
     run();
     return finish();
 }
@@ -117,142 +134,133 @@ Graph Lowerer::field_default(names::ModuleId module, MemberId field) {
     const auto& declared = std::get<Field>(tree().member(field).data);
     const names::SymbolId symbol =
         given(queries_.declared(module, names::SymbolKind::field, field));
-    graph_.symbol = symbol;
-    graph_.result = builder_.local({.kind = LocalKind::result,
-                                    .name = {},
-                                    .type = given(analysis_.get().declared[symbol.index]),
-                                    .span = tree().span(declared.name)});
+    state_.graph.symbol = symbol;
+    state_.graph.result =
+        state_.builder.local({.kind = LocalKind::result,
+                              .name = {},
+                              .type = given(analysis_.get().declared[symbol.index]),
+                              .span = tree().span(declared.name)});
     const ExprId value = given(declared.default_value);
     const Span span = span_of(value);
-    builder_.switch_to(builder_.new_block(span));
+    state_.builder.switch_to(state_.builder.new_block(span));
     // The default is one statement that nothing leaves early, so what it makes ends before the
     // body does.
-    builder_.begin_statement();
-    work_.emplace_back(ExprFrame{.expr = value, .site = Site::transfer});
+    state_.builder.begin_statement();
+    state_.work.emplace_back(ExprFrame{.expr = value, .site = Site::transfer});
     run();
     if (const std::optional<TempId> made = pop_temp()) {
-        builder_.emit(Init{.local = *graph_.result, .value = made}, span);
+        state_.builder.emit(Init{.local = *state_.graph.result, .value = made}, span);
     }
-    builder_.end_statement(span);
-    builder_.exit(span);
+    state_.builder.end_statement(span);
+    state_.builder.exit(span);
     return finish();
 }
 
 void Lowerer::start(GraphKind kind, names::ModuleId module, GraphSite site) {
-    module_ = module;
-    graph_ = Graph{.kind = kind,
-                   .module = module,
-                   .site = site,
-                   .name = {},
-                   .parameters = {},
-                   .locals = {},
-                   .temps = {},
-                   .blocks = {},
-                   .dependencies = {}};
-    builder_ = GraphBuilder{graph_};
-    values_.clear();
-    bound_.clear();
-    locals_.clear();
-    scopes_.clear();
-    self_.reset();
-    body_.reset();
-    throws_ = false;
-    succeeds_empty_ = false;
-    used_.clear();
-    converted_.clear();
+    state_.module = module;
+    state_.graph = Graph{.kind = kind,
+                         .module = module,
+                         .site = site,
+                         .name = {},
+                         .parameters = {},
+                         .locals = {},
+                         .temps = {},
+                         .blocks = {},
+                         .dependencies = {}};
+    clear(state_);
 }
 
 Graph Lowerer::finish() {
-    graph_.work.blocks = static_cast<std::uint32_t>(graph_.blocks.size());
-    for (const Block& block : graph_.blocks) {
-        graph_.work.instructions += static_cast<std::uint32_t>(block.instructions.size());
+    state_.graph.work.blocks = static_cast<std::uint32_t>(state_.graph.blocks.size());
+    for (const Block& block : state_.graph.blocks) {
+        state_.graph.work.instructions += static_cast<std::uint32_t>(block.instructions.size());
     }
-    graph_.work.temporaries = static_cast<std::uint32_t>(graph_.temps.size());
-    return std::move(graph_);
+    state_.graph.work.temporaries = static_cast<std::uint32_t>(state_.graph.temps.size());
+    return std::move(state_.graph);
 }
 
 void Lowerer::add_self(const names::Signature& signature, Receiver receiver, Span span) {
-    self_ =
-        builder_.local({.kind = LocalKind::self,
-                        .name = "self",
-                        .type = given(analysis_.get().declared[given(signature.self_value).index]),
-                        .span = span,
-                        .mode = self_mode(receiver)});
-    graph_.parameters.push_back(*self_);
+    state_.self = state_.builder.local(
+        {.kind = LocalKind::self,
+         .name = "self",
+         .type = given(analysis_.get().declared[given(signature.self_value).index]),
+         .span = span,
+         .mode = self_mode(receiver)});
+    state_.graph.parameters.push_back(*state_.self);
 }
 
 void Lowerer::add_parameters(const names::Signature& signature, FnId fn) {
     const auto written = tree().list(tree().fn(fn).signature.params);
     for (std::uint32_t index = 0; index < signature.params.size(); ++index) {
         const Param parameter = written[index];
-        const LocalId local =
-            builder_.local({.kind = LocalKind::parameter,
-                            .name = spelled(parameter.name),
-                            .type = tables().bindings.at(ParameterSite{.fn = fn, .index = index}),
-                            .span = parameter.name,
-                            .mode = parameter.mode});
-        locals_.emplace(signature.params[index], local);
-        graph_.parameters.push_back(local);
+        const LocalId local = state_.builder.local(
+            {.kind = LocalKind::parameter,
+             .name = spelled(parameter.name),
+             .type = tables().bindings.at(ParameterSite{.fn = fn, .index = index}),
+             .span = parameter.name,
+             .mode = parameter.mode});
+        keep_local(signature.params[index], local);
+        state_.graph.parameters.push_back(local);
     }
 }
 
 void Lowerer::expression_body(ExprId value) {
-    builder_.begin_statement();
-    work_.emplace_back(ExprFrame{.expr = value, .site = Site::transfer});
+    state_.builder.begin_statement();
+    state_.work.emplace_back(ExprFrame{.expr = value, .site = Site::transfer});
     run();
     const Span span = span_of(value);
     leave_body(pop_temp(), span);
-    builder_.end_statement(span);
+    state_.builder.end_statement(span);
 }
 
 void Lowerer::leave_body(std::optional<TempId> value, Span span) {
     // A success of void has no value, and is written all the same.
-    if (graph_.result && (value || succeeds_empty_)) {
-        builder_.emit(
-            Init{.local = *graph_.result, .value = value, .wrap = throws_ ? Wrap::ok : Wrap::none},
-            span);
+    if (state_.graph.result && (value || state_.succeeds_empty)) {
+        state_.builder.emit(Init{.local = *state_.graph.result,
+                                 .value = value,
+                                 .wrap = state_.throws ? Wrap::ok : Wrap::none},
+                            span);
     }
-    builder_.exit(span);
+    state_.builder.exit(span);
 }
 
 void Lowerer::run() {
-    while (!work_.empty()) {
-        const Frame frame = std::move(work_.back());
-        work_.pop_back();
-        std::visit([this](const auto& next) { step(next); }, frame);
+    while (!state_.work.empty()) {
+        Frame frame = std::move(state_.work.back());
+        state_.work.pop_back();
+        std::visit([this](auto& next) { step(next); }, frame);
     }
 }
 
 void Lowerer::step(const BlockFrame& frame) {
     const auto statements =
         tree().list(std::get<BlockStmt>(tree().stmt(frame.block).data).statements);
-    if (frame.next == 0) {
-        scopes_.emplace_back();
-    }
+    const std::size_t first = frame.next == 0 ? state_.bindings.size() : frame.bindings;
     if (frame.next < statements.size()) {
         // What follows a statement that left cannot run, and is lowered all the same.
-        if (!builder_.current()) {
-            builder_.switch_to(
-                builder_.new_block(tree().span(tree().stmt(statements[frame.next]).span)));
+        if (!state_.builder.current()) {
+            state_.builder.switch_to(
+                state_.builder.new_block(tree().span(tree().stmt(statements[frame.next]).span)));
         }
-        work_.emplace_back(BlockFrame{.block = frame.block, .next = frame.next + 1});
-        work_.emplace_back(StmtFrame{.stmt = statements[frame.next]});
+        state_.work.emplace_back(
+            BlockFrame{.block = frame.block, .next = frame.next + 1, .bindings = first});
+        state_.work.emplace_back(StmtFrame{.stmt = statements[frame.next]});
         return;
     }
     const Span closing = end_of(tree().span(tree().stmt(frame.block).span));
     // The end of the body is an exit, taken with its bindings open.
-    if (body_ == frame.block && builder_.current()) {
+    if (state_.body == frame.block && state_.builder.current()) {
         leave_body(std::nullopt, closing);
     }
-    for (const LocalId local : scopes_.back() | std::views::reverse) {
-        builder_.end(local, closing);
+    while (state_.bindings.size() > first) {
+        state_.builder.end(state_.bindings.back(), closing);
+        state_.bindings.pop_back();
     }
-    scopes_.pop_back();
 }
 
 void Lowerer::step(const StmtFrame& frame) {
     if (frame.step == 0) {
-        ++graph_.work.nodes;
+        ++state_.graph.work.nodes;
     }
     std::visit([this, &frame](const auto& node) { this->statement(frame, node); },
                tree().stmt(frame.stmt).data);
@@ -261,27 +269,28 @@ void Lowerer::step(const StmtFrame& frame) {
 void Lowerer::statement(const StmtFrame& frame, const Binding& binding) {
     const Span span = tree().span(tree().stmt(frame.stmt).span);
     const names::SymbolId symbol =
-        given(queries_.declared(module_, names::SymbolKind::local, frame.stmt));
+        given(queries_.declared(state_.module, names::SymbolKind::local, frame.stmt));
     if (frame.step == 0) {
         // The binding begins before its initializer, whose temporaries nest inside it.
-        builder_.begin_statement();
+        state_.builder.begin_statement();
         const Span name = tree().span(binding.name);
-        const LocalId local = builder_.local({.kind = LocalKind::binding,
-                                              .name = spelled(name),
-                                              .type = tables().bindings.at(frame.stmt),
-                                              .span = name,
-                                              .reassignable = binding.kind == BindingKind::var});
-        builder_.begin(local, name);
-        locals_.emplace(symbol, local);
-        scopes_.back().push_back(local);
-        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
-        work_.emplace_back(ExprFrame{.expr = binding.init, .site = Site::transfer});
+        const LocalId local =
+            state_.builder.local({.kind = LocalKind::binding,
+                                  .name = spelled(name),
+                                  .type = tables().bindings.at(frame.stmt),
+                                  .span = name,
+                                  .reassignable = binding.kind == BindingKind::var});
+        state_.builder.begin(local, name);
+        keep_local(symbol, local);
+        state_.bindings.push_back(local);
+        state_.work.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = binding.init, .site = Site::transfer});
         return;
     }
     if (const std::optional<TempId> value = pop_temp()) {
-        builder_.emit(Init{.local = locals_.at(symbol), .value = value}, span);
+        state_.builder.emit(Init{.local = local_of(symbol), .value = value}, span);
     }
-    builder_.end_statement(span);
+    state_.builder.end_statement(span);
 }
 
 // A name for its value: a read of it is the constant. Its initializer and the condition of a
@@ -302,9 +311,9 @@ void Lowerer::statement(const StmtFrame& /*frame*/, const ErrorStmt& /*error*/) 
 void Lowerer::statement(const StmtFrame& frame, const Discard& discard) {
     const bool bare = is_bare_binding(discard.expr);
     if (frame.step == 0) {
-        builder_.begin_statement();
-        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
-        work_.emplace_back(ExprFrame{
+        state_.builder.begin_statement();
+        state_.work.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
+        state_.work.emplace_back(ExprFrame{
             .expr = discard.expr,
             .site = bare ? std::optional{Site::transfer} : std::nullopt,
         });
@@ -316,51 +325,51 @@ void Lowerer::statement(const StmtFrame& frame, const Discard& discard) {
         static_cast<void>(
             take(value, info(discard.expr).type, Site::read, value_span(discard.expr)));
     }
-    builder_.end_statement(tree().span(tree().stmt(frame.stmt).span));
+    state_.builder.end_statement(tree().span(tree().stmt(frame.stmt).span));
 }
 
 void Lowerer::statement(const StmtFrame& frame, const ExprStmt& statement) {
     if (frame.step == 0) {
-        builder_.begin_statement();
-        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
-        work_.emplace_back(ExprFrame{.expr = statement.expr, .site = std::nullopt});
+        state_.builder.begin_statement();
+        state_.work.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = statement.expr, .site = std::nullopt});
         return;
     }
     static_cast<void>(pop());
-    builder_.end_statement(tree().span(tree().stmt(frame.stmt).span));
+    state_.builder.end_statement(tree().span(tree().stmt(frame.stmt).span));
 }
 
 void Lowerer::statement(const StmtFrame& frame, const Return& statement) {
     if (frame.step == 0) {
-        builder_.begin_statement();
-        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
+        state_.builder.begin_statement();
+        state_.work.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
         if (statement.value) {
-            work_.emplace_back(ExprFrame{.expr = *statement.value, .site = Site::transfer});
+            state_.work.emplace_back(ExprFrame{.expr = *statement.value, .site = Site::transfer});
         }
         return;
     }
     const Span span = tree().span(tree().stmt(frame.stmt).span);
     leave_body(statement.value ? pop_temp() : std::nullopt, span);
-    builder_.end_statement(span);
+    state_.builder.end_statement(span);
 }
 
 // throw e writes the failure, where return writes the success.
 void Lowerer::statement(const StmtFrame& frame, const Throw& thrown) {
     if (frame.step == 0) {
-        builder_.begin_statement();
-        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
-        work_.emplace_back(ExprFrame{.expr = thrown.value, .site = Site::transfer});
+        state_.builder.begin_statement();
+        state_.work.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = thrown.value, .site = Site::transfer});
         return;
     }
     const Span span = tree().span(tree().stmt(frame.stmt).span);
-    builder_.emit(Init{.local = given(graph_.result), .value = pop_temp(), .wrap = Wrap::err},
-                  span);
-    builder_.exit(span);
-    builder_.end_statement(span);
+    state_.builder.emit(
+        Init{.local = given(state_.graph.result), .value = pop_temp(), .wrap = Wrap::err}, span);
+    state_.builder.exit(span);
+    state_.builder.end_statement(span);
 }
 
 void Lowerer::statement(const StmtFrame& frame, const BlockStmt& /*block*/) {
-    work_.emplace_back(BlockFrame{.block = frame.stmt});
+    state_.work.emplace_back(BlockFrame{.block = frame.stmt});
 }
 
 }  // namespace detail

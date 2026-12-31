@@ -1,11 +1,12 @@
 // Lowering, verifying and printing cost what the syntax and the graph cost, up to a logarithm. The
 // assertion on time is the CTest TIMEOUT: at these sizes work that is quadratic takes minutes and
-// linear work takes seconds.
+// linear work takes seconds. The last two tests compare two times as well.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis_fixture.hpp"
 #include "frontend/parser_depth.hpp"
+#include "names/resolution.hpp"
 #include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
@@ -14,8 +15,11 @@
 #include <chrono>
 #include <cstddef>
 #include <format>
+#include <functional>
 #include <iterator>
+#include <limits>
 #include <print>
+#include <span>
 #include <string>
 #include <utility>
 #include <vector>
@@ -139,6 +143,142 @@ TEST(FlowScaling, BlocksNestedToTheDepthLimit) {
     const Made made = made_in_time(std::move(text));
     ASSERT_EQ(made.graphs.graphs.size(), 2U);
     EXPECT_GE(made.graphs.graphs.back().blocks.size(), 4 * kDeep * kNests);
+}
+
+// Constants and functions, and two last functions that name each of them, from the first to the
+// last and the other way round. A small function stands before each of the two.
+[[nodiscard]] std::string naming_program(std::size_t names) {
+    std::string text;
+    for (std::size_t at = 0; at < names; ++at) {
+        std::format_to(std::back_inserter(text), "const k{0}: u8 = 1\nfn f{0}(n: u8) {{}}\n", at);
+    }
+    text += "fn ascending() {\n";
+    for (std::size_t at = 0; at < names; ++at) {
+        std::format_to(std::back_inserter(text), "    f{0}(k{0})\n", at);
+    }
+    text += "}\nfn between() {}\nfn descending() {\n";
+    for (std::size_t at = names; at-- > 0;) {
+        std::format_to(std::back_inserter(text), "    f{0}(k{0})\n", at);
+    }
+    text += "}\n";
+    return text;
+}
+
+// The two uses that naming_program makes of a name: its constant, then its function.
+void expect_uses_of(const Made& made, std::span<const flow::Dependency> uses, std::size_t at,
+                    std::size_t name) {
+    const auto spelling = [&](std::size_t use) -> const std::string& {
+        return nex::names::symbol(made.typed.checked.resolution, uses[use].symbol).name;
+    };
+    ASSERT_EQ(uses[2 * at].kind, flow::DependencyKind::constant) << "name " << name;
+    ASSERT_EQ(spelling(2 * at), std::format("k{}", name));
+    ASSERT_EQ(uses[(2 * at) + 1].kind, flow::DependencyKind::function) << "name " << name;
+    ASSERT_EQ(spelling((2 * at) + 1), std::format("f{}", name));
+}
+
+// Each name is a dependency once, in the order of the body.
+void expect_named(const Made& made, const flow::Graph& graph, std::size_t names, bool ascending) {
+    const std::vector<flow::Dependency>& uses = graph.dependencies;
+    ASSERT_EQ(uses.size(), 2 * names);
+    for (std::size_t at = 0; at < names; ++at) {
+        const std::size_t name = ascending ? at : names - 1 - at;
+        ASSERT_NO_FATAL_FAILURE(expect_uses_of(made, uses, at, name));
+    }
+}
+
+// The seconds that the lowering of each graph of the program takes, in their order.
+[[nodiscard]] std::vector<double> lowering_seconds(const Typed& typed) {
+    std::vector<double> seconds;
+    auto then = std::chrono::steady_clock::now();
+    flow::visit_graphs(typed.checked.map, typed.checked.package, typed.checked.resolution,
+                       typed.analysis, [&](flow::Graph graph) {
+                           const auto now = std::chrono::steady_clock::now();
+                           seconds.push_back(std::chrono::duration<double>{now - then}.count());
+                           // Freed here, so that the time is not that of the next graph.
+                           graph = {};
+                           then = std::chrono::steady_clock::now();
+                       });
+    return seconds;
+}
+
+// Naming declarations in descending order costs what it costs in ascending order. A sorted list of
+// what a body has used is appended to in the one and moved for each name in the other, which is
+// many times as slow and still far from the timeout. A search that costs the same in both orders is
+// not found here. The times are the least of a few runs each, taken in turn, so that other work on
+// the machine hits both. A small body comes before each of the two, so that neither time holds the
+// freeing or clearing of what a large one left.
+TEST(FlowScaling, BodiesThatNameManyDeclarationsInEitherOrder) {
+    constexpr std::size_t kNames = 100'000;
+    constexpr int kRuns = 5;
+    constexpr double kMostTimes = 4.0;
+    const Made made = made_in_time(naming_program(kNames));
+    ASSERT_EQ(made.graphs.graphs.size(), kNames + 3);
+    expect_named(made, made.graphs.graphs[kNames], kNames, true);
+    expect_named(made, made.graphs.graphs[kNames + 2], kNames, false);
+    double ascending = std::numeric_limits<double>::infinity();
+    double descending = std::numeric_limits<double>::infinity();
+    for (int run = 0; run < kRuns; ++run) {
+        const std::vector<double> seconds = lowering_seconds(made.typed);
+        ASSERT_EQ(seconds.size(), kNames + 3);
+        ascending = std::min(ascending, seconds[kNames]);
+        descending = std::min(descending, seconds[kNames + 2]);
+    }
+    std::println("lower: ascending {:.3f} s, descending {:.3f} s", ascending, descending);
+    EXPECT_LE(descending, kMostTimes * ascending);
+}
+
+// The function a<at>, which has locals, a name that it uses and a conversion in parentheses.
+[[nodiscard]] std::string small_function(std::size_t at) {
+    return std::format("fn a{}(b: Buffer<u8>) {{\n    let x: u8 = 1\n    see((b))\n}}\n", at);
+}
+
+// see, names small functions, a huge one that calls each of them, and small + 1 more after it.
+[[nodiscard]] std::string program_around_a_huge_function(std::size_t names, std::size_t small) {
+    std::string text = "fn see(v: View<u8>) {}\n";
+    for (std::size_t at = 0; at < names; ++at) {
+        text += small_function(at);
+    }
+    text += "fn huge(b: Buffer<u8>) {\n";
+    for (std::size_t at = 0; at < names; ++at) {
+        std::format_to(std::back_inserter(text),
+                       "    let x{0}: u8 = 1\n    a{0}(b)\n    see((b))\n", at);
+    }
+    text += "}\n";
+    for (std::size_t at = 0; at <= small; ++at) {
+        text += small_function(names + at);
+    }
+    return text;
+}
+
+// What is kept from body to body costs a small body nothing for the room that a large one took. A
+// table that is cleared slot by slot makes each body after the large one pay for all of its slots.
+// So the same small bodies are timed before and after one with many locals, names, open items and
+// conversions. The least of a few runs is taken, as in the test above, and the first body after the
+// large one is left out, as it may pay once for all of that.
+TEST(FlowScaling, SmallBodiesAfterAHugeOne) {
+    constexpr std::size_t kNames = 100'000;
+    constexpr std::size_t kSmall = 20'000;
+    constexpr int kRuns = 5;
+    constexpr double kMostTimes = 3.0;
+    const Made made = made_in_time(program_around_a_huge_function(kNames, kSmall));
+    // see, those before, the huge one and those after.
+    constexpr std::size_t kHuge = kNames + 1;
+    constexpr std::size_t kGraphs = kHuge + 1 + kSmall + 1;
+    ASSERT_EQ(made.graphs.graphs.size(), kGraphs);
+    EXPECT_EQ(made.graphs.graphs[kHuge].dependencies.size(), kNames + 1);
+    EXPECT_EQ(made.graphs.graphs[kHuge].locals.size(), kNames + 1);
+    double before = std::numeric_limits<double>::infinity();
+    double after = std::numeric_limits<double>::infinity();
+    for (int run = 0; run < kRuns; ++run) {
+        const std::vector<double> seconds = lowering_seconds(made.typed);
+        ASSERT_EQ(seconds.size(), kGraphs);
+        const std::span<const double> all{seconds};
+        before = std::min(
+            before, std::ranges::fold_left(all.subspan(kHuge - kSmall, kSmall), 0.0, std::plus{}));
+        after = std::min(after, std::ranges::fold_left(all.last(kSmall), 0.0, std::plus{}));
+    }
+    std::println("lower: small bodies before {:.4f} s, after {:.4f} s", before, after);
+    EXPECT_LE(after, kMostTimes * before);
 }
 
 }  // namespace

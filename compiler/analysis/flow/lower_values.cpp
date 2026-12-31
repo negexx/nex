@@ -77,11 +77,11 @@ namespace {
 // ----- What the tables and the tree say -----
 
 const SyntaxTree& Lowerer::tree() const noexcept {
-    return package_.get().modules[module_.index].tree;
+    return package_.get().modules[state_.module.index].tree;
 }
 
 const ModuleTypes& Lowerer::tables() const noexcept {
-    return analysis_.get().modules[module_.index];
+    return analysis_.get().modules[state_.module.index];
 }
 
 const ExprInfo& Lowerer::info(ExprId expr) const { return given(tables().expressions[expr.index]); }
@@ -122,29 +122,23 @@ bool Lowerer::is_bare_binding(ExprId expr) const {
 // ----- Values -----
 
 Value Lowerer::pop() {
-    Value value = std::move(values_.back());
-    values_.pop_back();
+    Value value = std::move(state_.values.back());
+    state_.values.pop_back();
     return value;
 }
 
-std::optional<TempId> Lowerer::pop_temp() {
-    const Value value = pop();
-    const auto* temp = std::get_if<TempId>(&value);
-    return temp != nullptr ? std::optional{*temp} : std::nullopt;
+std::optional<TempId> Lowerer::pop_temp() { return temp_of(pop()); }
+
+std::span<const Value> Lowerer::operands(std::size_t count) const noexcept {
+    return std::span{state_.values}.last(count);
 }
 
-std::vector<std::optional<TempId>> Lowerer::pop_temps(std::size_t count) {
-    std::vector<std::optional<TempId>> taken(count);
-    for (std::optional<TempId>& value : taken | std::views::reverse) {
-        value = pop_temp();
-    }
-    return taken;
-}
+void Lowerer::drop(std::size_t count) { state_.values.resize(state_.values.size() - count); }
 
 TempId Lowerer::open_value(ExprId expr, TypeRef type) {
     const Span span = value_span(expr);
     const TempId made = temporary(type, span);
-    builder_.emit(OpenValue{.result = made, .name = spelled(span)}, span);
+    state_.builder.emit(OpenValue{.result = made, .name = spelled(span)}, span);
     return made;
 }
 
@@ -154,7 +148,7 @@ TempId Lowerer::needed(std::optional<TempId> value, ExprId operand) {
 
 void Lowerer::leave(const ExprFrame& frame, Value value) {
     if (!frame.site) {
-        values_.push_back(std::move(value));
+        state_.values.push_back(std::move(value));
         return;
     }
     const ExprInfo& known = info(frame.expr);
@@ -167,10 +161,10 @@ void Lowerer::leave(const ExprFrame& frame, Value value) {
         const auto* temp = std::get_if<TempId>(&value);
         Place viewed = temp != nullptr ? Place{.root = *temp, .projections = {}}
                                        : std::get<Place>(std::move(value));
-        values_.emplace_back(read(access, std::move(viewed), *converted, span));
+        state_.values.emplace_back(read(access, std::move(viewed), *converted, span));
         return;
     }
-    values_.push_back(value_of(take(value, known.type, *frame.site, span)));
+    state_.values.push_back(value_of(take(value, known.type, *frame.site, span)));
 }
 
 std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site, Span span,
@@ -184,7 +178,7 @@ std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site,
         return std::nullopt;
     }
     // A copy: a read of the temporary makes another, which may move them all.
-    const TypeRef own = graph_.temps[temp->index].type;
+    const TypeRef own = state_.graph.temps[temp->index].type;
     const Copyness copy = modes_.copyness(own);
     // A transfer consumes the temporary itself, and a Copy one is passed as it is.
     if (site == Site::transfer || (site != Site::edit && copy == Copyness::yes)) {
@@ -198,7 +192,7 @@ TempId Lowerer::read(Access access, Place place, TypeRef type, Span span, bool p
     const bool loan = access == Access::borrow_read || access == Access::borrow_edit ||
                       access == Access::view_read || access == Access::view_edit;
     const TempId result = temporary(type, span, loan ? TempKind::loan : TempKind::value);
-    builder_.emit(
+    state_.builder.emit(
         Read{.result = result, .access = access, .pattern = pattern, .place = std::move(place)},
         span);
     return result;
@@ -206,29 +200,38 @@ TempId Lowerer::read(Access access, Place place, TypeRef type, Span span, bool p
 
 TempId Lowerer::temporary(TypeRef type, Span span, TempKind kind) {
     const bool owned = kind == TempKind::value && modes_.copyness(type) != Copyness::yes;
-    const TempId made = builder_.temp(type, span, kind, owned);
+    const TempId made = state_.builder.temp(type, span, kind, owned);
     if (owned) {
-        builder_.begin_owned(made, span);
+        state_.builder.begin_owned(made, span);
     }
     return made;
 }
 
 TempId Lowerer::constant(decltype(Const::value) value, TypeRef type, Span span) {
     const TempId result = temporary(type, span);
-    builder_.emit(Const{.result = result, .value = value}, span);
+    state_.builder.emit(Const{.result = result, .value = value}, span);
     return result;
 }
 
+void Lowerer::keep_local(names::SymbolId symbol, LocalId local) {
+    state_.locals.insert({symbol.index}, local);
+}
+
+LocalId Lowerer::local_of(names::SymbolId symbol) const {
+    return given(state_.locals.find({symbol.index}));
+}
+
 void Lowerer::depend(DependencyKind kind, names::SymbolId symbol) {
-    if (used_.insert(symbol).second) {
-        graph_.dependencies.push_back({.kind = kind, .symbol = symbol});
+    if (!state_.used.find({symbol.index})) {
+        state_.used.insert({symbol.index}, {});
+        state_.graph.dependencies.push_back({.kind = kind, .symbol = symbol});
     }
 }
 
 // The names that resolution found between the ends of the expression, in source order.
 void Lowerer::depend_on_constants(ExprId expr) {
     const Span span = span_of(expr);
-    const std::vector<names::NameUse>& uses = resolution_.get().modules[module_.index].uses;
+    const std::vector<names::NameUse>& uses = resolution_.get().modules[state_.module.index].uses;
     for (auto use = std::ranges::lower_bound(
              uses, span.begin, {}, [](const names::NameUse& used) { return used.name.begin; });
          use != uses.end() && use->name.begin < span.end; ++use) {
@@ -280,10 +283,10 @@ Value Lowerer::head_value(const Target& target, TypeRef type, Span name, Span at
             }
             const bool self =
                 names::symbol(resolution_.get(), symbol).kind == names::SymbolKind::self_value;
-            return Place{.root = self ? given(self_) : locals_.at(symbol), .projections = {}};
+            return Place{.root = self ? given(state_.self) : local_of(symbol), .projections = {}};
         }
         case TargetKind::field: {
-            Value field = Place{.root = given(self_), .projections = {}};
+            Value field = Place{.root = given(state_.self), .projections = {}};
             project(field, target, type, name);
             return field;
         }
@@ -313,7 +316,7 @@ void Lowerer::project(Value& value, const std::optional<Target>& target, TypeRef
 Value Lowerer::length(const Value& base, TypeRef base_type, TypeRef type, Span span) {
     const TempId taken = given(take(base, base_type, Site::read, span));
     const TempId result = temporary(type, span);
-    builder_.emit(Len{.result = result, .base = taken}, span);
+    state_.builder.emit(Len{.result = result, .base = taken}, span);
     return result;
 }
 
@@ -326,7 +329,7 @@ void Lowerer::expression(const ExprFrame& /*frame*/, const ErrorExpr& /*error*/)
 
 void Lowerer::step(const ExprFrame& frame) {
     if (frame.step == 0) {
-        ++graph_.work.nodes;
+        ++state_.graph.work.nodes;
         // What views static data is lowered as a whole: its literal is not evaluated.
         if (frame.site && static_view(frame)) {
             return;
@@ -359,7 +362,7 @@ void Lowerer::expression(const ExprFrame& frame, const PathExpr& path) {
 }
 
 void Lowerer::expression(const ExprFrame& frame, const SelfExpr& /*self*/) {
-    leave(frame, self_ ? Value{Place{.root = *self_, .projections = {}}} : Value{});
+    leave(frame, state_.self ? Value{Place{.root = *state_.self, .projections = {}}} : Value{});
 }
 
 // Parentheses lower as what they hold, in the position they stand in: the same site, the same use
@@ -367,9 +370,9 @@ void Lowerer::expression(const ExprFrame& frame, const SelfExpr& /*self*/) {
 // graph are those of the inner expression.
 void Lowerer::expression(const ExprFrame& frame, const Paren& paren) {
     if (const std::optional<TypeRef> converted = converted_of(frame.expr)) {
-        converted_.insert_or_assign(paren.inner.index, *converted);
+        state_.converted.insert({paren.inner.index}, *converted);
     }
-    work_.emplace_back(ExprFrame{.expr = paren.inner, .site = frame.site, .use = frame.use});
+    state_.work.emplace_back(ExprFrame{.expr = paren.inner, .site = frame.site, .use = frame.use});
 }
 
 void Lowerer::expression(const ExprFrame& frame, const Unary& unary) {
@@ -377,17 +380,17 @@ void Lowerer::expression(const ExprFrame& frame, const Unary& unary) {
     if (frame.step == 0) {
         // A negated number is one literal, which need not fit its type without the sign.
         if (const std::optional<std::uint64_t> below = negated_number(tree(), unary)) {
-            graph_.work.nodes += *below;
+            state_.graph.work.nodes += *below;
             leave(frame, constant(span, info(frame.expr).type, span));
             return;
         }
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
-        work_.emplace_back(ExprFrame{.expr = unary.operand, .site = Site::read});
+        state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = unary.operand, .site = Site::read});
         return;
     }
     const TempId operand = needed(pop_temp(), unary.operand);
     const TempId result = temporary(info(frame.expr).type, span);
-    builder_.emit(UnaryInstr{.result = result, .op = unary.op, .operand = operand}, span);
+    state_.builder.emit(UnaryInstr{.result = result, .op = unary.op, .operand = operand}, span);
     leave(frame, result);
 }
 
@@ -397,9 +400,9 @@ void Lowerer::expression(const ExprFrame& frame, const Binary& binary) {
         return;
     }
     if (frame.step == 0) {
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
-        work_.emplace_back(ExprFrame{.expr = binary.rhs, .site = Site::read});
-        work_.emplace_back(ExprFrame{.expr = binary.lhs, .site = Site::read});
+        state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = binary.rhs, .site = Site::read});
+        state_.work.emplace_back(ExprFrame{.expr = binary.lhs, .site = Site::read});
         return;
     }
     const std::optional<TempId> right = pop_temp();
@@ -407,7 +410,8 @@ void Lowerer::expression(const ExprFrame& frame, const Binary& binary) {
     const TempId rhs = needed(right, binary.rhs);
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
-    builder_.emit(BinaryInstr{.result = result, .op = binary.op, .lhs = lhs, .rhs = rhs}, span);
+    state_.builder.emit(BinaryInstr{.result = result, .op = binary.op, .lhs = lhs, .rhs = rhs},
+                        span);
     leave(frame, result);
 }
 
@@ -415,11 +419,11 @@ void Lowerer::expression(const ExprFrame& frame, const Member& member) {
     const std::optional<Target>& target = tables().targets[frame.expr.index];
     const bool is_length = target && target->builtin_member == "len";
     if (frame.step == 0) {
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
         // A length is only read, whatever is done with it.
-        work_.emplace_back(ExprFrame{.expr = member.base,
-                                     .site = std::nullopt,
-                                     .use = is_length ? Site::read : use_of(frame)});
+        state_.work.emplace_back(ExprFrame{.expr = member.base,
+                                           .site = std::nullopt,
+                                           .use = is_length ? Site::read : use_of(frame)});
         return;
     }
     Value base = pop();
@@ -475,32 +479,32 @@ void Lowerer::start_call(const ExprFrame& frame, const Call& call) {
     const auto arguments = tree().list(call.args);
     const ExprFrame again{.expr = frame.expr, .site = frame.site, .step = 1};
     if (target && target->kind == TargetKind::conversion) {
-        work_.emplace_back(again);
-        work_.emplace_back(ExprFrame{.expr = arguments.front(), .site = Site::read});
+        state_.work.emplace_back(again);
+        state_.work.emplace_back(ExprFrame{.expr = arguments.front(), .site = Site::read});
         return;
     }
     if (builds_case(frame.expr, callee)) {
-        work_.emplace_back(again);
+        state_.work.emplace_back(again);
         for (const ExprId argument : arguments | std::views::reverse) {
-            work_.emplace_back(ExprFrame{.expr = argument, .site = Site::transfer});
+            state_.work.emplace_back(ExprFrame{.expr = argument, .site = Site::transfer});
         }
         return;
     }
     const Receiving from = receiving(callee);
     const std::optional<CallModes> modes =
         target ? modes_.call_modes(*target, callee_of(target, callee, from).owner) : std::nullopt;
-    work_.emplace_back(again);
+    state_.work.emplace_back(again);
     for (std::size_t index = arguments.size(); index-- > 0;) {
-        work_.emplace_back(
+        state_.work.emplace_back(
             ExprFrame{.expr = arguments[index], .site = site_of(param_at(modes, index))});
     }
     const Site site = site_of(receiver_of(modes));
     if (from.base) {
-        work_.emplace_back(ExprFrame{.expr = *from.base, .site = site});
+        state_.work.emplace_back(ExprFrame{.expr = *from.base, .site = site});
     } else if (from.segments != 0) {
         // The segments of a path are no expression, so its receiver is read here, first.
         const TypeRef type = tables().paths.find(callee.index)[from.segments - 1].type;
-        values_.push_back(
+        state_.values.push_back(
             value_of(take(path_value(callee, from.segments), type, site, span_of(callee))));
     }
 }
@@ -509,7 +513,7 @@ void Lowerer::finish_conversion(const ExprFrame& frame, ExprId argument) {
     const TempId operand = needed(pop_temp(), argument);
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
-    builder_.emit(Convert{.result = result, .operand = operand}, span);
+    state_.builder.emit(Convert{.result = result, .operand = operand}, span);
     leave(frame, result);
 }
 
@@ -518,8 +522,16 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
     const std::optional<Target>& target = tables().targets[frame.expr.index];
     const Receiving from = receiving(callee);
 
-    // A void argument gives no value, and so no operand.
-    const std::vector<std::optional<TempId>> taken = pop_temps(tree().list(call.args).size());
+    // A void argument gives no value, and so no operand. The receiver is below the arguments.
+    const std::size_t count = tree().list(call.args).size();
+    const std::span<const Value> taken = operands(count);
+    const bool on_value = from.base || from.segments != 0;
+    const std::optional<TempId> receiver =
+        on_value ? temp_of(state_.values[state_.values.size() - count - 1]) : std::nullopt;
+    // A receiver of void gives no operand either, and the method has no use for it.
+    const bool passed =
+        on_value && (receiver || !from.base ||
+                     analysis_.get().types.get(info(*from.base).type).kind != TypeKind::void_type);
     const Callee named = callee_of(target, callee, from);
     CallInstr instruction{.arguments = {}};
     const std::optional<CallModes> modes =
@@ -529,21 +541,17 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
     // Only a built-in method has one with no view in the result, as get of a Buffer does.
     const std::optional<Origin> origin =
         modes && modes_.holds_view(type) ? modes->origin : std::nullopt;
-    if (from.base || from.segments != 0) {
-        if (origin && origin->self) {
-            instruction.origin = 0;
-        }
-        const std::optional<TempId> receiver = pop_temp();
-        // One of void gives no operand either, and the method has no use for it.
-        if (receiver || !from.base ||
-            analysis_.get().types.get(info(*from.base).type).kind != TypeKind::void_type) {
-            instruction.arguments.push_back({.value = needed(receiver, from.base.value_or(callee)),
-                                             .mode = argument_mode(receiver_of(modes))});
-            instruction.receiver = true;
-        }
+    instruction.arguments.reserve(count_temps(taken) + (passed ? 1U : 0U));
+    if (on_value && origin && origin->self) {
+        instruction.origin = 0;
     }
-    for (std::size_t index = 0; index < taken.size(); ++index) {
-        if (const std::optional<TempId> argument = taken[index]) {
+    if (passed) {
+        instruction.arguments.push_back({.value = needed(receiver, from.base.value_or(callee)),
+                                         .mode = argument_mode(receiver_of(modes))});
+        instruction.receiver = true;
+    }
+    for (std::size_t index = 0; index < count; ++index) {
+        if (const std::optional<TempId> argument = temp_of(taken[index])) {
             if (is_origin(origin, index)) {
                 instruction.origin = static_cast<std::uint32_t>(instruction.arguments.size());
             }
@@ -551,14 +559,16 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
                 {.value = *argument, .mode = argument_mode(param_at(modes, index))});
         }
     }
+    // needed() above adds no value, so the operands were still in place.
+    drop(count + (on_value ? 1U : 0U));
 
     if (analysis_.get().types.get(type).kind != TypeKind::void_type) {
         instruction.result = temporary(type, span);
     }
     const std::optional<TempId> result = instruction.result;
     const std::optional<names::SymbolId> called = named.symbol;
-    instruction.callee = builder_.add_callee(named);
-    builder_.emit(std::move(instruction), span);
+    instruction.callee = state_.builder.add_callee(named);
+    state_.builder.emit(std::move(instruction), span);
     if (called && names::symbol(resolution_.get(), *called).module) {
         depend(DependencyKind::function, *called);
     }
@@ -594,7 +604,7 @@ Callee Lowerer::callee_of(const std::optional<Target>& target, ExprId callee,
     } else {
         // A static member or one of expect: the owner of what the name resolved to.
         const names::NameUse use =
-            given(names::use_at(resolution_.get().modules[module_.index], name.begin));
+            given(names::use_at(resolution_.get().modules[state_.module.index], name.begin));
         const names::Symbol& named =
             names::symbol(resolution_.get(), std::get<names::Resolved>(use.outcome).symbol);
         owner = names::symbol(resolution_.get(), given(named.parent)).name;
