@@ -744,30 +744,40 @@ private:
         }
     }
 
-    // Leaves the value empty, and with a payload the whole of what it is in.
+    // Leaves the value empty, and with it each enum around it of which no payload is left.
     [[nodiscard]] std::optional<Value> move_out(const Target& target) {
         Value* source = find_whole(target, Use::take, "moved");
         if (source == nullptr) {
             return std::nullopt;
         }
         Value moved = std::exchange(*source, Value{});
-        const auto within = std::span{target.at.path}.subspan(target.root_length);
-        if (std::ranges::any_of(within,
-                                [](const PathStep& step) { return step.payload.has_value(); })) {
-            Target root = target;
-            root.at.path.resize(target.root_length);
-            Value* whole = find(root, Use::take);
-            if (whole == nullptr) {
-                return std::nullopt;
-            }
-            if (holds_owner(*whole)) {
-                fault(std::format("a move out of a payload leaves a value in {}",
-                                  name_of(*target.place)));
-                return std::nullopt;
-            }
-            *whole = Value{};
+        if (!empty_spent_cases(target)) {
+            return std::nullopt;
         }
         return moved;
+    }
+
+    // From the innermost outwards, so that an enum in a payload counts for the one around it. It
+    // ends at the root length: what a view or a reference was found in stays.
+    [[nodiscard]] bool empty_spent_cases(const Target& moved) {
+        Target around = moved;
+        while (around.at.path.size() > around.root_length) {
+            const bool payload = around.at.path.back().payload.has_value();
+            around.at.path.pop_back();
+            if (!payload) {
+                continue;
+            }
+            Value* value = find(around, Use::take);
+            if (value == nullptr) {
+                return false;
+            }
+            if (std::ranges::all_of(std::get<Chosen>(value->data).payloads, [](const Value& part) {
+                    return std::holds_alternative<std::monostate>(part.data);
+                })) {
+                *value = Value{};
+            }
+        }
+        return true;
     }
 
     // ----- Globals -----

@@ -314,11 +314,15 @@
         "tests/unit/ir_eval_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "49bf3bdf-622c-4702-a9d5-3e74fd5e10e7",
+      "evidence": "Check passed; 4 new tests; test-interpreter only, reviewed together with 5.3."
     },
     {
       "id": "t5-3",
@@ -1047,6 +1051,23 @@
       "action": "done",
       "key": "t5-1",
       "note": "Check 71/71; reviewer: pass, one message wording carried to 5.4."
+    },
+    {
+      "at": "2026-12-31T23:36:34.717Z",
+      "action": "start",
+      "key": "t5-2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T23:40:36.909Z",
+      "key": "t5-2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T23:40:37.137Z",
+      "action": "done",
+      "key": "t5-2",
+      "note": "Check passed; 4 new tests; test-interpreter only, reviewed together with 5.3."
     }
   ],
   "challengeRequired": true,
