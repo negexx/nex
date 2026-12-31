@@ -1,0 +1,153 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The verified local toolchain (docs/architecture.md). LLVM is also the pinned development
+  # package of ADR 0027. Each archive is checked against the digest of its release.
+  LLVM_VERSION: 23.1.7
+  LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
+  CMAKE_PINNED_VERSION: 4.3.3
+  CMAKE_SHA256: 935ade9e5e8723583c07f44c5592cea2a1c8f65c56ca7e07b34c025c880e0bd6
+  NINJA_VERSION: 1.13.2
+  NINJA_SHA256: 07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65
+  # The builtin-baseline of vcpkg.json. Change both together.
+  VCPKG_COMMIT: 3e169054dfb52ed75fa3159a81282db4b401ae03
+
+jobs:
+  windows:
+    name: ${{ matrix.preset }}
+    # MSVC and the Windows SDK come from the image, which cannot be pinned beyond this label.
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [clang-cl-release, clang-cl-native]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out vcpkg at the manifest baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ env.VCPKG_COMMIT }}
+          path: .ci-vcpkg
+          # The version overrides of the manifest are read from the history.
+          fetch-depth: 0
+
+      - name: Restore the tool archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/downloads
+          key: tools-${{ env.LLVM_SHA256 }}-${{ env.CMAKE_SHA256 }}-${{ env.NINJA_SHA256 }}
+
+      - name: Fetch and unpack LLVM, CMake and Ninja
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $downloads = Join-Path $env:RUNNER_TEMP 'downloads'
+          $tools = Join-Path $env:RUNNER_TEMP 'tools'
+          New-Item -ItemType Directory -Force $downloads, $tools | Out-Null
+
+          function Get-Archive($url, $sha256) {
+              $file = Join-Path $downloads ([uri]::UnescapeDataString(($url -split '/')[-1]))
+              if (-not (Test-Path $file)) {
+                  curl.exe --fail --location --retry 5 --output $file $url
+              }
+              $actual = (Get-FileHash -Algorithm SHA256 $file).Hash
+              if ($actual -ne $sha256) { throw "SHA-256 of $file is $actual, expected $sha256" }
+              $file
+          }
+
+          $github = 'https://github.com'
+          $llvm = "clang+llvm-$env:LLVM_VERSION-x86_64-pc-windows-msvc"
+          $cmake = "cmake-$env:CMAKE_PINNED_VERSION-windows-x86_64"
+          $llvmArchive = Get-Archive "$github/llvm/llvm-project/releases/download/llvmorg-$env:LLVM_VERSION/$llvm.tar.zst" $env:LLVM_SHA256
+          $cmakeArchive = Get-Archive "$github/Kitware/CMake/releases/download/v$env:CMAKE_PINNED_VERSION/$cmake.zip" $env:CMAKE_SHA256
+          $ninjaArchive = Get-Archive "$github/ninja-build/ninja/releases/download/v$env:NINJA_VERSION/ninja-win.zip" $env:NINJA_SHA256
+
+          Expand-Archive $cmakeArchive $tools
+          Expand-Archive $ninjaArchive (Join-Path $tools 'ninja')
+          Push-Location $tools
+          & (Join-Path $tools "$cmake/bin/cmake.exe") -E tar xf $llvmArchive
+          Rename-Item $llvm 'llvm'
+          Pop-Location
+
+      - name: Set up the build environment
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tools = Join-Path $env:RUNNER_TEMP 'tools'
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -property installationPath
+          $vcvars = Join-Path $vs 'VC\Auxiliary\Build\vcvars64.bat'
+          # Hand on to the later steps what vcvars64.bat adds or changes.
+          foreach ($line in cmd /c "`"$vcvars`" >nul && set") {
+              $name, $value = $line -split '=', 2
+              if ($name -and [Environment]::GetEnvironmentVariable($name) -cne $value) {
+                  if ($name -eq 'Path') { $path = $value } else { "$name=$value" >> $env:GITHUB_ENV }
+              }
+          }
+          if (-not $path) { throw 'vcvars64.bat did not change PATH' }
+          # The pinned tools come first, ahead of the copies in Visual Studio and on the image.
+          $pinned = "$tools\llvm\bin", "$tools\cmake-$env:CMAKE_PINNED_VERSION-windows-x86_64\bin", "$tools\ninja"
+          "PATH=$($pinned -join ';');$path" >> $env:GITHUB_ENV
+          # After vcvars64.bat, which sets VCPKG_ROOT to the copy in Visual Studio.
+          "VCPKG_ROOT=$env:GITHUB_WORKSPACE\.ci-vcpkg" >> $env:GITHUB_ENV
+          "NEX_LLVM_DIR=$tools\llvm\lib\cmake\llvm" >> $env:GITHUB_ENV
+          "VCPKG_DEFAULT_BINARY_CACHE=$env:RUNNER_TEMP\vcpkg-cache" >> $env:GITHUB_ENV
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\vcpkg-cache" | Out-Null
+
+      - name: Restore the vcpkg packages
+        id: packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-${{ matrix.preset }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-${{ matrix.preset }}-
+
+      - name: Show the tool versions
+        run: |
+          clang-cl --version
+          cmake --version
+          ninja --version
+
+      - name: Bootstrap vcpkg
+        shell: cmd
+        run: .ci-vcpkg\bootstrap-vcpkg.bat -disableMetrics
+
+      - name: Configure
+        id: configure
+        run: cmake --preset ${{ matrix.preset }}
+
+      - name: Save the vcpkg packages
+        if: steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: ${{ steps.packages.outputs.cache-primary-key }}
+
+      - name: Check the format
+        if: matrix.preset == 'clang-cl-release'
+        run: cmake --build --preset ${{ matrix.preset }} --target format-check
+
+      # Build and test also when only the format is wrong, to report everything in one run.
+      - name: Build
+        id: build
+        if: ${{ !cancelled() && steps.configure.outcome == 'success' }}
+        run: cmake --build --preset ${{ matrix.preset }} -j 4
+
+      - name: Test
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: ctest --preset ${{ matrix.preset }} -j 4
