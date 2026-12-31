@@ -1,12 +1,17 @@
 #include "ir/ir.hpp"
 #include "llvm/function.hpp"
+#include "runtime/nex_rt.hpp"
 
 #include <llvm/IR/BasicBlock.h>
+#include <llvm/IR/Constant.h>
+#include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Value.h>
+#include <llvm/Support/Alignment.h>
 
+#include <cstddef>
 #include <expected>
 #include <string>
 #include <vector>
@@ -21,9 +26,59 @@ Done FunctionEmitter::lower(const ir::CallBuiltin& call) {
             return lower_close(call);
         case ir::Builtin::get:
             return lower_get(call);
+        case ir::Builtin::allocator_heap:
+            return lower_heap(call);
+        case ir::Builtin::vec_new:
+            return lower_new_vec(call);
+        case ir::Builtin::vec_allocator:
+            return lower_allocator(call);
         default:
             return not_lowered(ir::to_string(call.builtin));
     }
+}
+
+// Allocator.heap() is the address of the provider of nex_rt.
+Done FunctionEmitter::lower_heap(const ir::CallBuiltin& call) {
+    if (!call.dst) {
+        return std::unexpected("a built-in has no destination");
+    }
+    llvm::Constant* const heap = program_->out->getOrInsertGlobal(
+        "nex_rt_heap", llvm::ArrayType::get(builder_.getPtrTy(), 2));
+    return locate(*call.dst).transform(
+        [&](const Located& dst) { store_to(dst.address, dst.type, {heap}); });
+}
+
+// Without a block: no data, no length, no room and the provider that it is given.
+Done FunctionEmitter::lower_new_vec(const ir::CallBuiltin& call) {
+    if (!call.dst) {
+        return std::unexpected("a built-in has no destination");
+    }
+    const auto dst = locate(*call.dst);
+    if (!dst) {
+        return std::unexpected(dst.error());
+    }
+    llvm::Value* const provider = load(call.arguments[0]);
+    const llvm::Align align{kWordBytes};
+    builder_.CreateAlignedStore(llvm::Constant::getNullValue(builder_.getPtrTy()), dst->address,
+                                align);
+    for (const std::size_t word : {offsetof(RtVec, length), offsetof(RtVec, capacity)}) {
+        builder_.CreateAlignedStore(builder_.getInt64(0), offset_by(builder_, dst->address, word),
+                                    align);
+    }
+    builder_.CreateAlignedStore(
+        provider, offset_by(builder_, dst->address, offsetof(RtVec, provider)), align);
+    return {};
+}
+
+// The argument is a reference to the Vec.
+Done FunctionEmitter::lower_allocator(const ir::CallBuiltin& call) {
+    if (!call.dst) {
+        return std::unexpected("a built-in has no destination");
+    }
+    llvm::Value* const provider =
+        load_pointer(offset_by(builder_, load(call.arguments[0]), offsetof(RtVec, provider)));
+    return locate(*call.dst).transform(
+        [&](const Located& dst) { store_to(dst.address, dst.type, {provider}); });
 }
 
 std::expected<FunctionEmitter::Building, std::string>

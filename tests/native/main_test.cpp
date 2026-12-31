@@ -317,6 +317,15 @@ TEST_F(NativeMain, AnErrorThatIsNoEnumIsNamedByItsType) {
     }
 }
 
+TEST_F(NativeMain, AVecOrAnAllocatorAsTheErrorIsNamedByItsType) {
+    expect_end(one("fn main() throws(Vec<u8>) { throw Vec.new() }\n"), 1, "nex: error: Vec<u8>\n");
+    // A built-in type with arguments keeps the modules of their names.
+    expect_end(one("struct P { x: u8 }\nfn main() throws(Vec<P>) { throw Vec.new() }\n"), 1,
+               "nex: error: Vec<main.P>\n");
+    expect_end(one("fn main() throws(Allocator) { throw Allocator.heap() }\n"), 1,
+               "nex: error: Allocator\n");
+}
+
 TEST_F(NativeMain, AFileAsTheErrorIsCleaned) {
     expect_events("import std.fs.{File, IoError}\n"
                   "fn main() throws(File) {\n"

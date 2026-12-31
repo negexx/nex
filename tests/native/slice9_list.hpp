@@ -47,7 +47,7 @@ struct Run {
     std::string end;  // as Case::expected_end, or a trap as the tests write it: "trap index at
                       // 'v[i]'", with a source that the program has once
     // After the call of the function itself: each function that is entered, without its module, and
-    // "cleaned ..." as it is.
+    // "cleaned ...", "allocated ..." and "released ..." as they are.
     std::vector<std::string_view> events;
     Strings storage;
 };
@@ -103,7 +103,8 @@ struct Program {
         for (const Run& run : of.runs) {
             Events events{std::format("called {}", run.function)};
             for (const std::string_view event : run.events) {
-                events.push_back(event.starts_with("cleaned ")
+                events.push_back(event.starts_with("cleaned ") || event.starts_with("allocated ") ||
+                                         event.starts_with("released ")
                                      ? std::string{event}
                                      : std::format("called main.{}", event));
             }
@@ -744,10 +745,22 @@ inline constexpr std::string_view kPoint{
                    "fn h() -> u8 { return second(nothing(), S { b: 8, a: 7, gap: nothing() }) }\n",
          .runs = {on("main.f", none, "25", {"nothing", "nothing"}),
                   on("main.h", none, "8", {"nothing", "nothing", "second"})}},
-        // Without the types that hold a Vec.
+        // Without the types that hold an f64, which has no IR.
         {.test = "LowerAggregates.TypesThatHoldThemselves",
-         .source = "fn h() -> u8 { return 1 }\n",
-         .runs = {on("main.h", none, "1")}}};
+         .source = "struct Node { children: Vec<Node>, more: Option<Vec<Node>> }\n"
+                   "fn f(take n: Node) { }\n"
+                   "fn h() -> u8 { return 1 }\n",
+         .runs = {on("main.h", none, "1"), on("main.f",
+                                              [] {
+                                                  const Value leaf =
+                                                      parts({ir::eval::vec(1), chosen(1)});
+                                                  return std::vector{parts(
+                                                      {ir::eval::vec(0, {leaf}),
+                                                       chosen(0, {ir::eval::vec(2, {}, 1)})})};
+                                              },
+                                              "nothing",
+                                              {"released 1 provider 0 size 72 align 8",
+                                               "released 0 provider 0 size 72 align 8"})}}};
 }
 
 // The ownership check rejects a write to a temporary, so the test lowers this without it.
@@ -1047,6 +1060,19 @@ inline constexpr std::string_view kRows{
 
 // ----- Of lower_builtins_test.cpp -----
 
+// The runs of a get on a Vec, which keeps its room.
+[[nodiscard]] inline std::vector<Run> vec_gets() {
+    const auto at = [](std::uint64_t index) -> Arguments {
+        return
+            [index] { return std::vector{lent(cases::byte_vec({10, 20, 30}, 5)), number(index)}; };
+    };
+    const Strings storage{"vec [10, 20, 30] capacity 8 provider 0"};
+    return {on("main.f", at(0), "case 0(10)", {}, storage),
+            on("main.f", at(2), "case 0(30)", {}, storage),
+            on("main.f", at(3), "case 1", {}, storage),
+            on("main.f", at(18446744073709551615U), "case 1", {}, storage)};
+}
+
 [[nodiscard]] inline std::vector<Program> builtin_programs() {
     const auto gets = [](bool is_view) {
         const auto at = [is_view](std::uint64_t index) -> Arguments {
@@ -1065,7 +1091,20 @@ inline constexpr std::string_view kRows{
         return [index] { return std::vector{viewed({8, 9}), number(index)}; };
     };
     return {
-        // Its Vec<u8> waits for slice 12.
+        {.test = "LowerBuiltins.AGetReadsAnElementOrNone",
+         .source = "fn f(v: Vec<u8>, i: usize) -> Option<u8> { return v.get(i) }\n",
+         .runs = vec_gets()},
+        {.test = "LowerBuiltins.AVecIsMadeWithItsAllocator",
+         .source = "fn heap() -> Vec<u8> { return Vec.new() }\n"
+                   "fn given(mem: Allocator) -> Vec<u8> => Vec.new_in(mem)\n"
+                   "fn another(v: Vec<u8>) -> Vec<u8> => Vec.new_in(v.allocator())\n"
+                   "fn asked() -> Allocator => Allocator.heap()\n",
+         .runs = {on("main.heap", none, "vec [] capacity 0 provider 0"),
+                  on("main.given", [] { return std::vector{lent(ir::eval::allocator(2))}; },
+                     "vec [] capacity 0 provider 2", {}, {"allocator 2"}),
+                  on("main.another", [] { return std::vector{lent(cases::byte_vec({}, 0, 1))}; },
+                     "vec [] capacity 0 provider 1", {}, {"vec [] capacity 0 provider 1"}),
+                  on("main.asked", none, "allocator 0")}},
         {.test = "LowerBuiltins.AGetReadsAnElementOrNone",
          .source = "fn f(v: View<u8>, i: usize) -> Option<u8> { return v.get(i) }\n",
          .runs = gets(true)},
@@ -1099,6 +1138,19 @@ inline constexpr std::string_view kRows{
                    "fn f(v: View<u8>) -> Option<u8> throws(E) { return v.get(0) }\n",
          .runs = {on("main.f", [] { return std::vector{viewed({6})}; }, "case 0(case 0(6))", {},
                      {"[6]"})}}};
+}
+
+// ----- Of lower_cleanup_test.cpp, the programs with a Vec -----
+
+[[nodiscard]] inline std::vector<Program> vec_programs() {
+    // Its String waits.
+    return {
+        {.test = "LowerCleanup.AVecIsCleanedAfterItsElements",
+         .source = "import std.fs.{File}\nfn f(take x: Vec<File>) { }\n",
+         .runs = {on("main.f",
+                     [] { return std::vector{ir::eval::vec(2, {file(0, "f0"), file(1, "f1")})}; },
+                     "nothing",
+                     {"cleaned 1 f1", "cleaned 0 f0", "released 0 provider 0 size 16 align 8"})}}};
 }
 
 // ----- Two modules -----
@@ -1269,7 +1321,7 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         copied("LowerAggregates.AConstantArgumentIsMadeInItsPlace", "default_programs"),
         copied("LowerAggregates.AViewOfAConstantWithAnOmittedDefaultIsNotLowered",
                "default_programs", kNoIr),
-        copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs", kVec),
+        copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs"),
         copied("LowerAggregates.PartsOfVoid", "aggregate_programs", kNoIr)};
     all.append_range(left_out("LowerAggregates", kTestBlock,
                               {"AnErrorInATestIsAFailure", "AnErrorOfVoidInATestIsAFailure"}));
@@ -1282,7 +1334,8 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
 
 [[nodiscard]] inline std::vector<Listed> builtin_tests() {
     std::vector<Listed> all{
-        copied("LowerBuiltins.AGetReadsAnElementOrNone", "builtin_programs", kVec),
+        copied("LowerBuiltins.AGetReadsAnElementOrNone", "builtin_programs"),
+        copied("LowerBuiltins.AVecIsMadeWithItsAllocator", "builtin_programs"),
         copied("LowerBuiltins.AGetOfWhatIsNoParameter", "builtin_programs"),
         copied("LowerBuiltins.AReturnedBuiltinIsBuiltInTheResult", "builtin_programs")};
     all.append_range(left_out(
@@ -1292,9 +1345,9 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
          "AReserveMakesRoomForPushesThatCannotFail", "APushReservedWithoutCapacityTraps",
          "AClearCleansTheElementsFromTheLastAndKeepsTheRoom", "AVecThatIsAPartIsClearedWhereItIs",
          "AVecIsCleanedAfterItsElementsFromTheLast", "AReserveBeyondAddressableCapacityFails",
-         "APushBeyondAddressableCapacityFails", "AVecIsMadeWithItsAllocator",
-         "ACloneCopiesThroughTheAllocatorThatItIsGiven", "InsertRemoveAndPopMoveTheElements",
-         "AnInsertTakesItsValueAlsoWhereItFails", "AnExtendCopiesAVecAnArrayASliceOrAView"}));
+         "APushBeyondAddressableCapacityFails", "ACloneCopiesThroughTheAllocatorThatItIsGiven",
+         "InsertRemoveAndPopMoveTheElements", "AnInsertTakesItsValueAlsoWhereItFails",
+         "AnExtendCopiesAVecAnArrayASliceOrAView"}));
     all.append_range(
         left_out("LowerBuiltins", kTestBlock,
                  {"TheTestsOfThePayloadDecoderPass", "AFailedExpectationIsRecordedAndTheTestGoesOn",
@@ -1358,11 +1411,11 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
                  "an edit parameter that is kept"}),
         cleanup("AStoreToAPartCleansWhatWasThere", "part_store_programs", {"two fields"}),
         cleanup("AStoreToAnElementCleansWhatWasThere", "part_store_programs",
-                {"an element", "no element"}, kVec),
+                {"an element", "no element"}),
         cleanup("AStoreToAPartOfALocalAndOfTheReceiver", "store_programs",
                 {"a part of a local and of the receiver"}),
         cleanup("AStoreToAPartWhoseRightSideFailsKeepsTheOldValue", "part_store_programs",
-                {"a field without a new value", "an element without a new value"}, kVec),
+                {"a field without a new value", "an element without a new value"}),
         cleanup("AStoreToAFieldOfAnElement", "part_store_programs",
                 {"a field of an element", "a field of no element"}),
         cleanup("AStoreToAFieldOfATemporary", "temporary_store_program",
@@ -1387,9 +1440,8 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         cleanup("ADefaultMakesAValueThatIsCleaned", "error_programs", {"the default of a field"}),
         cleanup("AConstantWithCleanupIsNotLowered", "error_programs", {"a File that is not there"},
                 kNoIr)};
-    all.append_range(
-        left_out("LowerCleanup", kVec,
-                 {"AVecIsCleanedAfterItsElements", "WhatAVecGivesOrHoldsIsCleanedOnce"}));
+    all.append_range(left_out("LowerCleanup", kVec, {"WhatAVecGivesOrHoldsIsCleanedOnce"}));
+    all.push_back(copied("LowerCleanup.AVecIsCleanedAfterItsElements", "vec_programs"));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
     return all;
 }

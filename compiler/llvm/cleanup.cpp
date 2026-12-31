@@ -1,5 +1,6 @@
 #include "ir/ir.hpp"
 #include "llvm/function.hpp"
+#include "runtime/nex_rt.hpp"
 
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/BasicBlock.h>
@@ -15,6 +16,7 @@
 #include <llvm/Support/CodeGen.h>
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
@@ -70,7 +72,10 @@ private:
             case ir::TypeKind::enumeration:
                 return drop_active_case(type.enumeration);
             case ir::TypeKind::array:
-                return drop_elements(type);
+                return drop_elements(*program_, builder_, into_->getArg(0),
+                                     builder_.getInt64(type.length), type.element);
+            case ir::TypeKind::vec:
+                return drop_vec(type.element);
             default:
                 return std::unexpected("a value to clean up has no parts");
         }
@@ -126,33 +131,20 @@ private:
         return {};
     }
 
-    // A loop from the last element to the first, as an array may be long.
-    [[nodiscard]] Done drop_elements(const ir::Type& array) {
-        llvm::BasicBlock* const check = new_block("check");
-        llvm::BasicBlock* const element = new_block("element");
-        llvm::BasicBlock* const done_block = new_block("done");
-        llvm::Type* const count = builder_.getInt64Ty();
-        llvm::Value* const left = builder_.CreateAlloca(count, nullptr, "left");
-        builder_.CreateStore(builder_.getInt64(array.length), left);
-        builder_.CreateBr(check);
-
-        builder_.SetInsertPoint(check);
-        llvm::Value* const is_done =
-            builder_.CreateICmpEQ(builder_.CreateLoad(count, left), builder_.getInt64(0));
-        builder_.CreateCondBr(is_done, done_block, element);
-
-        builder_.SetInsertPoint(element);
-        llvm::Value* const index =
-            builder_.CreateSub(builder_.CreateLoad(count, left), builder_.getInt64(1), "index");
-        builder_.CreateStore(index, left);
-        const std::uint64_t stride = program_->layouts.of(array.element).size;
-        llvm::Value* const address =
-            builder_.CreateGEP(builder_.getInt8Ty(), into_->getArg(0),
-                               builder_.CreateMul(index, builder_.getInt64(stride)));
-        Done done = drop_value(*program_, builder_, address, array.element);
-        builder_.CreateBr(check);
-
-        builder_.SetInsertPoint(done_block);
+    // The elements that there are, and then the block, through the provider of the Vec.
+    [[nodiscard]] Done drop_vec(ir::TypeId element) {
+        llvm::Value* const vec = into_->getArg(0);
+        const llvm::Align align{kWordBytes};
+        llvm::Value* const data = builder_.CreateAlignedLoad(builder_.getPtrTy(), vec, align);
+        llvm::Value* const length = builder_.CreateAlignedLoad(
+            builder_.getInt64Ty(), offset_by(builder_, vec, offsetof(RtVec, length)), align);
+        Done done = drop_elements(*program_, builder_, data, length, element);
+        const ir::TypeLayout layout = program_->layouts.of(element);
+        const llvm::FunctionCallee release = program_->out->getOrInsertFunction(
+            "nex_rt_vec_release", builder_.getVoidTy(), builder_.getPtrTy(), builder_.getInt64Ty(),
+            builder_.getInt64Ty());
+        builder_.CreateCall(release,
+                            {vec, builder_.getInt64(layout.size), builder_.getInt64(layout.align)});
         return done;
     }
 
@@ -164,14 +156,46 @@ private:
 
 }  // namespace
 
+Done drop_elements(Program& program, llvm::IRBuilder<>& builder, llvm::Value* first,
+                   llvm::Value* count, ir::TypeId element) {
+    if (!program.cleanup.needs(element)) {
+        return {};
+    }
+    llvm::BasicBlock* const before = builder.GetInsertBlock();
+    const auto new_block = [&](const char* name) {
+        return llvm::BasicBlock::Create(builder.getContext(), name, before->getParent());
+    };
+    llvm::BasicBlock* const check = new_block("check");
+    llvm::BasicBlock* const next = new_block("element");
+    llvm::BasicBlock* const done_block = new_block("done");
+    builder.CreateBr(check);
+
+    builder.SetInsertPoint(check);
+    llvm::PHINode* const left = builder.CreatePHI(builder.getInt64Ty(), 2, "left");
+    left->addIncoming(count, before);
+    builder.CreateCondBr(builder.CreateICmpEQ(left, builder.getInt64(0)), done_block, next);
+
+    builder.SetInsertPoint(next);
+    llvm::Value* const index = builder.CreateSub(left, builder.getInt64(1), "index");
+    const std::uint64_t stride = program.layouts.of(element).size;
+    llvm::Value* const address = builder.CreateGEP(
+        builder.getInt8Ty(), first, builder.CreateMul(index, builder.getInt64(stride)));
+    Done done = drop_value(program, builder, address, element);
+    left->addIncoming(index, builder.GetInsertBlock());
+    builder.CreateBr(check);
+
+    builder.SetInsertPoint(done_block);
+    return done;
+}
+
 Done drop_value(Program& program, llvm::IRBuilder<>& builder, llvm::Value* address,
                 ir::TypeId type) {
     if (!program.cleanup.needs(type)) {
         return {};
     }
     const ir::TypeKind kind = program.module->types.get(type).kind;
-    if (kind == ir::TypeKind::vec || kind == ir::TypeKind::string) {
-        return not_lowered("the cleanup of a Vec or String");
+    if (kind == ir::TypeKind::string) {
+        return not_lowered("the cleanup of a String");
     }
     if (kind != ir::TypeKind::file) {
         builder.CreateCall(drop_function(program, type), {address});

@@ -108,17 +108,14 @@ std::expected<llvm::SmallVector<llvm::Type*, 2>, std::string> scalars_of(llvm::L
             return Types{llvm::Type::getInt8Ty(context)};
         case reference:
         case file:
+        case ir::TypeKind::allocator:
             return Types{llvm::PointerType::getUnqual(context)};
         case view:
         case view_mut:
         case str:
             return Types{llvm::PointerType::getUnqual(context), llvm::Type::getInt64Ty(context)};
-        case vec:
-            return not_lowered("a Vec");
         case ir::TypeKind::string:
             return not_lowered("a String");
-        case ir::TypeKind::allocator:
-            return not_lowered("an Allocator");
         default:
             return Types{};  // void, and what is in memory
     }

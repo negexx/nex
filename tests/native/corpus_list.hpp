@@ -35,15 +35,16 @@ using ir::eval::parts;
 
 // ----- Runs -----
 
-// The events of a run, from words: "opened ...", "closed ..." and "cleaned ..." as they are, and
-// any other is the function that is entered, with its module.
+// The events of a run, from words: "opened ...", "closed ...", "cleaned ...", "allocated ..." and
+// "released ..." as they are, and any other is the function that is entered, with its module.
 [[nodiscard]] inline Events events_of(const std::vector<std::string_view>& words) {
     Events events;
     events.reserve(words.size());
     for (const std::string_view word : words) {
-        const bool is_file = word.starts_with("opened ") || word.starts_with("closed ") ||
-                             word.starts_with("cleaned ");
-        events.push_back(is_file ? std::string{word} : std::format("called {}", word));
+        const bool is_event = word.starts_with("opened ") || word.starts_with("closed ") ||
+                              word.starts_with("cleaned ") || word.starts_with("allocated ") ||
+                              word.starts_with("released ");
+        events.push_back(is_event ? std::string{word} : std::format("called {}", word));
     }
     return events;
 }
@@ -297,6 +298,208 @@ using ir::eval::parts;
                    "trap range at viewmut_part_as_edit_argument.nex:7:10-7:16", {kF})};
 }
 
+// ----- The programs with a Vec or an Allocator -----
+
+using cases::byte_vec;
+using ir::eval::allocator;
+using ir::eval::vec;
+
+// The one argument of a function that takes a Vec of bytes, or that borrows one.
+[[nodiscard]] inline Arguments taken(const std::vector<std::uint64_t>& of) {
+    return [of] { return std::vector{byte_vec(of)}; };
+}
+
+[[nodiscard]] inline Arguments borrowed(const std::vector<std::uint64_t>& of) {
+    return [of] { return std::vector{lent(byte_vec(of))}; };
+}
+
+[[nodiscard]] inline std::vector<Case> allocator_heap() {
+    constexpr std::string_view kKeep{"allocator_heap.keep"};
+    return {run_of("the heap", none, "allocator 0", {"allocator_heap.pick", kKeep, kKeep})};
+}
+
+[[nodiscard]] inline std::vector<Case> from_owner_result() {
+    const auto two = [] { return std::vector{lent(allocator(1)), lent(allocator(2))}; };
+    return {run_of("of the receiver", [] { return std::vector{lent(parts({allocator(1)}))}; },
+                   "allocator 1", {"from_owner_result.Pool.allocator"}, {"[allocator 1]"}),
+            run_of("in an Option", [] { return std::vector{lent(allocator(2))}; },
+                   "case 0(allocator 2)", {"from_owner_result.single"}, {"allocator 2"}),
+            run_of("the second", two, "allocator 2", {"from_owner_result.named"},
+                   {"allocator 1", "allocator 2"}),
+            run_of("a Vec that is passed on", taken({1, 2}), "vec [1, 2] capacity 2 provider 0",
+                   {"from_owner_result.pass_on"})};
+}
+
+[[nodiscard]] inline std::vector<Case> from_self_method() {
+    constexpr std::string_view kBody{"from_self_method.Frame.body"};
+    const auto frame = [] { return std::vector{lent(parts({byte_vec({1, 2, 3})}))}; };
+    const std::string left{"[vec [1, 2, 3] capacity 3 provider 0]"};
+    return {run_of("a view of the body", frame, "view [2, 3]", {kBody}, {left}),
+            run_of("its length", frame, "2", {"from_self_method.body_len", kBody}, {left})};
+}
+
+[[nodiscard]] inline std::vector<Case> from_static() {
+    constexpr std::string_view kKind{"from_static.Frame.kind"};
+    constexpr std::string_view kDiscard{"from_static.discard"};
+    constexpr std::string_view kReleased{"released 0 provider 0 size 3 align 1"};
+    const auto frame = [] { return std::vector{parts({byte_vec({1, 2, 3})})}; };
+    return {run_of("a kind", [] { return std::vector{lent(parts({byte_vec({})}))}; }, "\"frame\"",
+                   {kKind}, {"[vec [] capacity 0 provider 0]"}),
+            run_of("a discard", frame, "nothing", {kDiscard, kReleased}),
+            run_of("the length of the kind", frame, "5",
+                   {"from_static.kind_len", kKind, kDiscard, kReleased})};
+}
+
+[[nodiscard]] inline std::vector<Case> index_reads_own_length() {
+    constexpr std::string_view kLast{"index_reads_own_length.last_index"};
+    return {run_of("the last index", borrowed({5, 6, 7}), "2", {kLast},
+                   {"vec [5, 6, 7] capacity 3 provider 0"}),
+            run_of("a rotation", borrowed({1, 2, 3}), "3", {"index_reads_own_length.rotate", kLast},
+                   {"vec [2, 2, 3] capacity 3 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> indexed_write_reads_root() {
+    return {run_of("three writes",
+                   [] { return std::vector{lent(vec(0, {number(10), number(20), number(30)}))}; },
+                   "nothing", {"indexed_write_reads_root.f"},
+                   {"vec [3, 20, 1] capacity 3 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> match_binds_temporary() {
+    constexpr std::string_view kConsume{"match_binds_temporary.consume"};
+    constexpr std::string_view kReleased{"released 0 provider 0 size 1 align 1"};
+    const auto some = [] { return std::vector{chosen(0, {byte_vec({1})})}; };
+    return {run_of("a Vec", some, "nothing", {kConsume, kReleased}),
+            run_of("none", none, "case 1", {"match_binds_temporary.make"}),
+            run_of("a temporary", none, "nothing",
+                   {"match_binds_temporary.bind", "match_binds_temporary.make", kConsume}),
+            run_of("a wildcard", some, "nothing",
+                   {"match_binds_temporary.ignore", kConsume, kReleased})};
+}
+
+[[nodiscard]] inline std::vector<Case> moves_in_loops() {
+    constexpr std::string_view kConsume{"moves_in_loops.consume"};
+    constexpr std::string_view kPeek{"moves_in_loops.peek"};
+    constexpr std::string_view kFirst{"moves_in_loops.first_only"};
+    constexpr std::string_view kReleased{"released 0 provider 0 size 2 align 1"};
+    const auto rounds = [](std::uint64_t count) -> Arguments {
+        return [count] { return std::vector{byte_vec({1, 2}), number(count)}; };
+    };
+    return {run_of("a packet", taken({1, 2}), "nothing", {kConsume, kReleased}),
+            run_of("a look", borrowed({1}), "nothing", {kPeek}, {"vec [1] capacity 1 provider 0"}),
+            run_of("a file opened again", given({number(1)}), kDone,
+                   {"moves_in_loops.reopen", "opened 0 a.bin", "closed 0 a.bin", "opened 1 a.bin",
+                    "closed 1 a.bin"}),
+            run_of("a file in each round", given({number(2)}), kDone,
+                   {"moves_in_loops.each", "opened 0 a.bin", "closed 0 a.bin", "opened 1 a.bin",
+                    "closed 1 a.bin"}),
+            run_of("taken in the first round", rounds(1), "nothing", {kFirst, kConsume, kReleased}),
+            run_of("no round", rounds(0), "nothing", {kFirst, kPeek, kReleased})};
+}
+
+[[nodiscard]] inline std::vector<Case> moves_in_unreachable_code() {
+    constexpr std::string_view kConsume{"moves_in_unreachable_code.consume"};
+    constexpr std::string_view kReleased{"released 0 provider 0 size 1 align 1"};
+    return {run_of("a packet", taken({1}), "nothing", {kConsume, kReleased}),
+            run_of("a look", borrowed({1}), "nothing", {"moves_in_unreachable_code.peek"},
+                   {"vec [1] capacity 1 provider 0"}),
+            run_of("what comes before the return", taken({1}), "nothing",
+                   {"moves_in_unreachable_code.done", kConsume, kReleased})};
+}
+
+[[nodiscard]] inline std::vector<Case> moves_restored_on_branch() {
+    constexpr std::string_view kConsume{"moves_restored_on_branch.consume"};
+    constexpr std::string_view kPeek{"moves_restored_on_branch.peek"};
+    constexpr std::string_view kRoute{"moves_restored_on_branch.route"};
+    constexpr std::string_view kSwap{"moves_restored_on_branch.swap_in"};
+    constexpr std::string_view kFirst{"released 0 provider 0 size 1 align 1"};
+    constexpr std::string_view kSecond{"released 1 provider 0 size 2 align 1"};
+    const auto routed = [](bool flag) -> Arguments {
+        return [flag] { return std::vector{byte_vec({1}), boolean(flag)}; };
+    };
+    const auto swapped = [](bool flag) -> Arguments {
+        return [flag] { return std::vector{byte_vec({1}), byte_vec({2, 3}), boolean(flag)}; };
+    };
+    return {run_of("a packet", taken({1}), "nothing", {kConsume, kFirst}),
+            run_of("a look", borrowed({1}), "nothing", {kPeek}, {"vec [1] capacity 1 provider 0"}),
+            run_of("the branch", routed(true), "nothing", {kRoute, kConsume, kFirst}),
+            run_of("past the branch", routed(false), "nothing", {kRoute, kPeek, kFirst}),
+            run_of("no swap", swapped(false), "nothing", {kSwap, kPeek, kFirst, kSecond}),
+            run_of("a swap", swapped(true), "nothing", {kSwap, kConsume, kFirst, kPeek, kSecond})};
+}
+
+[[nodiscard]] inline std::vector<Case> nested_read_call() {
+    constexpr std::string_view kResize{"nested_read_call.resize"};
+    constexpr std::string_view kPeek{"nested_read_call.peek_len"};
+    const std::string left{"vec [1, 2] capacity 2 provider 0"};
+    return {run_of("a resize", [] { return std::vector{lent(byte_vec({1, 2})), number(1)}; },
+                   "nothing", {kResize}, {left}),
+            run_of("a length", borrowed({1, 2}), "2", {kPeek}, {left}),
+            run_of("one in the other", borrowed({1, 2}), "nothing",
+                   {"nested_read_call.nested_read", kPeek, kResize}, {left})};
+}
+
+[[nodiscard]] inline std::vector<Case> option_of_allocator() {
+    const auto all = [] {
+        return std::vector{lent(chosen(1)), lent(chosen(0, {allocator(1)})),
+                           lent(vec(0, {parts({allocator(0)}), parts({allocator(2)})})),
+                           lent(vec(1, {byte_vec({9})}))};
+    };
+    return {run_of("two arenas and one Vec", all, "3", {"option_of_allocator.count"},
+                   {"case 1", "case 0(allocator 1)",
+                    "vec [[allocator 0], [allocator 2]] capacity 2 provider 0",
+                    "vec [vec [9] capacity 1 provider 0] capacity 1 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> struct_parameter_from() {
+    const auto one = [] { return std::vector{lent(parts({byte_vec({1, 2})}))}; };
+    const auto two = [] { return std::vector{lent(parts({byte_vec({1})})), viewed({7, 8, 9})}; };
+    return {run_of("the head", one, "view [1]", {"struct_parameter_from.head"},
+                   {"[vec [1, 2] capacity 2 provider 0]"}),
+            run_of("the tail", two, "view 2 in storage 1 at 1", {"struct_parameter_from.tail"},
+                   {"[vec [1] capacity 1 provider 0]", "[7, 8, 9]"})};
+}
+
+[[nodiscard]] inline std::vector<Case> temporary_view_in_statement() {
+    constexpr std::string_view kPass{"temporary_view_in_statement.pass"};
+    return {run_of("a buffer", taken({1}), "vec [1] capacity 1 provider 0", {kPass}),
+            run_of("a view of a temporary", taken({1, 2, 3}), "3",
+                   {"temporary_view_in_statement.temp_len", kPass,
+                    "released 0 provider 0 size 3 align 1"})};
+}
+
+[[nodiscard]] inline std::vector<Case> two_allocators_from_static() {
+    return {run_of("the heap", [] { return std::vector{lent(allocator(1)), lent(allocator(2))}; },
+                   "allocator 0", {"two_allocators_from_static.heap"},
+                   {"allocator 1", "allocator 2"})};
+}
+
+[[nodiscard]] inline std::vector<Case> unused_values() {
+    return {run_of("a packet", [] { return std::vector{byte_vec({1}), number(0)}; }, "nothing",
+                   {"unused_values.ignore", "released 0 provider 0 size 1 align 1"}),
+            run_of("a buffer", [] { return std::vector{lent(byte_vec({1})), viewed({2})}; },
+                   "nothing", {"unused_values.more_unused"},
+                   {"vec [1] capacity 1 provider 0", "[2]"})};
+}
+
+[[nodiscard]] inline std::vector<Case> vec_allocator() {
+    return {run_of("another of the same provider",
+                   [] { return std::vector{lent(byte_vec({4}, 0, 2))}; },
+                   "vec [] capacity 0 provider 2", {"vec_allocator.another"},
+                   {"vec [4] capacity 1 provider 2"})};
+}
+
+[[nodiscard]] inline std::vector<Case> viewmut_reborrow() {
+    constexpr std::string_view kZero{"viewmut_reborrow.zero_first"};
+    return {run_of("a view", [] { return std::vector{viewed({1, 2})}; }, "nothing", {kZero},
+                   {"[0, 2]"}),
+            run_of("a whole Vec", borrowed({1, 2}), "nothing",
+                   {"viewmut_reborrow.clear_head", kZero}, {"vec [0, 2] capacity 2 provider 0"}),
+            run_of("a view twice", borrowed({3, 2}), "nothing",
+                   {"viewmut_reborrow.reborrow", kZero, kZero},
+                   {"vec [1, 2] capacity 2 provider 0"})};
+}
+
 // ----- The list -----
 
 inline constexpr std::string_view kNotLowered{"NX1001"};
@@ -325,7 +528,7 @@ struct Listed {
 
 inline constexpr std::array kPrograms{
     out_of_scope("pass/add_hot_loop.nex", kNotLowered),
-    out_of_scope("pass/allocator_heap.nex", kNotSupported),
+    built("pass/allocator_heap.nex", corpus::allocator_heap),
     out_of_scope("pass/append_marker.nex", kNotSupported),
     out_of_scope("pass/call_arguments_accepted.nex", kNotSupported),
     built("pass/catch_block_converts_error.nex", catch_block_converts_error),
@@ -341,25 +544,25 @@ inline constexpr std::array kPrograms{
         "its functions are the signature of an interface and close of File, which is built in"),
     out_of_scope("pass/float_literals_with_context.nex", kNotLowered),
     built("pass/for_ranges.nex", for_ranges),
-    out_of_scope("pass/from_owner_result.nex", kNotSupported),
-    out_of_scope("pass/from_static.nex", kNotSupported),
-    out_of_scope("pass/from_self_method.nex", kNotSupported),
-    out_of_scope("pass/index_reads_own_length.nex", kNotSupported),
-    out_of_scope("pass/indexed_write_reads_root.nex", kNotSupported),
+    built("pass/from_owner_result.nex", corpus::from_owner_result),
+    built("pass/from_static.nex", corpus::from_static),
+    built("pass/from_self_method.nex", corpus::from_self_method),
+    built("pass/index_reads_own_length.nex", corpus::index_reads_own_length),
+    built("pass/indexed_write_reads_root.nex", corpus::indexed_write_reads_root),
     out_of_scope("pass/inspect_save_length.nex", kNotSupported),
     built("pass/integer_literals_with_context.nex", integer_literals_with_context),
     out_of_scope("pass/interface_constraint.nex", kNotLowered),
     built("pass/lexical_forms.nex", lexical_forms),
     built("pass/lookup_display_code.nex", lookup_display_code),
     built("pass/match_arm_returns_binding.nex", match_arm_returns_binding),
-    out_of_scope("pass/match_binds_temporary.nex", kNotSupported),
+    built("pass/match_binds_temporary.nex", corpus::match_binds_temporary),
     out_of_scope("pass/min_generic.nex", kNotLowered),
-    out_of_scope("pass/moves_in_loops.nex", kNotSupported),
-    out_of_scope("pass/moves_in_unreachable_code.nex", kNotSupported),
-    out_of_scope("pass/moves_restored_on_branch.nex", kNotSupported),
+    built("pass/moves_in_loops.nex", corpus::moves_in_loops),
+    built("pass/moves_in_unreachable_code.nex", corpus::moves_in_unreachable_code),
+    built("pass/moves_restored_on_branch.nex", corpus::moves_restored_on_branch),
     built("pass/multi_module_decoder", multi_module_decoder),
-    out_of_scope("pass/nested_read_call.nex", kNotSupported),
-    out_of_scope("pass/option_of_allocator.nex", kNotSupported),
+    built("pass/nested_read_call.nex", corpus::nested_read_call),
+    built("pass/option_of_allocator.nex", corpus::option_of_allocator),
     built("pass/option_view_result.nex", option_view_result),
     built("pass/payload_decoder.nex", payload_decoder),
     built("pass/payload_export.nex", payload_export),
@@ -373,15 +576,15 @@ inline constexpr std::array kPrograms{
     out_of_scope("pass/select_field_from_input.nex", kNotSupported),
     out_of_scope("pass/shadowing_in_inner_block.nex", kNotLowered),
     built("pass/static_data_views.nex", static_data_views),
-    out_of_scope("pass/struct_parameter_from.nex", kNotSupported),
+    built("pass/struct_parameter_from.nex", corpus::struct_parameter_from),
     built("pass/subview_through_question.nex", subview_through_question),
-    out_of_scope("pass/temporary_view_in_statement.nex", kNotSupported),
+    built("pass/temporary_view_in_statement.nex", corpus::temporary_view_in_statement),
     out_of_scope("pass/push_takes_file.nex", kNotSupported),
-    out_of_scope("pass/two_allocators_from_static.nex", kNotSupported),
+    built("pass/two_allocators_from_static.nex", corpus::two_allocators_from_static),
     out_of_scope("pass/type_parameter_from.nex", kNotLowered),
-    out_of_scope("pass/unused_values.nex", kNotSupported),
+    built("pass/unused_values.nex", corpus::unused_values),
     built("pass/unwrap_result_take.nex", unwrap_result_take),
-    out_of_scope("pass/vec_allocator.nex", kNotSupported),
+    built("pass/vec_allocator.nex", corpus::vec_allocator),
     out_of_scope("pass/vec_clone.nex", kNotSupported),
     out_of_scope("pass/vec_extend.nex", kNotSupported),
     out_of_scope("pass/vec_insert.nex", kNotSupported),
@@ -391,6 +594,6 @@ inline constexpr std::array kPrograms{
     out_of_scope("pass/view_rebound_before_edit.nex", kNotSupported),
     built("pass/viewmut_edit_parameter_passed_on.nex", viewmut_edit_parameter_passed_on),
     built("pass/viewmut_part_as_edit_argument.nex", viewmut_part_as_edit_argument),
-    out_of_scope("pass/viewmut_reborrow.nex", kNotSupported)};
+    built("pass/viewmut_reborrow.nex", corpus::viewmut_reborrow)};
 
 }  // namespace nex::native::corpus

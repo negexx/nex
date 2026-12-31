@@ -1,6 +1,6 @@
 // What of a module has IR but no native code (slice 10). It must name everything that emit would
-// refuse in a module from the lowering, so it goes by the types of what a function uses: a Vec
-// or a String anywhere in one is enough.
+// refuse in a module from the lowering, so it goes by the types of what a function uses: a String
+// anywhere in one is enough.
 #include "ir/ir.hpp"
 #include "ir/layout.hpp"
 #include "llvm/function.hpp"
@@ -27,8 +27,8 @@ constexpr std::uint64_t kMostSlotBytes = std::uint64_t{512} << 20U;
 // What is not supported, in words; none where all is.
 using Found = std::optional<std::string>;
 
-// Calls visit with each type that a value of the type holds or leads to. A Vec and a String are
-// not supported whatever they hold, and an Allocator holds nothing.
+// Calls visit with each type that a value of the type holds or leads to. A String is not supported
+// whatever it holds, and an Allocator holds nothing.
 void for_each_part(const ir::Module& module, const ir::Type& type, const auto& visit) {
     using enum ir::TypeKind;
     switch (type.kind) {
@@ -36,6 +36,7 @@ void for_each_part(const ir::Module& module, const ir::Type& type, const auto& v
         case view:
         case view_mut:
         case reference:
+        case vec:
             visit(type.element);
             break;
         case structure:
@@ -54,14 +55,8 @@ void for_each_part(const ir::Module& module, const ir::Type& type, const auto& v
 
 // What a type is not supported for by itself.
 [[nodiscard]] Found own_lack(ir::TypeKind kind, const ir::TypeLayout& layout) {
-    if (kind == ir::TypeKind::vec) {
-        return "a Vec";
-    }
     if (kind == ir::TypeKind::string) {
         return "a String";
-    }
-    if (kind == ir::TypeKind::allocator) {
-        return "an Allocator";
     }
     if (layout.too_large || layout.size > kMostObjectBytes) {
         return std::format("a value larger than {} bytes", kMostObjectBytes);
@@ -109,6 +104,33 @@ void offer(std::optional<At>& first, Span span, Found what) {
     if (what && (!first || std::tuple{span.begin, span.end} <
                                std::tuple{first->span.begin, first->span.end})) {
         first = At{.span = span, .what = *std::move(what)};
+    }
+}
+
+// The operations of a Vec that have no native code yet.
+[[nodiscard]] Found not_emitted(ir::Builtin builtin) {
+    using enum ir::Builtin;
+    switch (builtin) {
+        case vec_clear:
+            return "Vec.clear";
+        case vec_push:
+            return "Vec.push";
+        case vec_reserve:
+            return "Vec.reserve";
+        case vec_push_reserved:
+            return "Vec.push_reserved";
+        case vec_clone:
+            return "Vec.clone";
+        case vec_insert:
+            return "Vec.insert";
+        case vec_remove:
+            return "Vec.remove";
+        case vec_extend:
+            return "Vec.extend";
+        case vec_pop:
+            return "Vec.pop";
+        default:
+            return std::nullopt;
     }
 }
 
@@ -223,7 +245,7 @@ private:
         if (call != nullptr && call->builtin == ir::Builtin::expect_error) {
             return "expect.error";
         }
-        return std::nullopt;
+        return call != nullptr ? not_emitted(call->builtin) : std::nullopt;
     }
 
     [[nodiscard]] Found in_signature(const ir::Function& function) const {

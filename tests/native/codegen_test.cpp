@@ -783,11 +783,8 @@ TEST(NativeCodegen, WhatIsNotLoweredIsNamed) {
     const auto refusal = [](std::string source) { return llvm_ir_of(std::move(source)); };
     EXPECT_EQ(refusal("fn f(take s: String) { }"),
               "error: main.f: the native backend does not lower a String yet");
-    EXPECT_EQ(refusal("fn f(take b: Vec<u8>) { }"),
-              "error: main.f: the native backend does not lower a Vec yet");
-    EXPECT_EQ(refusal("fn f(b: Vec<u8>) -> usize { return b.len }"),
-              "error: main.f: the native backend does not lower the length of a Vec or String "
-              "yet");
+    EXPECT_EQ(refusal("fn f(take b: Vec<String>) { }"),
+              "error: the native backend does not lower the cleanup of a String yet");
     EXPECT_EQ(refusal("test \"t\" { expect.equal(1, 2) }"),
               "error: \"t\": the native backend does not lower expect_equal yet");
 }

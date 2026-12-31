@@ -71,7 +71,8 @@ namespace {
 }  // namespace
 
 Fakes::Fakes(Script script, std::span<const Value> arguments)
-    : script_{std::move(script)}, next_resource_{first_free_resource(arguments)} {}
+    : script_{std::move(script)}, next_resource_{first_free_resource(arguments)},
+      next_vec_{next_resource_} {}
 
 std::optional<Value> Fakes::open(std::string_view path) {
     if (std::ranges::contains(script_.failing_opens, opens_++)) {
@@ -112,7 +113,7 @@ void Fakes::adopt(FakeVec& vec, const TypeLayout& element) {
 
 Value Fakes::new_vec(std::uint32_t provider) {
     return {.data = FakeVec{
-                .resource = next_resource_++, .capacity = 0, .elements = {}, .provider = provider}};
+                .resource = next_vec_++, .capacity = 0, .elements = {}, .provider = provider}};
 }
 
 bool Fakes::move_to(FakeVec& vec, std::uint64_t capacity, const TypeLayout& element) {
@@ -142,11 +143,11 @@ bool Fakes::reserve(FakeVec& vec, std::uint64_t additional, const TypeLayout& el
 // A clone that fails makes no Vec, and so takes no number.
 std::optional<Value> Fakes::clone_vec(std::vector<Value> elements, std::uint32_t provider,
                                       const TypeLayout& element) {
-    FakeVec made{.resource = next_resource_, .capacity = 0, .elements = {}, .provider = provider};
+    FakeVec made{.resource = next_vec_, .capacity = 0, .elements = {}, .provider = provider};
     if (!elements.empty() && !move_to(made, elements.size(), element)) {
         return std::nullopt;
     }
-    ++next_resource_;
+    ++next_vec_;
     made.elements = std::move(elements);
     return Value{.data = std::move(made)};
 }

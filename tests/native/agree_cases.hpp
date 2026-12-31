@@ -372,6 +372,11 @@ struct Leaves {
 
 [[nodiscard]] inline std::vector<Value> none() { return {}; }
 
+// The arguments of a function of one str.
+[[nodiscard]] inline Arguments given_text(std::string bytes) {
+    return [bytes = std::move(bytes)] { return std::vector{ir::eval::text(bytes)}; };
+}
+
 // ----- The payload decoder of tests/conformance/pass -----
 
 // The table of Nex.md: a view of the body, or .missing_length (0) or .truncated (1).
@@ -1535,10 +1540,24 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                            {"[[file 0 a, file 1 b], [file 4 p, file 3 d]]"}),
                   file_run("a field of no element", pairs(2), {},
                            "trap index at main.nex:13:5-13:13")}}};
-    for (const std::string_view type : {"[File; 3]", "ViewMut<File>"}) {
-        const auto files = [is_view = type.starts_with("View")](std::uint64_t index) -> Arguments {
-            return [is_view, index] {
-                const auto storage = store(parts({file(0, "a"), file(1, "b"), file(2, "c")}));
+    all.push_back(
+        {.program = "fn f(edit files: Vec<File>, i: usize) throws(IoError) {\n"
+                    "    files[i] = open(\"n\")?\n"
+                    "}\n",
+         .runs = {failing_opens(
+             {0}, file_run("an element without a new value",
+                           [] {
+                               return std::vector{
+                                   lent(ir::eval::vec(3, {file(0, "x"), file(1, "y")})), number(1)};
+                           },
+                           {"-"}, kIoError, {"vec [file 0 x, file 1 y] capacity 2 provider 0"}))}});
+    for (const std::string_view type : {"[File; 3]", "ViewMut<File>", "Vec<File>"}) {
+        const bool is_vec = type.starts_with("Vec");
+        const auto files = [is_view = type.starts_with("View"),
+                            is_vec](std::uint64_t index) -> Arguments {
+            return [is_view, is_vec, index] {
+                const std::vector<Value> held{file(0, "a"), file(1, "b"), file(2, "c")};
+                const auto storage = store(is_vec ? ir::eval::vec(3, held) : parts(held));
                 return std::vector{is_view ? view_of(storage) : reference_to(storage),
                                    number(index), file(4, "p")};
             };
@@ -1549,7 +1568,8 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                     "}}\n",
                                     type),
              .runs = {file_run("an element", files(1), {"~1 b"}, "nothing",
-                               {"[file 0 a, file 4 p, file 2 c]"}),
+                               {is_vec ? "vec [file 0 a, file 4 p, file 2 c] capacity 3 provider 0"
+                                       : "[file 0 a, file 4 p, file 2 c]"}),
                       file_run("no element", files(3), {}, "trap index at main.nex:13:5-13:13")}});
     }
     return all;
@@ -1789,6 +1809,114 @@ inline constexpr std::string_view kControlTrap{"fn f(n: u8) -> u8 { return n / 3
                 "fn need(ok: bool) { assert(ok) }\n"
                 "fn main() { need(false) }\n",
                 "trap assertion at main.nex:1:21-1:31")};
+}
+
+// ----- Vec -----
+
+inline constexpr std::string_view kVecs{"import std.fs.{File, IoError}\n"
+                                        "struct P { a: u8, b: u32 }\n"
+                                        "struct Gap { gap: void }\n"
+                                        "struct Holder { bytes: Vec<u8> }\n"
+                                        "fn size(v: Vec<u8>) -> usize { return v.len }\n"
+                                        "fn at(v: Vec<u8>, i: usize) -> u8 {\n"
+                                        "    return v[i]\n"
+                                        "}\n"
+                                        "fn put(edit v: Vec<u8>, i: usize, x: u8) { v[i] = x }\n"
+                                        "fn part(v: Vec<u8>) -> u8 {\n"
+                                        "    let s: View<u8> = v\n"
+                                        "    return s[1]\n"
+                                        "}\n"
+                                        "fn cut(v: Vec<u8>) -> usize { return v[1..].len }\n"
+                                        "fn pair(v: Vec<P>) -> u32 { return v[1].b }\n"
+                                        "fn gaps(v: Vec<Gap>) -> usize { return v.len }\n"
+                                        "fn empty() -> usize {\n"
+                                        "    let v: Vec<u8> = Vec.new()\n"
+                                        "    return v.len\n"
+                                        "}\n"
+                                        "fn consume(take v: Vec<u8>) {}\n"
+                                        "fn rows(take v: Vec<Vec<u16>>) {}\n"
+                                        "fn chosen(take v: Vec<u8>) {\n"
+                                        "    let o: Option<Vec<u8>> = .some(v)\n"
+                                        "}\n"
+                                        "fn held(take v: Vec<u8>) -> usize {\n"
+                                        "    let h = Holder { bytes: v }\n"
+                                        "    return h.bytes.len\n"
+                                        "}\n"
+                                        "fn back(take v: Vec<u8>) -> Vec<u8> { return v }\n"
+                                        "fn file(name: str) throws(IoError) {\n"
+                                        "    let v: Vec<u8> = Vec.new()\n"
+                                        "    let f = File.open(name)?\n"
+                                        "}\n"};
+
+// A Vec of bytes of the provider, with room for that many more.
+[[nodiscard]] inline Value byte_vec(const std::vector<std::uint64_t>& of, std::uint64_t spare = 0,
+                                    std::uint32_t provider = 0) {
+    std::vector<Value> elements;
+    elements.reserve(of.size());
+    for (const std::uint64_t byte : of) {
+        elements.push_back(number(byte));
+    }
+    Value made = ir::eval::vec(0, std::move(elements), spare);
+    std::get<ir::eval::FakeVec>(made.data).provider = provider;
+    return made;
+}
+
+[[nodiscard]] inline std::vector<Case> vec_access_cases() {
+    const auto of = [](std::string_view name, std::string_view function, Arguments arguments,
+                       std::string_view end, Strings storage = {}, const Events& more = {}) {
+        Case made = memory_case(name, kVecs, function, std::move(arguments), end,
+                                {.called = {function.substr(std::string_view{"main."}.size())},
+                                 .storage = std::move(storage)});
+        made.expected_events.append_range(more);
+        return made;
+    };
+    const auto lent_bytes = [](std::uint64_t index) -> Arguments {
+        return [index] { return std::vector{lent(byte_vec({10, 20, 30}, 1)), number(index)}; };
+    };
+    const auto bytes = [] { return std::vector{lent(byte_vec({10, 20, 30}, 1))}; };
+    const auto taken = [](std::uint32_t provider) -> Arguments {
+        return [provider] { return std::vector{byte_vec({1, 2}, 2, provider)}; };
+    };
+    const std::string three{"vec [10, 20, 30] capacity 4 provider 0"};
+    const std::string released{"released 0 provider 0 size 4 align 1"};
+    const auto pairs = [] {
+        return std::vector{lent(
+            ir::eval::vec(0, {parts({number(1), number(100)}), parts({number(2), number(200)})}))};
+    };
+    const auto gaps = [] { return std::vector{lent(ir::eval::vec(0, {parts({}), parts({})}, 3))}; };
+    const auto rows = [] {
+        Value second = ir::eval::vec(2, {number(2), number(3)});
+        std::get<ir::eval::FakeVec>(second.data).provider = 2;
+        Value outer = ir::eval::vec(0, {ir::eval::vec(1, {number(1)}), second});
+        std::get<ir::eval::FakeVec>(outer.data).provider = 1;
+        return std::vector{outer};
+    };
+    Case opened = of("a File after a Vec", "main.file", given_text("a"), "case 0", {},
+                     {"opened 0 a", "cleaned 0 a"});
+    return {
+        of("the length", "main.size", bytes, "3", {three}),
+        of("an element", "main.at", lent_bytes(2), "30", {three}),
+        of("past the length, inside the room", "main.at", lent_bytes(3),
+           "trap index at main.nex:7:12-7:16"),
+        of("an assignment", "main.put",
+           [] { return std::vector{lent(byte_vec({10, 20, 30}, 1)), number(1), number(7)}; },
+           "nothing", {"vec [10, 7, 30] capacity 4 provider 0"}),
+        of("a view of it", "main.part", bytes, "20", {three}),
+        of("a slice of it", "main.cut", bytes, "2", {three}),
+        of("a field of an element", "main.pair", pairs, "200",
+           {"vec [[1, 100], [2, 200]] capacity 2 provider 0"}),
+        of("elements of size zero", "main.gaps", gaps, "2", {"vec [[], []] capacity 5 provider 0"}),
+        of("an empty one that is made", "main.empty", none, "0"),
+        of("a drop", "main.consume", taken(0), "nothing", {}, {released}),
+        of("a drop through another provider", "main.consume", taken(2), "nothing", {},
+           {"released 0 provider 2 size 4 align 1"}),
+        of("elements before their block", "main.rows", rows, "nothing", {},
+           {"released 2 provider 2 size 4 align 2", "released 1 provider 0 size 2 align 2",
+            "released 0 provider 1 size 64 align 8"}),
+        of("a drop of an Option", "main.chosen", taken(0), "nothing", {}, {released}),
+        of("a drop of a struct", "main.held", taken(0), "2", {}, {released}),
+        of("a Vec that is given back", "main.back", taken(1), "vec [1, 2] capacity 4 provider 1"),
+        std::move(opened)};
 }
 
 }  // namespace nex::native::cases

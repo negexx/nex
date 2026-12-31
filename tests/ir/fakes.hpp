@@ -66,6 +66,7 @@ private:
 
     Script script_;
     std::uint32_t next_resource_;
+    std::uint32_t next_vec_;  // apart, as native code gives a Vec no number
     std::uint32_t opens_{};
     std::uint32_t closes_{};
     std::uint32_t allocations_{};

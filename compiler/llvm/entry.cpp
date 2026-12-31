@@ -39,10 +39,14 @@ namespace {
 }
 
 // The type of an error, with the names of its module as declared. An error holds no view, and one
-// that holds a Vec or a String is refused when its cleanup is built.
+// that holds a String is refused when its cleanup is built.
 [[nodiscard]] std::string type_name(const ir::Module& module, ir::TypeId id) {
     std::string before;
     std::string after;
+    bool in_vec = false;  // a built-in type with arguments keeps the modules of their names
+    const auto shown = [&in_vec](std::string_view name) {
+        return in_vec ? name : declared_name(name);
+    };
     // An element type was made before the type that has it, so the loop ends.
     while (true) {
         const ir::Type& type = module.types.get(id);
@@ -55,10 +59,18 @@ namespace {
                 after.insert(0, std::format("; {}]", type.length));
                 id = type.element;
                 continue;
+            case ir::TypeKind::vec:
+                in_vec = true;
+                before += "Vec<";
+                after.insert(0, ">");
+                id = type.element;
+                continue;
+            case ir::TypeKind::allocator:
+                return named("Allocator");
             case ir::TypeKind::structure:
-                return named(declared_name(module.structs[type.structure.index].name));
+                return named(shown(module.structs[type.structure.index].name));
             case ir::TypeKind::enumeration:
-                return named(declared_name(module.enums[type.enumeration.index].name));
+                return named(shown(module.enums[type.enumeration.index].name));
             case ir::TypeKind::boolean:
                 return named("bool");
             case ir::TypeKind::file:
