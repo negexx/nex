@@ -404,6 +404,12 @@ public:
 
     [[nodiscard]] GraphBuilder& builder() noexcept { return builder_; }
 
+    // Another empty graph for the same builder, as the lowering does for each body.
+    void restart() {
+        graph_ = empty();
+        builder_.reset(graph_);
+    }
+
     [[nodiscard]] BlockId block() { return builder_.new_block(kSpan); }
 
     [[nodiscard]] TempId temp(bool owned) {
@@ -454,16 +460,20 @@ public:
     }
 
 private:
+    [[nodiscard]] static Graph empty() {
+        return {.site = {},
+                .name = {},
+                .span = kSpan,
+                .parameters = {},
+                .locals = {},
+                .temps = {},
+                .blocks = {},
+                .dependencies = {}};
+    }
+
     TypeTable types_;
     TypeRef boolean_{types_.of(TypeKind::boolean)};
-    Graph graph_{.site = {},
-                 .name = {},
-                 .span = kSpan,
-                 .parameters = {},
-                 .locals = {},
-                 .temps = {},
-                 .blocks = {},
-                 .dependencies = {}};
+    Graph graph_{empty()};
     GraphBuilder builder_{graph_};
 };
 
@@ -1056,6 +1066,68 @@ TEST(FlowBuilder, ManyHoistedItemsAndExitsStayLinear) {
     const auto* first = std::get_if<Jump>(&made.graph().blocks.at(arms.front().index).terminator);
     ASSERT_NE(first, nullptr);
     EXPECT_EQ(ends_from(made.graph(), first->target), kCount + 1);
+    EXPECT_EQ(made.problems(), std::vector<std::string>{});
+}
+
+// The first graph is dropped with a chain made, a binding begun, a region open and an exit in it to
+// be filled in. The second has the same items on the same root, and must share none of that.
+TEST(FlowBuilder, AResetBuilderKeepsNothingOfTheLastGraph) {
+    Scaffold made;
+    GraphBuilder& builder = made.builder();
+    builder.switch_to(made.block());
+    builder.begin_statement();
+    const TempId dropped = made.copy();
+    made.owned();
+    const BlockId leaves = made.block();
+    const BlockId stays = made.block();
+    made.branch(dropped, leaves, stays);
+    builder.switch_to(leaves);
+    builder.exit(kSpan);
+    builder.switch_to(stays);
+    builder.begin(made.local(LocalKind::binding, "x"), kSpan);
+    builder.open_region();
+    made.owned();
+    builder.exit(kSpan);
+    builder.switch_to(made.block());
+
+    made.restart();
+    EXPECT_FALSE(builder.current());
+    builder.switch_to(made.block());
+    builder.begin_statement();
+    const TempId condition = made.copy();
+    builder.open_region();
+    const BlockId left = made.block();
+    const BlockId right = made.block();
+    made.branch(condition, left, right);
+    builder.switch_to(left);
+    builder.exit(kSpan);
+    builder.switch_to(right);
+    made.owned();
+    const BlockId join = made.block();
+    made.jump(join);
+    builder.switch_to(join);
+    builder.close_region();
+    builder.end_statement(kSpan);
+    builder.exit(kSpan);
+
+    EXPECT_EQ(made.text(), "fn ?\n"
+                           "b0:\n"
+                           "  %1: bool = const true\n"
+                           "  begin %2\n"
+                           "  branch %1 -> b1, b2\n"
+                           "b1:\n"
+                           "  jump c2\n"
+                           "b2:\n"
+                           "  %2: bool = const true\n"
+                           "  jump b3\n"
+                           "b3:\n"
+                           "  end-scope %2\n"
+                           "  jump c1\n"
+                           "c1:\n"
+                           "  return\n"
+                           "c2:\n"
+                           "  end-scope %2\n"
+                           "  jump c1\n");
     EXPECT_EQ(made.problems(), std::vector<std::string>{});
 }
 

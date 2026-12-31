@@ -1,12 +1,14 @@
-// A hash map that only grows, for the memos of the checker: the entries lie in one vector, and a
-// table of their numbers is probed from the hash of the key, so an entry costs little more than it
-// holds. Nothing walks the map, so no output depends on the hash.
+// A hash map that only grows until it is cleared, for the memos of the checker and the tables of
+// one body: the entries lie in one vector, and a table of their numbers is probed from the hash of
+// the key, so an entry costs little more than it holds. Nothing outside walks the map, so no output
+// depends on the hash.
 #pragma once
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <ranges>
 #include <vector>
 
 namespace nex::analysis {
@@ -33,6 +35,18 @@ public:
         }
         entries_.push_back(Entry{.key = key, .value = value});
         slots_[slot_of(key)] = static_cast<std::uint32_t>(entries_.size());
+    }
+
+    // Forgets every key and keeps the storage. It takes as many steps as there are keys, however
+    // large the table has grown.
+    void clear() noexcept {
+        // The last first: a slot that a key passed on its way is taken by one before it, so every
+        // key that is left is still found.
+        // It relies on the keys being unique, the rule of insert.
+        for (const Entry& entry : entries_ | std::views::reverse) {
+            slots_[slot_of(entry.key)] = 0;
+        }
+        entries_.clear();
     }
 
     [[nodiscard]] std::size_t size() const noexcept { return entries_.size(); }

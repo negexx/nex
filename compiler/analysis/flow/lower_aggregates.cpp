@@ -8,12 +8,14 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <memory_resource>
 #include <optional>
 #include <ranges>
-#include <set>
-#include <string_view>
+#include <span>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -56,7 +58,7 @@ namespace {
 
 std::optional<names::SymbolId> Lowerer::resolved_at(Span name) const {
     const std::optional<names::NameUse> use =
-        names::use_at(resolution_.get().modules[module_.index], name.begin);
+        names::use_at(resolution_.get().modules[state_.module.index], name.begin);
     const auto* found = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
     return found != nullptr ? std::optional{found->symbol} : std::nullopt;
 }
@@ -92,19 +94,27 @@ const std::vector<names::SymbolId>& Lowerer::defaulted_fields(names::SymbolId st
     return at->second;
 }
 
+std::size_t Lowerer::count_omitted(names::SymbolId structure,
+                                   std::span<const names::SymbolId> written) {
+    return static_cast<std::size_t>(
+        std::ranges::count_if(defaulted_fields(structure), [written](names::SymbolId field) {
+            return !std::ranges::binary_search(written, field);
+        }));
+}
+
 // In declaration order. Each is a value of the default's own graph, which is not inlined.
 void Lowerer::omitted_defaults(const ExprFrame& frame, names::SymbolId structure,
-                               const std::set<names::SymbolId>& written, std::vector<Part>& parts) {
+                               std::span<const names::SymbolId> written, std::vector<Part>& parts) {
     const Span span = span_of(frame.expr);
     for (const names::SymbolId field : defaulted_fields(structure)) {
-        if (written.contains(field)) {
+        if (std::ranges::binary_search(written, field)) {
             continue;
         }
         // Of an instance too: the tables are const and cannot intern the substituted type. The
         // aggregate consumes the value at once, and a user generic holds no view (NX0602), so no
         // ownership rule needs more.
         const TempId result = temporary(given(analysis_.get().declared[field.index]), span);
-        builder_.emit(DefaultValue{.result = result, .field = field}, span);
+        state_.builder.emit(DefaultValue{.result = result, .field = field}, span);
         depend(DependencyKind::field_default, field);
         parts.push_back({.value = result,
                          .field = field,
@@ -116,39 +126,51 @@ void Lowerer::omitted_defaults(const ExprFrame& frame, names::SymbolId structure
 void Lowerer::expression(const ExprFrame& frame, const StructLiteral& literal) {
     const auto fields = tree().list(literal.fields);
     if (frame.step == 0) {
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
         for (std::size_t index = fields.size(); index-- > 0;) {
-            work_.emplace_back(ExprFrame{.expr = fields[static_cast<std::ptrdiff_t>(index)].value,
-                                         .site = Site::transfer});
+            state_.work.emplace_back(ExprFrame{
+                .expr = fields[static_cast<std::ptrdiff_t>(index)].value, .site = Site::transfer});
         }
         return;
     }
-    const std::vector<std::optional<TempId>> values = pop_temps(fields.size());
     // None for a literal of a type parameter, which the tables leave open.
     const std::optional<names::SymbolId> structure = literal_struct(literal);
-    std::vector<Part> parts;
-    std::set<names::SymbolId> written;
-    for (std::size_t index = 0; index < fields.size(); ++index) {
-        const std::string_view name = spelled(fields[static_cast<std::ptrdiff_t>(index)].name);
-        const std::optional<names::SymbolId> field =
-            structure ? queries_.member_of(*structure, name) : std::nullopt;
-        if (field) {
-            written.insert(*field);
-        }
-        if (const std::optional<TempId> value = values[index]) {
-            parts.push_back({.value = *value, .field = field, .name = name});
+    const auto field_of = [this, &structure](const auto& written) {
+        return structure ? queries_.member_of(*structure, spelled(written.name)) : std::nullopt;
+    };
+    // The fields that are written, sorted. A literal of up to 64 of them needs no heap for the
+    // list.
+    alignas(names::SymbolId) std::array<std::byte, 64 * sizeof(names::SymbolId)> room{};
+    std::pmr::monotonic_buffer_resource memory{room.data(), room.size()};
+    std::pmr::vector<names::SymbolId> named{&memory};
+    named.reserve(fields.size());
+    for (const auto& written : fields) {
+        if (const std::optional<names::SymbolId> field = field_of(written)) {
+            named.push_back(*field);
         }
     }
+    std::ranges::sort(named);
+    const std::span<const Value> values = operands(fields.size());
+    std::vector<Part> parts;
+    parts.reserve(count_temps(values) + (structure ? count_omitted(*structure, named) : 0U));
+    for (std::size_t index = 0; index < fields.size(); ++index) {
+        const auto& written = fields[static_cast<std::ptrdiff_t>(index)];
+        if (const std::optional<TempId> value = temp_of(values[index])) {
+            parts.push_back(
+                {.value = *value, .field = field_of(written), .name = spelled(written.name)});
+        }
+    }
+    drop(fields.size());
     if (structure) {
-        omitted_defaults(frame, *structure, written, parts);
+        omitted_defaults(frame, *structure, named, parts);
     }
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
-    builder_.emit(Aggregate{.result = result,
-                            .kind = AggregateKind::structure,
-                            .symbol = structure,
-                            .parts = std::move(parts)},
-                  span);
+    state_.builder.emit(Aggregate{.result = result,
+                                  .kind = AggregateKind::structure,
+                                  .symbol = structure,
+                                  .parts = std::move(parts)},
+                        span);
     leave(frame, result);
 }
 
@@ -158,23 +180,25 @@ void Lowerer::expression(const ExprFrame& frame, const StructLiteral& literal) {
 void Lowerer::expression(const ExprFrame& frame, const ArrayLiteral& literal) {
     const auto elements = tree().list(literal.elements);
     if (frame.step == 0) {
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
         for (const ArrayElement element : elements | std::views::reverse) {
-            work_.emplace_back(ExprFrame{.expr = element.value,
-                                         .site = element.spread ? Site::read : Site::transfer});
+            state_.work.emplace_back(ExprFrame{
+                .expr = element.value, .site = element.spread ? Site::read : Site::transfer});
         }
         return;
     }
-    const std::vector<std::optional<TempId>> values = pop_temps(elements.size());
+    const std::span<const Value> values = operands(elements.size());
     std::vector<Part> parts;
+    parts.reserve(count_temps(values));
     for (std::size_t index = 0; index < values.size(); ++index) {
-        if (const std::optional<TempId> value = values[index]) {
+        if (const std::optional<TempId> value = temp_of(values[index])) {
             parts.push_back({.value = *value, .spread = elements[index].spread, .name = {}});
         }
     }
+    drop(elements.size());
     const Span span = span_of(frame.expr);
     const TempId result = temporary(info(frame.expr).type, span);
-    builder_.emit(
+    state_.builder.emit(
         Aggregate{.result = result, .kind = AggregateKind::array, .parts = std::move(parts)}, span);
     leave(frame, result);
 }
@@ -197,12 +221,12 @@ bool Lowerer::static_view(const ExprFrame& frame) {
         return false;
     }
     // The expression itself is counted already.
-    graph_.work.nodes += *nodes - 1;
+    state_.graph.work.nodes += *nodes - 1;
     const Span span = value_span(frame.expr);
     const TempId result = temporary(*converted, span, TempKind::static_view);
     const auto elements = static_cast<std::uint32_t>(tree().list(literal->elements).size());
-    builder_.emit(Static{.result = result, .elements = elements, .literal = inner}, span);
-    values_.emplace_back(result);
+    state_.builder.emit(Static{.result = result, .elements = elements, .literal = inner}, span);
+    state_.values.emplace_back(result);
     return true;
 }
 
@@ -235,9 +259,9 @@ TempId Lowerer::emit_case(const std::optional<Target>& target, Span name, std::v
         made.symbol = target->symbol;
     } else {
         made.kind = AggregateKind::open_case;
-        made.open_name = builder_.add_open_name(spelled(name));
+        made.open_name = state_.builder.add_open_name(spelled(name));
     }
-    builder_.emit(std::move(made), span);
+    state_.builder.emit(std::move(made), span);
     return result;
 }
 
@@ -253,13 +277,17 @@ void Lowerer::finish_case(const ExprFrame& frame, const Call& call) {
     const Span name = dotted != nullptr
                           ? tree().span(dotted->name)
                           : tree().list(std::get<PathExpr>(callee).path.segments).back();
+    const std::size_t count = tree().list(call.args).size();
+    const std::span<const Value> values = operands(count);
     std::vector<Part> parts;
+    parts.reserve(count_temps(values));
     // A payload of void has no value, and so no part.
-    for (const std::optional<TempId>& value : pop_temps(tree().list(call.args).size())) {
-        if (value) {
-            parts.push_back({.value = *value, .name = {}});
+    for (const Value& value : values) {
+        if (const std::optional<TempId> temp = temp_of(value)) {
+            parts.push_back({.value = *temp, .name = {}});
         }
     }
+    drop(count);
     leave(frame, emit_case(tables().targets[frame.expr.index], name, std::move(parts),
                            info(frame.expr).type, span_of(frame.expr)));
 }

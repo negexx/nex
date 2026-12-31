@@ -21,8 +21,10 @@ namespace nex::analysis::flow::detail {
 // of the lowering, and not of the program that is lowered.
 class GraphBuilder {
 public:
-    // The graph must have no block yet, and must outlive the builder.
+    // The graph must have no block yet, and must outlive the builder or its next reset.
     explicit GraphBuilder(Graph& graph);
+    // Starts on another such graph, as a new builder would, and keeps the storage.
+    void reset(Graph& graph);
 
     [[nodiscard]] BlockId new_block(Span span);
     // Continues to append there.
@@ -125,7 +127,7 @@ private:
 
     std::reference_wrapper<Graph> graph_;
     std::optional<BlockId> current_;
-    std::vector<Node> nodes_{Node{.top = {}, .settled = kRoot}};
+    std::vector<Node> nodes_;     // the first is the root
     FlatMap<3, NodeId> settled_;  // by the node below, the kind of the item and its ID
     NodeId top_{kRoot};
     std::vector<Statement> statements_;
@@ -135,6 +137,7 @@ private:
     std::vector<Region> regions_;
     std::uint32_t open_regions_{};  // of every statement
     std::vector<Exit> exits_;
+    std::vector<NodeId> walked_;  // the nodes that settle or chain passed on its way down
 };
 
 }  // namespace nex::analysis::flow::detail
