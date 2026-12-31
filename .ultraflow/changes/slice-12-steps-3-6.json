@@ -287,11 +287,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "d0be79db-d526-45e5-ba17-1c46a87a4e8f",
+      "evidence": "Check 71/71; reviewer: pass, one message wording carried to 5.4."
     },
     {
       "id": "t5-2",
@@ -1026,6 +1030,23 @@
       "action": "done",
       "key": "t4-6",
       "note": "Recorded check passed, 45/45 scaling tests; reviewer: no behaviour change."
+    },
+    {
+      "at": "2026-12-31T23:26:33.462Z",
+      "action": "start",
+      "key": "t5-1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T23:35:21.647Z",
+      "key": "t5-1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T23:36:33.920Z",
+      "action": "done",
+      "key": "t5-1",
+      "note": "Check 71/71; reviewer: pass, one message wording carried to 5.4."
     }
   ],
   "challengeRequired": true,

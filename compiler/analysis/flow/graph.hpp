@@ -233,6 +233,23 @@ struct Store {
     TempId value{};
 };
 
+// One part of the value that an Unpack takes apart.
+struct Unpacked {
+    // Payload steps from the source to the part; none for the whole value, as under `_ =>`.
+    std::vector<Projection> path;
+    CompactOptional<LocalId> binding = std::nullopt;  // none: the part is cleaned
+
+    friend bool operator==(const Unpacked&, const Unpacked&) = default;
+};
+
+// An arm that takes payloads (ADR 0056, row 25). It consumes the source, a scrutinee or join local,
+// once: it initializes each binding and lists the parts that it cleans, both in the order of the
+// pattern. No two parts overlap.
+struct Unpack {
+    LocalId source{};
+    std::vector<Unpacked> parts;
+};
+
 // The failure of a test, which takes the error value.
 struct FailTest {
     TempId error{};
@@ -252,8 +269,8 @@ struct EndScope {
 
 using InstructionData =
     std::variant<Read, Const, Static, UnaryInstr, BinaryInstr, Convert, Len, CheckIndex, CheckRange,
-                 Subview, CallInstr, Aggregate, DefaultValue, OpenValue, Init, Store, FailTest,
-                 Begin, EndScope>;
+                 Subview, CallInstr, Aggregate, DefaultValue, OpenValue, Init, Store, Unpack,
+                 FailTest, Begin, EndScope>;
 
 struct Instruction {
     InstructionData data;

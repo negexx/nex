@@ -64,6 +64,8 @@ using nex::analysis::flow::Rule;
 using nex::analysis::flow::Store;
 using nex::analysis::flow::TempId;
 using nex::analysis::flow::UnaryInstr;
+using nex::analysis::flow::Unpack;
+using nex::analysis::flow::Unpacked;
 using nex::analysis::flow::Unreachable;
 using nex::analysis::flow::verify;
 using nex::analysis::flow::VerifyMode;
@@ -816,6 +818,151 @@ TEST(FlowVerify, ANestedPayloadNeedsEachOfItsTests) {
     EXPECT_EQ(problems(nested(types, "other", 0), types), Found{"consumption b3"});
     // The inner test is of another position of the outer payload.
     EXPECT_EQ(problems(nested(types, "some", 1), types), Found{"consumption b3"});
+}
+
+// An Unpack takes payloads too (ADR 0056, rows 25 and 29).
+
+// The scrutinee $1 and two bindings.
+struct Scrutinee {
+    Draft draft{};
+    LocalId source{};
+    LocalId a{};
+    LocalId b{};
+    BlockId b0{};
+};
+
+[[nodiscard]] Scrutinee scrutinee(LocalKind kind = LocalKind::scrutinee) {
+    Scrutinee made;
+    made.source = made.draft.add_local(kind, "");
+    made.a = made.draft.add_local(LocalKind::binding, "a");
+    made.b = made.draft.add_local(LocalKind::binding, "b");
+    made.b0 = made.draft.add_block();
+    return made;
+}
+
+// The problems of one block that only unpacks and returns.
+[[nodiscard]] Found unpacked_without_a_test(Scrutinee made, std::vector<Unpacked> parts) {
+    made.draft.emit(made.b0, Unpack{.source = made.source, .parts = std::move(parts)});
+    made.draft.end(made.b0, ReturnTerminator{});
+    return problems(made.draft.take(), one_type());
+}
+
+TEST(FlowVerify, AnUnpackedPayloadWithoutItsTestIsRefused) {
+    Scrutinee bound = scrutinee();
+    const LocalId a = bound.a;
+    EXPECT_EQ(unpacked_without_a_test(std::move(bound), {{.path = {step("ok")}, .binding = a}}),
+              Found{"consumption b0"});
+    // A part that is cleaned needs its test as one that is bound does.
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {{.path = {step("ok")}}}),
+              Found{"consumption b0"});
+}
+
+TEST(FlowVerify, TheWholeValueAndNoPartNeedNoTest) {
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {{.path = {}}}), Found{});
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {}), Found{});
+}
+
+// b0 tests $1 for name, and the edge in b1 or b2 unpacks the payload of taken.
+[[nodiscard]] Found unpacked_on_an_edge(std::string_view name, std::string_view taken,
+                                        bool on_match) {
+    Scrutinee made = scrutinee();
+    Draft& draft = made.draft;
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    draft.end(made.b0, is_case(draft, bare(made.source), name, b1, b2));
+    draft.emit(on_match ? b1 : b2, Unpack{.source = made.source,
+                                          .parts = {{.path = {step(taken)}, .binding = made.a}}});
+    draft.end(b1, ReturnTerminator{});
+    draft.end(b2, ReturnTerminator{});
+    return problems(draft.take(), one_type());
+}
+
+TEST(FlowVerify, AnUnpackedPayloadNeedsTheTestOfItsEdge) {
+    EXPECT_EQ(unpacked_on_an_edge("ok", "ok", true), Found{});
+    EXPECT_EQ(unpacked_on_an_edge("ok", "err", false), Found{});
+    EXPECT_EQ(unpacked_on_an_edge("ok", "ok", false), Found{"consumption b2"});
+    EXPECT_EQ(unpacked_on_an_edge("ok", "err", true), Found{"consumption b1"});
+}
+
+// b0 finds $1 to be some, and b1 finds its payload to be a, whose two payloads b2 unpacks. Without
+// the second test, b1 goes on to b2 either way.
+[[nodiscard]] Found unpacked_nested(bool inner_test, std::string_view second) {
+    Scrutinee made = scrutinee();
+    Draft& draft = made.draft;
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    const BlockId b3 = draft.add_block();
+    draft.end(made.b0, is_case(draft, bare(made.source), "some", b1, b3));
+    if (inner_test) {
+        draft.end(b1, is_case(draft, inside(made.source, {step("some")}), "a", b2, b3));
+    } else {
+        draft.end(b1, Jump{.target = b2});
+    }
+    draft.emit(b2, Unpack{.source = made.source,
+                          .parts = {{.path = {step("some"), step("a")}, .binding = made.a},
+                                    {.path = {step("some"), step(second, 1)}}}});
+    draft.end(b2, ReturnTerminator{});
+    draft.end(b3, ReturnTerminator{});
+    return problems(draft.take(), one_type());
+}
+
+TEST(FlowVerify, EachUnpackedPayloadNeedsEachOfItsTests) {
+    EXPECT_EQ(unpacked_nested(true, "a"), Found{});
+    EXPECT_EQ(unpacked_nested(false, "a"), (Found{"consumption b2", "consumption b2"}));
+    // The second part alone is of a case that no test has found.
+    EXPECT_EQ(unpacked_nested(true, "other"), Found{"consumption b2"});
+}
+
+TEST(FlowVerify, AnUnpackSourceIsAScrutineeOrAJoin) {
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(LocalKind::join), {}), Found{});
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(LocalKind::binding), {}), Found{"structure b0"});
+    Scrutinee missing = scrutinee();
+    missing.source = {.index = 9};
+    EXPECT_EQ(unpacked_without_a_test(std::move(missing), {}), Found{"structure b0"});
+}
+
+TEST(FlowVerify, AnUnpackBindsDistinctBindings) {
+    Scrutinee twice = scrutinee();
+    const LocalId a = twice.a;
+    EXPECT_EQ(
+        unpacked_without_a_test(std::move(twice), {{.path = {step("both", 0)}, .binding = a},
+                                                   {.path = {step("both", 1)}, .binding = a}}),
+        Found{"structure b0"});
+    Scrutinee itself = scrutinee();
+    const LocalId source = itself.source;
+    EXPECT_EQ(unpacked_without_a_test(std::move(itself), {{.path = {}, .binding = source}}),
+              Found{"structure b0"});
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {{.path = {}, .binding = LocalId{.index = 9}}}),
+              Found{"structure b0"});
+}
+
+TEST(FlowVerify, AnUnpackTakesPayloadsThatDoNotOverlap) {
+    const auto found = [](std::vector<Unpacked> parts) {
+        return unpacked_without_a_test(scrutinee(), std::move(parts));
+    };
+    EXPECT_EQ(found({{.path = {{.kind = ProjectionKind::field, .name = "x"}}}}),
+              Found{"structure b0"});
+    // The same part twice, apart in the list.
+    EXPECT_EQ(found({{.path = {step("both", 0)}},
+                     {.path = {step("both", 1)}},
+                     {.path = {step("both", 0)}}}),
+              Found{"structure b0"});
+    // A part and a part of it, in either order.
+    EXPECT_EQ(found({{.path = {step("some"), step("a")}}, {.path = {step("some")}}}),
+              Found{"structure b0"});
+    EXPECT_EQ(found({{.path = {}}, {.path = {step("some")}}}), Found{"structure b0"});
+}
+
+// An Unpack names its locals, so each must be open where it stands.
+TEST(FlowVerify, AnUnpackUsesItsLocals) {
+    for (const bool source : {false, true}) {
+        SCOPED_TRACE(source);
+        Scrutinee made = scrutinee();
+        made.draft.graph().locals[(source ? made.source : made.a).index].marked = true;
+        const LocalId a = made.a;
+        EXPECT_EQ(unpacked_without_a_test(std::move(made), {{.path = {}, .binding = a}}),
+                  Found{"scopes b0"});
+    }
 }
 
 // Rule 5.

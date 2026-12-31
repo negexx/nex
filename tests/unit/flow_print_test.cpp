@@ -70,6 +70,7 @@ using nex::analysis::flow::Store;
 using nex::analysis::flow::Subview;
 using nex::analysis::flow::TempId;
 using nex::analysis::flow::UnaryInstr;
+using nex::analysis::flow::Unpack;
 using nex::analysis::flow::Unreachable;
 using nex::analysis::flow::Wrap;
 using nex::names::Resolution;
@@ -824,6 +825,37 @@ TEST(FlowPrint, WhatIsNotThereIsAQuestionMark) {
               "  call ?()\n"
               "  %1: u8 = aggregate ? {}\n"
               "  %1: u8 = aggregate .a\n"
+              "  return\n");
+}
+
+TEST(FlowPrint, AnUnpackListsWhatItBindsAndCleans) {
+    const Checked checked = check_one("fn f() {}\n");
+    TypeTable types;
+    const TypeRef u8 = types.of(TypeKind::u8);
+    Draft draft;
+    const LocalId source = draft.add_local(LocalKind::scrutinee, "", u8);
+    const LocalId a = draft.add_local(LocalKind::binding, "a", u8);
+    const BlockId entry = draft.add_block();
+    draft.emit(
+        entry,
+        Unpack{.source = source,
+               .parts = {
+                   {.path = {{.kind = ProjectionKind::payload, .name = "some"},
+                             {.kind = ProjectionKind::payload, .name = "both"}},
+                    .binding = a},
+                   {.path = {{.kind = ProjectionKind::payload, .name = "some"},
+                             {.kind = ProjectionKind::payload, .name = "both", .position = 1}}}}});
+    draft.emit(entry, Unpack{.source = source, .parts = {{.path = {}}}});
+    draft.emit(entry, Unpack{.source = source, .parts = {}});
+    draft.end(entry, ReturnTerminator{});
+    EXPECT_EQ(print(draft.take(), checked.map, checked.resolution, types, kBare),
+              "fn ?\n"
+              "  local $1: u8\n"
+              "  local a: u8\n"
+              "b0:\n"
+              "  unpack $1: a = $1.some.both.0, clean $1.some.both.1\n"
+              "  unpack $1: clean $1\n"
+              "  unpack $1\n"
               "  return\n");
 }
 

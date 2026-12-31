@@ -116,6 +116,9 @@ void take_in(const Init& init, std::vector<TempId>& temps) {
 
 void take_in(const Store& store, std::vector<TempId>& temps) { temps.push_back(store.value); }
 
+// It consumes a local, and no temporary.
+void take_in(const Unpack& /*unpack*/, std::vector<TempId>& /*temps*/) {}
+
 void take_in(const FailTest& test, std::vector<TempId>& temps) { temps.push_back(test.error); }
 
 void take_in(const Begin& /*begin*/, std::vector<TempId>& /*temps*/) {}

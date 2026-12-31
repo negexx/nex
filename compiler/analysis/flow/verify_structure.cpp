@@ -11,9 +11,12 @@
 #include <format>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
+#include <vector>
 
 namespace nex::analysis::flow::detail {
 namespace {
@@ -144,11 +147,81 @@ private:
 
     void check_data(const Store& store, Position where) { check_place(store.place, where); }
 
+    void check_data(const Unpack& unpack, Position where) {
+        const std::optional<LocalKind> source = kind_of(unpack.source);
+        if (source && *source != LocalKind::scrutinee && *source != LocalKind::join) {
+            findings_.get().add(
+                Rule::structure, where,
+                std::format("{} is not a scrutinee or a join", local_text(unpack.source)));
+        }
+        check_bindings(unpack, where);
+        check_parts(unpack, where);
+    }
+
     static void check_data(const FailTest& /*test*/, Position /*where*/) {}
 
     void check_data(const Begin& begin, Position where) { check_item(begin.item, where); }
 
     void check_data(const EndScope& end, Position where) { check_item(end.item, where); }
+
+    // None for a local that is not there, which check_named reports.
+    [[nodiscard]] std::optional<LocalKind> kind_of(LocalId local) const {
+        if (local.index >= graph_.get().locals.size()) {
+            return std::nullopt;
+        }
+        return graph_.get().locals[local.index].kind;
+    }
+
+    void check_bindings(const Unpack& unpack, Position where) {
+        std::vector<std::uint32_t> bound;
+        bound.reserve(unpack.parts.size());
+        for (const Unpacked& part : unpack.parts) {
+            if (!part.binding) {
+                continue;
+            }
+            bound.push_back(part.binding->index);
+            const std::optional<LocalKind> kind = kind_of(*part.binding);
+            if (kind && *kind != LocalKind::binding) {
+                findings_.get().add(Rule::structure, where,
+                                    std::format("{} is not a binding", local_text(*part.binding)));
+            }
+        }
+        std::ranges::sort(bound);
+        if (const auto twice = std::ranges::adjacent_find(bound); twice != bound.end()) {
+            findings_.get().add(
+                Rule::structure, where,
+                std::format("{} is bound twice", local_text(LocalId{.index = *twice})));
+        }
+    }
+
+    // The parts of an Unpack are payloads, and none is another or lies in another.
+    void check_parts(const Unpack& unpack, Position where) {
+        std::vector<std::span<const Projection>> ways;
+        ways.reserve(unpack.parts.size());
+        for (const Unpacked& part : unpack.parts) {
+            if (std::ranges::any_of(part.path, [](const Projection& step) {
+                    return step.kind != ProjectionKind::payload;
+                })) {
+                findings_.get().add(Rule::structure, where, "a part of an unpack is not a payload");
+                return;
+            }
+            ways.emplace_back(part.path);
+        }
+        // Sorted, a way that begins another stands right before one that it begins.
+        constexpr auto key = [](const Projection& step) {
+            return std::pair{step.name, step.position};
+        };
+        std::ranges::sort(ways, [key](auto left, auto right) {
+            return std::ranges::lexicographical_compare(left, right, {}, key, key);
+        });
+        const auto begins = [key](auto first, auto second) {
+            return first.size() <= second.size() &&
+                   std::ranges::equal(first, second.first(first.size()), {}, key, key);
+        };
+        if (std::ranges::adjacent_find(ways, begins) != ways.end()) {
+            findings_.get().add(Rule::structure, where, "an unpack takes a part twice");
+        }
+    }
 
     // An element step names the temporary that holds its index.
     void check_place(const Place& place, Position where) {
@@ -323,6 +396,10 @@ using Mark = std::optional<std::string_view>;
     if (has_open_field(store.place)) {
         return "a field is open";
     }
+    return std::nullopt;
+}
+
+[[nodiscard]] Mark mark_of(const Graph& /*graph*/, const Unpack& /*unpack*/) {
     return std::nullopt;
 }
 
