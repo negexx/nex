@@ -8,6 +8,7 @@
 #include "support/source_map.hpp"
 #include "syntax_kinds.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -615,10 +616,17 @@ private:
             entry.line += " args=<bad list>";
             return;
         }
-        const std::span<const ExprId> arguments = tree().list(call.args);
+        const std::span<const nex::CallArg> arguments = tree().list(call.args);
         entry.line += std::format(" args={}", arguments.size());
-        for (const ExprId argument : arguments) {
-            entry.children.emplace_back(argument);
+        std::string marks;
+        for (const nex::CallArg argument : arguments) {
+            marks += marks.empty() ? "" : ",";
+            marks += argument.edit ? "edit" : "value";
+            entry.children.emplace_back(argument.value);
+        }
+        // Listed only where an argument is marked, so that any other call reads as it did.
+        if (std::ranges::any_of(arguments, &nex::CallArg::edit) && shown("marks")) {
+            entry.line += std::format(" marks=[{}]", marks);
         }
     }
 

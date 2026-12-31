@@ -267,17 +267,18 @@ inline Parsed<ExprId> Parser::parse_suffix(std::uint32_t begin, ExprId base) {
     }
 }
 
-// "(" [ expr { "," expr } [ "," ] ] ")". At "(".
+// "(" [ arg { "," arg } [ "," ] ] ")", where arg = [ "edit" ] expr. At "(".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
 inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
     cursor_.advance();
-    Gathered<ExprId> arguments{scratch_exprs_};
+    Gathered<CallArg> arguments{scratch_call_args_};
     while (cursor_.peek().kind != Kind::r_paren) {
+        const bool marked = take_edit_marker();
         const Parsed<ExprId> argument = parse_expression(StructLiterals::allowed);
         if (!argument) {
             return stop();
         }
-        arguments.push(*argument);
+        arguments.push(CallArg{.value = *argument, .edit = marked});
         if (!take_comma()) {
             break;
         }
@@ -285,9 +286,24 @@ inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
     return finish_call(begin, callee, arguments.elements());
 }
 
+// Consumes the word `edit` when it marks the argument that starts here, which is when a name or
+// `self` follows it (ADR 0054), and says whether it did.
+inline bool Parser::take_edit_marker() {
+    const Token word = cursor_.peek();
+    if (access_mode_of(word) != AccessMode::edit) {
+        return false;
+    }
+    const Kind next = cursor_.peek(1).kind;
+    if (next != Kind::ident && next != Kind::kw_self) {
+        return false;
+    }
+    cursor_.advance();
+    return true;
+}
+
 // The ")" of a call and its node, which holds the arguments gathered.
 inline Parsed<ExprId> Parser::finish_call(std::uint32_t begin, ExprId callee,
-                                          std::span<const ExprId> arguments) {
+                                          std::span<const CallArg> arguments) {
     if (!expect(Kind::r_paren, "`,` or `)`")) {
         return stop();
     }

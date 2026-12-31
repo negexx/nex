@@ -278,6 +278,36 @@ inline LocalSpan Parser::recover_region(RegionKind kind, const Region& region) {
 
 }  // namespace detail
 
+namespace {
+
+// Nothing checks an `edit` marker until task 3.2, so each one is NX0102. From the finished tree:
+// a call that recovery rolled back is not in it, so its region keeps its one diagnostic.
+void report_edit_markers(const SyntaxTree& tree, DiagnosticList& diagnostics) {
+    for (std::uint32_t index = 0; index < tree.expr_count(); ++index) {
+        const auto* call = std::get_if<Call>(&tree.expr(ExprId{.index = index}).data);
+        if (call == nullptr) {
+            continue;
+        }
+        for (const CallArg argument : tree.list(call->args)) {
+            if (!argument.edit) {
+                continue;
+            }
+            const Span at = tree.span(tree.expr(argument.value).span);
+            if (diagnostics.admit(at)) {
+                diagnostics.add(
+                    Diagnostic{.code = kUnexpectedToken,
+                               .severity = Severity::error,
+                               .message = "`edit` at a call argument is not accepted yet",
+                               .primary = at,
+                               .related = {},
+                               .help = std::nullopt});
+            }
+        }
+    }
+}
+
+}  // namespace
+
 std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file,
                                               std::size_t max_diagnostics) {
     const std::expected<std::string_view, SourceError> text = map.text(file);
@@ -292,6 +322,7 @@ std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file,
         return std::unexpected(lexed.error());
     }
     detail::Outcome outcome = detail::Parser{*text, lexed->tokens, file, diagnostics}.run();
+    report_edit_markers(outcome.tree, diagnostics);
 
     // Stably sorted by begin offset, so an equal offset keeps the lexical one first. The parser can
     // find one before an earlier offset: an NX0103 after the errors inside its statement.

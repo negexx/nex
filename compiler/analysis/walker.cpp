@@ -470,7 +470,7 @@ std::optional<Wrapping> Walker::wrapping(ExprId value) {
     }
     return Wrapping{.kind = name == "some" ? TypeKind::option : TypeKind::result,
                     .failure = name == "err",
-                    .payload = syntax().list(call->args).front()};
+                    .payload = syntax().list(call->args).front().value};
 }
 
 TypeRef Walker::wrapped(const Wrapping& wrap, TypeRef said) {

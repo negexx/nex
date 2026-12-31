@@ -53,11 +53,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "50d194af-32ed-4875-9f6b-714af0e60576",
+      "evidence": "Check 100% passed; corpus 197/197 and format-check clean (implementer run); reviewer: no code change required."
     },
     {
       "id": "t3-2",
@@ -834,6 +838,29 @@
       "at": "2026-12-31T18:31:32.268Z",
       "action": "approve",
       "note": "Owner, 31 December 2026: 'Approve the plan' (docs/plans/2026-12-31-slice-12-steps-3-6.md at 3491745)"
+    },
+    {
+      "at": "2026-12-31T18:47:22.499Z",
+      "action": "start",
+      "key": "t3-1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T19:08:25.285Z",
+      "key": "t3-1",
+      "note": "failed (ENOENT)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T19:08:36.983Z",
+      "key": "t3-1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T19:09:38.438Z",
+      "action": "done",
+      "key": "t3-1",
+      "note": "Check 100% passed; corpus 197/197 and format-check clean (implementer run); reviewer: no code change required."
     }
   ],
   "challengeRequired": true,

@@ -339,7 +339,8 @@ private:
     [[nodiscard]] Parsed<ExprId> parse_suffix(std::uint32_t begin, ExprId base);
     [[nodiscard]] Parsed<ExprId> parse_call(std::uint32_t begin, ExprId callee);
     [[nodiscard]] Parsed<ExprId> finish_call(std::uint32_t begin, ExprId callee,
-                                             std::span<const ExprId> arguments);
+                                             std::span<const CallArg> arguments);
+    [[nodiscard]] bool take_edit_marker();
     [[nodiscard]] Parsed<ExprId> parse_index(std::uint32_t begin, ExprId base);
     [[nodiscard]] Parsed<Subscript> parse_subscript();
     [[nodiscard]] Parsed<SubscriptBound> parse_bound();
@@ -426,6 +427,7 @@ private:
     std::vector<TypeId> scratch_types_;
     std::vector<ImportItem> scratch_items_;
     std::vector<ExprId> scratch_exprs_;
+    std::vector<CallArg> scratch_call_args_;
     std::vector<ArrayElement> scratch_elements_;
     std::vector<FieldInit> scratch_fields_;
     std::vector<Param> scratch_params_;

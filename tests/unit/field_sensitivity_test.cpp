@@ -1046,6 +1046,15 @@ TEST(FieldSensitivity, TheSameProgramGivesTheSameDump) {
     }
 }
 
+// The marker of a call argument (ADR 0054). Not a row: until it is checked, a marker is reported.
+TEST(FieldSensitivity, TheEditMarkerOfACallArgumentIsShown) {
+    constexpr std::string_view kPlain = "const c = f(x, y)";
+    constexpr std::string_view kMarked = "const c = f(x, edit y)";
+    const nex_test::DumpOptions shape{.offsets = false, .header = false, .omit = {}};
+    EXPECT_NE(dump_program(kPlain, shape), dump_program(kMarked, shape));
+    EXPECT_EQ(dump_program(kPlain, without("marks")), dump_program(kMarked, without("marks")));
+}
+
 // A comptime assert is one node kind in two places: an item at module level (a decl) and a
 // statement in a block (a stmt). Its fields are the same in both, so the two dumps differ in the
 // category word only: the line of the statement is the line of the item, from the kind on.

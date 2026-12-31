@@ -1003,6 +1003,80 @@ TEST(ExpressionRejected, AMalformedTokenWhereAnOperandIsWantedIsOneOperandAndNx0
     }
 }
 
+// ----- The edit marker of a call argument (ADR 0054) -----
+
+// Until the marker is checked, each one is NX0102 at the name it marks.
+TEST(ExpressionEdit, AMarkerBeforeANameOrSelfIsKeptOnItsArgumentAndReported) {
+    struct Marked {
+        std::string_view expression;
+        std::string_view text;
+        std::string_view needle;
+    };
+
+    const std::array rows{
+        Marked{.expression = "f(edit x)", .text = "(call f (edit x))", .needle = "x"},
+        Marked{.expression = "f(y, edit a.b[0])",
+               .text = "(call f y (edit (index a.b [0])))",
+               .needle = "a"},
+        Marked{.expression = "f(edit self)", .text = "(call f (edit self))", .needle = "self"},
+        Marked{.expression = "f(edit edit)", .text = "(call f (edit edit))", .needle = "edit)"},
+    };
+    for (const Marked& row : rows) {
+        SCOPED_TRACE(std::string{row.expression});
+        const ParsedExpression parsed = nex_test::parse_expression_text(row.expression);
+        ASSERT_EQ(parsed.parsed.result.diagnostics.size(), 1U);
+        const nex::Diagnostic& diagnostic = parsed.parsed.result.diagnostics.front();
+        EXPECT_EQ(diagnostic.code, nex::kUnexpectedToken);
+        EXPECT_EQ(span_of(diagnostic).begin,
+                  nex_test::kConstPrefix.size() + row.expression.rfind(row.needle));
+        EXPECT_EQ(
+            (nex_test::ExpressionText{tree_of(parsed.parsed), text_of(parsed.parsed), true}.write(
+                parsed.root)),
+            row.text);
+    }
+}
+
+// The statement is rolled back with its call, so the marker adds no second diagnostic to it.
+TEST(ExpressionEdit, AMarkerInASkippedStatementIsNotReportedAgain) {
+    const Parsed parsed = parse_checked("fn f() {\n    g(edit x) y\n}");
+    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
+    EXPECT_EQ(span_of(parsed.result.diagnostics.front()).begin, 23U);
+}
+
+TEST(ExpressionEdit, TheSpanOfAMarkedArgumentExcludesTheMarker) {
+    const ParsedExpression parsed = nex_test::parse_expression_text("f(edit xy)");
+    const nex::SyntaxTree& tree = tree_of(parsed.parsed);
+    const auto& call = std::get<nex::Call>(root_node(parsed).data);
+    ASSERT_EQ(tree.list(call.args).size(), 1U);
+    const nex::ExprNode& argument = tree.expr(tree.list(call.args).front().value);
+    EXPECT_EQ(argument.span.begin, 10U + 7U);
+    EXPECT_EQ(argument.span.end, 10U + 9U);
+}
+
+TEST(ExpressionEdit, EditIsAnOrdinaryNameWhereNoNameFollowsIt) {
+    const std::array shapes{
+        Shape{.expression = "f(edit)", .text = "(call f edit)"},
+        Shape{.expression = "f(edit, edit)", .text = "(call f edit edit)"},
+        Shape{.expression = "f(edit(x))", .text = "(call f (call edit x))"},
+        Shape{.expression = "f(edit (x))", .text = "(call f (call edit x))"},
+        Shape{.expression = "f(edit[0])", .text = "(call f (index edit [0]))"},
+        Shape{.expression = "f(edit.g)", .text = "(call f edit.g)"},
+        Shape{.expression = "f(edit + x)", .text = "(call f (+ edit x))"},
+        Shape{.expression = "edit(x)", .text = "(call edit x)"},
+        Shape{.expression = "[edit]", .text = "(array edit)"},
+    };
+    expect_shapes(shapes);
+}
+
+TEST(ExpressionEdit, AMarkerIsOnlyAtTheStartOfACallArgument) {
+    for (const std::string_view expression : {"f(edit 1)", "(edit x)", "[edit x]", "f(a edit x)"}) {
+        SCOPED_TRACE(std::string{expression});
+        const ParsedExpression parsed = nex_test::parse_expression_text(expression);
+        ASSERT_EQ(parsed.parsed.result.diagnostics.size(), 1U);
+        EXPECT_EQ(parsed.parsed.result.diagnostics.front().code, nex::kUnexpectedToken);
+    }
+}
+
 struct NotAConstant {
     std::string_view source;
     std::string_view needle;

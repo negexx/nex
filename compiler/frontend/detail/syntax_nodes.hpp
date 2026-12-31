@@ -93,14 +93,19 @@ struct Binary {
     ExprId rhs;
 };
 
-// The arguments of a call: expressions, which are IDs. A kind of its own although another kind of
-// list also holds ExprId: the tags differ, so the handles do (see tree_storage.hpp).
+// [ "edit" ] expr. edit says that the contextual word was written (ADR 0054); the span of the
+// expression excludes it.
+struct CallArg {
+    ExprId value;
+    bool edit{};
+};
+
 struct CallArgTag;
-using ExprIdCodec = IdCodec<ExprId>;
-using CallArgKind = ListKind<CallArgTag, ExprIdCodec>;
+using CallArgCodec = IdCodec<CallArg>;
+using CallArgKind = ListKind<CallArgTag, CallArgCodec>;
 using CallArgListId = ListId<CallArgKind>;
 
-// callee "(" [ expr { "," expr } [ "," ] ] ")". No arguments is an empty list.
+// callee "(" [ arg { "," arg } [ "," ] ] ")". No arguments is an empty list.
 struct Call {
     ExprId callee;
     CallArgListId args;

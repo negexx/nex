@@ -449,7 +449,7 @@ void Lowerer::expression(const ExprFrame& frame, const Call& call) {
     }
     const std::optional<Target>& target = tables().targets[frame.expr.index];
     if (target && target->kind == TargetKind::conversion) {
-        finish_conversion(frame, tree().list(call.args).front());
+        finish_conversion(frame, tree().list(call.args).front().value);
     } else if (builds_case(frame.expr, without_parentheses(tree(), call.callee))) {
         finish_case(frame, call);
     } else {
@@ -480,13 +480,13 @@ void Lowerer::start_call(const ExprFrame& frame, const Call& call) {
     const ExprFrame again{.expr = frame.expr, .site = frame.site, .step = 1};
     if (target && target->kind == TargetKind::conversion) {
         state_.work.emplace_back(again);
-        state_.work.emplace_back(ExprFrame{.expr = arguments.front(), .site = Site::read});
+        state_.work.emplace_back(ExprFrame{.expr = arguments.front().value, .site = Site::read});
         return;
     }
     if (builds_case(frame.expr, callee)) {
         state_.work.emplace_back(again);
-        for (const ExprId argument : arguments | std::views::reverse) {
-            state_.work.emplace_back(ExprFrame{.expr = argument, .site = Site::transfer});
+        for (const CallArg argument : arguments | std::views::reverse) {
+            state_.work.emplace_back(ExprFrame{.expr = argument.value, .site = Site::transfer});
         }
         return;
     }
@@ -496,7 +496,7 @@ void Lowerer::start_call(const ExprFrame& frame, const Call& call) {
     state_.work.emplace_back(again);
     for (std::size_t index = arguments.size(); index-- > 0;) {
         state_.work.emplace_back(
-            ExprFrame{.expr = arguments[index], .site = site_of(param_at(modes, index))});
+            ExprFrame{.expr = arguments[index].value, .site = site_of(param_at(modes, index))});
     }
     const Site site = site_of(receiver_of(modes));
     if (from.base) {

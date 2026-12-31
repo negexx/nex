@@ -1206,8 +1206,8 @@ void ResultReader::read_expression(ExprId expr) {
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
         then(call->callee);
-        for (const ExprId argument : syntax.list(call->args)) {
-            then(argument);
+        for (const CallArg argument : syntax.list(call->args)) {
+            then(argument.value);
         }
     } else if (const auto* index = std::get_if<Index>(&data)) {
         then(index->base);
