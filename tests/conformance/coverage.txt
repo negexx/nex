@@ -128,6 +128,8 @@ rule.origin-needs-from Two parameters that hold data need from
 rule.origin-struct-needs-from No origin is inferred from a struct parameter, so borrowing from one needs from
 rule.origin-type-parameter from may name a parameter that holds a type parameter by value, and it is never inferred
 rule.partial-moves A field moves out of a struct that the function owns; a nested field, a field of a temporary, of an element or of what is lent, and a payload that is not Copy, do not
+rule.replace replace takes the value out of a mutable place and leaves another, and drops nothing
+rule.replace-rejected replace without its marker, of a place that cannot change, is moved or is viewed, or of a view, is rejected
 rule.private-import A name that a module imports without pub is private to that module
 rule.private-items A private item of another module cannot be used
 rule.propagation-operator ? needs a fallible enclosing function

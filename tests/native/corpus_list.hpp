@@ -572,6 +572,33 @@ using ir::eval::vec;
                    {"partial_move_out_of_struct.split", "released 1 provider 0 size 1 align 1"})};
 }
 
+// ----- replace (ADR 0036, ADR 0055): nothing is dropped by the call -----
+
+[[nodiscard]] inline std::vector<Case> replace_places() {
+    constexpr std::string_view kLook{"replace_places.look"};
+    const auto two = [] { return std::vector{file(1, "a"), file(2, "b")}; };
+    const auto three = [] { return std::vector{file(1, "a"), file(2, "b"), file(3, "c")}; };
+    return {run_of("a local", two, "nothing",
+                   {"replace_places.local", kLook, "cleaned 1 a", "cleaned 2 b"}),
+            run_of("an edit parameter",
+                   [] { return std::vector{lent(file(1, "a")), file(2, "b")}; }, "file 1 a",
+                   {"replace_places.parameter"}, {"file 2 b"}),
+            run_of("a field", three, "nothing",
+                   {"replace_places.field", kLook, "cleaned 1 a", "cleaned 2 b", "cleaned 3 c"}),
+            run_of("an element", three, "nothing",
+                   {"replace_places.element", "cleaned 2 b", kLook, "cleaned 3 c", "cleaned 1 a"}),
+            run_of("an Option", [] { return std::vector{lent(chosen(0, {file(1, "a")}))}; },
+                   "case 0(file 1 a)", {"replace_places.slot"}, {"case 1"}),
+            run_of("self", two, "nothing",
+                   {"replace_places.receiver", "replace_places.Holder.swap", kLook, "cleaned 1 a",
+                    "cleaned 2 b"})};
+}
+
+[[nodiscard]] inline std::vector<Case> replace_own_function() {
+    return {run_of("its own meaning", [] { return std::vector<ir::eval::Value>{}; }, "5",
+                   {"replace_own_function.f", "replace_own_function.replace"})};
+}
+
 [[nodiscard]] inline std::vector<Case> inspect_save_length() {
     constexpr std::string_view kPayload{"inspect_save_length.payload"};
     constexpr std::string_view kInspect{"inspect_save_length.inspect"};
@@ -968,6 +995,9 @@ inline constexpr std::array kPrograms{
     built("pass/payload_export.nex", payload_export),
     built("pass/opaque_type_alias.nex", opaque_type_alias),
     out_of_scope("pass/pub_import_reexport", kNotLowered),
+    out_of_scope("pass/replace_generic.nex", kNotLowered),
+    built("pass/replace_own_function.nex", corpus::replace_own_function),
+    built("pass/replace_places.nex", corpus::replace_places),
     built("pass/row5_push_fails_midway.nex", corpus::row5_push_fails_midway),
     built("pass/row6_reserve_beyond_capacity.nex", corpus::row6_reserve_beyond_capacity),
     out_of_scope("pass/row7_generic_body_change/rev1", kNotLowered),

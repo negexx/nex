@@ -32,6 +32,14 @@ using flow::TempId;
     return {.code = code, .at = at, .message = std::move(message), .related = {}};
 }
 
+// The same, of a move out of a place that `replace` could take the value out of.
+[[nodiscard]] Violation violation(DiagnosticCode code, const flow::Read& read, Span at,
+                                  std::string message) {
+    Violation made = violation(code, at, std::move(message));
+    made.replaceable = &read;
+    return made;
+}
+
 }  // namespace
 
 MoveRules::MoveRules(const flow::Graph& graph, FieldMoves fields)
@@ -88,7 +96,7 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
     if (!read.place.projections.empty()) {
         switch (read.place.projections.back().kind) {
             case ProjectionKind::element:
-                return violation(kMoveOfBorrowed, at,
+                return violation(kMoveOfBorrowed, read, at,
                                  "an element cannot be moved out of its array or Vec");
             case ProjectionKind::field:
             case ProjectionKind::open_field:
@@ -96,10 +104,11 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
                     if (!has_drop_block(moved->local)) {
                         return std::nullopt;
                     }
-                    return violation(kPartialMove, at,
+                    return violation(kPartialMove, read, at,
                                      "a field cannot be moved out of a struct with a `drop` block");
                 }
-                return violation(kPartialMove, at, "a field cannot be moved out of its value");
+                return violation(kPartialMove, read, at,
+                                 "a field cannot be moved out of its value");
             case ProjectionKind::payload:
                 break;
         }
@@ -117,11 +126,11 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
     if (is_lent(root)) {
         const flow::Local& local = graph_.get().locals[std::get<LocalId>(root).index];
         return violation(
-            kMoveOfBorrowed, at,
+            kMoveOfBorrowed, read, at,
             std::format("`{}` is lent to this function, so it cannot be moved", local.name));
     }
     if (is_loan(root)) {
-        return violation(code_of_loan(root), at,
+        return violation(code_of_loan(root), read, at,
                          "a borrowed value cannot be moved out of its place");
     }
     return std::nullopt;

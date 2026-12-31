@@ -1037,6 +1037,237 @@ TEST(LowerCleanup, AMovedFieldWithNothingToCleanIsNotDroppedWithItsValue) {
     EXPECT_EQ(run(made, {number(2)}), (Events{"+a", "~a", "= case 0"}));
 }
 
+// ----- replace (ADR 0036, ADR 0055) -----
+
+// Each value is cleaned where its owner ends, and nothing is cleaned by the call: "touch" stands
+// before each cleanup of what the call took out or put in.
+TEST(LowerCleanup, ReplaceCleansNothingInTheCall) {
+    const Made local = lowered("fn f() throws(IoError) {\n"
+                               "    var x = open(\"a\")?\n"
+                               "    let n = open(\"b\")?\n"
+                               "    touch(x)\n"
+                               "    let old = replace(edit x, n)\n"
+                               "    touch(x)\n"
+                               "}\n");
+    EXPECT_EQ(run(local), (Events{"+a", "+b", "touch", "touch", "~a", "~b", "= case 0"}));
+    const Made parameter =
+        lowered("fn swap(edit slot: File, take fresh: File) -> File throws(IoError) {\n"
+                "    return replace(edit slot, fresh)\n"
+                "}\n"
+                "fn f() throws(IoError) {\n"
+                "    var x = open(\"a\")?\n"
+                "    let old = swap(edit x, open(\"b\")?)?\n"
+                "    touch(x)\n"
+                "}\n");
+    EXPECT_EQ(run(parameter), (Events{"+a", "+b", "swap", "touch", "~a", "~b", "= case 0"}));
+    const Made field = lowered("fn f() throws(IoError) {\n"
+                               "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                               "    let old = replace(edit t.x, open(\"n\")?)\n"
+                               "    touch(t.x)\n"
+                               "}\n");
+    EXPECT_EQ(run(field), (Events{"+x", "+y", "+n", "touch", "~x", "~y", "~n", "= case 0"}));
+    const Made element = lowered("fn f() throws(IoError) {\n"
+                                 "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
+                                 "    let old = replace(edit v[1], open(\"n\")?)\n"
+                                 "    touch(v[1])\n"
+                                 "}\n");
+    EXPECT_EQ(run(element), (Events{"+a", "+b", "+n", "touch", "~b", "~n", "~a", "= case 0"}));
+    const Made slot = lowered("fn f() throws(IoError) {\n"
+                              "    var o: Option<File> = .some(open(\"a\")?)\n"
+                              "    let old = replace(edit o, .none)\n"
+                              "    keep(open(\"m\")?)\n"
+                              "}\n");
+    EXPECT_EQ(run(slot), (Events{"+a", "+m", "keep", "~m", "~a", "= case 0"}));
+}
+
+// What is discarded is cleaned at the end of its statement, and a store of the result to the place
+// cleans what the call has just put there.
+TEST(LowerCleanup, TheResultOfReplaceIsATemporaryOfItsOwn) {
+    const Made discarded = lowered("fn f() throws(IoError) {\n"
+                                   "    var x = open(\"a\")?\n"
+                                   "    _ = replace(edit x, open(\"b\")?)\n"
+                                   "    touch(x)\n"
+                                   "}\n");
+    EXPECT_EQ(run(discarded), (Events{"+a", "+b", "~a", "touch", "~b", "= case 0"}));
+    const Made stored = lowered("fn f() throws(IoError) {\n"
+                                "    var x = open(\"a\")?\n"
+                                "    x = replace(edit x, open(\"b\")?)\n"
+                                "    touch(x)\n"
+                                "}\n");
+    EXPECT_EQ(run(stored), (Events{"+a", "+b", "~b", "touch", "~a", "= case 0"}));
+}
+
+TEST(LowerCleanup, AFailingSecondArgumentOfReplaceLeavesThePlaceAsItWas) {
+    const Made made = lowered("fn swap(edit slot: File) throws(IoError) {\n"
+                              "    _ = replace(edit slot, open(\"b\")?)\n"
+                              "}\n"
+                              "fn f() throws(IoError) {\n"
+                              "    var x = open(\"a\")?\n"
+                              "    swap(edit x)?\n"
+                              "}\n");
+    EXPECT_EQ(run(made, {}, failing_open(1)), (Events{"+a", "swap", "~a", "= case 1"}));
+}
+
+TEST(LowerCleanup, ReplaceChecksItsIndexBeforeTheSecondArgument) {
+    const Made made = lowered("fn f(i: usize) throws(IoError) {\n"
+                              "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
+                              "    _ = replace(edit v[i], open(\"n\")?)\n"
+                              "}\n");
+    const Events events = run(made, {number(2)});
+    ASSERT_EQ(events.size(), 3U) << ::testing::PrintToString(events);
+    EXPECT_TRUE(events.back().starts_with("trap index")) << events.back();
+}
+
+TEST(LowerCleanup, ReplaceTakesSelfAndAFieldOfSelf) {
+    const Made made =
+        lowered("struct Holder { file: File\n"
+                "    edit fn swap(take fresh: File) -> File => replace(edit self.file, fresh)\n"
+                "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, fresh)\n"
+                "}\n"
+                "fn f() throws(IoError) {\n"
+                "    var h = Holder { file: open(\"a\")? }\n"
+                "    let old = h.swap(open(\"b\")?)\n"
+                "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+                "    touch(h.file)\n"
+                "}\n");
+    EXPECT_EQ(run(made),
+              (Events{"+a", "+b", "swap", "+c", "reset", "touch", "~b", "~a", "~c", "= case 0"}));
+}
+
+// The other field is moved or perhaps moved, and the old value is perhaps moved on: each value is
+// still cleaned once.
+TEST(LowerCleanup, ReplaceBesideAMovedField) {
+    const Made made = lowered("fn f(how: u8) throws(IoError) {\n"
+                              "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                              "    if how == 1 { keep(t.y) }\n"
+                              "    let old = replace(edit t.x, open(\"n\")?)\n"
+                              "    if how == 2 { keep(old) }\n"
+                              "}\n");
+    EXPECT_EQ(run(made, {number(0)}), (Events{"+x", "+y", "+n", "~x", "~y", "~n", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}),
+              (Events{"+x", "+y", "keep", "~y", "+n", "~x", "~n", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2)}),
+              (Events{"+x", "+y", "+n", "keep", "~x", "~y", "~n", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}, failing_open(2)),
+              (Events{"+x", "+y", "keep", "~y", "~x", "= case 1"}));
+}
+
+// A scalar, and a constant as the second argument. The assertions are the check.
+TEST(LowerCleanup, ReplaceOfACopyValue) {
+    const Made made = lowered("const pair: [u8; 2] = [3, 4]\n"
+                              "fn swap(edit a: u8, take b: u8) -> u8 => replace(edit a, b)\n"
+                              "fn f() {\n"
+                              "    var a: u8 = 1\n"
+                              "    let old = swap(edit a, 2)\n"
+                              "    assert(old == 1 && a == 2)\n"
+                              "    let same = replace(edit a, a + 1)\n"
+                              "    assert(same == 2 && a == 3)\n"
+                              "    let kept = replace(edit a, a)\n"
+                              "    assert(kept == 3 && a == 3)\n"
+                              "    var b: [u8; 2] = [1, 2]\n"
+                              "    let was = replace(edit b, pair)\n"
+                              "    assert(was[0] == 1 && was[1] == 2 && b[0] == 3 && b[1] == 4)\n"
+                              "}\n");
+    EXPECT_EQ(run(made), (Events{"swap"}));
+}
+
+// The call inside the second argument of another, in a loop, and on one branch of two.
+TEST(LowerCleanup, ReplaceNestedRepeatedAndOnABranch) {
+    const Made nested = lowered("fn f() throws(IoError) {\n"
+                                "    var x = open(\"x\")?\n"
+                                "    var y = open(\"y\")?\n"
+                                "    let old = replace(edit x, replace(edit y, open(\"n\")?))\n"
+                                "    touch(x)\n"
+                                "}\n");
+    EXPECT_EQ(run(nested), (Events{"+x", "+y", "+n", "touch", "~x", "~n", "~y", "= case 0"}));
+    const Made looped = lowered("fn f(n: u8) throws(IoError) {\n"
+                                "    var x = open(\"x\")?\n"
+                                "    for _ in 0..n {\n"
+                                "        _ = replace(edit x, open(\"n\")?)\n"
+                                "        touch(x)\n"
+                                "    }\n"
+                                "}\n");
+    EXPECT_EQ(run(looped, {number(2)}),
+              (Events{"+x", "+n", "~x", "touch", "+n", "~n", "touch", "~n", "= case 0"}));
+    const Made branched = lowered("fn f(how: u8) throws(IoError) {\n"
+                                  "    var x = open(\"x\")?\n"
+                                  "    let n = open(\"n\")?\n"
+                                  "    if how == 1 { _ = replace(edit x, n) }\n"
+                                  "    touch(x)\n"
+                                  "    if how == 2 { keep(x) }\n"
+                                  "}\n");
+    EXPECT_EQ(run(branched, {number(0)}), (Events{"+x", "+n", "touch", "~n", "~x", "= case 0"}));
+    EXPECT_EQ(run(branched, {number(1)}), (Events{"+x", "+n", "~x", "touch", "~n", "= case 0"}));
+    EXPECT_EQ(run(branched, {number(2)}),
+              (Events{"+x", "+n", "touch", "keep", "~x", "~n", "= case 0"}));
+}
+
+TEST(LowerCleanup, AnArmThatLeavesInTheSecondArgumentOfReplaceLeavesThePlace) {
+    const Made made = lowered("fn f(pick: Option<u8>) throws(IoError) {\n"
+                              "    var x = open(\"x\")?\n"
+                              "    let old = replace(edit x, match pick {\n"
+                              "        .some(_) => open(\"n\")?,\n"
+                              "        .none => { return },\n"
+                              "    })\n"
+                              "    touch(x)\n"
+                              "}\n");
+    EXPECT_EQ(run(made, {reference_to(store(chosen(kOptionNone)))}),
+              (Events{"+x", "~x", "= case 0"}));
+    EXPECT_EQ(run(made, {reference_to(store(chosen(kOptionSome, {number(1)})))}),
+              (Events{"+x", "+n", "touch", "~x", "~n", "= case 0"}));
+}
+
+TEST(LowerCleanup, ReplaceReachesAnElementThroughAViewMut) {
+    const Made made = lowered("fn swap(edit w: ViewMut<File>, take n: File) -> File {\n"
+                              "    return replace(edit w[0], n)\n"
+                              "}\n"
+                              "fn f() throws(IoError) {\n"
+                              "    var v: [File; 1] = [open(\"a\")?]\n"
+                              "    let old = swap(v, open(\"n\")?)\n"
+                              "    touch(v[0])\n"
+                              "}\n");
+    EXPECT_EQ(run(made), (Events{"+a", "+n", "swap", "touch", "~a", "~n", "= case 0"}));
+}
+
+// A block of the heap is released once, where its owner ends and not in the call.
+TEST(LowerCleanup, ReplaceReleasesNoBlock) {
+    const Made made = lowered("fn mark() { }\n"
+                              "fn f() throws(AllocError) {\n"
+                              "    var v: Vec<u8> = Vec.new()\n"
+                              "    v.push(1)?\n"
+                              "    var n: Vec<u8> = Vec.new()\n"
+                              "    n.push(2)?\n"
+                              "    let old = replace(edit v, n)\n"
+                              "    mark()\n"
+                              "    assert(old[0] == 1 && v[0] == 2)\n"
+                              "}\n");
+    EXPECT_EQ(run(made), (Events{"allocated", "allocated", "mark", "released", "~Vec", "released",
+                                 "~Vec", "= case 0"}));
+}
+
+// A void value has nothing to move, but the second argument still runs.
+TEST(LowerCleanup, ReplaceOfVoidRunsItsSecondArgumentAndMovesNothing) {
+    const Made made = lowered("struct S { v: void }\n"
+                              "fn mark() { }\n"
+                              "fn last() { }\n"
+                              "fn param(edit a: void, take b: void) { _ = replace(edit a, b) }\n"
+                              "fn field(edit s: S) { replace(edit s.v, mark()) }\n"
+                              "fn f() {\n"
+                              "    var a: void = mark()\n"
+                              "    let old = replace(edit a, last())\n"
+                              "    param(edit a, mark())\n"
+                              "    var s = S { v: mark() }\n"
+                              "    field(edit s)\n"
+                              "}\n");
+    EXPECT_EQ(run(made), (Events{"mark", "last", "mark", "param", "mark", "field", "mark"}));
+}
+
+TEST(LowerCleanup, AProgramsOwnReplaceIsAnOrdinaryCall) {
+    const Made made = lowered("fn replace(a: u8, b: u8) -> u8 => a - b\n"
+                              "fn f() { assert(replace(9, 4) == 5) }\n");
+    EXPECT_EQ(run(made), (Events{"replace"}));
+}
+
 // ----- What is not lowered -----
 
 // Each use of such a constant is a value of its own, also where the constant owns nothing.

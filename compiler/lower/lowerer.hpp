@@ -64,6 +64,8 @@ using Scalar = std::variant<ir::Integer, bool, std::string>;
 
 // Whether the callee is the built-in assert, which is a check in the IR and not a call.
 [[nodiscard]] bool is_assert(const flow::Callee& callee) noexcept;
+// Whether the callee is the replace of the prelude, which is two moves in the IR.
+[[nodiscard]] bool is_replace(const flow::Callee& callee) noexcept;
 // The built-in of the IR that the callee is; none for a function of the package and for a built-in
 // that has no IR yet.
 [[nodiscard]] std::optional<ir::Builtin> builtin_of(const flow::Callee& callee) noexcept;
@@ -253,6 +255,7 @@ private:
     // ----- Built-ins (builtins.cpp) -----
 
     void builtin(const flow::CallInstr& call, Point point);
+    void replace(const flow::CallInstr& call, Point point);
     // The slot that the built-in takes the argument at this place from, the receiver being the
     // first: the value, a reference to it or a view of it.
     [[nodiscard]] ir::SlotId builtin_argument(ir::Builtin builtin, std::size_t at,

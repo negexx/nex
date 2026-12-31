@@ -1,0 +1,50 @@
+//! expect: ok
+//! covers: rule.replace
+// ADR 0036, ADR 0055: replace takes the value out of a mutable place and leaves another. Nothing is
+// dropped by the call.
+
+import std.fs.{File}
+
+struct Pair {
+    first: File,
+    second: File,
+}
+
+struct Holder {
+    file: File,
+    edit fn swap(take fresh: File) -> File => replace(edit self.file, fresh)
+}
+
+fn look(file: File) { }
+
+fn local(take a: File, take b: File) {
+    var held = a
+    let old = replace(edit held, b)
+    look(held)
+}
+
+fn parameter(edit slot: File, take fresh: File) -> File {
+    return replace(edit slot, fresh)
+}
+
+fn field(take a: File, take b: File, take c: File) {
+    var pair = Pair { first: a, second: b }
+    let old = replace(edit pair.first, c)
+    look(pair.first)
+}
+
+fn element(take a: File, take b: File, take c: File) {
+    var files: [File; 2] = [a, b]
+    _ = replace(edit files[1], c)
+    look(files[1])
+}
+
+fn slot(edit held: Option<File>) -> Option<File> {
+    return replace(edit held, .none)
+}
+
+fn receiver(take a: File, take b: File) {
+    var holder = Holder { file: a }
+    let old = holder.swap(b)
+    look(holder.file)
+}

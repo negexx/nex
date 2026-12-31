@@ -1,0 +1,16 @@
+//! expect: NX0501 line 14
+//! covers: rule.replace-rejected
+// ADR 0055, question 4: the value left in a local is a result to handle.
+
+enum E {
+    bad,
+}
+
+fn make() -> u8 throws(E) {
+    return 1
+}
+
+fn f() throws(E) {
+    var held = make()
+    _ = replace(edit held, make())
+}

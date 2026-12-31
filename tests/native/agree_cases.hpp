@@ -1920,6 +1920,228 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                       "trap assertion at main.nex:21:5-21:21")}}};
 }
 
+// Of LowerCleanup, replace (ADR 0036, ADR 0055).
+[[nodiscard]] inline std::vector<FileProgram> replace_programs() {
+    const auto done = [](std::string_view name, Arguments arguments,
+                         const std::vector<std::string_view>& words) {
+        return file_run(name, std::move(arguments), words, kDone);
+    };
+    const auto nothing = [] { return given({}); };
+    const auto how = [](std::uint64_t value) { return given({number(value)}); };
+    const auto option = [](bool some) -> Arguments {
+        return [some] { return std::vector{lent(some ? chosen(0, {number(1)}) : chosen(1))}; };
+    };
+    return {
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    let n = open(\"b\")?\n"
+                    "    touch(x)\n"
+                    "    let old = replace(edit x, n)\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a local", nothing(), {"+0 a", "+1 b", "touch", "touch", "~0 a", "~1 b"})}},
+        {.program = "fn swap(edit slot: File, take fresh: File) -> File throws(IoError) {\n"
+                    "    return replace(edit slot, fresh)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    let old = swap(edit x, open(\"b\")?)?\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("an edit parameter", nothing(),
+                       {"+0 a", "+1 b", "swap", "touch", "~0 a", "~1 b"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "    let old = replace(edit t.x, open(\"n\")?)\n"
+                    "    touch(t.x)\n"
+                    "}\n",
+         .runs = {done("a field", nothing(),
+                       {"+0 x", "+1 y", "+2 n", "touch", "~0 x", "~1 y", "~2 n"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
+                    "    let old = replace(edit v[1], open(\"n\")?)\n"
+                    "    touch(v[1])\n"
+                    "}\n",
+         .runs = {done("an element", nothing(),
+                       {"+0 a", "+1 b", "+2 n", "touch", "~1 b", "~2 n", "~0 a"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var o: Option<File> = .some(open(\"a\")?)\n"
+                    "    let old = replace(edit o, .none)\n"
+                    "    keep(open(\"m\")?)\n"
+                    "}\n",
+         .runs = {done("an Option", nothing(), {"+0 a", "+1 m", "keep", "~1 m", "~0 a"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    _ = replace(edit x, open(\"b\")?)\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a discarded result", nothing(),
+                       {"+0 a", "+1 b", "~0 a", "touch", "~1 b"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    x = replace(edit x, open(\"b\")?)\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a result stored to its place", nothing(),
+                       {"+0 a", "+1 b", "~1 b", "touch", "~0 a"})}},
+        {.program = "fn swap(edit slot: File) throws(IoError) {\n"
+                    "    _ = replace(edit slot, open(\"b\")?)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    swap(edit x)?\n"
+                    "}\n",
+         .runs = {failing_opens({1}, file_run("a second argument that fails", nothing(),
+                                              {"+0 a", "swap", "-", "~0 a"}, kIoError))}},
+        {.program = "fn f(i: usize) throws(IoError) {\n"
+                    "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
+                    "    _ = replace(edit v[i], open(\"n\")?)\n"
+                    "}\n",
+         .runs = {file_run("an index out of range", how(2), {"+0 a", "+1 b"},
+                           "trap index at main.nex:14:22-14:26")}},
+        {.program = "struct Holder { file: File\n"
+                    "    edit fn swap(take fresh: File) -> File => replace(edit self.file, fresh)\n"
+                    "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, fresh)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var h = Holder { file: open(\"a\")? }\n"
+                    "    let old = h.swap(open(\"b\")?)\n"
+                    "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+                    "    touch(h.file)\n"
+                    "}\n",
+         .runs = {done("self", nothing(),
+                       {"+0 a", "+1 b", "Holder.swap", "+2 c", "Holder.reset", "touch", "~1 b",
+                        "~0 a", "~2 c"})}},
+        {.program = "fn f(how: u8) throws(IoError) {\n"
+                    "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "    if how == 1 { keep(t.y) }\n"
+                    "    let old = replace(edit t.x, open(\"n\")?)\n"
+                    "    if how == 2 { keep(old) }\n"
+                    "}\n",
+         .runs = {done("beside a held field", how(0),
+                       {"+0 x", "+1 y", "+2 n", "~0 x", "~1 y", "~2 n"}),
+                  done("beside a moved field", how(1),
+                       {"+0 x", "+1 y", "keep", "~1 y", "+2 n", "~0 x", "~2 n"}),
+                  done("an old value that moves on", how(2),
+                       {"+0 x", "+1 y", "+2 n", "keep", "~0 x", "~1 y", "~2 n"}),
+                  failing_opens({2}, file_run("a failure beside a moved field", how(1),
+                                              {"+0 x", "+1 y", "keep", "~1 y", "-", "~0 x"},
+                                              kIoError))}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    var y = open(\"y\")?\n"
+                    "    let old = replace(edit x, replace(edit y, open(\"n\")?))\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a call in the second argument", nothing(),
+                       {"+0 x", "+1 y", "+2 n", "touch", "~0 x", "~2 n", "~1 y"})}},
+        {.program = "fn f(n: u8) throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    for _ in 0..n {\n"
+                    "        _ = replace(edit x, open(\"n\")?)\n"
+                    "        touch(x)\n"
+                    "    }\n"
+                    "}\n",
+         .runs = {done("in a loop", how(2),
+                       {"+0 x", "+1 n", "~0 x", "touch", "+2 n", "~1 n", "touch", "~2 n"})}},
+        {.program = "fn f(how: u8) throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    let n = open(\"n\")?\n"
+                    "    if how == 1 { _ = replace(edit x, n) }\n"
+                    "    touch(x)\n"
+                    "    if how == 2 { keep(x) }\n"
+                    "}\n",
+         .runs = {done("not on the branch", how(0), {"+0 x", "+1 n", "touch", "~1 n", "~0 x"}),
+                  done("on the branch", how(1), {"+0 x", "+1 n", "~0 x", "touch", "~1 n"}),
+                  done("a place that moves later", how(2),
+                       {"+0 x", "+1 n", "touch", "keep", "~0 x", "~1 n"})}},
+        {.program = "fn f(pick: Option<u8>) throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    let old = replace(edit x, match pick {\n"
+                    "        .some(_) => open(\"n\")?,\n"
+                    "        .none => { return },\n"
+                    "    })\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {file_run("an arm that leaves", option(false), {"+0 x", "~0 x"}, kDone,
+                           {"case 1"}),
+                  file_run("an arm that gives", option(true),
+                           {"+0 x", "+1 n", "touch", "~0 x", "~1 n"}, kDone, {"case 0(1)"})}},
+        {.program = "fn swap(edit w: ViewMut<File>, take n: File) -> File {\n"
+                    "    return replace(edit w[0], n)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var v: [File; 1] = [open(\"a\")?]\n"
+                    "    let old = swap(v, open(\"n\")?)\n"
+                    "    touch(v[0])\n"
+                    "}\n",
+         .runs = {done("an element of a ViewMut", nothing(),
+                       {"+0 a", "+1 n", "swap", "touch", "~0 a", "~1 n"})}}};
+}
+
+// The blocks of two Vec, which are released where their owners end: old, then v.
+inline constexpr std::string_view kReplacedVec{"fn mark() { }\n"
+                                               "fn f() throws(AllocError) {\n"
+                                               "    var v: Vec<u8> = Vec.new()\n"
+                                               "    v.push(1)?\n"
+                                               "    var n: Vec<u8> = Vec.new()\n"
+                                               "    n.push(2)?\n"
+                                               "    let old = replace(edit v, n)\n"
+                                               "    mark()\n"
+                                               "    assert(old[0] == 1 && v[0] == 2)\n"
+                                               "}\n"};
+
+inline constexpr std::string_view kReplacedCopies{
+    "const pair: [u8; 2] = [3, 4]\n"
+    "fn swap(edit a: u8, take b: u8) -> u8 => replace(edit a, b)\n"
+    "fn f() {\n"
+    "    var a: u8 = 1\n"
+    "    let old = swap(edit a, 2)\n"
+    "    assert(old == 1 && a == 2)\n"
+    "    let same = replace(edit a, a + 1)\n"
+    "    assert(same == 2 && a == 3)\n"
+    "    let kept = replace(edit a, a)\n"
+    "    assert(kept == 3 && a == 3)\n"
+    "    var b: [u8; 2] = [1, 2]\n"
+    "    let was = replace(edit b, pair)\n"
+    "    assert(was[0] == 1 && was[1] == 2 && b[0] == 3 && b[1] == 4)\n"
+    "}\n"};
+
+inline constexpr std::string_view kOwnReplace{"fn replace(a: u8, b: u8) -> u8 => a - b\n"
+                                              "fn f() { assert(replace(9, 4) == 5) }\n"};
+
+inline constexpr std::string_view kReplacedVoid{
+    "struct S { v: void }\n"
+    "fn mark() { }\n"
+    "fn last() { }\n"
+    "fn param(edit a: void, take b: void) { _ = replace(edit a, b) }\n"
+    "fn field(edit s: S) { replace(edit s.v, mark()) }\n"
+    "fn f() {\n"
+    "    var a: void = mark()\n"
+    "    let old = replace(edit a, last())\n"
+    "    param(edit a, mark())\n"
+    "    var s = S { v: mark() }\n"
+    "    field(edit s)\n"
+    "}\n"};
+
+[[nodiscard]] inline std::vector<Case> replace_cases() {
+    std::vector<Case> all;
+    all.push_back(scalar_case("blocks of a Vec", kReplacedVec, "main.f", {}, kDone,
+                              {"called main.f", "allocated 0 provider 0 size 1 align 1",
+                               "allocated 1 provider 0 size 1 align 1", "called main.mark",
+                               "released 0 provider 0 size 1 align 1",
+                               "released 1 provider 0 size 1 align 1"}));
+    all.push_back(scalar_case("Copy values", kReplacedCopies, "main.f", {}, "nothing",
+                              {"called main.f", "called main.swap"}));
+    all.push_back(scalar_case("void values", kReplacedVoid, "main.f", {}, "nothing",
+                              {"called main.f", "called main.mark", "called main.last",
+                               "called main.mark", "called main.param", "called main.mark",
+                               "called main.field", "called main.mark"}));
+    all.push_back(scalar_case("a replace of the program", kOwnReplace, "main.f", {}, "nothing",
+                              {"called main.f", "called main.replace"}));
+    return all;
+}
+
 // ----- The programs that the comparison is tried on -----
 
 inline constexpr std::string_view kControl{"fn a(n: u8) -> u8 { return n }\n"

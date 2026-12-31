@@ -1,0 +1,8 @@
+//! expect: NX0602 line 7
+//! covers: rule.replace-rejected
+// ADR 0036: the value holds no view.
+
+fn f() {
+    var text: str = "a"
+    _ = replace(edit text, "b")
+}

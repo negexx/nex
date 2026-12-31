@@ -75,6 +75,9 @@ public:
         }
     }
 
+    // Whether what is stored at the place may be changed.
+    [[nodiscard]] bool may_change(const Place& place) const { return !storage(place); }
+
     [[nodiscard]] std::vector<Violation> run() {
         const std::vector<flow::Block>& blocks = graph_.get().blocks;
         for (std::size_t block = 0; block < blocks.size(); ++block) {
@@ -462,6 +465,23 @@ private:
 std::vector<Violation> check_mutability(const flow::Graph& graph, const Analysis& analysis,
                                         const GraphFacts& facts) {
     return Checker{graph, analysis, facts}.run();
+}
+
+void suggest_replace(const flow::Graph& graph, const Analysis& analysis, const GraphFacts& facts,
+                     ViewTypes views, std::vector<Violation>& found) {
+    std::optional<Checker> checker;  // made only where a move asks, as it reads the whole graph
+    for (Violation& violation : found) {
+        const flow::Read* read = violation.replaceable;
+        if (read == nullptr || views.holds_view(graph.temps[read->result.index].type)) {
+            continue;
+        }
+        if (!checker) {
+            checker.emplace(graph, analysis, facts);
+        }
+        if (checker->may_change(read->place)) {
+            violation.help = "`replace` takes the value out and leaves another in its place";
+        }
+    }
 }
 
 }  // namespace nex::analysis::ownership::detail

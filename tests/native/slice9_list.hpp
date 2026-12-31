@@ -1906,6 +1906,31 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
     all.push_back(copied("LowerCleanup.AnErrorThatOwnsAFileIsWrappedByQuestionAndCleanedOnce",
                          "result_programs"));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
+    all.push_back(cleanup("ReplaceCleansNothingInTheCall", "replace_programs",
+                          {"a local", "an edit parameter", "a field", "an element", "an Option"}));
+    all.push_back(cleanup("TheResultOfReplaceIsATemporaryOfItsOwn", "replace_programs",
+                          {"a discarded result", "a result stored to its place"}));
+    all.push_back(cleanup("AFailingSecondArgumentOfReplaceLeavesThePlaceAsItWas",
+                          "replace_programs", {"a second argument that fails"}));
+    all.push_back(cleanup("ReplaceChecksItsIndexBeforeTheSecondArgument", "replace_programs",
+                          {"an index out of range"}));
+    all.push_back(cleanup("ReplaceTakesSelfAndAFieldOfSelf", "replace_programs", {"self"}));
+    all.push_back(cleanup("ReplaceBesideAMovedField", "replace_programs",
+                          {"beside a held field", "beside a moved field",
+                           "an old value that moves on", "a failure beside a moved field"}));
+    all.push_back(cleanup("ReplaceOfACopyValue", "replace_cases", {"Copy values"}));
+    all.push_back(cleanup("ReplaceNestedRepeatedAndOnABranch", "replace_programs",
+                          {"a call in the second argument", "in a loop", "not on the branch",
+                           "on the branch", "a place that moves later"}));
+    all.push_back(cleanup("AnArmThatLeavesInTheSecondArgumentOfReplaceLeavesThePlace",
+                          "replace_programs", {"an arm that leaves", "an arm that gives"}));
+    all.push_back(cleanup("ReplaceReachesAnElementThroughAViewMut", "replace_programs",
+                          {"an element of a ViewMut"}));
+    all.push_back(cleanup("ReplaceReleasesNoBlock", "replace_cases", {"blocks of a Vec"}));
+    all.push_back(cleanup("ReplaceOfVoidRunsItsSecondArgumentAndMovesNothing", "replace_cases",
+                          {"void values"}));
+    all.push_back(cleanup("AProgramsOwnReplaceIsAnOrdinaryCall", "replace_cases",
+                          {"a replace of the program"}));
     all.append_range(left_out("LowerCleanup", kNoRun, {"AMovedFieldOfAGenericStructIsNotLowered"}));
     return all;
 }

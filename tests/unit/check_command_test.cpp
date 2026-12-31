@@ -1808,6 +1808,8 @@ TEST(NativePath, EmptyPathIsAnEmptyPath) {
 
 // ----- replace (ADR 0036, ADR 0055) -----
 
+namespace {
+
 [[nodiscard]] std::vector<std::string> codes_of(std::string_view source) {
     std::vector<std::string> codes;
     for (const Found& found : found_in(check_source(source, true).out)) {
@@ -1815,6 +1817,8 @@ TEST(NativePath, EmptyPathIsAnEmptyPath) {
     }
     return codes;
 }
+
+}  // namespace
 
 TEST(CheckCommand, ReplaceAcceptsEveryMutablePlace) {
     for (const std::string_view source : {
@@ -1869,8 +1873,7 @@ TEST(CheckCommand, AProgramsOwnReplaceHidesThePreludeOne) {
               std::vector<std::string>{"NX0212"});
 }
 
-// Typed and checked, not lowered: nothing of it may reach the backend.
-TEST(CheckCommand, ReplaceIsNotLowered) {
+TEST(CheckCommand, ReplaceIsLoweredButNotInAGenericFunction) {
     const TempDirectory dir;
     const auto emitted = [&dir](std::string_view source) {
         write_bytes(dir.file("t.nex"), source);
@@ -1878,10 +1881,8 @@ TEST(CheckCommand, ReplaceIsNotLowered) {
     };
     const nex::CheckRun direct =
         emitted("fn f(edit a: u32) -> u32 { return replace(edit a, 1) }\n");
-    EXPECT_EQ(direct.status, 1);
-    EXPECT_TRUE(direct.err.starts_with("error[NX1001]: a call of replace is not lowered yet"))
-        << direct.err;
-    EXPECT_TRUE(direct.out.contains("fn t.f(%0) -> u32 (no body)")) << direct.out;
+    EXPECT_EQ(direct.status, 0) << direct.err;
+    EXPECT_EQ(direct.err, "");
 
     const nex::CheckRun generic =
         emitted("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, b) }\n"
@@ -1891,7 +1892,101 @@ TEST(CheckCommand, ReplaceIsNotLowered) {
         << generic.err;
     EXPECT_TRUE(generic.err.contains("error[NX1001]: a call of a generic function")) << generic.err;
 
-    // A constant has no place to lend and no call to evaluate.
-    EXPECT_FALSE(codes_of("const C: u32 = replace(edit 1, 2)\n").empty());
-    EXPECT_FALSE(codes_of("const A: u32 = 1\nconst C: u32 = replace(edit A, 2)\n").empty());
+    // An instance of a generic struct has no IR: a report, not a fault.
+    const nex::CheckRun instance =
+        emitted("struct Box<T> { item: T }\n"
+                "fn f(edit b: Box<u8>, take n: Box<u8>) { _ = replace(edit b, n) }\n");
+    EXPECT_EQ(instance.status, 1);
+    EXPECT_TRUE(instance.err.starts_with("error[NX1001]: a value of type Box<u8>")) << instance.err;
+}
+
+// A constant has no place to lend and no call to evaluate.
+TEST(CheckCommand, ReplaceIsNoConstant) {
+    EXPECT_EQ(codes_of("const C: u32 = replace(edit 1, 2)\n"), std::vector<std::string>{"NX0102"});
+    EXPECT_EQ(codes_of("const A: u32 = 1\nconst C: u32 = replace(edit A, 2)\n"),
+              std::vector<std::string>{"NX0701"});
+}
+
+TEST(CheckCommand, ReplaceAsksForItsMarkerInTheWordsOfTheRule) {
+    const std::string out = check_source("fn f(edit a: u32) { _ = replace(a, 1) }\n", true).out;
+    EXPECT_TRUE(out.contains("write `edit` before the place that `replace` changes")) << out;
+}
+
+TEST(CheckCommand, ReplaceKeepsTheRulesOfItsPlaceAndItsValues) {
+    struct Row {
+        std::string_view source;
+        std::vector<std::string> codes;
+    };
+
+    for (const Row& row : {
+             // A path that leaves by `?` is not counted (reference), here as anywhere.
+             Row{.source = "enum E { bad }\n"
+                           "fn r() -> u8 throws(E) { return 1 }\n"
+                           "fn use(o: Result<u8, E>) { }\n"
+                           "fn f() throws(E) {\n    var a = r()\n"
+                           "    _ = replace(edit a, .ok(r()?))\n    use(a)\n}\n",
+                 .codes = {}},
+             // The value that the call leaves in the place is a result to handle.
+             Row{.source = "enum E { bad }\n"
+                           "fn r() -> u8 throws(E) { return 1 }\n"
+                           "fn f() throws(E) {\n    var a = r()\n"
+                           "    _ = replace(edit a, .ok(r()?))\n}\n",
+                 .codes = {"NX0501"}},
+             Row{.source = "struct S { v: Vec<u8>, w: Vec<u8> }\n"
+                           "fn g(take v: Vec<u8>) { }\n"
+                           "fn f(take s: S, take b: Vec<u8>) {\n"
+                           "    g(s.v)\n    _ = replace(edit s.v, b) }\n",
+                 .codes = {"NX0203"}},
+             Row{.source = "fn peek(v: View<u8>) { }\n"
+                           "fn f(take a: Vec<u8>, take b: Vec<u8>) {\n"
+                           "    let v: View<u8> = a\n    _ = replace(edit a, b)\n    peek(v) }\n",
+                 .codes = {"NX0201"}},
+             Row{.source = "struct H { v: Vec<u8>\n"
+                           "    edit fn swap(take other: H) -> H => replace(edit self, other)\n}\n",
+                 .codes = {}},
+             Row{.source = "struct H { v: Vec<u8>\n"
+                           "    fn swap(take other: H) -> H => replace(edit self, other)\n}\n",
+                 .codes = {"NX0207"}},
+             // A `Copy` value is copied before the call, as for any `edit` and `take` pair.
+             Row{.source = "fn f(take n: u32) { _ = replace(edit n, n) }\n", .codes = {}},
+         }) {
+        EXPECT_EQ(codes_of(row.source), row.codes) << row.source;
+    }
+}
+
+// NX0210 and NX0211 name `replace` where the place may be changed (ADR 0055).
+TEST(CheckCommand, AMoveOutOfAMutablePlaceSuggestsReplace) {
+    struct Row {
+        std::string_view source;
+        std::string_view code;
+        bool hinted{};
+    };
+
+    constexpr std::string_view kHead{"struct S { v: Vec<u8> }\n"
+                                     "fn g(take v: Vec<u8>) { }\n"
+                                     "fn make() -> S { return S { v: Vec.new() } }\n"};
+    for (const Row& row : {
+             Row{.source = "fn f(edit v: Vec<Vec<u8>>) { g(v[0]) }\n",
+                 .code = "NX0211",
+                 .hinted = true},
+             Row{.source = "fn f(v: Vec<Vec<u8>>) { g(v[0]) }\n", .code = "NX0211"},
+             Row{.source = "fn f() { var v: [Vec<u8>; 1] = [Vec.new()]\n    g(v[0]) }\n",
+                 .code = "NX0211",
+                 .hinted = true},
+             Row{.source = "fn f() { let v: [Vec<u8>; 1] = [Vec.new()]\n    g(v[0]) }\n",
+                 .code = "NX0211"},
+             Row{.source = "fn f(edit s: S) { g(s.v) }\n", .code = "NX0210", .hinted = true},
+             Row{.source = "fn f(s: S) { g(s.v) }\n", .code = "NX0210"},
+             Row{.source = "fn f() { g(make().v) }\n", .code = "NX0210"},
+             Row{.source = "fn f(edit p: Vec<u8>) { g(p) }\n", .code = "NX0211", .hinted = true},
+             Row{.source = "fn f(p: Vec<u8>) { g(p) }\n", .code = "NX0211"},
+             // No `replace` of a view.
+             Row{.source = "fn f(edit w: ViewMut<u8>) -> ViewMut<u8> { return w }\n",
+                 .code = "NX0211"},
+         }) {
+        const std::string source = std::format("{}{}", kHead, row.source);
+        EXPECT_EQ(codes_of(source), std::vector<std::string>{std::string{row.code}}) << source;
+        const std::string out = check_source(source, true).out;
+        EXPECT_EQ(out.contains("`replace` takes the value out"), row.hinted) << out;
+    }
 }

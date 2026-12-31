@@ -234,11 +234,15 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3dccc2e7-4def-4fe9-bbc6-28b1bdbabd4e",
+      "evidence": "971/971 release, 87/87 native corpus and agree, format-check; reviewer: pass, its void-value crash fixed with a test."
     },
     {
       "id": "t4-6",
@@ -978,6 +982,29 @@
       "action": "done",
       "key": "t4-4",
       "note": "Check 130/130; implementer run 772/772 and format-check; reviewer: pass, minors carried to 4.5."
+    },
+    {
+      "at": "2026-12-31T21:43:22.387Z",
+      "action": "start",
+      "key": "t4-5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T22:09:48.611Z",
+      "key": "t4-5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T22:18:58.957Z",
+      "key": "t4-5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T22:20:26.324Z",
+      "action": "done",
+      "key": "t4-5",
+      "note": "971/971 release, 87/87 native corpus and agree, format-check; reviewer: pass, its void-value crash fixed with a test."
     }
   ],
   "challengeRequired": true,

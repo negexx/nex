@@ -1,0 +1,11 @@
+//! expect: NX0201 line 9
+//! covers: rule.replace-rejected
+// ADR 0036: replace needs exclusive access to the place.
+
+fn peek(bytes: View<u8>) { }
+
+fn f(take held: Vec<u8>, take fresh: Vec<u8>) {
+    let view: View<u8> = held
+    _ = replace(edit held, fresh)
+    peek(view)
+}

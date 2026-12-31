@@ -127,7 +127,7 @@ std::optional<std::string> Lowerer::outside_scope(const flow::Graph& graph,
              analysis::TypeKind::void_type)) {
         return "a call of expect.error for an error of void";
     }
-    if (is_assert(callee) || builtin) {
+    if (is_assert(callee) || is_replace(callee) || builtin) {
         return std::nullopt;
     }
     return std::format("a call of {}{}{}", callee.owner, callee.owner.empty() ? "" : ".",

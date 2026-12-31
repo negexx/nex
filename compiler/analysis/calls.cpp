@@ -558,11 +558,8 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
         check_markers(work, call, callee.modes, name);
         // The one call that must show what it changes (ADR 0054, row 9).
         if (callee.generic && callee.generic->get().replaces && !arguments.front().edit) {
-            const Context& context = context_;
-            const Span written = span_of(arguments.front().value);
-            report(kBadMarker, written,
-                   std::format("`replace` changes `{}`: write `edit` before it",
-                               spelling(context, written)));
+            report(kBadMarker, span_of(arguments.front().value),
+                   "write `edit` before the place that `replace` changes");
         }
     }
     if (counted && callee.generic) {
