@@ -15,6 +15,7 @@
 #include <format>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -2086,6 +2087,121 @@ inline constexpr std::string_view kChanges{
         of("pop of size zero", "main.last_gap",
            [two_gaps] { return std::vector{lent(two_gaps())}; }, "case 0([])",
            {"vec [[]] capacity 2 provider 0"})};
+}
+
+// ----- Each request for memory of a Vec fails in turn, with two providers -----
+
+inline constexpr std::string_view kProviders{
+    "fn assigned(mem: Allocator, other: Allocator) throws(AllocError) {\n"
+    "    var v: Vec<u8> = Vec.new_in(mem)\n"
+    "    v.push(1)?\n"
+    "    var w: Vec<u8> = Vec.new_in(other)\n"
+    "    w.push(2)?\n"
+    "    v = w\n"
+    "}\n"
+    "fn cloned(mem: Allocator, other: Allocator) throws(AllocError) {\n"
+    "    var v: Vec<u32> = Vec.new_in(mem)\n"
+    "    v.push(1)?\n"
+    "    let w = v.clone(other)?\n"
+    "    let x = w.clone(w.allocator())?\n"
+    "}\n"
+    "fn nested(mem: Allocator, other: Allocator) throws(AllocError) {\n"
+    "    var rows: Vec<Vec<u8>> = Vec.new_in(mem)\n"
+    "    var row: Vec<u8> = Vec.new_in(other)\n"
+    "    row.push(7)?\n"
+    "    rows.push(row)?\n"
+    "    var more: Vec<u8> = Vec.new_in(mem)\n"
+    "    more.push(8)?\n"
+    "    rows.insert(0, more)?\n"
+    "    _ = rows.remove(1)\n"
+    "}\n"
+    "fn build(mem: Allocator) -> Vec<u8> throws(AllocError) {\n"
+    "    var out: Vec<u8> = Vec.new_in(mem)\n"
+    "    out.push(1)?\n"
+    "    return out\n"
+    "}\n"
+    "fn early(mem: Allocator, other: Allocator) throws(AllocError) {\n"
+    "    let held = build(mem)?\n"
+    "    let more = build(other)?\n"
+    "    var all: Vec<u8> = Vec.new_in(mem)\n"
+    "    all.extend(held)?\n"
+    "    all.extend(more)?\n"
+    "    let last = all.pop()\n"
+    "}\n"};
+
+// Every block is made and released in the run. A run without failing is the first of each function,
+// and then one for each request that it makes.
+[[nodiscard]] inline std::vector<Case> vec_failure_cases() {
+    const auto run = [](std::string_view function, std::optional<std::uint32_t> failing,
+                        const std::vector<std::string_view>& events) {
+        const std::string_view short_name = function.substr(std::string_view{"main."}.size());
+        const std::string name = failing ? std::format("{}, request {} fails", short_name, *failing)
+                                         : std::string{short_name};
+        Case made = memory_case(
+            name, kProviders, function,
+            [] { return std::vector{lent(ir::eval::allocator(1)), lent(ir::eval::allocator(2))}; },
+            failing ? "case 1(case 0)" : kDone,
+            {.called = {short_name}, .storage = {"allocator 1", "allocator 2"}});
+        if (failing) {
+            made.script.failing_allocations = {*failing};
+        }
+        for (const std::string_view event : events) {
+            made.expected_events.emplace_back(event);
+        }
+        return made;
+    };
+    constexpr std::string_view kBuild{"called main.build"};
+    return {run("main.assigned", {},
+                {"allocated 0 provider 1 size 1 align 1", "allocated 1 provider 2 size 1 align 1",
+                 "released 0 provider 1 size 1 align 1", "released 1 provider 2 size 1 align 1"}),
+            run("main.assigned", 0, {}),
+            run("main.assigned", 1,
+                {"allocated 0 provider 1 size 1 align 1", "released 0 provider 1 size 1 align 1"}),
+            run("main.cloned", {},
+                {"allocated 0 provider 1 size 4 align 4", "allocated 1 provider 2 size 4 align 4",
+                 "allocated 2 provider 2 size 4 align 4", "released 2 provider 2 size 4 align 4",
+                 "released 1 provider 2 size 4 align 4", "released 0 provider 1 size 4 align 4"}),
+            run("main.cloned", 0, {}),
+            run("main.cloned", 1,
+                {"allocated 0 provider 1 size 4 align 4", "released 0 provider 1 size 4 align 4"}),
+            run("main.cloned", 2,
+                {"allocated 0 provider 1 size 4 align 4", "allocated 1 provider 2 size 4 align 4",
+                 "released 1 provider 2 size 4 align 4", "released 0 provider 1 size 4 align 4"}),
+            run("main.nested", {},
+                {"allocated 0 provider 2 size 1 align 1", "allocated 1 provider 1 size 32 align 8",
+                 "allocated 2 provider 1 size 1 align 1", "allocated 3 provider 1 size 64 align 8",
+                 "released 1 provider 1 size 32 align 8", "released 0 provider 2 size 1 align 1",
+                 "released 2 provider 1 size 1 align 1", "released 3 provider 1 size 64 align 8"}),
+            run("main.nested", 0, {}),
+            run("main.nested", 1,
+                {"allocated 0 provider 2 size 1 align 1", "released 0 provider 2 size 1 align 1"}),
+            run("main.nested", 2,
+                {"allocated 0 provider 2 size 1 align 1", "allocated 1 provider 1 size 32 align 8",
+                 "released 0 provider 2 size 1 align 1", "released 1 provider 1 size 32 align 8"}),
+            // The insert cleans up the value that it took.
+            run("main.nested", 3,
+                {"allocated 0 provider 2 size 1 align 1", "allocated 1 provider 1 size 32 align 8",
+                 "allocated 2 provider 1 size 1 align 1", "released 2 provider 1 size 1 align 1",
+                 "released 0 provider 2 size 1 align 1", "released 1 provider 1 size 32 align 8"}),
+            run("main.early", {},
+                {kBuild, "allocated 0 provider 1 size 1 align 1", kBuild,
+                 "allocated 1 provider 2 size 1 align 1", "allocated 2 provider 1 size 1 align 1",
+                 "allocated 3 provider 1 size 2 align 1", "released 2 provider 1 size 1 align 1",
+                 "released 3 provider 1 size 2 align 1", "released 1 provider 2 size 1 align 1",
+                 "released 0 provider 1 size 1 align 1"}),
+            run("main.early", 0, {kBuild}),
+            run("main.early", 1,
+                {kBuild, "allocated 0 provider 1 size 1 align 1", kBuild,
+                 "released 0 provider 1 size 1 align 1"}),
+            run("main.early", 2,
+                {kBuild, "allocated 0 provider 1 size 1 align 1", kBuild,
+                 "allocated 1 provider 2 size 1 align 1", "released 1 provider 2 size 1 align 1",
+                 "released 0 provider 1 size 1 align 1"}),
+            run("main.early", 3,
+                {kBuild, "allocated 0 provider 1 size 1 align 1", kBuild,
+                 "allocated 1 provider 2 size 1 align 1", "allocated 2 provider 1 size 1 align 1",
+                 "released 2 provider 1 size 1 align 1", "released 1 provider 2 size 1 align 1",
+                 "released 0 provider 1 size 1 align 1"})};
 }
 
 }  // namespace nex::native::cases

@@ -559,6 +559,7 @@ constexpr std::array kGroups{
     Group{.name = "change_programs",
           .count = 8,
           .cases = [] { return slice9::cases_of(slice9::change_programs()); }},
+    Group{.name = "vec_failure_cases", .count = 17, .cases = cases::vec_failure_cases},
     Group{.name = "push_programs",
           .count = 21,
           .cases = [] { return slice9::cases_of(slice9::push_programs()); }},
@@ -899,6 +900,29 @@ TEST_F(NativeAgree, FindsATestThatRunsAProgramAfterAll) {
     list.front() = {.test = "Lower.Runs", .native = {}, .why_not = slice9::kNoRun};
     EXPECT_EQ(faults_with(list, kTwoTests),
               Strings{"Lower.Runs is listed wrongly as one that runs no program"});
+}
+
+// ----- NativeAgree: what the failure cases expect -----
+
+// The events of that kind without the word, in the order of the blocks.
+[[nodiscard]] Strings blocks_of(const Events& events, std::string_view kind) {
+    Strings blocks;
+    for (const std::string& event : events) {
+        if (event.starts_with(kind)) {
+            blocks.push_back(event.substr(kind.size()));
+        }
+    }
+    std::ranges::sort(blocks);
+    return blocks;
+}
+
+// The cases are compared with these events, so each block of each run is released once, by its
+// provider and with its size and alignment. A release that does not match ends a native run.
+TEST_F(NativeAgree, EveryBlockOfAFailureCaseIsReleasedOnce) {
+    for (const Case& of : cases::vec_failure_cases()) {
+        const Strings made = blocks_of(of.expected_events, "allocated ");
+        EXPECT_EQ(blocks_of(of.expected_events, "released "), made) << of.name;
+    }
 }
 
 // ----- NativeAgree: the comparison finds what is wrong -----
