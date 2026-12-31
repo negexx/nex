@@ -611,7 +611,7 @@ void Needs::step_call(Walk& walk, const Call& call) {
         ++walk.frames.back().step;
         const std::vector<FormId> wanted = parameters(walk.forms.back(), arguments.size());
         for (std::size_t at = arguments.size(); at > 0; --at) {
-            push(walk, arguments[at - 1].value, at <= wanted.size() ? wanted[at - 1] : 0);
+            push(walk, arguments[at - 1].value(), at <= wanted.size() ? wanted[at - 1] : 0);
         }
         return;
     }

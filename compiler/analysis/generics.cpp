@@ -73,7 +73,7 @@ void Walker::generic_shape(Shape& shape, const GenericSignature& signature, name
     shape.wraps = signature.wraps;
     for (const std::vector<std::uint32_t>& group : signature.groups) {
         for (const std::uint32_t position : group) {
-            shape.parts.push_back(ExprRef{.module = module, .expr = arguments[position].value});
+            shape.parts.push_back(ExprRef{.module = module, .expr = arguments[position].value()});
         }
         shape.groups.push_back(shape.parts.size());
     }
@@ -88,7 +88,7 @@ void Walker::begin_generic_call(const ExprWork& work, std::span<const CallArg> a
     std::vector<ExprId> generic;
     for (std::uint32_t at = 0; at < arguments.size(); ++at) {
         if (signature.generic[at]) {
-            generic.push_back(arguments[at].value);
+            generic.push_back(arguments[at].value());
         }
     }
     calls_.push_back(callee);
@@ -112,12 +112,12 @@ void Walker::arrange_generic_call(const ExprWork& work, std::span<const CallArg>
                                   Inference& inference, const Callee& callee) {
     const GenericSignature& signature = inference.bindings.signature;
     for (std::uint32_t at = 0; at < arguments.size(); ++at) {
-        if (signature.generic[at] && !synthesizes(arguments[at].value)) {
+        if (signature.generic[at] && !synthesizes(arguments[at].value())) {
             inference.pending.push_back(at);
         }
     }
     std::ranges::stable_sort(inference.pending, {}, [this, arguments](std::uint32_t at) {
-        const ExprRef argument{.module = body_.module, .expr = arguments[at].value};
+        const ExprRef argument{.module = body_.module, .expr = arguments[at].value()};
         const Source source = source_of(argument);
         if (source == Source::floats) {
             return Rank::floats;
@@ -134,10 +134,10 @@ void Walker::arrange_generic_call(const ExprWork& work, std::span<const CallArg>
     resume(work);
     for (std::size_t at = arguments.size(); at-- > 0;) {
         if (!signature.generic[at]) {
-            push(arguments[at].value, parameter_type(inference.bindings, callee.params[at]),
+            push(arguments[at].value(), parameter_type(inference.bindings, callee.params[at]),
                  parameter_site(callee.modes, at));
-        } else if (synthesizes(arguments[at].value)) {
-            push(arguments[at].value, std::nullopt, view_parameter_site(callee, at));
+        } else if (synthesizes(arguments[at].value())) {
+            push(arguments[at].value(), std::nullopt, view_parameter_site(callee, at));
         }
     }
 }
@@ -168,11 +168,11 @@ void Walker::continue_generic_call(const ExprWork& work, std::span<const CallArg
     } else {
         const std::uint32_t last = inference.pending[inference.typed - 1];
         const TypeRef parameter = callee.params[last];
-        const TypeRef value = given_by(arguments[last].value);
+        const TypeRef value = given_by(arguments[last].value());
         const ViewSite site = parameter_site(callee.modes, last);
         if (!engine_.unify_argument(inference.bindings, parameter, value, site)) {
             inference.mismatched = true;
-            report_argument(inference, parameter, arguments[last].value);
+            report_argument(inference, parameter, arguments[last].value());
         }
     }
     if (inference.typed == inference.pending.size()) {
@@ -181,9 +181,9 @@ void Walker::continue_generic_call(const ExprWork& work, std::span<const CallArg
     }
     const std::uint32_t next = inference.pending[inference.typed++];
     const std::optional<TypeRef> expected =
-        asked_of(inference, callee.params[next], arguments[next].value);
+        asked_of(inference, callee.params[next], arguments[next].value());
     resume(work);
-    push(arguments[next].value, expected, view_parameter_site(callee, next));
+    push(arguments[next].value(), expected, view_parameter_site(callee, next));
 }
 
 // void is not taken from the expected type: a call that stands where nothing is returned says
@@ -197,8 +197,8 @@ void Walker::solve(const ExprWork& work, std::span<const CallArg> arguments, Inf
                     .expected = work.expected,
                     .arguments = {}};
     for (std::uint32_t at = 0; at < arguments.size(); ++at) {
-        if (signature.generic[at] && synthesizes(arguments[at].value)) {
-            key.arguments.emplace_back(at, given_by(arguments[at].value));
+        if (signature.generic[at] && synthesizes(arguments[at].value())) {
+            key.arguments.emplace_back(at, given_by(arguments[at].value()));
         }
     }
     const auto [found, added] = inference_.solutions.try_emplace(std::move(key));
@@ -231,7 +231,7 @@ void Walker::solve(const ExprWork& work, std::span<const CallArg> arguments, Inf
     inference.bindings.state = solution.state;
     inference.solution = solution;
     for (const std::uint32_t position : solution.mismatched) {
-        report_argument(inference, callee.params[position], arguments[position].value);
+        report_argument(inference, callee.params[position], arguments[position].value());
     }
 }
 
@@ -265,7 +265,7 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const CallArg> 
     const bool inside = inference_.inferences.size() > 1;
     if (inside && may_be_solved(work.expected)) {
         const bool poisoned = std::ranges::any_of(arguments, [this](CallArg argument) {
-            return kind_of(type_of(argument.value)) == TypeKind::error;
+            return kind_of(type_of(argument.value())) == TypeKind::error;
         });
         suspend(work, arguments, poisoned);
     } else {
@@ -308,11 +308,11 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
     const auto is_error = [this](TypeRef type) { return kind_of(type) == TypeKind::error; };
     bool poisoned = use.expected && is_error(*use.expected);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
-        poisoned = poisoned || (signature.generic[at] && is_error(given_by(arguments[at].value)));
+        poisoned = poisoned || (signature.generic[at] && is_error(given_by(arguments[at].value())));
     }
     close_unfixed(use, arguments, inference);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
-        const ExprId argument = arguments[at].value;
+        const ExprId argument = arguments[at].value();
         const ViewSite site = parameter_site(callee.modes, at);
         if (!signature.generic[at]) {
             require_at(argument, parameter_type(inference.bindings, callee.params[at]), site,
@@ -347,12 +347,12 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
     }
     const bool waiting = !inference_.suspended.empty() || !inference_.unnamed.empty();
     for (std::size_t at = arguments.size(); at-- > 0;) {
-        const std::optional<ExprInfo>& info = tables().expressions[arguments[at].value.index];
+        const std::optional<ExprInfo>& info = tables().expressions[arguments[at].value().index];
         const bool holed =
             info && (type_table().has_handed_off(info->type) ||
                      (info->converted && type_table().has_handed_off(*info->converted)));
         if (holed || waiting) {
-            parts.push_back(Filling{.expr = arguments[at].value,
+            parts.push_back(Filling{.expr = arguments[at].value(),
                                     .target = parameter_type(inference.bindings, callee.params[at]),
                                     .site = parameter_site(callee.modes, at),
                                     .check = holed,
@@ -430,8 +430,8 @@ void Walker::close_unfixed(const ExprWork& work, std::span<const CallArg> argume
     const GenericSignature& signature = inference.bindings.signature;
     bool deferred = may_be_solved(work.expected);
     for (std::size_t at = 0; at < arguments.size() && !deferred; ++at) {
-        deferred = signature.generic[at] && synthesizes(arguments[at].value) &&
-                   type_table().has_handed_off(given_by(arguments[at].value));
+        deferred = signature.generic[at] && synthesizes(arguments[at].value()) &&
+                   type_table().has_handed_off(given_by(arguments[at].value()));
     }
 
     // What a receiver gives is not for the use to fix.
@@ -517,7 +517,7 @@ bool Walker::owner_is_given(const ExprWork& use, const Inference& inference,
 void Walker::agree_arguments(const Callee& callee, const GenericSignature& signature,
                              std::span<const CallArg> arguments) {
     const auto partly = [this, &signature, &arguments](std::size_t at) {
-        return signature.generic[at] && type_table().has_handed_off(type_of(arguments[at].value));
+        return signature.generic[at] && type_table().has_handed_off(type_of(arguments[at].value()));
     };
     if (std::ranges::none_of(std::views::iota(std::size_t{0}, arguments.size()), partly)) {
         return;
@@ -531,7 +531,7 @@ void Walker::agree_arguments(const Callee& callee, const GenericSignature& signa
         }
         const auto [entry, added] =
             agreed.try_emplace(parameter, Agreement{.type = of(TypeKind::handed_off)});
-        agree(entry->second, arguments[at].value, said_of(arguments[at].value), false);
+        agree(entry->second, arguments[at].value(), said_of(arguments[at].value()), false);
     }
 }
 
@@ -862,7 +862,7 @@ void Walker::fill_case(const Filling& part, const Call& node, TypeRef type, bool
     const TypeRef without =
         of(kind == TypeKind::handed_off ? TypeKind::handed_off : TypeKind::error);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
-        parts.push_back(Filling{.expr = arguments[at].value,
+        parts.push_back(Filling{.expr = arguments[at].value(),
                                 .target = at < payload.size() ? payload[at] : without,
                                 .site = ViewSite::value,
                                 .check = part.check || holed,
@@ -923,7 +923,7 @@ void Walker::step(const FillWork& work) {
         if (call != nullptr && !target) {
             // It names no case of the type: its values have none to take.
             for (const CallArg argument : syntax().list(call->args)) {
-                parts.push_back(Filling{.expr = argument.value, .target = of(TypeKind::error)});
+                parts.push_back(Filling{.expr = argument.value(), .target = of(TypeKind::error)});
             }
         } else {
             fill_node(part, parts);

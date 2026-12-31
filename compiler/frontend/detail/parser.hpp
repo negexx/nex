@@ -340,7 +340,7 @@ private:
     [[nodiscard]] Parsed<ExprId> parse_call(std::uint32_t begin, ExprId callee);
     [[nodiscard]] Parsed<ExprId> finish_call(std::uint32_t begin, ExprId callee,
                                              std::span<const CallArg> arguments);
-    [[nodiscard]] bool take_edit_marker();
+    [[nodiscard]] bool take_edit_marker(const Token& word);
     [[nodiscard]] Parsed<ExprId> parse_index(std::uint32_t begin, ExprId base);
     [[nodiscard]] Parsed<Subscript> parse_subscript();
     [[nodiscard]] Parsed<SubscriptBound> parse_bound();

@@ -1021,7 +1021,7 @@ TEST(ExpressionEdit, TheSpanOfAMarkedArgumentExcludesTheMarker) {
     const nex::SyntaxTree& tree = tree_of(parsed.parsed);
     const auto& call = std::get<nex::Call>(root_node(parsed).data);
     ASSERT_EQ(tree.list(call.args).size(), 1U);
-    const nex::ExprNode& argument = tree.expr(tree.list(call.args).front().value);
+    const nex::ExprNode& argument = tree.expr(tree.list(call.args).front().value());
     EXPECT_EQ(argument.span.begin, 10U + 7U);
     EXPECT_EQ(argument.span.end, 10U + 9U);
 }

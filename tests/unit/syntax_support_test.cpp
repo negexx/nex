@@ -1361,7 +1361,7 @@ constexpr std::string_view kEverything =
                  nex::ArrayLiteral{.elements = tree.add_list<nex::ArrayElementKind>(elements)});
     const nex::ExprId g = add_name(tree, file, 49, 50);
     const nex::ExprId one = add_expr(tree, 51, 52, nex::Literal{});
-    const std::vector<nex::CallArg> arguments{{.value = one}};
+    const std::vector<nex::CallArg> arguments{nex::CallArg{one}};
     const nex::ExprId call = add_expr(
         tree, 49, 53, nex::Call{.callee = g, .args = tree.add_list<nex::CallArgKind>(arguments)});
     const nex::ExprId two = add_expr(tree, 55, 56, nex::Literal{});
@@ -1432,7 +1432,7 @@ TEST(SyntaxSupportExpressions, TheDigestTellsAnEditMarkerApart) {
         nex::SyntaxTree tree{fixture.id};
         const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
         const std::vector<nex::CallArg> arguments{
-            {.value = add_name(tree, fixture.id, 12, 13), .edit = edit}};
+            nex::CallArg{add_name(tree, fixture.id, 12, 13), edit}};
         add_const(
             tree, 14,
             add_expr(tree, 10, 14,
@@ -1503,7 +1503,7 @@ TEST(SyntaxSupportExpressions, ANameThatIsNotOneIdentifierIsReportedForEveryKind
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = f(a).m");
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
-    const std::vector<nex::CallArg> arguments{{.value = add_name(tree, fixture.id, 12, 13)}};
+    const std::vector<nex::CallArg> arguments{nex::CallArg{add_name(tree, fixture.id, 12, 13)}};
     const nex::ExprId call = add_expr(
         tree, 10, 14, nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
     // The member's name covers "(a)": three tokens.
@@ -1533,11 +1533,11 @@ TEST(SyntaxSupportExpressions, AListOfEachNewKindThatNoNodeNamesIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
     const nex::ExprId a = add_name(tree, fixture.id, 12, 13);
-    const std::vector<nex::CallArg> arguments{{.value = a}};
+    const std::vector<nex::CallArg> arguments{nex::CallArg{a}};
     const nex::ExprId call = add_expr(
         tree, 10, 14, nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
     add_const(tree, 14, call);
-    const std::vector<nex::CallArg> orphan_arguments{{.value = a}};
+    const std::vector<nex::CallArg> orphan_arguments{nex::CallArg{a}};
     static_cast<void>(tree.add_list<nex::CallArgKind>(orphan_arguments));
     const std::vector<nex::ArrayElement> orphan_elements{
         nex::ArrayElement{.value = a, .spread = false}};
@@ -1562,10 +1562,11 @@ TEST(SyntaxSupportExpressions, AListThatTwoNodesShareIsReported) {
     const nex::ArrayElementListId shared = tree.add_list<nex::ArrayElementKind>(elements);
     const nex::ExprId first = add_expr(tree, 10, 13, nex::ArrayLiteral{.elements = shared});
     const nex::ExprId second = add_expr(tree, 14, 17, nex::ArrayLiteral{.elements = shared});
-    const nex::ExprId call = add_expr(tree, 10, 17,
-                                      nex::Call{.callee = first,
-                                                .args = tree.add_list<nex::CallArgKind>(
-                                                    std::vector<nex::CallArg>{{.value = second}})});
+    const nex::ExprId call =
+        add_expr(tree, 10, 17,
+                 nex::Call{.callee = first,
+                           .args = tree.add_list<nex::CallArgKind>(
+                               std::vector<nex::CallArg>{nex::CallArg{second}})});
     add_const(tree, 17, call);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "shares a list element with another node")) << listing(messages);

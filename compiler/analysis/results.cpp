@@ -507,7 +507,7 @@ bool Walker::check_thrown_case(ExprId call, const Callee& callee,
     }
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const TypeRef payload = callee.params[at];
-        const TypeRef actual = type_of(arguments[at].value);
+        const TypeRef actual = type_of(arguments[at].value());
         if (!goes_with(actual, payload)) {
             report_mismatch(kBadThrow, found->second, payload, actual);
             break;

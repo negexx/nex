@@ -272,13 +272,13 @@ inline Parsed<ExprId> Parser::parse_suffix(std::uint32_t begin, ExprId base) {
 inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
     cursor_.advance();
     Gathered<CallArg> arguments{scratch_call_args_};
-    while (cursor_.peek().kind != Kind::r_paren) {
-        const bool marked = take_edit_marker();
+    for (Token first = cursor_.peek(); first.kind != Kind::r_paren; first = cursor_.peek()) {
+        const bool marked = take_edit_marker(first);
         const Parsed<ExprId> argument = parse_expression(StructLiterals::allowed);
         if (!argument) {
             return stop();
         }
-        arguments.push(CallArg{.value = *argument, .edit = marked});
+        arguments.push(CallArg{*argument, marked});
         if (!take_comma()) {
             break;
         }
@@ -287,9 +287,9 @@ inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
 }
 
 // Consumes the word `edit` when it marks the argument that starts here, which is when a name or
-// `self` follows it (ADR 0054), and says whether it did.
-inline bool Parser::take_edit_marker() {
-    const Token word = cursor_.peek();
+// `self` follows it (ADR 0054), and says whether it did. word is the token at the cursor, which the
+// caller has read: an argument costs no extra step.
+inline bool Parser::take_edit_marker(const Token& word) {
     if (access_mode_of(word) != AccessMode::edit) {
         return false;
     }

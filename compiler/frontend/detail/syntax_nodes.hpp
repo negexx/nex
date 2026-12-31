@@ -93,12 +93,27 @@ struct Binary {
     ExprId rhs;
 };
 
-// [ "edit" ] expr. edit says that the contextual word was written (ADR 0054); the span of the
-// expression excludes it.
-struct CallArg {
-    ExprId value;
-    bool edit{};
+// [ "edit" ] expr. edit() says that the contextual word was written (ADR 0054); the span of the
+// expression excludes it. The mark is the top bit of the stored ID, so that a marker costs no byte
+// in a tree: an argument's ID is below 2^31, which a source under 2 GiB cannot pass.
+class CallArg {
+public:
+    constexpr CallArg() noexcept = default;
+
+    explicit constexpr CallArg(ExprId value, bool edit = false) noexcept
+        : bits_{value.index | (edit ? kEdit : 0U)} {}
+
+    [[nodiscard]] constexpr ExprId value() const noexcept { return {.index = bits_ & ~kEdit}; }
+
+    [[nodiscard]] constexpr bool edit() const noexcept { return (bits_ & kEdit) != 0; }
+
+private:
+    static constexpr std::uint32_t kEdit{std::uint32_t{1} << 31U};
+
+    std::uint32_t bits_{};
 };
+
+static_assert(sizeof(CallArg) == sizeof(ExprId));
 
 struct CallArgTag;
 using CallArgCodec = IdCodec<CallArg>;

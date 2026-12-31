@@ -1240,7 +1240,7 @@ std::optional<std::uint32_t> ResultReader::replaced(ExprId expr, const Call& cal
     }
     // No parentheses to look through: "edit (" is a call of a function named edit.
     const auto arguments = syntax_->list(call.args);
-    return arguments.size() == 2 ? named_variable(arguments.front().value) : std::nullopt;
+    return arguments.size() == 2 ? named_variable(arguments.front().value()) : std::nullopt;
 }
 
 // replace hands what its place holds to its result and leaves a new value there, after the second
@@ -1252,11 +1252,11 @@ void ResultReader::read_call(ExprId expr, const Call& call) {
     const auto arguments = syntax.list(call.args);
     if (!place) {
         for (const CallArg argument : arguments) {
-            then(argument.value);
+            then(argument.value());
         }
         return;
     }
-    then(arguments.back().value);
+    then(arguments.back().value());
     then(FlowKind::use, *place);
     then(FlowKind::gen, *place);
 }

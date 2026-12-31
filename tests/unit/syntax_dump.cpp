@@ -621,8 +621,8 @@ private:
         std::string marks;
         for (const nex::CallArg argument : arguments) {
             marks += marks.empty() ? "" : ",";
-            marks += argument.edit ? "edit" : "value";
-            entry.children.emplace_back(argument.value);
+            marks += argument.edit() ? "edit" : "value";
+            entry.children.emplace_back(argument.value());
         }
         // Listed only where an argument is marked, so that any other call reads as it did.
         if (std::ranges::any_of(arguments, &nex::CallArg::edit) && shown("marks")) {
