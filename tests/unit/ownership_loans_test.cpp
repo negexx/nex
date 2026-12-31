@@ -3027,8 +3027,9 @@ TEST(OwnershipLoans, AMoveThatIsRejectedConflictsWithNothing) {
     expect_rejected({
         {.text = "fn f(edit first: Vec<u8>) {\n    resize(first, consume_len(first))\n}\n",
          .found = {{.line = 2, .at = "first", .code = "NX0211"}}},
-        {.text = "fn f(take pair: Pair) {\n    resize(pair.first, consume_len(pair.first))\n}\n",
-         .found = {{.line = 2, .at = "pair.first", .code = "NX0210"}}},
+        {.text = "fn f(take pairs: Vec<Pair>) {\n"
+                 "    resize(pairs[0].first, consume_len(pairs[0].first))\n}\n",
+         .found = {{.line = 2, .at = "pairs[0].first", .code = "NX0210"}}},
         // Nor with a view that is live there.
         {.text = "fn f(edit p: Vec<u8>) -> usize {\n    let v: View<u8> = p\n"
                  "    _ = consume_len(p)\n    return v.len\n}\n",
@@ -3521,9 +3522,9 @@ TEST(OwnershipLoans, AViewThatACallGivesStartsAtTheCall) {
                {.at = "whole(pass(b))", .message = "the view starts here"}}));
 }
 
-// ----- Field moves, with the test-only switch on (ADR 0055, row 17) -----
+// ----- Field moves (ADR 0055, row 17) -----
 
-// The code and the text of each conflict of f when fields have a state of their own.
+// The code and the text of each conflict of f.
 [[nodiscard]] std::vector<std::string> conflicts_with_fields(std::string_view program) {
     const std::string text = std::format("{}{}", kHelpers, program);
     const flow_fixture::Lowered made = flow_fixture::lowered({{.path = "main", .text = text}});
@@ -3538,7 +3539,7 @@ TEST(OwnershipLoans, AViewThatACallGivesStartsAtTheCall) {
                                    made.typed.checked.resolution,
                                    facts,
                                    ownership::detail::Classify::no,
-                                   {.tracked = true, .with_drop_block = {}}};
+                                   {.with_drop_block = {}}};
     std::vector<std::string> found;
     for (const ownership::detail::Violation& violation : loans.conflicts()) {
         found.push_back(
@@ -3568,6 +3569,34 @@ TEST(OwnershipLoans, AFieldMoveWhileTheOwnerIsLentToAnArgument) {
                                     "    resize(edit pair.second, consume_len(pair.first))\n"
                                     "}\n"),
               Conflicts{"NX0203 consume_len(pair.first)"});
+}
+
+// The move carries the path of its field, which only tells the conservative refusals apart.
+TEST(OwnershipLoans, AFieldMoveBesideAViewOfAnotherFieldIsConservative) {
+    for (const auto& [viewed, conservative] :
+         {std::pair{"second", true}, std::pair{"first", false}}) {
+        const flow_fixture::Lowered made =
+            flow_fixture::lowered({{.path = "main",
+                                    .text = std::format("{}fn f(take pair: Pair) {{\n"
+                                                        "    let v: View<u8> = pair.{}\n"
+                                                        "    let out = consume_len(pair.first)\n"
+                                                        "    view_n(v, 1)\n"
+                                                        "}}\n",
+                                                        kHelpers, viewed)}});
+        const nex::analysis::flow::Graph* graph = flow_fixture::graph_of(made, "f");
+        ASSERT_NE(graph, nullptr);
+        const ownership::detail::GraphFacts facts = ownership::detail::facts_of(*graph);
+        ownership::detail::Loans loans{*graph,
+                                       made.typed.analysis,
+                                       made.typed.checked.resolution,
+                                       facts,
+                                       ownership::detail::Classify::yes,
+                                       {.with_drop_block = {}}};
+        const std::vector<ownership::detail::Violation> found = loans.conflicts();
+        ASSERT_EQ(found.size(), 1U);
+        EXPECT_EQ(found.front().code.text(), "NX0201");
+        EXPECT_EQ(found.front().conservative, conservative) << viewed;
+    }
 }
 
 TEST(OwnershipLoans, TwoFieldMovesDoNotConflict) {

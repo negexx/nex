@@ -1,0 +1,18 @@
+//! expect: NX0210 line 17
+//! covers: rule.field-move
+// ADR 0055 row 6: no field moves out of a temporary.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn pair_of(take a: Vec<u8>, take b: Vec<u8>) -> Pair {
+    return Pair { first: a, second: b }
+}
+
+fn f(take a: Vec<u8>, take b: Vec<u8>) {
+    keep(pair_of(a, b).first)
+}

@@ -699,9 +699,7 @@ constexpr std::string_view kMade{"enum Fault { bad }\n"
         std::size_t found = 0;
         for (const nex::analysis::flow::Graph& graph : set.graphs) {
             found +=
-                ownership::plan_cleanup(graph, types, {.tracked = false, .with_drop_block = {}})
-                    .flagged()
-                    .size();
+                ownership::plan_cleanup(graph, types, {.with_drop_block = {}}).flagged().size();
         }
         const std::chrono::duration<double> taken = std::chrono::steady_clock::now() - before;
         shortest = std::min(shortest, taken.count());

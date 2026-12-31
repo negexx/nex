@@ -41,9 +41,8 @@ using analysis::ownership::PlannedDrop;
 
 // The events are those that the plan was made from, so a flag says what the plan reckons with.
 void Lowerer::plan_drops(const flow::Graph& graph) {
-    analysis::ownership::detail::FieldMoves fields =
+    const analysis::ownership::detail::FieldMoves fields =
         analysis::ownership::detail::field_moves_of(analysis_);
-    fields.tracked = fields.tracked || track_field_moves_;
     plan_ = analysis::ownership::plan_cleanup(graph, cleanup_types_, fields);
     flags_.clear();
     flag_changes_.clear();

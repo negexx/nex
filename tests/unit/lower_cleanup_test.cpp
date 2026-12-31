@@ -820,10 +820,9 @@ TEST(LowerCleanup, ADefaultMakesAValueThatIsCleaned) {
               (Events{"+m", "file", "fallback", "+d", "touch", "~m", "~d", "~p", "= case 0"}));
 }
 
-// ----- Field moves, with the test-only switch on (ADR 0055) -----
+// ----- Field moves (ADR 0055) -----
 
-// Lowered with fields that have a state of their own. The move check accepts each body that way, so
-// what the interpreter runs is a program of the language once the switch is gone.
+// The move check accepts each body, so what the interpreter runs is a program of the language.
 [[nodiscard]] Made lowered_with_fields(std::string_view program) {
     Made made{.typed = analysis_fixture::type_check(
                   {{.path = "main",
@@ -838,14 +837,13 @@ TEST(LowerCleanup, ADefaultMakesAValueThatIsCleaned) {
                                                           checked.resolution, analysis);
     for (const nex::analysis::flow::Graph& graph : graphs.graphs) {
         const auto found = nex::analysis::ownership::detail::check_moves(
-            graph, checked.resolution, nex::kDefaultMaxDiagnostics,
-            {.tracked = true, .with_drop_block = {}});
+            graph, checked.resolution, nex::kDefaultMaxDiagnostics, {.with_drop_block = {}});
         for (const auto& violation : found.kept) {
             ADD_FAILURE() << violation.message;
         }
     }
-    auto lowered = nex::lower::lower(checked.map, checked.package, checked.resolution, analysis,
-                                     {.track_field_moves = true});
+    auto lowered =
+        nex::lower::lower(checked.map, checked.package, checked.resolution, analysis, {});
     if (!lowered) {
         ADD_FAILURE() << "a fault of the compiler: " << lowered.error();
         return made;
@@ -1054,6 +1052,25 @@ TEST(LowerCleanup, AConstantWithCleanupIsNotLowered) {
               Events{"NX1001 'empty': a constant of type Option<File> is not lowered yet: a limit "
                      "of this compiler, not a rule of the language"});
     EXPECT_EQ(events_of(made, lower_fixture::run(made, "main.b", {})), (Events{"b", "= case 1"}));
+}
+
+// An instance of a generic struct has no IR, also where a field of it is moved and the one beside
+// it has nothing to clean: a report and no fault.
+TEST(LowerCleanup, AMovedFieldOfAGenericStructIsNotLowered) {
+    const Made made = made_one(std::format("{}struct Shelf<T> {{ item: T, other: File }}\n"
+                                           "fn local(take a: File) {{\n"
+                                           "    let s: Shelf<u8> = Shelf {{ item: 7, other: a }}\n"
+                                           "    keep(s.other)\n"
+                                           "}}\n"
+                                           "fn parameter(take s: Shelf<u8>, how: u8) {{\n"
+                                           "    if how == 1 {{ keep(s.other) }}\n"
+                                           "}}\n",
+                                           kHelpers));
+    constexpr std::string_view kSaid{
+        "a value of type Shelf<u8> is not lowered yet: a limit of this "
+        "compiler, not a rule of the language"};
+    EXPECT_EQ(reports(made),
+              (Events{std::format("NX1001 's': {}", kSaid), std::format("NX1001 's': {}", kSaid)}));
 }
 
 }  // namespace

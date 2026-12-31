@@ -1876,11 +1876,37 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         cleanup("ADefaultMakesAValueThatIsCleaned", "error_programs", {"the default of a field"}),
         cleanup("AConstantWithCleanupIsNotLowered", "error_programs", {"a File that is not there"},
                 kNoIr)};
+    all.push_back(cleanup("AMovedFieldIsSkippedAndTheRestAreCleanedInReverse", "field_programs",
+                          {"one field moved", "two fields moved", "every field moved"}));
+    all.push_back(cleanup("AStoreFillsAFieldAgain", "field_programs",
+                          {"a moved field filled", "a held field replaced"}));
+    all.push_back(cleanup("AStoreToTheWholeDropsWhatIsStillHeld", "field_programs",
+                          {"a store to the whole"}));
+    all.push_back(
+        cleanup("AFieldMovedOnOneBranchHasAFlag", "field_programs",
+                {"no way taken", "b moved on a way", "c moved on a way", "b replaced on a way"}));
+    all.push_back(cleanup("AStoreAfterAMoveOnOneBranchDropsOnlyWhatIsHeld", "field_programs",
+                          {"a field that is held", "a field that was moved", "a whole that is held",
+                           "a whole with a field moved", "a whole that was moved"}));
+    all.push_back(cleanup("TheWholeIsTestedBeforeItsFields", "field_programs",
+                          {"neither", "a field on one way", "the whole on one way"}));
+    all.push_back(
+        cleanup("AQuestionMarkAfterAMoveDropsWhatIsHeld", "field_programs", {"a ? after a move"}));
+    all.push_back(cleanup("ALoopCarriesTheStateOfItsFields", "field_programs",
+                          {"a loop that refills", "a binding of a loop body"}));
+    all.push_back(cleanup("ATakeParameterAndSelfAreCleanedFieldByField", "field_programs",
+                          {"a take parameter and self"}));
+    all.push_back(cleanup("AMovedFieldWithNothingToCleanIsNotDroppedWithItsValue", "field_programs",
+                          {"nothing done", "moved", "replaced"}));
+    all.push_back(cleanup("EveryExitBetweenAMoveAndItsRefillDropsWhatIsHeld", "field_exit_programs",
+                          {"the end", "return", "throw", "a return from a catch", "a leaving arm",
+                           "a throw from a catch", "a trap cleans nothing"}));
     all.push_back(copied("LowerCleanup.WhatAVecGivesOrHoldsIsCleanedOnce", "vec_programs"));
     all.push_back(copied("LowerCleanup.AVecIsCleanedAfterItsElements", "vec_programs"));
     all.push_back(copied("LowerCleanup.AnErrorThatOwnsAFileIsWrappedByQuestionAndCleanedOnce",
                          "result_programs"));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
+    all.append_range(left_out("LowerCleanup", kNoRun, {"AMovedFieldOfAGenericStructIsNotLowered"}));
     return all;
 }
 

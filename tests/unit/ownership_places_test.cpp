@@ -168,7 +168,7 @@ TEST(OwnershipPlaces, AnElementIsNotMovedOutWhateverOwnsTheRoot) {
 
 TEST(OwnershipPlaces, AFieldIsNotMovedOutWhateverOwnsTheRoot) {
     expect_rejected({
-        {.text = "fn f(take pair: Pair) -> Vec<u8> {\n    return pair.first\n}\n",
+        {.text = "fn f(edit pair: Pair) -> Vec<u8> {\n    return pair.first\n}\n",
          .found = partial(2, "pair.first", kField)},
         {.text = "fn f(pair: Pair) {\n    let first = pair.first\n}\n",
          .found = partial(2, "pair.first", kField)},
@@ -334,9 +334,8 @@ TEST(OwnershipPlaces, ALoanOfALoanIsFollowedToItsPlace) {
                                      .place = {.root = inner, .projections = {}}});
         draft.end(entry, flow::ReturnTerminator{});
         const nex::names::Resolution resolution{};
-        const ownership::detail::Findings findings =
-            ownership::detail::check_moves(draft.graph(), resolution, nex::kDefaultMaxDiagnostics,
-                                           {.tracked = false, .with_drop_block = {}});
+        const ownership::detail::Findings findings = ownership::detail::check_moves(
+            draft.graph(), resolution, nex::kDefaultMaxDiagnostics, {.with_drop_block = {}});
         ASSERT_EQ(findings.kept.size(), 1U);
         EXPECT_EQ(findings.kept.front().code.text(), code);
         EXPECT_EQ(findings.kept.front().message, kBorrowed);
@@ -486,21 +485,21 @@ TEST(OwnershipPlaces, ARejectedMoveMovesNothing) {
     peek(packet)
 })"),
               (Founds{borrowed(2, "packet", lent("packet"))}));
-    EXPECT_EQ(found_in(R"(fn f(take pair: Pair, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take pairs: Vec<Pair>, n: usize) {
     for _ in 0..n {
-        let first = pair.first
+        let first = pairs[0].first
     }
-    keep(pair)
+    keep(pairs)
 })"),
-              (Founds{partial(3, "pair.first", kField)}));
+              (Founds{partial(3, "pairs[0].first", kField)}));
 }
 
 TEST(OwnershipPlaces, ARejectedMoveIsAUse) {
-    EXPECT_EQ(found_in(R"(fn f(take pair: Pair) {
-    keep(pair)
-    let first = pair.first
+    EXPECT_EQ(found_in(R"(fn f(take pairs: Vec<Pair>) {
+    keep(pairs)
+    let first = pairs[0].first
 })"),
-              (Founds{used(3, "pair.first", "pair"), partial(3, "pair.first", kField)}));
+              (Founds{used(3, "pairs", "pairs"), partial(3, "pairs[0].first", kField)}));
 }
 
 TEST(OwnershipPlaces, CodeThatIsNotReachedIsSilent) {
@@ -635,12 +634,12 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
                                               .message = "3 further errors were not reported"}}));
 }
 
-// ----- Field moves, with the test-only switch on (ADR 0055) -----
+// ----- Field moves (ADR 0055) -----
 
-// The code and message of what is refused in f when fields have a state of their own. The struct
-// of the first parameter has a drop block where that is asked for.
-[[nodiscard]] std::vector<std::string> refused_with_fields(std::string_view program,
-                                                           bool drop_block = false) {
+// The code and message of what is refused in f. The struct of the first parameter has a drop
+// block where that is asked for.
+[[nodiscard]] std::vector<std::string> refused_in_f(std::string_view program,
+                                                    bool drop_block = false) {
     const flow_fixture::Lowered made =
         flow_fixture::lowered({{.path = "main", .text = std::format("{}{}", kHelpers, program)}});
     const flow::Graph* graph = flow_fixture::graph_of(made, "f");
@@ -652,9 +651,9 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
     if (drop_block) {
         blocks.push_back(graph->locals[graph->parameters.front().index].type);
     }
-    const ownership::detail::Findings findings = ownership::detail::check_moves(
-        *graph, made.typed.checked.resolution, nex::kDefaultMaxDiagnostics,
-        {.tracked = true, .with_drop_block = blocks});
+    const ownership::detail::Findings findings =
+        ownership::detail::check_moves(*graph, made.typed.checked.resolution,
+                                       nex::kDefaultMaxDiagnostics, {.with_drop_block = blocks});
     std::vector<std::string> refused;
     for (const ownership::detail::Violation& violation : findings.kept) {
         refused.push_back(std::format("{} {}", violation.code.text(), violation.message));
@@ -662,17 +661,17 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
     return refused;
 }
 
-TEST(OwnershipPlaces, AFieldOfAnOwnedValueMovesOutWithTheSwitch) {
+TEST(OwnershipPlaces, AFieldOfAnOwnedValueMovesOut) {
     for (const std::string_view program : {
              "fn f(take pair: Pair) { keep(pair.first) }\n",
              "fn f() {\n    let pair = make_pair()\n    keep(pair.first)\n}\n",
              "fn f() {\n    var pair = make_pair()\n    keep(pair.first)\n}\n",
          }) {
-        EXPECT_EQ(refused_with_fields(program), std::vector<std::string>{}) << program;
+        EXPECT_EQ(refused_in_f(program), std::vector<std::string>{}) << program;
     }
 }
 
-TEST(OwnershipPlaces, TheSwitchOpensNoOtherPart) {
+TEST(OwnershipPlaces, NoOtherPartMovesOut) {
     const std::string field = std::format("NX0210 {}", kField);
     for (const std::string_view program : {
              "fn f(pair: Pair) { keep(pair.first) }\n",
@@ -681,12 +680,12 @@ TEST(OwnershipPlaces, TheSwitchOpensNoOtherPart) {
              "fn f() { keep(make_pair().first) }\n",
              "fn f(take pairs: Vec<Pair>) { keep(pairs[0].first) }\n",
          }) {
-        EXPECT_EQ(refused_with_fields(program), std::vector<std::string>{field}) << program;
+        EXPECT_EQ(refused_in_f(program), std::vector<std::string>{field}) << program;
     }
 }
 
 TEST(OwnershipPlaces, NoFieldMovesOutOfAStructWithADropBlock) {
-    EXPECT_EQ(refused_with_fields("fn f(take pair: Pair) { keep(pair.first) }\n", true),
+    EXPECT_EQ(refused_in_f("fn f(take pair: Pair) { keep(pair.first) }\n", true),
               std::vector<std::string>{
                   "NX0210 a field cannot be moved out of a struct with a `drop` block"});
 }

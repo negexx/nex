@@ -1,0 +1,77 @@
+//! expect: ok
+//! covers: rule.field-move
+// ADR 0055 rows 16, 19 and 23: what is still held is cleaned once on every way out, after a move on
+// one branch, in a loop, and before a return, a throw, a ? or a leaving match arm.
+
+import std.fs.{File, IoError}
+
+enum Stopped { stopped }
+
+struct Three {
+    a: File,
+    b: File,
+    c: File,
+}
+
+fn keep(take file: File) { }
+
+fn look(file: File) { }
+
+fn check(how: u8) -> u8 throws(Stopped) {
+    if how == 3 {
+        throw .stopped
+    }
+    return how
+}
+
+fn one_branch(take three: Three, how: u8) {
+    if how == 1 {
+        keep(three.b)
+    }
+}
+
+fn exits(take three: Three, take spare: File, how: u8, pick: Option<u8>) throws(Stopped) {
+    var t = three
+    keep(t.b)
+    if how == 1 {
+        return
+    }
+    if how == 2 {
+        throw .stopped
+    }
+    let n = check(how)?
+    let chosen = match pick {
+        .some(value) => value,
+        .none => {
+            return
+        },
+    }
+    t.b = spare
+}
+
+fn loop_refills(take three: Three, rounds: u8) throws(IoError) {
+    var t = three
+    for _ in 0..rounds {
+        keep(t.b)
+        t.b = File.open("again")?
+    }
+}
+
+fn refill_then_move(take three: Three, take spare: File, rounds: u8) {
+    var t = three
+    keep(t.a)
+    t.a = spare
+    for _ in 0..rounds {
+        look(t.a)
+    }
+}
+
+fn whole_or_field(take three: Three, how: u8) {
+    if how == 1 {
+        keep(three.b)
+    } else if how == 2 {
+        eat(three)
+    }
+}
+
+fn eat(take three: Three) { }

@@ -1765,6 +1765,161 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                       file_run("a callee without one", two(2), {"deep", "~0 p", "~1 q"}, "5")}}};
 }
 
+// Of LowerCleanup, Field moves (ADR 0055). f(how: u8) makes t of three files and then does the
+// rest.
+[[nodiscard]] inline FileProgram with_three(std::string_view rest, std::vector<FileRun> runs) {
+    return {.program = std::format(
+                "struct Three {{ a: File, b: File, c: File }}\n"
+                "enum E {{ bad }}\n"
+                "fn eat(take t: Three) {{ }}\n"
+                "fn f(how: u8) throws(IoError) {{\n"
+                "    var t = Three {{ a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }}\n"
+                "{}}}\n",
+                rest),
+            .runs = std::move(runs)};
+}
+
+[[nodiscard]] inline std::vector<FileProgram> field_programs() {
+    // A run of such an f, of which the events after the three opens are given.
+    const auto three = [](std::string_view name, std::uint64_t how,
+                          const std::vector<std::string_view>& then, std::string_view end = kDone) {
+        std::vector<std::string_view> words{"+0 a", "+1 b", "+2 c"};
+        words.append_range(then);
+        return file_run(name, given({number(how)}), words, end);
+    };
+    return {
+        with_three("    keep(t.b)\n",
+                   {three("one field moved", 0, {"keep", "~1 b", "~2 c", "~0 a"})}),
+        with_three("    keep(t.a)\n    keep(t.c)\n",
+                   {three("two fields moved", 0, {"keep", "~0 a", "keep", "~2 c", "~1 b"})}),
+        with_three(
+            "    keep(t.a)\n    keep(t.c)\n    keep(t.b)\n",
+            {three("every field moved", 0, {"keep", "~0 a", "keep", "~2 c", "keep", "~1 b"})}),
+        with_three("    let d = open(\"d\")?\n    keep(t.b)\n    t.b = d\n    touch(t.a)\n",
+                   {three("a moved field filled", 0,
+                          {"+3 d", "keep", "~1 b", "touch", "~2 c", "~3 d", "~0 a"})}),
+        with_three(
+            "    t.b = open(\"d\")?\n    keep(t.b)\n",
+            {three("a held field replaced", 0, {"+3 d", "~1 b", "keep", "~3 d", "~2 c", "~0 a"})}),
+        with_three("    keep(t.b)\n"
+                   "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n",
+                   {three("a store to the whole", 0,
+                          {"keep", "~1 b", "+3 x", "+4 y", "+5 z", "~2 c", "~0 a", "~5 z", "~4 y",
+                           "~3 x"})}),
+        with_three("    if how == 1 { keep(t.b) }\n"
+                   "    if how == 2 { keep(t.c) }\n"
+                   "    if how == 3 { t.b = open(\"d\")? }\n",
+                   {three("no way taken", 0, {"~2 c", "~1 b", "~0 a"}),
+                    three("b moved on a way", 1, {"keep", "~1 b", "~2 c", "~0 a"}),
+                    three("c moved on a way", 2, {"keep", "~2 c", "~1 b", "~0 a"}),
+                    three("b replaced on a way", 3, {"+3 d", "~1 b", "~2 c", "~3 d", "~0 a"})}),
+        with_three(
+            "    if how == 1 { keep(t.b) }\n    t.b = open(\"d\")?\n",
+            {three("a field that is held", 0, {"+3 d", "~1 b", "~2 c", "~3 d", "~0 a"}),
+             three("a field that was moved", 1, {"keep", "~1 b", "+3 d", "~2 c", "~3 d", "~0 a"})}),
+        with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n"
+                   "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n",
+                   {three("a whole that is held", 0,
+                          {"+3 x", "+4 y", "+5 z", "~2 c", "~1 b", "~0 a", "~5 z", "~4 y", "~3 x"}),
+                    three("a whole with a field moved", 1,
+                          {"keep", "~1 b", "+3 x", "+4 y", "+5 z", "~2 c", "~0 a", "~5 z", "~4 y",
+                           "~3 x"}),
+                    three("a whole that was moved", 2,
+                          {"eat", "~2 c", "~1 b", "~0 a", "+3 x", "+4 y", "+5 z", "~5 z", "~4 y",
+                           "~3 x"})}),
+        with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n",
+                   {three("neither", 0, {"~2 c", "~1 b", "~0 a"}),
+                    three("a field on one way", 1, {"keep", "~1 b", "~2 c", "~0 a"}),
+                    three("the whole on one way", 2, {"eat", "~2 c", "~1 b", "~0 a"})}),
+        with_three("    keep(t.b)\n    t.b = open(\"d\")?\n",
+                   {failing_opens({3}, three("a ? after a move", 0,
+                                             {"keep", "~1 b", "-", "~2 c", "~0 a"}, kIoError))}),
+        with_three(
+            "    for _ in 0..how {\n"
+            "        keep(t.b)\n"
+            "        t.b = open(\"d\")?\n"
+            "    }\n",
+            {three("a loop that refills", 2,
+                   {"keep", "~1 b", "+3 d", "keep", "~3 d", "+4 d", "~2 c", "~4 d", "~0 a"})}),
+        {.program = "fn f(n: u8) throws(IoError) {\n"
+                    "    for i in 0..n {\n"
+                    "        let t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "        if i == 1 { keep(t.x) }\n"
+                    "    }\n"
+                    "}\n",
+         .runs = {file_run("a binding of a loop body", given({number(3)}),
+                           {"+0 x", "+1 y", "~1 y", "~0 x", "+2 x", "+3 y", "keep", "~2 x", "~3 y",
+                            "+4 x", "+5 y", "~5 y", "~4 x"},
+                           kDone)}},
+        {.program = "struct Three { a: File, b: File, c: File }\n"
+                    "struct S { x: File, y: File\n"
+                    "    take fn first(take other: File) -> File => self.x\n"
+                    "}\n"
+                    "fn split(take t: Three) -> File => t.b\n"
+                    "fn f() throws(IoError) {\n"
+                    "    let t = Three { a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }\n"
+                    "    let got = split(t)\n"
+                    "    let s = S { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "    let x = s.first(open(\"o\")?)\n"
+                    "}\n",
+         .runs = {file_run("a take parameter and self", given({}),
+                           {"+0 a", "+1 b", "+2 c", "split", "~2 c", "~0 a", "+3 x", "+4 y", "+5 o",
+                            "S.first", "~5 o", "~4 y", "~3 x", "~1 b"},
+                           kDone)}},
+        {.program = "struct P { n: u8 }\n"
+                    "struct S { p: P, file: File }\n"
+                    "fn eat(take p: P) { }\n"
+                    "fn f(how: u8) throws(IoError) {\n"
+                    "    var s = S { p: P { n: 1 }, file: open(\"a\")? }\n"
+                    "    if how == 1 { eat(s.p) }\n"
+                    "    if how == 2 { s.p = P { n: 2 } }\n"
+                    "}\n",
+         .runs = {file_run("nothing done", given({number(0)}), {"+0 a", "~0 a"}, kDone),
+                  file_run("moved", given({number(1)}), {"+0 a", "eat", "~0 a"}, kDone),
+                  file_run("replaced", given({number(2)}), {"+0 a", "~0 a"}, kDone)}}};
+}
+
+// Every exit between a move and its refill.
+[[nodiscard]] inline std::vector<FileProgram> field_exit_programs() {
+    const auto run = [](std::string_view name, std::uint64_t how, bool some,
+                        const std::vector<std::string_view>& then, std::string_view end) {
+        std::vector<std::string_view> words{"+0 a", "+1 b", "+2 c", "keep", "~1 b"};
+        words.append_range(then);
+        return file_run(
+            name,
+            [how, some] {
+                return std::vector{number(how), lent(some ? chosen(0, {number(1)}) : chosen(1))};
+            },
+            words, end,
+            end.starts_with("trap") ? Strings{} : Strings{some ? "case 0(1)" : "case 1"});
+    };
+    constexpr std::string_view kBad{"case 1(case 0)"};
+    return {
+        {.program = "struct Three { a: File, b: File, c: File }\n"
+                    "enum E { bad }\n"
+                    "fn f(how: u8, pick: Option<u8>) throws(E) {\n"
+                    "    var t = Three { a: open(\"a\") catch { throw .bad }, b: open(\"b\") "
+                    "catch { throw .bad }, c: open(\"c\") catch { throw .bad } }\n"
+                    "    keep(t.b)\n"
+                    "    if how == 1 { return }\n"
+                    "    if how == 2 { throw .bad }\n"
+                    "    let w = open(\"w\") catch { return }\n"
+                    "    let n = match pick { .some(x) => x, .none => { return } }\n"
+                    "    assert(how != 3)\n"
+                    "    t.b = open(\"d\") catch { throw .bad }\n"
+                    "}\n",
+         .runs = {run("the end", 0, true, {"+3 w", "+4 d", "~3 w", "~2 c", "~4 d", "~0 a"}, kDone),
+                  run("return", 1, true, {"~2 c", "~0 a"}, kDone),
+                  run("throw", 2, true, {"~2 c", "~0 a"}, kBad),
+                  failing_opens(
+                      {3}, run("a return from a catch", 0, true, {"-", "~2 c", "~0 a"}, kDone)),
+                  run("a leaving arm", 0, false, {"+3 w", "~3 w", "~2 c", "~0 a"}, kDone),
+                  failing_opens({4}, run("a throw from a catch", 0, true,
+                                         {"+3 w", "-", "~3 w", "~2 c", "~0 a"}, kBad)),
+                  run("a trap cleans nothing", 3, true, {"+3 w"},
+                      "trap assertion at main.nex:21:5-21:21")}}};
+}
+
 // ----- The programs that the comparison is tried on -----
 
 inline constexpr std::string_view kControl{"fn a(n: u8) -> u8 { return n }\n"

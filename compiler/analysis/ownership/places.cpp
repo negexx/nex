@@ -47,8 +47,7 @@ MoveRules::MoveRules(const flow::Graph& graph, FieldMoves fields)
 }
 
 std::optional<MovedField> MoveRules::owned_field(const flow::Read& read) const {
-    if (!fields_.tracked || read.access != flow::Access::move ||
-        read.place.projections.size() != 1) {
+    if (read.access != flow::Access::move || read.place.projections.size() != 1) {
         return std::nullopt;
     }
     const flow::Projection& step = read.place.projections.front();

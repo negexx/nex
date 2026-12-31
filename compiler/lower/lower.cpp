@@ -116,7 +116,7 @@ Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const Options& options)
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
       queries_{map, package, resolution}, cleanup_types_{resolution, analysis},
-      for_build_{options.for_build}, track_field_moves_{options.track_field_moves} {
+      for_build_{options.for_build} {
     for (std::uint32_t index = 0; index < resolution.symbols.size(); ++index) {
         const names::Symbol& symbol = resolution.symbols[index];
         if (symbol.parent && symbol.module &&

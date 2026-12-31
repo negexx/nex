@@ -1,0 +1,18 @@
+//! expect: NX0203 line 17
+//! covers: rule.field-move-state
+// ADR 0055 row 14: a field of a value that was moved cannot be filled.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn take_pair(take pair: Pair) { }
+
+fn f(take a: Vec<u8>, take b: Vec<u8>, take c: Vec<u8>) {
+    var pair = Pair { first: a, second: b }
+    take_pair(pair)
+    pair.first = c
+}

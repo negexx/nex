@@ -1,6 +1,6 @@
 # 0055. Moving a field out, and `replace`
 
-- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Not implemented
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Partly implemented: rows 1 to 8 and 10 to 23, not row 9 and not `replace`
 - Date: 2026-12-31
 - Amends: [ADR 0018](0018-move-checking.md) (one bit for each local), [ADR 0024](0024-cleanup-plan.md) ("a store to a part is always held"), [ADR 0036](0036-replace-through-exclusive-access.md) (the code for a nested move, question 1)
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (ruling 13), [ADR 0042](0042-must-finish-types-and-the-drop-block.md), [ADR 0054](0054-call-site-edit.md)

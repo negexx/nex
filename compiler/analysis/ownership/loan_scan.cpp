@@ -264,7 +264,8 @@ void Scan::note_read(const flow::Read& read, Span span, Point point) {
                 accesses_.push_back({.point = point,
                                      .root = Roots::storage(*local),
                                      .kind = AccessKind::take,
-                                     .span = span});
+                                     .span = span,
+                                     .path = roots_.get().path_of(read.place)});
             }
             break;
         case flow::Access::borrow_edit:

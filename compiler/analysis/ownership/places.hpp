@@ -20,16 +20,13 @@ namespace nex::analysis::ownership::detail {
 // What the checker and the cleanup of a body know of moving a field out of its value (ADR 0055).
 // Both take it from field_moves_of, so that they cannot disagree. It has no default on purpose.
 struct FieldMoves {
-    // Whether a field move is allowed, and has a state of its own. Only tests set it, until the
-    // cleanup of such a state exists.
-    bool tracked;
     // The types of the structs with a drop block, out of which no field moves.
     std::span<const TypeRef> with_drop_block;
 };
 
 // Those of the compiler. No struct has a drop block yet.
 [[nodiscard]] constexpr FieldMoves field_moves_of(const Analysis& /*analysis*/) noexcept {
-    return {.tracked = false, .with_drop_block = {}};
+    return {.with_drop_block = {}};
 }
 
 // A field of a local that is moved out of it. The name is that of the field, which is all that the
@@ -47,11 +44,9 @@ public:
     // What the read breaks, reported at the span, when it moves what may not be moved.
     [[nodiscard]] std::optional<Violation> rejected(const flow::Read& read, Span at) const;
 
-    // The field that the read moves out of a local that owns its value, where that is allowed and
-    // fields have a state of their own. Such a move is not rejected, and leaves the local held.
+    // The field that the read moves out of a local that owns its value, where that is allowed.
+    // Such a move is not rejected, and leaves the local held.
     [[nodiscard]] std::optional<MovedField> field_move(const flow::Read& read) const;
-
-    [[nodiscard]] bool tracks_fields() const noexcept { return fields_.tracked; }
 
 private:
     // The field that the read moves out of a local that owns its value, drop block or not.

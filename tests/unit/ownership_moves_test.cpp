@@ -815,7 +815,7 @@ TEST(OwnershipMoves, TheLimitHoldsForTheErrorsOfOneValueToo) {
 [[nodiscard]] std::vector<std::string> messages_of(const flow::Graph& graph) {
     const nex::names::Resolution resolution{};
     const ownership::detail::Findings findings = ownership::detail::check_moves(
-        graph, resolution, nex::kDefaultMaxDiagnostics, {.tracked = false, .with_drop_block = {}});
+        graph, resolution, nex::kDefaultMaxDiagnostics, {.with_drop_block = {}});
     EXPECT_EQ(findings.left_out, 0U);
     std::vector<std::string> messages;
     for (const ownership::detail::Violation& violation : findings.kept) {
@@ -964,17 +964,17 @@ TEST(OwnershipMoves, AReturnAndAThrowSayWhereTheyMoved) {
     }
 }
 
-// ----- Field moves, with the test-only switch on (ADR 0055) -----
+// ----- Field moves (ADR 0055) -----
 
-// What the move checker says of each graph of the program when fields have a state of their own.
-[[nodiscard]] Founds found_with_fields(std::string_view program) {
+// What the move checker says of each graph of the program.
+[[nodiscard]] Founds found_with_fields(std::string_view program,
+                                       std::size_t limit = nex::kDefaultMaxDiagnostics) {
     const flow_fixture::Lowered made =
         flow_fixture::lowered({{.path = "main", .text = std::format("{}{}", kHelpers, program)}});
     Founds founds;
     for (const flow::Graph& graph : made.graphs.graphs) {
         const ownership::detail::Findings findings = ownership::detail::check_moves(
-            graph, made.typed.checked.resolution, nex::kDefaultMaxDiagnostics,
-            {.tracked = true, .with_drop_block = {}});
+            graph, made.typed.checked.resolution, limit, {.with_drop_block = {}});
         for (const ownership::detail::Violation& violation : findings.kept) {
             EXPECT_EQ(violation.code.text(), "NX0203") << violation.message;
             EXPECT_EQ(violation.related.size(), 1U);
@@ -1024,6 +1024,41 @@ TEST(OwnershipMoves, AWholeUseNamesTheMovedField) {
                   moved_then_used("pair.first"))
             << use;
     }
+}
+
+// One report for each whole use (ADR 0055, row 12), which names the field that is moved first.
+TEST(OwnershipMoves, AWholeUseWithTwoMovedFieldsIsReportedOnce) {
+    for (const std::string_view use : {"let other = pair", "look(pair)"}) {
+        EXPECT_EQ(found_with_fields(std::format("fn f(take pair: Pair) {{\n"
+                                                "    consume(pair.first)\n"
+                                                "    consume(pair.second)\n"
+                                                "    {}\n"
+                                                "}}\n"
+                                                "fn look(pair: Pair) {{}}\n",
+                                                use)),
+                  (Founds{{.line = 4,
+                           .message = "`pair.first` is used after it was moved",
+                           .moved_line = 2,
+                           .moved = std::string{kByConsume}}}))
+            << use;
+    }
+    // A report that was dropped takes no room of the limit, and each value keeps its own.
+    EXPECT_EQ(found_with_fields("fn f(take pair: Pair, take a: Vec<u8>) {\n"
+                                "    consume(pair.first)\n"
+                                "    consume(pair.second)\n"
+                                "    let other = pair\n"
+                                "    consume(a)\n"
+                                "    consume(a)\n"
+                                "}\n",
+                                2),
+              (Founds{{.line = 4,
+                       .message = "`pair.first` is used after it was moved",
+                       .moved_line = 2,
+                       .moved = std::string{kByConsume}},
+                      {.line = 6,
+                       .message = "`a` is used after it was moved",
+                       .moved_line = 5,
+                       .moved = std::string{kByConsume}}}));
 }
 
 TEST(OwnershipMoves, AnotherFieldStaysUsableAndMayBeMoved) {

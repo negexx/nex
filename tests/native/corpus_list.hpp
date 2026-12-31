@@ -410,6 +410,168 @@ using ir::eval::vec;
             run_of("a local named edit", counter, "7", {"edit_markers.local", kSame}, {"[7, 9]"})};
 }
 
+// ----- Field moves (ADR 0055): each value is cleaned once -----
+
+// Two files and a count, as field_move_sites and field_move_refill declare them.
+[[nodiscard]] inline ir::eval::Value pair_of_files() {
+    return parts({file(1, "a"), file(2, "b"), number(7)});
+}
+
+[[nodiscard]] inline std::vector<Case> field_move_sites() {
+    constexpr std::string_view kKeep{"field_move_sites.keep"};
+    constexpr std::string_view kLook{"field_move_sites.look"};
+    constexpr std::string_view kMaybe{"field_move_sites.maybe"};
+    const auto pair = [] { return std::vector{pair_of_files()}; };
+    const auto two = [] { return std::vector{file(1, "a"), file(2, "b")}; };
+    const auto picked = [](bool some) -> Arguments {
+        return [some] {
+            return std::vector{pair_of_files(), lent(some ? chosen(0, {number(1)}) : chosen(1))};
+        };
+    };
+    const auto with_file = [](bool ok) -> Arguments {
+        return [ok] { return std::vector{pair_of_files(), file(3, "c"), boolean(ok)}; };
+    };
+    return {
+        run_of("from a take parameter", pair, "file 1 a",
+               {"field_move_sites.from_parameter", "cleaned 2 b"}),
+        run_of("from a let", two, "nothing",
+               {"field_move_sites.from_let", kKeep, "cleaned 1 a", kLook, "cleaned 2 b"}),
+        run_of("from a var", two, "file 2 b", {"field_move_sites.from_var", kLook, "cleaned 1 a"}),
+        run_of("from a catch capture", pair, "nothing",
+               {"field_move_sites.from_capture", "field_move_sites.raise", kKeep, "cleaned 1 a",
+                "cleaned 2 b"}),
+        run_of("both and a copy", pair, "14",
+               {"field_move_sites.both_and_a_copy", kKeep, "cleaned 1 a", kKeep, "cleaned 2 b"}),
+        run_of("the first arm", picked(true), "nothing",
+               {"field_move_sites.arm_value", kLook, "cleaned 1 a", "cleaned 2 b"}, {"case 0(1)"}),
+        run_of("the other arm", picked(false), "nothing",
+               {"field_move_sites.arm_value", kLook, "cleaned 2 b", "cleaned 1 a"}, {"case 1"}),
+        run_of("no fallback", with_file(true), "nothing",
+               {"field_move_sites.fallback", kMaybe, kLook, "cleaned 3 c", "cleaned 2 b",
+                "cleaned 1 a"}),
+        run_of("the fallback", with_file(false), "nothing",
+               {"field_move_sites.fallback", kMaybe, "cleaned 3 c", kLook, "cleaned 1 a",
+                "cleaned 2 b"}),
+        run_of("into an Option", pair, "case 0(file 1 a)",
+               {"field_move_sites.into_a_value", "cleaned 2 b"})};
+}
+
+[[nodiscard]] inline std::vector<Case> field_move_in_take_fn() {
+    const auto spare = [] {
+        return std::vector{parts({file(1, "a"), file(2, "b")}), file(3, "c")};
+    };
+    const auto pair = [] { return std::vector{parts({file(1, "a"), file(2, "b")})}; };
+    constexpr std::string_view kShut{"field_move_in_take_fn.Holder.shut"};
+    constexpr std::string_view kOne{"field_move_in_take_fn.shut_one"};
+    return {run_of("self.f", spare, "file 1 a",
+                   {"field_move_in_take_fn.Pair.named", "cleaned 3 c", "cleaned 2 b"}),
+            run_of("a bare field", pair, "file 2 b",
+                   {"field_move_in_take_fn.Pair.bare", "cleaned 1 a"}),
+            run_of("close self.f", pair, kDone, {kShut, "closed 1 a", "cleaned 2 b"}),
+            failing_close(
+                run_of("close self.f fails", pair, kIoError, {kShut, "closed 1 a", "cleaned 2 b"})),
+            run_of("close a receiver", pair, kDone, {kOne, "closed 1 a", "cleaned 2 b"}),
+            failing_close(run_of("close a receiver fails", pair, kIoError,
+                                 {kOne, "closed 1 a", "cleaned 2 b"}))};
+}
+
+[[nodiscard]] inline std::vector<Case> field_move_refill() {
+    constexpr std::string_view kKeep{"field_move_refill.keep"};
+    constexpr std::string_view kLook{"field_move_refill.look"};
+    const auto three = [] { return std::vector{file(1, "a"), file(2, "b"), file(3, "c")}; };
+    const auto two = [] { return std::vector{file(1, "a"), file(2, "b")}; };
+    const auto four = [] {
+        return std::vector{file(1, "a"), file(2, "b"), file(3, "c"), file(4, "d")};
+    };
+    const auto how = [](std::uint64_t n) -> Arguments {
+        return [n] { return std::vector{file(1, "a"), file(2, "b"), file(3, "c"), number(n)}; };
+    };
+    return {run_of("a field again", three, "nothing",
+                   {"field_move_refill.field_again", kKeep, "cleaned 1 a", kLook, "cleaned 2 b",
+                    "cleaned 3 c"}),
+            run_of("the whole again", four, "nothing",
+                   {"field_move_refill.whole_again", kKeep, "cleaned 1 a", "cleaned 2 b", kLook,
+                    "cleaned 4 d", "cleaned 3 c"}),
+            run_of("from itself", three, "nothing",
+                   {"field_move_refill.from_itself", "cleaned 2 b", "cleaned 3 c", "cleaned 1 a"}),
+            run_of("back into itself", two, "nothing",
+                   {"field_move_refill.back_into_itself", "cleaned 2 b", "cleaned 1 a"}),
+            run_of("swapped", two, "nothing",
+                   {"field_move_refill.swapped", "cleaned 1 a", "cleaned 2 b"}),
+            run_of("a held field replaced", how(0), "nothing",
+                   {"field_move_refill.held_field", "cleaned 1 a", "cleaned 2 b", "cleaned 3 c"}),
+            run_of("a moved field filled", how(1), "nothing",
+                   {"field_move_refill.held_field", kKeep, "cleaned 1 a", "cleaned 2 b",
+                    "cleaned 3 c"})};
+}
+
+[[nodiscard]] inline std::vector<Case> field_move_exits() {
+    constexpr std::string_view kKeep{"field_move_exits.keep"};
+    constexpr std::string_view kLook{"field_move_exits.look"};
+    constexpr std::string_view kExits{"field_move_exits.exits"};
+    constexpr std::string_view kCheck{"field_move_exits.check"};
+    constexpr std::string_view kStopped{"case 1(case 0)"};
+    const auto three = [] { return parts({file(1, "a"), file(2, "b"), file(3, "c")}); };
+    const auto how = [three](std::uint64_t n) -> Arguments {
+        return [three, n] { return std::vector{three(), number(n)}; };
+    };
+    const auto exits = [three](std::uint64_t n, bool some) -> Arguments {
+        return [three, n, some] {
+            return std::vector{three(), file(4, "s"), number(n),
+                               lent(some ? chosen(0, {number(1)}) : chosen(1))};
+        };
+    };
+    const auto spare = [three](std::uint64_t rounds) -> Arguments {
+        return [three, rounds] { return std::vector{three(), file(4, "s"), number(rounds)}; };
+    };
+    Case no_second_open = run_of(
+        "the open in a loop fails", how(1), "case 1(case 0)",
+        {"field_move_exits.loop_refills", kKeep, "cleaned 2 b", "cleaned 3 c", "cleaned 1 a"});
+    no_second_open.script.failing_opens = {0};
+    return {
+        run_of("not moved", how(0), "nothing",
+               {"field_move_exits.one_branch", "cleaned 3 c", "cleaned 2 b", "cleaned 1 a"}),
+        run_of("moved on one branch", how(1), "nothing",
+               {"field_move_exits.one_branch", kKeep, "cleaned 2 b", "cleaned 3 c", "cleaned 1 a"}),
+        run_of("return", exits(1, true), kDone,
+               {kExits, kKeep, "cleaned 2 b", "cleaned 3 c", "cleaned 1 a", "cleaned 4 s"},
+               {"case 0(1)"}),
+        run_of("throw", exits(2, true), kStopped,
+               {kExits, kKeep, "cleaned 2 b", "cleaned 3 c", "cleaned 1 a", "cleaned 4 s"},
+               {"case 0(1)"}),
+        run_of("a failing ?", exits(3, true), kStopped,
+               {kExits, kKeep, "cleaned 2 b", kCheck, "cleaned 3 c", "cleaned 1 a", "cleaned 4 s"},
+               {"case 0(1)"}),
+        run_of("a leaving arm", exits(0, false), kDone,
+               {kExits, kKeep, "cleaned 2 b", kCheck, "cleaned 3 c", "cleaned 1 a", "cleaned 4 s"},
+               {"case 1"}),
+        run_of("refilled", exits(0, true), kDone,
+               {kExits, kKeep, "cleaned 2 b", kCheck, "cleaned 3 c", "cleaned 4 s", "cleaned 1 a"},
+               {"case 0(1)"}),
+        run_of("a loop that refills", how(1), kDone,
+               {"field_move_exits.loop_refills", kKeep, "cleaned 2 b", "opened 4 again",
+                "cleaned 3 c", "cleaned 4 again", "cleaned 1 a"}),
+        std::move(no_second_open),
+        run_of("moved before a loop", spare(2), "nothing",
+               {"field_move_exits.refill_then_move", kKeep, "cleaned 1 a", kLook, kLook,
+                "cleaned 3 c", "cleaned 2 b", "cleaned 4 s"}),
+        run_of("a field moved", how(1), "nothing",
+               {"field_move_exits.whole_or_field", kKeep, "cleaned 2 b", "cleaned 3 c",
+                "cleaned 1 a"}),
+        run_of("the whole moved", how(2), "nothing",
+               {"field_move_exits.whole_or_field", "field_move_exits.eat", "cleaned 3 c",
+                "cleaned 2 b", "cleaned 1 a"}),
+        run_of("nothing moved", how(0), "nothing",
+               {"field_move_exits.whole_or_field", "cleaned 3 c", "cleaned 2 b", "cleaned 1 a"})};
+}
+
+[[nodiscard]] inline std::vector<Case> partial_move_out_of_struct() {
+    return {run_of("the other field is released",
+                   [] { return std::vector{parts({byte_vec({1}), byte_vec({2})})}; },
+                   "vec [1] capacity 1 provider 0",
+                   {"partial_move_out_of_struct.split", "released 1 provider 0 size 1 align 1"})};
+}
+
 [[nodiscard]] inline std::vector<Case> inspect_save_length() {
     constexpr std::string_view kPayload{"inspect_save_length.payload"};
     constexpr std::string_view kInspect{"inspect_save_length.inspect"};
@@ -773,6 +935,11 @@ inline constexpr std::array kPrograms{
         "its functions are the signature of an interface and close of File, which is built in"),
     out_of_scope("pass/enum_methods.nex", kNotLowered),
     built("pass/error_from_case.nex", corpus::error_from_case),
+    built("pass/field_move_exits.nex", corpus::field_move_exits),
+    out_of_scope("pass/field_move_generic.nex", kNotLowered),
+    built("pass/field_move_in_take_fn.nex", corpus::field_move_in_take_fn),
+    built("pass/field_move_refill.nex", corpus::field_move_refill),
+    built("pass/field_move_sites.nex", corpus::field_move_sites),
     out_of_scope("pass/float_literals_with_context.nex", kNotLowered),
     built("pass/for_ranges.nex", for_ranges),
     built("pass/from_owner_result.nex", corpus::from_owner_result),
@@ -796,6 +963,7 @@ inline constexpr std::array kPrograms{
     built("pass/nested_read_call.nex", corpus::nested_read_call),
     built("pass/option_of_allocator.nex", corpus::option_of_allocator),
     built("pass/option_view_result.nex", option_view_result),
+    built("pass/partial_move_out_of_struct.nex", corpus::partial_move_out_of_struct),
     built("pass/payload_decoder.nex", payload_decoder),
     built("pass/payload_export.nex", payload_export),
     built("pass/opaque_type_alias.nex", opaque_type_alias),

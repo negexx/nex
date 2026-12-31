@@ -42,9 +42,7 @@ bool is_payload_move(const flow::Read& read) noexcept {
 ValueEvents::ValueEvents(const flow::Graph& graph, const std::vector<bool>& reached,
                          FieldMoves fields, std::optional<ViewTypes> views)
     : graph_{graph}, rules_{graph, fields} {
-    if (rules_.tracks_fields()) {
-        find_fields(reached);
-    }
+    find_fields(reached);
     last_.resize(field_slot(fields_.size()));
     for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
         if (reached[block]) {

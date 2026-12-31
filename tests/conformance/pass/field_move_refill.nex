@@ -1,0 +1,53 @@
+//! expect: ok
+//! covers: rule.field-move
+// ADR 0055 rows 14 and 15: x.f = v fills the field again, and x = v fills everything.
+
+import std.fs.{File}
+
+struct Pair {
+    first: File,
+    second: File,
+}
+
+fn keep(take file: File) { }
+
+fn look(file: File) { }
+
+fn field_again(take a: File, take b: File, take c: File) {
+    var pair = Pair { first: a, second: b }
+    keep(pair.first)
+    pair.first = c
+    look(pair.first)
+}
+
+fn whole_again(take a: File, take b: File, take c: File, take d: File) {
+    var pair = Pair { first: a, second: b }
+    keep(pair.first)
+    pair = Pair { first: c, second: d }
+    look(pair.first)
+}
+
+fn from_itself(take a: File, take b: File, take c: File) {
+    var pair = Pair { first: a, second: b }
+    pair = Pair { first: pair.first, second: c }
+}
+
+fn back_into_itself(take a: File, take b: File) {
+    var pair = Pair { first: a, second: b }
+    pair.first = pair.first
+}
+
+fn swapped(take a: File, take b: File) {
+    var pair = Pair { first: a, second: b }
+    let first = pair.first
+    pair.first = pair.second
+    pair.second = first
+}
+
+fn held_field(take a: File, take b: File, take c: File, how: u8) {
+    var pair = Pair { first: a, second: b }
+    if how == 1 {
+        keep(pair.first)
+    }
+    pair.first = c
+}

@@ -446,6 +446,25 @@ private:
     return violations;
 }
 
+// The uses of moved fields that are reported, by local and span. A use of a whole value uses each
+// of its moved fields, and is reported once, for the first of them (ADR 0055, row 12).
+class SaidOfFields {
+public:
+    SaidOfFields(const Graph& graph, std::span<const MovedField> fields)
+        : first_{graph.locals.size() + graph.temps.size()}, fields_{fields} {}
+
+    // Whether the use of the value at the place is new. That of a value that is no field always is.
+    [[nodiscard]] bool add(std::size_t item, Span at) {
+        return item < first_ ||
+               said_.emplace(fields_[item - first_].local.index, span_key(at)).second;
+    }
+
+private:
+    std::size_t first_;  // the item of the first field
+    std::span<const MovedField> fields_;
+    std::set<std::pair<std::uint32_t, std::pair<std::uint32_t, std::uint32_t>>> said_;
+};
+
 // Every value with a bad use, its uses in source order, by the first of them.
 [[nodiscard]] std::vector<Misused> misused_values(const Graph& graph, const Edges& edges,
                                                   const Rows<ValueEvent>& log,
@@ -512,7 +531,9 @@ Findings check_moves(const Graph& graph, const GraphFacts& facts,
     std::optional<Reasons> reasons;
     std::span<const Misused> values{misused};
     std::span<const Violation> moves{rejected};
-    for (std::size_t taken = 0; !values.empty() || !moves.empty(); ++taken) {
+    SaidOfFields said{graph, log.fields()};
+    std::size_t taken = 0;
+    while (!values.empty() || !moves.empty()) {
         const std::optional<Span> use =
             values.empty() ? std::nullopt
                            : std::optional{span_at(
@@ -524,15 +545,23 @@ Findings check_moves(const Graph& graph, const GraphFacts& facts,
                 leave_out(findings, moves.front().at);
             }
             moves = moves.subspan(1);
+            ++taken;
             continue;
         }
+        const std::size_t item = values.front().item;
         if (taken < limit) {
             if (!reasons) {
                 reasons.emplace(graph, resolution);
             }
-            std::ranges::move(violations_of(graph, edges, *reasons, log.fields(), values.front()),
-                              std::back_inserter(findings.kept));
-        } else {
+            std::vector<Violation> found =
+                violations_of(graph, edges, *reasons, log.fields(), values.front());
+            std::erase_if(found, [&said, item](const Violation& violation) {
+                return !said.add(item, violation.at);
+            });
+            // A value of which all is said already takes no room.
+            taken += found.empty() ? 0U : 1U;
+            std::ranges::move(found, std::back_inserter(findings.kept));
+        } else if (said.add(item, *use)) {
             leave_out(findings, *use);
         }
         values = values.subspan(1);

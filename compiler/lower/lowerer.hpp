@@ -393,7 +393,6 @@ private:
     names::Queries queries_;
     analysis::ownership::CleanupTypes cleanup_types_;
     bool for_build_;
-    bool track_field_moves_;
 
     ir::Module module_;
     std::map<std::pair<names::ModuleId, flow::GraphSite>, Declared> declared_;

@@ -173,11 +173,15 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "cffc53aa-b6a6-45b6-99d4-f3fb6324aca1",
+      "evidence": "Check passed; corpus and native corpus agree; adversarial review found no wrong acceptance; generic struct build stops with NX1001."
     },
     {
       "id": "t4-4",
@@ -930,6 +934,29 @@
       "action": "done",
       "key": "t4-2",
       "note": "Check 137/137; corpus and format-check clean; reviewer: pass, minors carried to 4.3."
+    },
+    {
+      "at": "2026-12-31T20:26:30.612Z",
+      "action": "start",
+      "key": "t4-3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T21:13:54.697Z",
+      "key": "t4-3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T21:23:09.998Z",
+      "key": "t4-3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T21:23:10.302Z",
+      "action": "done",
+      "key": "t4-3",
+      "note": "Check passed; corpus and native corpus agree; adversarial review found no wrong acceptance; generic struct build stops with NX1001."
     }
   ],
   "challengeRequired": true,

@@ -1,0 +1,78 @@
+//! expect: ok
+//! covers: rule.field-move
+// ADR 0055 rows 1, 4 and 13: a field leaves a let, a var, a take parameter or an owned binding at
+// every transfer site, a match arm value and a catch fallback included. The other fields stay
+// usable, and a Copy field is copied.
+
+import std.fs.{File, IoError}
+
+enum Stopped { stopped }
+
+struct Pair {
+    first: File,
+    second: File,
+    count: u8,
+}
+
+fn keep(take file: File) { }
+
+fn look(file: File) { }
+
+fn maybe(take file: File, ok: bool) -> File throws(Stopped) {
+    if !ok {
+        throw .stopped
+    }
+    return file
+}
+
+fn from_parameter(take pair: Pair) -> File {
+    return pair.first
+}
+
+fn from_let(take a: File, take b: File) {
+    let pair = Pair { first: a, second: b, count: 0 }
+    keep(pair.first)
+    look(pair.second)
+}
+
+fn from_var(take a: File, take b: File) -> File {
+    var pair = Pair { first: a, second: b, count: 0 }
+    let second = pair.second
+    look(pair.first)
+    return second
+}
+
+fn raise(take pair: Pair) throws(Pair) {
+    throw pair
+}
+
+fn from_capture(take pair: Pair) {
+    raise(pair) catch |caught| {
+        keep(caught.first)
+    }
+}
+
+fn both_and_a_copy(take pair: Pair) -> u8 {
+    keep(pair.first)
+    keep(pair.second)
+    let count = pair.count
+    return count + pair.count
+}
+
+fn arm_value(take pair: Pair, pick: Option<u8>) {
+    let chosen = match pick {
+        .some(_) => pair.first,
+        .none => pair.second,
+    }
+    look(chosen)
+}
+
+fn fallback(take pair: Pair, take file: File, ok: bool) {
+    let chosen = maybe(file, ok) catch pair.first
+    look(chosen)
+}
+
+fn into_a_value(take pair: Pair) -> Option<File> {
+    let slot: Option<File> = .some(pair.first)
+    return slot
+}

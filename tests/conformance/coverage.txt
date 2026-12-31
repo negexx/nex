@@ -53,6 +53,8 @@ rule.discard-moves-binding _ = r moves a non-Copy binding, so a later r? is a us
 rule.discard-underscore _ = expr discards a result on purpose, with and without ?
 rule.discarded-results A Result that is not handled is rejected
 rule.duplicate-function A second function with the name of an earlier one is rejected
+rule.field-move A field leaves its value at a transfer site, a take fn and its receiver included, and each value is cleaned once
+rule.field-move-state After a field move its field cannot be used, nor the whole value, until it is filled again
 rule.public-signature-types A public signature names only types that a caller can name
 rule.duplicate-import A second import that binds an existing name is rejected
 rule.enum-methods An enum body takes methods after its cases, and none has the name of a case
@@ -125,7 +127,7 @@ rule.origin-mixed-local A returned binding that may borrow a local is rejected a
 rule.origin-needs-from Two parameters that hold data need from
 rule.origin-struct-needs-from No origin is inferred from a struct parameter, so borrowing from one needs from
 rule.origin-type-parameter from may name a parameter that holds a type parameter by value, and it is never inferred
-rule.partial-moves Moving a non-Copy field or payload out of its value is rejected
+rule.partial-moves A field moves out of a struct that the function owns; a nested field, a field of a temporary, of an element or of what is lent, and a payload that is not Copy, do not
 rule.private-import A name that a module imports without pub is private to that module
 rule.private-items A private item of another module cannot be used
 rule.propagation-operator ? needs a fallible enclosing function

@@ -1,0 +1,14 @@
+//! expect: NX0210 line 12
+//! covers: rule.partial-moves
+// ADR 0055, question 2: ? on a field does not move the field, so it cannot take an owned payload.
+
+import std.fs.{File, IoError}
+
+struct Holder {
+    result: Result<File, IoError>,
+}
+
+fn f(take holder: Holder) throws(IoError) {
+    let file = holder.result?
+    file.close()?
+}

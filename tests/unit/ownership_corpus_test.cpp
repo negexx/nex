@@ -225,7 +225,7 @@ TEST(OwnershipCorpus, ACallThatMayStoreAViewAddsNoCause) {
 }
 
 // A program counts when all its errors are conservative.
-TEST(OwnershipCorpus, TheCorpusHasFiveConservativeRejections) {
+TEST(OwnershipCorpus, TheCorpusHasSevenConservativeRejections) {
     std::set<std::string> conservative;
     ownership::Rejections total;
     for (const accepted_programs::Program& program : accepted_programs::corpus()) {
@@ -243,12 +243,13 @@ TEST(OwnershipCorpus, TheCorpusHasFiveConservativeRejections) {
     std::println("conservative rejections: {} program(s); by cause: disjoint fields {}, more than "
                  "one origin {}",
                  conservative.size(), total.disjoint_fields, total.several_origins);
-    EXPECT_EQ(conservative, (std::set<std::string>{"fail/exchange_disjoint_fields.nex",
-                                                   "fail/return_binding_with_other_origin.nex",
-                                                   "fail/select_field_returns_scratch.nex",
-                                                   "fail/struct_parameter_not_named.nex",
-                                                   "fail/type_parameter_not_named.nex"}));
-    EXPECT_EQ(total.disjoint_fields, 1U);
+    EXPECT_EQ(conservative,
+              (std::set<std::string>{
+                  "fail/exchange_disjoint_fields.nex", "fail/field_move_nested_while_lent.nex",
+                  "fail/field_move_under_view.nex", "fail/return_binding_with_other_origin.nex",
+                  "fail/select_field_returns_scratch.nex", "fail/struct_parameter_not_named.nex",
+                  "fail/type_parameter_not_named.nex"}));
+    EXPECT_EQ(total.disjoint_fields, 3U);
     EXPECT_EQ(total.several_origins, 4U);
 }
 

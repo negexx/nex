@@ -26,6 +26,7 @@
 #include <map>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -125,8 +126,12 @@ private:
 
     void hold(const flow::Item& item, std::string label) {
         if (types_.get().needs(type_of(item))) {
+            release_emptied(item);
             EXPECT_TRUE(held_.emplace(item, std::move(label)).second)
                 << named(item) << " is overwritten";
+            if (const auto* local = std::get_if<flow::LocalId>(&item)) {
+                moved_.erase(*local);
+            }
             // A var that is given a new value keeps its place.
             if (ends_with_statement(item)) {
                 made_.insert_or_assign(item, ++clock_);
@@ -190,16 +195,83 @@ private:
     }
 
     void ended(const flow::Item& item) {
+        release_emptied(item);
         EXPECT_FALSE(held_.contains(item)) << named(item) << " is lost";
     }
 
+    // Whether the field was moved out of the local on this path.
+    [[nodiscard]] bool moved(const flow::LocalId local, std::string_view field) const {
+        const auto found = moved_.find(local);
+        return found != moved_.end() && found->second.contains(field);
+    }
+
+    // A value with no field left that needs cleanup holds nothing.
+    void release_emptied(const flow::Item& item) {
+        const auto* local = std::get_if<flow::LocalId>(&item);
+        if (local == nullptr || !moved_.contains(*local)) {
+            return;
+        }
+        const auto fields = types_.get().fields_of(type_of(item));
+        if (std::ranges::all_of(fields, [&](const ownership::CleanupField& field) {
+                return moved(*local, field.name);
+            })) {
+            held_.erase(item);
+        }
+    }
+
+    // The drops of one value by its fields: all that it still holds, or with one_field the field
+    // that a store replaces.
+    void drop_fields(std::span<const ownership::PlannedDrop> drops, bool one_field) {
+        const flow::Item item = drops.front().item;
+        const flow::LocalId local = std::get<flow::LocalId>(item);
+        const auto found = held_.find(item);
+        for (const ownership::CleanupField& field : types_.get().fields_of(type_of(item))) {
+            const auto planned = std::ranges::find_if(
+                drops, [&](const auto& drop) { return drop.field->symbol == field.symbol; });
+            if (planned == drops.end()) {
+                EXPECT_TRUE(one_field || found == held_.end() || moved(local, field.name))
+                    << named(item) << "." << field.name << " is lost";
+            } else if (planned->field->held == Held::held && drops.front().held == Held::held) {
+                EXPECT_FALSE(moved(local, field.name))
+                    << named(item) << "." << field.name << " is dropped after its move";
+            }
+        }
+        for (const ownership::PlannedDrop& drop : drops) {
+            const std::string_view name =
+                nex::names::symbol(resolution_.get(), drop.field->symbol).name;
+            if (found != held_.end() && !moved(local, name)) {
+                events_.push_back(std::format("~{}.{}", found->second, name));
+            }
+            moved_[local].insert(name);
+        }
+    }
+
+    // Takes the drops by fields of the first value off the list, and performs them.
+    void drop_first(std::span<const ownership::PlannedDrop>& drops, bool one_field = false) {
+        const flow::Item item = drops.front().item;
+        std::size_t count = 1;
+        while (count < drops.size() && drops[count].item == item) {
+            ++count;
+        }
+        drop_fields(drops.first(count), one_field);
+        drops = drops.subspan(count);
+    }
+
     void step(const flow::Instruction& instruction, Point point) {
-        const std::span<const ownership::PlannedDrop> drops = plan_.get().before(point);
+        std::span<const ownership::PlannedDrop> drops = plan_.get().before(point);
         if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
-            for (const ownership::PlannedDrop& planned : drops) {
+            while (!drops.empty()) {
+                const ownership::PlannedDrop& planned = drops.front();
                 EXPECT_NE(planned.held, Held::empty);
                 expect_last_made(planned.item, graph_.get().blocks[point.block].chain);
-                drop(planned.item, planned.held);
+                if (planned.field) {
+                    const flow::Item item = planned.item;
+                    drop_first(drops);
+                    held_.erase(item);
+                } else {
+                    drop(planned.item, planned.held);
+                    drops = drops.subspan(1);
+                }
             }
             ended(end->item);
             return;
@@ -231,6 +303,14 @@ private:
             const std::optional<std::string> label = taken ? taken : release(read.place.root);
             hold(read.result, label.value_or("nothing"));
         }
+        const auto* local = std::get_if<flow::LocalId>(&read.place.root);
+        if (read.access == flow::Access::move && local != nullptr && way.size() == 1 &&
+            way.front().kind != flow::ProjectionKind::payload) {
+            EXPECT_TRUE(moved_[*local].insert(way.front().name).second) << "moved twice";
+            const auto found = held_.find(flow::Item{*local});
+            hold(read.result, std::format("{}.{}", found == held_.end() ? "nothing" : found->second,
+                                          way.front().name));
+        }
     }
 
     void perform(const flow::CallInstr& call, const std::optional<std::string>& /*taken*/,
@@ -251,10 +331,28 @@ private:
 
     void perform(const flow::Store& store, const std::optional<std::string>& taken, Point at) {
         const auto* local = std::get_if<flow::LocalId>(&store.place.root);
-        if (local == nullptr || !store.place.projections.empty()) {
+        if (local == nullptr || store.place.projections.size() > 1) {
             return;
         }
-        drop(*local, plan_.get().old_value(at));
+        std::span<const ownership::PlannedDrop> fields =
+            plan_.get().replaced_fields(at).value_or(std::span<const ownership::PlannedDrop>{});
+        const bool by_fields = plan_.get().replaced_fields(at).has_value();
+        while (!fields.empty()) {
+            drop_first(fields, !store.place.projections.empty());
+        }
+        if (!store.place.projections.empty()) {
+            const flow::Projection& step = store.place.projections.front();
+            if (step.kind != flow::ProjectionKind::element) {
+                moved_[*local].erase(step.name);
+            }
+            return;
+        }
+        if (by_fields) {
+            held_.erase(flow::Item{*local});
+        } else {
+            drop(*local, plan_.get().old_value(at));
+        }
+        moved_.erase(*local);
         if (taken) {
             hold(*local, *taken);
         }
@@ -280,6 +378,9 @@ private:
     }
 
     void finish() {
+        for (const auto& entry : std::map{moved_}) {
+            release_emptied(entry.first);
+        }
         for (const auto& [item, label] : held_) {
             const auto* local = std::get_if<flow::LocalId>(&item);
             if (local != nullptr && graph_.get().result == *local) {
@@ -302,6 +403,8 @@ private:
     std::reference_wrapper<ownership::CleanupTypes> types_;
     std::reference_wrapper<const ownership::CleanupPlan> plan_;
     std::map<flow::Item, std::string> held_;
+    // By local: the fields that are empty.
+    std::map<flow::LocalId, std::set<std::string_view>> moved_;
     std::map<flow::Item, std::size_t> made_;  // when each was made, since its storage began
     std::size_t clock_{};
     Events events_;
@@ -316,13 +419,11 @@ private:
 // The graph of f, or of another name, and its plan.
 class Planned {
 public:
-    explicit Planned(std::string_view program, std::string_view name = "f",
-                     bool track_fields = false)
+    explicit Planned(std::string_view program, std::string_view name = "f")
         : from_{lowered(program)}, graph_{flow_fixture::graph_of(from_, name)},
           types_{from_.typed.checked.resolution, from_.typed.analysis} {
         if (graph_ != nullptr) {
-            plan_ = ownership::plan_cleanup(*graph_, types_,
-                                            {.tracked = track_fields, .with_drop_block = {}});
+            plan_ = ownership::plan_cleanup(*graph_, types_, {.with_drop_block = {}});
         }
     }
 
@@ -933,7 +1034,7 @@ TEST(OwnershipCleanup, ARunThatIsEnteredHalfwayIsDroppedInOrderOnBothWays) {
     ownership::CleanupTypes types{types_of.typed.checked.resolution, types_of.typed.analysis};
     const flow::Graph graph = draft.take();
     const ownership::CleanupPlan plan =
-        ownership::plan_cleanup(graph, types, {.tracked = false, .with_drop_block = {}});
+        ownership::plan_cleanup(graph, types, {.with_drop_block = {}});
     const auto events_on = [&](bool way) {
         return Walk{graph, types_of.typed.checked.resolution, types, plan}.run({way});
     };
@@ -971,21 +1072,21 @@ TEST(OwnershipCleanup, TheEntryOfALoopIsEnteredEmpty) {
 
     ownership::CleanupTypes types{types_of.typed.checked.resolution, types_of.typed.analysis};
     const ownership::CleanupPlan plan =
-        ownership::plan_cleanup(draft.graph(), types, {.tracked = false, .with_drop_block = {}});
+        ownership::plan_cleanup(draft.graph(), types, {.with_drop_block = {}});
     EXPECT_EQ(std::ranges::to<std::vector>(plan.before({.block = done.index, .at = 0})),
               (std::vector<ownership::PlannedDrop>{{.item = made, .held = Held::maybe}}));
 }
 
-// ----- Field moves, with the test-only switch on (ADR 0055) -----
+// ----- Field moves (ADR 0055) -----
 
 // f makes t of three files and then does the rest.
-[[nodiscard]] Planned three(std::string_view rest, bool track_fields = true) {
+[[nodiscard]] Planned three(std::string_view rest) {
     return Planned{std::format("struct Three {{ a: File, b: File, c: File }}\n"
                                "fn eat(take t: Three) {{ }}\n"
                                "fn f(how: bool, take a: File, take b: File, take c: File) {{\n"
                                "    var t = Three {{ a: a, b: b, c: c }}\n{}}}\n",
                                rest),
-                   "f", track_fields};
+                   "f"};
 }
 
 TEST(OwnershipCleanup, AValueWithAMovedFieldIsDroppedByItsFieldsInReverse) {
@@ -1025,14 +1126,8 @@ TEST(OwnershipCleanup, AStoreDropsOnlyWhatIsStillHeld) {
 TEST(OwnershipCleanup, AFieldOfAGenericStructIsSkippedWhereItIsMoved) {
     const Planned planned{"struct Shelf<T> { item: T, other: File }\n"
                           "fn f(take s: Shelf<File>) { keep(s.other) }\n",
-                          "f", true};
+                          "f"};
     EXPECT_EQ(planned.drops(), Events{"end: s.item"});
-}
-
-TEST(OwnershipCleanup, WithoutTheSwitchNoFieldHasAState) {
-    const Planned planned = three("    t.b = one()\n", false);
-    EXPECT_EQ(planned.drops(), Events{"end: t"});
-    EXPECT_EQ(planned.flagged(), Events{});
 }
 
 // ----- Every accepted program -----
@@ -1043,7 +1138,7 @@ void walk_paths(const flow::Graph& graph, const Typed& typed) {
     constexpr std::size_t kChoices = 9;
     ownership::CleanupTypes types{typed.checked.resolution, typed.analysis};
     const ownership::CleanupPlan plan =
-        ownership::plan_cleanup(graph, types, {.tracked = false, .with_drop_block = {}});
+        ownership::plan_cleanup(graph, types, {.with_drop_block = {}});
     std::vector<bool> outcomes;
     for (;;) {
         Walk walk{graph, typed.checked.resolution, types, plan};
