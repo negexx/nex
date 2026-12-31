@@ -2,6 +2,6 @@
 //! covers: rule.viewmut-edit-origin
 // Reference: ViewMut results need an edit origin (packet is a read parameter).
 
-fn whole_mut(packet: Buffer<u8>) -> ViewMut<u8> {
+fn whole_mut(packet: Vec<u8>) -> ViewMut<u8> {
     return packet
 }

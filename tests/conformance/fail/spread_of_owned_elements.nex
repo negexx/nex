@@ -2,6 +2,6 @@
 //! covers: rule.spread-copy-elements
 // Reference: Evaluation order (a spread is allowed only when its elements are Copy).
 
-fn twice(take a: [Buffer<u8>; 1]) -> [Buffer<u8>; 1] {
+fn twice(take a: [Vec<u8>; 1]) -> [Vec<u8>; 1] {
     return [..a]
 }

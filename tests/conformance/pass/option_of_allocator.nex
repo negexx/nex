@@ -1,0 +1,12 @@
+//! expect: ok
+//! covers: rule.allocator-type-argument
+// Reference: Option and Result take an Allocator, and a type that is not Copy may hold one.
+
+struct Arena {
+    mem: Allocator,
+}
+
+fn count(spare: Option<Allocator>, chosen: Result<Allocator, AllocError>,
+         arenas: Vec<Arena>, nested: Vec<Vec<u8>>) -> usize {
+    return arenas.len + nested.len
+}

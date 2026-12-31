@@ -3,7 +3,7 @@
 // Reference: the result of a from static function borrows nothing.
 
 struct Frame {
-    bytes: Buffer<u8>,
+    bytes: Vec<u8>,
 
     fn kind() -> str from static {
         return "frame"

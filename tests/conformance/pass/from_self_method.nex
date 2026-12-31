@@ -2,7 +2,7 @@
 //! covers: rule.origin-from-self
 
 struct Frame {
-    bytes: Buffer<u8>,
+    bytes: Vec<u8>,
 
     fn body() -> View<u8> from self {
         return bytes[1..]

@@ -39,7 +39,7 @@ bool CopyTypes::is_copy(TypeRef type) {
         switch (data.kind) {
             case TypeKind::view_mut:
             case TypeKind::array:
-            case TypeKind::buffer:
+            case TypeKind::vec:
             case TypeKind::string:
             case TypeKind::file:
             case TypeKind::structure:  // no struct is Copy until @derive(Copy) exists

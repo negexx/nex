@@ -23,7 +23,7 @@ Use an owned value or a field when the value can live inline. A box is for a val
 
 Access to the value, borrowing, whether the box can be empty, cloning, zero-sized values and any method are not specified.
 
-The reference rejects a struct that contains itself by value and allows containment through a `Buffer<T>` or a view. It says nothing about `Box`. The design asks for tests of recursive ownership and cleanup depth, so a deep chain of boxes is a known concern with no stated limit.
+The reference rejects a struct that contains itself by value and allows containment through a `Vec<T>` or a view. It says nothing about `Box`. The design asks for tests of recursive ownership and cleanup depth, so a deep chain of boxes is a known concern with no stated limit.
 
 ## Box {status=proposed group="Construction"}
 ```sig

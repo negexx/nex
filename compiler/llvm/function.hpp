@@ -5,7 +5,8 @@
 // program, and exports.cpp what C calls in a library. Internal to nex_llvm and its tests.
 //
 // Where a part of a value is comes from ir::Layouts alone. LLVM sees a value of more than two
-// scalars as bytes, so no offset or size is ever that of an LLVM struct.
+// scalars as bytes, so no offset or size is ever that of an LLVM struct. The words of a Vec are
+// those of RtVec in runtime/nex_rt.hpp.
 #pragma once
 
 #include "ir/ir.hpp"
@@ -76,13 +77,14 @@ inline constexpr std::uint64_t kMostConstantBytes = std::uint64_t{64} << 20U;
 inline constexpr std::uint64_t kWordBytes = 8;
 
 // A value outside of memory, as it is computed with and passed: nothing for void; one scalar for an
-// integer, a bool, a reference and a File; and a pointer and an i64 for a view and a str. An array,
-// a struct and an enum are only ever in memory, and are passed by its address.
+// integer, a bool, a reference, a File and an Allocator; and a pointer and an i64 for a view and a
+// str. An array, a struct, an enum and a Vec are only ever in memory, and are passed by its
+// address.
 using Scalars = llvm::SmallVector<llvm::Value*, 2>;
 
 [[nodiscard]] constexpr bool is_in_memory(ir::TypeKind kind) noexcept {
     return kind == ir::TypeKind::array || kind == ir::TypeKind::structure ||
-           kind == ir::TypeKind::enumeration;
+           kind == ir::TypeKind::enumeration || kind == ir::TypeKind::vec;
 }
 
 // The types of the scalars of a kind; none for one that is in memory. The error is a kind that is
@@ -127,6 +129,11 @@ void define_globals(Program& program);
 // those of its active case. Nothing where the type owns nothing. What is there is never read again.
 [[nodiscard]] Done drop_value(Program& program, llvm::IRBuilder<>& builder, llvm::Value* address,
                               ir::TypeId type);
+
+// Cleans up that many elements of the type from the first one on, from the last to the first, in a
+// loop. Nothing where the element owns nothing.
+[[nodiscard]] Done drop_elements(Program& program, llvm::IRBuilder<>& builder, llvm::Value* first,
+                                 llvm::Value* count, ir::TypeId element);
 
 // Each type but File is cleaned up by an internal function of its own. This defines those that
 // drop_value called, so it comes after the last code that drops.
@@ -242,6 +249,37 @@ private:
     [[nodiscard]] Done lower(const ir::CallBuiltin& call);
     [[nodiscard]] Done lower_open(const ir::CallBuiltin& call);
     [[nodiscard]] Done lower_close(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_heap(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_new_vec(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_allocator(const ir::CallBuiltin& call);
+
+    // The Vec that the first argument is a reference to, and the type of its elements.
+    struct VecOf {
+        llvm::Value* address{};
+        ir::TypeId element{};
+    };
+
+    [[nodiscard]] VecOf vec_of(const ir::CallBuiltin& call);
+    // The status of nex_rt_vec_reserve: 1 where there is room for that many more elements.
+    [[nodiscard]] llvm::Value* reserve_room(const VecOf& vec, llvm::Value* additional);
+    // Copies the value in the slot to the element at the index, behind which all elements have
+    // moved up already, and counts it. There is room.
+    [[nodiscard]] Done put(const VecOf& vec, llvm::Value* index, ir::SlotId value);
+    // Moves the elements from the index to the length, of which there are none at the length, by
+    // one element up or down.
+    void shift_elements(const VecOf& vec, llvm::Value* index, bool up);
+    [[nodiscard]] Done lower_reserve(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_push(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_push_reserved(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_clear(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_clone(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_remove(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_extend(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_pop(const ir::CallBuiltin& call);
+    // Copies that many elements of the type, which have no cleanup, to where none are.
+    void copy_elements(llvm::Value* to, llvm::Value* from, llvm::Value* count, ir::TypeId element);
+    // A Vec without a block at the address: no data, no length, no room and the provider.
+    void store_empty_vec(llvm::Value* address, llvm::Value* provider);
 
     // The Result of a built-in, until it is copied from its temporary to its destination.
     struct Building {

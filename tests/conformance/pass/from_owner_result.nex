@@ -1,0 +1,23 @@
+//! expect: ok
+//! covers: rule.origin-of-owner
+// Reference: `from` says where the allocator of an owner comes from, a take parameter too.
+
+struct Pool {
+    mem: Allocator,
+
+    fn allocator() -> Allocator from self {
+        return self.mem
+    }
+}
+
+fn single(mem: Allocator) -> Option<Allocator> {
+    return .some(mem)
+}
+
+fn named(first: Allocator, second: Allocator) -> Allocator from second {
+    return second
+}
+
+fn pass_on(take bytes: Vec<u8>) -> Vec<u8> from bytes {
+    return bytes
+}

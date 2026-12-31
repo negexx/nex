@@ -2,9 +2,9 @@
 //! covers: rule.edit-exclusivity
 // Reference: Whole-owner conflicts (a loan is of the whole owner, even where its fields differ).
 
-struct Message { head: Buffer<u8>, body: Buffer<u8> }
+struct Message { head: Vec<u8>, body: Vec<u8> }
 
-fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }
+fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }
 
 fn swap_parts(edit message: Message) {
     exchange(message.head, message.body)

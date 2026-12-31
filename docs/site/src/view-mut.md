@@ -16,7 +16,7 @@ Today `nex check` knows `len`, element reads and writes, and ranges used immedia
 A `ViewMut<T>` comes only from a mutable place: a `var` binding, an `edit` or `take` parameter, or a field or element of one. Forming one from a `let` or `const` binding, a `read` parameter, a call result, a literal, a `View<T>` or a `str` is rejected (NX0207).
 
 ```nex check
-fn clear_first(edit packet: Buffer<u8>) {
+fn clear_first(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     w[0] = 0
 }
@@ -32,9 +32,9 @@ A `ViewMut<T>` parameter without `edit` is rejected at the signature (NX0208). T
 - The checker does not prove that two index ranges are disjoint. `w[..4]` and `w[4..8]` in one edit call conflict.
 
 ```nex fails=NX0209
-fn peek(p: Buffer<u8>) { }
+fn peek(p: Vec<u8>) { }
 
-fn f(edit packet: Buffer<u8>) {
+fn f(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     peek(packet)
     w[0] = 1
@@ -58,7 +58,7 @@ fn f(edit w: ViewMut<u8>) {
 A `ViewMut` result needs an `edit` origin (NX0206). A `ViewMut` formed from an owner, at the `return` or bound to a local first, may be returned. Returning an `edit` `ViewMut` parameter itself is rejected (NX0211): the caller never holds two usable exclusive views of one owner.
 
 ```nex check
-fn leading(edit packet: Buffer<u8>) -> ViewMut<u8> {
+fn leading(edit packet: Vec<u8>) -> ViewMut<u8> {
     let w: ViewMut<u8> = packet
     return w
 }

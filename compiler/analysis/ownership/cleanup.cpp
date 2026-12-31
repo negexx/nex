@@ -44,7 +44,7 @@ using flow::TempId;
 // ----- The values -----
 
 [[nodiscard]] constexpr bool is_owner(TypeKind kind) noexcept {
-    return kind == TypeKind::buffer || kind == TypeKind::string || kind == TypeKind::file;
+    return kind == TypeKind::vec || kind == TypeKind::string || kind == TypeKind::file;
 }
 
 // How a value takes part in the plan.

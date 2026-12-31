@@ -41,8 +41,8 @@ using analysis_fixture::Typed;
 using names_fixture::Reported;
 
 // Two lines, before each program.
-constexpr std::string_view kHelpers{"fn consume(take packet: Buffer<u8>) { }\n"
-                                    "fn peek(packet: Buffer<u8>) { }\n"};
+constexpr std::string_view kHelpers{"fn consume(take packet: Vec<u8>) { }\n"
+                                    "fn peek(packet: Vec<u8>) { }\n"};
 
 // Type checks the program, then checks its moves, and records how long the latter took. The result
 // is what the move checker reports.
@@ -74,7 +74,7 @@ TEST(OwnershipScaling, ManyBindingsEachMovedOnABranch) {
     constexpr std::size_t kBindings = 20'000;
     std::string text = "fn g(flag: bool";
     for (std::size_t at = 0; at < kBindings; ++at) {
-        std::format_to(std::back_inserter(text), ", take p{}: Buffer<u8>", at);
+        std::format_to(std::back_inserter(text), ", take p{}: Vec<u8>", at);
     }
     text += ") {\n";
     for (std::size_t at = 0; at < kBindings; ++at) {
@@ -87,9 +87,9 @@ TEST(OwnershipScaling, ManyBindingsEachMovedOnABranch) {
 
 TEST(OwnershipScaling, ManyTakeArguments) {
     constexpr std::size_t kArguments = 10'000;
-    std::string text = "fn fresh() -> Buffer<u8> => fresh()\nfn eat(";
+    std::string text = "fn fresh() -> Vec<u8> => fresh()\nfn eat(";
     for (std::size_t at = 0; at < kArguments; ++at) {
-        std::format_to(std::back_inserter(text), "{}take p{}: Buffer<u8>", at == 0 ? "" : ", ", at);
+        std::format_to(std::back_inserter(text), "{}take p{}: Vec<u8>", at == 0 ? "" : ", ", at);
     }
     text += ") { }\nfn g(flag: bool) {\n";
     for (std::size_t at = 0; at < kArguments; ++at) {
@@ -111,7 +111,7 @@ TEST(OwnershipScaling, ManyTakeArguments) {
 TEST(OwnershipScaling, LoopsNestedToTheDepthLimit) {
     constexpr std::size_t kDeep = nex::kMaxDepth - 3;
     constexpr std::size_t kNests = 100;
-    std::string text = "fn fresh() -> Buffer<u8> => fresh()\nfn g(n: usize) {\n";
+    std::string text = "fn fresh() -> Vec<u8> => fresh()\nfn g(n: usize) {\n";
     for (std::size_t nest = 0; nest < kNests; ++nest) {
         for (std::size_t at = 0; at < kDeep; ++at) {
             std::format_to(std::back_inserter(text),
@@ -130,7 +130,7 @@ TEST(OwnershipScaling, LoopsNestedToTheDepthLimit) {
 // One report, at the first use in the source.
 TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
     constexpr std::size_t kUses = 50'000;
-    std::string text = "fn g(flag: bool, take p: Buffer<u8>) {\n    consume(p)\n";
+    std::string text = "fn g(flag: bool, take p: Vec<u8>) {\n    consume(p)\n";
     for (std::size_t at = 0; at < kUses; ++at) {
         text += "    if flag {\n        peek(p)\n    }\n";
     }
@@ -143,7 +143,7 @@ TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
 // Every arm moves, and all the moves reach the one use: one report, there.
 TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
     constexpr std::size_t kArms = 50'000;
-    std::string text = "fn g(n: u32, take p: Buffer<u8>) {\n    if n == 0 {\n        consume(p)\n";
+    std::string text = "fn g(n: u32, take p: Vec<u8>) {\n    if n == 0 {\n        consume(p)\n";
     for (std::size_t at = 1; at < kArms; ++at) {
         std::format_to(std::back_inserter(text), "    }} else if n == {} {{\n        consume(p)\n",
                        at);
@@ -159,8 +159,8 @@ TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
 
 // Before each program of its families, after the lines of kHelpers.
 constexpr std::string_view kViews{"fn look(v: View<u8>) { }\n"
-                                  "fn fresh() -> Buffer<u8> => fresh()\n"
-                                  "fn empty_out(edit packet: Buffer<u8>) -> usize { return 0 }\n"};
+                                  "fn fresh() -> Vec<u8> => fresh()\n"
+                                  "fn empty_out(edit packet: Vec<u8>) -> usize { return 0 }\n"};
 
 // How much longer twice the size may take: 2 for linear work and 4 for quadratic work, each with
 // room for a logarithm, the cache and a busy machine. Cubic work takes 8.
@@ -244,10 +244,10 @@ void expect_growth(const std::function<Program(std::size_t)>& family, std::size_
     EXPECT_LE(ratio, most);
 }
 
-// `p0: Buffer<u8>` and on, each after a comma.
+// `p0: Vec<u8>` and on, each after a comma.
 void add_parameters(Program& program, std::size_t count, std::string_view mode) {
     for (std::size_t at = 0; at < count; ++at) {
-        program.add(", {}p{}: Buffer<u8>", mode, at);
+        program.add(", {}p{}: Vec<u8>", mode, at);
     }
 }
 
@@ -255,7 +255,7 @@ void add_parameters(Program& program, std::size_t count, std::string_view mode) 
 // blocks of all: quadratic by design.
 [[nodiscard]] Program many_views_of_one_owner(std::size_t views) {
     Program program;
-    program.add("fn g(flag: bool, take p: Buffer<u8>) {{\n");
+    program.add("fn g(flag: bool, take p: Vec<u8>) {{\n");
     for (std::size_t at = 0; at < views; ++at) {
         program.add("    let v{} = p[..]\n    if flag {{\n    }}\n", at);
     }
@@ -303,9 +303,9 @@ TEST(OwnershipScaling, ManyOwnersJoinedIntoOneView) {
     Program program;
     program.add("fn eat(");
     for (std::size_t at = 0; at < arguments; ++at) {
-        program.add("p{}: Buffer<u8>, ", at);
+        program.add("p{}: Vec<u8>, ", at);
     }
-    program.add("n: usize) {{ }}\nfn g(o: Option<u8>, take p: Buffer<u8>) {{\n    eat(");
+    program.add("n: usize) {{ }}\nfn g(o: Option<u8>, take p: Vec<u8>) {{\n    eat(");
     for (std::size_t at = 0; at < arguments; ++at) {
         program.add("p, ");
     }
@@ -322,7 +322,7 @@ TEST(OwnershipScaling, ManyArgumentsOfOneRootWithABranchInTheLast) {
     Program program;
     program.add("fn eat(");
     for (std::size_t at = 0; at < arguments; ++at) {
-        program.add("p{}: Buffer<u8>, ", at);
+        program.add("p{}: Vec<u8>, ", at);
     }
     program.add("n: usize) {{ }}\nfn g(o: Option<u8>");
     add_parameters(program, arguments, "take ");
@@ -415,8 +415,8 @@ TEST(OwnershipScaling, OneViewGivenEachOwnerOnABranchThenEachCleared) {
 // is left with both views, so each clear is refused.
 [[nodiscard]] Program stores_on_branches(std::size_t stores) {
     Program program;
-    program.add("fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Buffer<u8>,"
-                " edit q: Buffer<u8>) {{\n    h[0] = p[..]\n");
+    program.add("fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Vec<u8>,"
+                " edit q: Vec<u8>) {{\n    h[0] = p[..]\n");
     for (std::size_t at = 0; at < stores; ++at) {
         program.add("    if flag {{\n        h[0] = q[..]\n    }}\n");
     }
@@ -434,7 +434,7 @@ TEST(OwnershipScaling, ManyStoresThroughOneViewMutOnBranches) {
 // Each local is an owner that ends with the function, so it is spread towards what is returned.
 [[nodiscard]] Program many_returns(std::size_t returns) {
     Program program;
-    program.add("fn g(flag: bool, p: Buffer<u8>) -> View<u8> {{\n");
+    program.add("fn g(flag: bool, p: Vec<u8>) -> View<u8> {{\n");
     for (std::size_t at = 0; at < returns; ++at) {
         program.add("    let x{0} = fresh()\n    look(x{0}[..])\n    let v{0} = p[..]\n"
                     "    if flag {{\n        return v{0}\n    }}\n",
@@ -450,7 +450,7 @@ TEST(OwnershipScaling, ManyReturns) { expect_growth(many_returns, 8'000, kLinear
 // which is linear in the graph for each.
 [[nodiscard]] Program many_returns_of_local_views(std::size_t returns) {
     Program program;
-    program.add("fn g(flag: bool, p: Buffer<u8>) -> View<u8> {{\n");
+    program.add("fn g(flag: bool, p: Vec<u8>) -> View<u8> {{\n");
     for (std::size_t at = 0; at < returns; ++at) {
         program.add("    let x{0} = fresh()\n    if flag {{\n        return x{0}[..]\n    }}\n",
                     at);
@@ -501,7 +501,7 @@ TEST(OwnershipScaling, ManyBlockEnds) { expect_growth(many_block_ends, 8'000, kL
 // from each end, 64 at a time: quadratic by design. They share that use, so it is reported once.
 [[nodiscard]] Program many_block_ends_under_one_view(std::size_t blocks) {
     Program program;
-    program.add("fn g(flag: bool, p: Buffer<u8>) {{\n    var v = p[..]\n");
+    program.add("fn g(flag: bool, p: Vec<u8>) {{\n    var v = p[..]\n");
     for (std::size_t at = 0; at < blocks; ++at) {
         program.add("    if flag {{\n        let x = fresh()\n        v = x[..]\n    }}\n");
     }
@@ -518,8 +518,8 @@ TEST(OwnershipScaling, ManyBlockEndsUnderOneView) {
 // holds what the first one views, through all between: quadratic by design, as any chain is.
 [[nodiscard]] Program many_values_of_one_view_mut(std::size_t values) {
     Program program;
-    program.add("fn rows(edit w: ViewMut<Buffer<u8>>) -> ViewMut<Buffer<u8>> {{ return rows(w) }}\n"
-                "fn g(edit w: ViewMut<Buffer<u8>>, n: usize) {{\n    var x = rows(w)\n");
+    program.add("fn rows(edit w: ViewMut<Vec<u8>>) -> ViewMut<Vec<u8>> {{ return rows(w) }}\n"
+                "fn g(edit w: ViewMut<Vec<u8>>, n: usize) {{\n    var x = rows(w)\n");
     for (std::size_t at = 0; at < values; ++at) {
         program.add("    x = rows(x)\n    x[0].clear()\n");
     }
@@ -544,7 +544,7 @@ constexpr std::string_view kSame{"fn same(v: View<u8>) -> View<u8> { return v }\
 // are.
 [[nodiscard]] Program many_call_results_of_one_owner(std::size_t results) {
     Program program;
-    program.add("{}fn g(flag: bool, take p: Buffer<u8>) {{\n", kSame);
+    program.add("{}fn g(flag: bool, take p: Vec<u8>) {{\n", kSame);
     for (std::size_t at = 0; at < results; ++at) {
         program.add("    let v{} = same(p[..])\n    if flag {{\n    }}\n", at);
     }
@@ -586,8 +586,8 @@ TEST(OwnershipScaling, AChainOfCalls) { expect_growth(chain_of_calls, 8'000, kQu
 [[nodiscard]] Program storing_calls_on_branches(std::size_t calls) {
     Program program;
     program.add("fn store(edit w: ViewMut<View<u8>>, v: View<u8>) {{ w[0] = v }}\n"
-                "fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Buffer<u8>,"
-                " edit q: Buffer<u8>) {{\n    store(h, p[..])\n");
+                "fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Vec<u8>,"
+                " edit q: Vec<u8>) {{\n    store(h, p[..])\n");
     for (std::size_t at = 0; at < calls; ++at) {
         program.add("    if flag {{\n        store(h, q[..])\n    }}\n");
     }
@@ -611,7 +611,7 @@ TEST(OwnershipScaling, ManyStoringCallsOnBranches) {
     }
     program.add(") {{ }}\nfn g(flag: bool");
     for (std::size_t at = 0; at < count; ++at) {
-        program.add(", edit h{0}: ViewMut<View<u8>>, edit p{0}: Buffer<u8>", at);
+        program.add(", edit h{0}: ViewMut<View<u8>>, edit p{0}: Vec<u8>", at);
     }
     program.add(") {{\n    fill(");
     for (std::size_t at = 0; at < count; ++at) {
@@ -636,9 +636,9 @@ TEST(OwnershipScaling, OneCallWithManyTargetsAndSources) {
         chain = std::format("rows({})[..]", chain);
     }
     Program program;
-    program.add("fn rows(edit w: ViewMut<Buffer<u8>>) -> ViewMut<Buffer<u8>> {{ return rows(w) }}\n"
-                "fn row(edit w: ViewMut<Buffer<u8>>) -> View<u8> {{ return row(w) }}\n"
-                "fn g(edit w: ViewMut<Buffer<u8>>) {{\n");
+    program.add("fn rows(edit w: ViewMut<Vec<u8>>) -> ViewMut<Vec<u8>> {{ return rows(w) }}\n"
+                "fn row(edit w: ViewMut<Vec<u8>>) -> View<u8> {{ return row(w) }}\n"
+                "fn g(edit w: ViewMut<Vec<u8>>) {{\n");
     for (std::size_t at = 0; at < chains; ++at) {
         program.add("    look(row({}))\n", chain);
     }
@@ -655,7 +655,7 @@ TEST(OwnershipScaling, UnnamedViewMutCallChainsToTheDepthLimit) {
 // together: were each to go round the cycle on its own, this would take minutes.
 TEST(OwnershipScaling, ViewsGivenToEachOtherInALoop) {
     constexpr std::size_t kViewCount = 32'000;
-    std::string text = "fn look(v: View<u8>) { }\nfn g(take p: Buffer<u8>, m: usize) {\n";
+    std::string text = "fn look(v: View<u8>) { }\nfn g(take p: Vec<u8>, m: usize) {\n";
     for (std::size_t at = 0; at < kViewCount; ++at) {
         std::format_to(std::back_inserter(text), "    var v{} = p[..]\n", at);
     }
@@ -673,12 +673,12 @@ TEST(OwnershipScaling, ViewsGivenToEachOtherInALoop) {
 // Before each program of its families, after the lines of kHelpers.
 constexpr std::string_view kMade{"enum Fault { bad }\n"
                                  "enum Side { left, right }\n"
-                                 "fn fresh() -> Buffer<u8> => fresh()\n"
-                                 "fn open() -> Buffer<u8> throws(Fault) { return fresh() }\n"
-                                 "enum Lost { lost(Buffer<u8>) }\n"
-                                 "fn risky() -> Buffer<u8> throws(Lost) { return fresh() }\n"
-                                 "fn pass(take x: Buffer<u8>) -> Buffer<u8> => x\n"
-                                 "fn pick(x: Buffer<u8>, take y: Buffer<u8>) -> Buffer<u8> => y\n"};
+                                 "fn fresh() -> Vec<u8> => fresh()\n"
+                                 "fn open() -> Vec<u8> throws(Fault) { return fresh() }\n"
+                                 "enum Lost { lost(Vec<u8>) }\n"
+                                 "fn risky() -> Vec<u8> throws(Lost) { return fresh() }\n"
+                                 "fn pass(take x: Vec<u8>) -> Vec<u8> => x\n"
+                                 "fn pick(x: Vec<u8>, take y: Vec<u8>) -> Vec<u8> => y\n"};
 
 // The shortest of a few runs that plan every graph of the program, which must have as many flags
 // as it says.
@@ -757,7 +757,7 @@ TEST(OwnershipScaling, PlanOfJoinsNestedToTheDepthLimit) {
     Program program;
     program.add("fn eat(");
     for (std::size_t at = 0; at < arguments; ++at) {
-        program.add("{}p{}: Buffer<u8>", at == 0 ? "" : ", ", at);
+        program.add("{}p{}: Vec<u8>", at == 0 ? "" : ", ", at);
     }
     program.add(") {{ }}\nfn g() {{\n    eat(");
     for (std::size_t at = 0; at < arguments; ++at) {
@@ -777,9 +777,9 @@ TEST(OwnershipScaling, PlanOfManyJoinedArguments) {
     Program program;
     program.add("fn eat(");
     for (std::size_t at = 0; at <= count; ++at) {
-        program.add("{}p{}: Buffer<u8>", at == 0 ? "" : ", ", at);
+        program.add("{}p{}: Vec<u8>", at == 0 ? "" : ", ", at);
     }
-    program.add(") -> Buffer<u8> => fresh()\n"
+    program.add(") -> Vec<u8> => fresh()\n"
                 "fn g(side: Side) throws(Fault) {{\n    peek(match side {{\n"
                 "        .left => eat(open() catch {{\n");
     for (std::size_t at = 0; at < count; ++at) {
@@ -840,7 +840,7 @@ TEST(OwnershipScaling, PlanOfManyParametersMovedOnBranches) {
 // Each struct holds the one before, so that a walk that recursed would leave the stack.
 [[nodiscard]] Program chain_of_structs(std::size_t structs) {
     Program program;
-    program.add("struct S0 {{ item: Buffer<u8> }}\n");
+    program.add("struct S0 {{ item: Vec<u8> }}\n");
     for (std::size_t at = 1; at <= structs; ++at) {
         program.add("struct S{} {{ n: u8, item: S{} }}\n", at, at - 1);
     }

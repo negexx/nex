@@ -1,4 +1,4 @@
-// Buffer, get and expect (slice 9 spec, IR-PARTS for Buffer and IR-TRAP no_capacity). A program
+// Vec, get and expect (slice 9 spec, IR-PARTS for Vec and IR-TRAP no_capacity). A program
 // runs in the interpreter, and its value and events are compared with what
 // docs/reference.md says, worked out by hand: Take arguments of failing calls, Cleanup order,
 // Bounds-checked indexing and get, and Tests and diagnostics.
@@ -31,7 +31,7 @@ using nex::ir::kOptionNone;
 using nex::ir::kOptionSome;
 using nex::ir::kResultErr;
 using nex::ir::kResultOk;
-using nex::ir::eval::buffer;
+using nex::ir::eval::allocator;
 using nex::ir::eval::chosen;
 using nex::ir::eval::file;
 using nex::ir::eval::number;
@@ -42,6 +42,7 @@ using nex::ir::eval::Script;
 using nex::ir::eval::Storage;
 using nex::ir::eval::store;
 using nex::ir::eval::Value;
+using nex::ir::eval::vec;
 using nex::ir::eval::view_of;
 using Strings = std::vector<std::string>;
 
@@ -121,15 +122,15 @@ constexpr std::string_view kHelpers{
     return all.substr(from + 1, all.find("\nfn ", from + 1) - from);
 }
 
-// ----- try_push -----
+// ----- push -----
 
 // The value is taken also where the push fails: the callee cleans it up, once, and what was pushed
-// before stays in the Buffer.
-TEST(LowerBuiltins, ATryPushTakesItsValueAlsoWhereItFails) {
-    const Made made = lowered("fn f(edit files: Buffer<File>, take first: File, take second: File)"
+// before stays in the Vec.
+TEST(LowerBuiltins, APushTakesItsValueAlsoWhereItFails) {
+    const Made made = lowered("fn f(edit files: Vec<File>, take first: File, take second: File)"
                               " throws(AllocError) {\n"
-                              "    files.try_push(first)?\n"
-                              "    files.try_push(second)?\n"
+                              "    files.push(first)?\n"
+                              "    files.push(second)?\n"
                               "}\n");
 
     struct Row {
@@ -142,7 +143,9 @@ TEST(LowerBuiltins, ATryPushTakesItsValueAlsoWhereItFails) {
     const std::vector<Row> rows{
         {.script = {},
          .result = done(),
-         .events = {"allocated 0 Buffer", "allocated 0 Buffer"},
+         .events = {"allocated 0 provider 0 size 8 align 8",
+                    "allocated 1 provider 0 size 16 align 8",
+                    "released 0 provider 0 size 8 align 8"},
          .kept = {file(1, "first"), file(2, "second")}},
         // second is a parameter that is still held.
         {.script = failing_allocation(0),
@@ -151,103 +154,105 @@ TEST(LowerBuiltins, ATryPushTakesItsValueAlsoWhereItFails) {
          .kept = {}},
         {.script = failing_allocation(1),
          .result = failed(),
-         .events = {"allocated 0 Buffer", "cleaned 2 second"},
+         .events = {"allocated 0 provider 0 size 8 align 8", "cleaned 2 second"},
          .kept = {file(1, "first")}},
     };
     for (const Row& row : rows) {
-        const std::shared_ptr<Storage> files = store(buffer(0));
+        const std::shared_ptr<Storage> files = store(vec(0));
         const Outcome outcome =
             run(made, {reference_to(files), file(1, "first"), file(2, "second")}, row.script);
         EXPECT_EQ(value_of(made, outcome), row.result);
         EXPECT_EQ(events_of(outcome), row.events);
-        EXPECT_EQ(files->value, buffer(0, row.kept));
+        EXPECT_EQ(files->value, vec(0, row.kept));
     }
 }
 
-TEST(LowerBuiltins, TheResultOfATryPushIsHandledInEveryWay) {
+TEST(LowerBuiltins, TheResultOfAPushIsHandledInEveryWay) {
     for (const std::string_view push :
-         {"files.try_push(file) catch { }", "_ = files.try_push(file)",
-          "match files.try_push(file) { .ok() => { }, .err(_) => { } }"}) {
+         {"files.push(file) catch { }", "_ = files.push(file)",
+          "match files.push(file) { .ok() => { }, .err(_) => { } }"}) {
         const Made made =
-            lowered(std::format("fn f(edit files: Buffer<File>, take file: File, "
+            lowered(std::format("fn f(edit files: Vec<File>, take file: File, "
                                 "take other: File) {{\n    {}\n    touch(other)\n}}\n",
                                 push));
-        const std::shared_ptr<Storage> files = store(buffer(0));
+        const std::shared_ptr<Storage> files = store(vec(0));
         const auto arguments = [&files] {
             return std::vector{reference_to(files), file(1, "a"), file(2, "b")};
         };
         EXPECT_EQ(events_of(run(made, arguments(), failing_allocation(0))),
                   (Strings{"cleaned 1 a", "called main.touch", "cleaned 2 b"}))
             << push;
-        EXPECT_EQ(files->value, buffer(0)) << push;
-        EXPECT_EQ(events_of(run(made, arguments())),
-                  (Strings{"allocated 0 Buffer", "called main.touch", "cleaned 2 b"}))
+        EXPECT_EQ(files->value, vec(0)) << push;
+        EXPECT_EQ(
+            events_of(run(made, arguments())),
+            (Strings{"allocated 0 provider 0 size 8 align 8", "called main.touch", "cleaned 2 b"}))
             << push;
-        EXPECT_EQ(files->value, buffer(0, {file(1, "a")})) << push;
+        EXPECT_EQ(files->value, vec(0, {file(1, "a")})) << push;
     }
 }
 
 TEST(LowerBuiltins, ACopyValueStaysUsableAfterAPush) {
-    const Made made = lowered("fn f(edit out: Buffer<u8>, x: u8) -> u8 throws(AllocError) {\n"
-                              "    out.try_push(x)?\n"
-                              "    out.try_push(7)?\n"
+    const Made made = lowered("fn f(edit out: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+                              "    out.push(x)?\n"
+                              "    out.push(7)?\n"
                               "    return x\n"
                               "}\n");
-    const std::shared_ptr<Storage> out = store(buffer(0, {number(1)}));
+    const std::shared_ptr<Storage> out = store(vec(0, {number(1)}));
     EXPECT_EQ(value_of(made, run(made, {reference_to(out), number(5)})),
               chosen(kResultOk, {number(5)}));
-    EXPECT_EQ(out->value, buffer(0, {number(1), number(5), number(7)}));
+    // The second push doubles the two slots, of which one is spare.
+    EXPECT_EQ(out->value, vec(0, {number(1), number(5), number(7)}, 1));
 }
 
 // An argument that fails after the others are made leaves nothing pushed.
 TEST(LowerBuiltins, APushOfAFreshValue) {
-    const Made made = lowered("fn f(edit pairs: Buffer<Two>) throws(IoError) {\n"
-                              "    _ = pairs.try_push(Two { x: open(\"x\")?, y: open(\"y\")? })\n"
+    const Made made = lowered("fn f(edit pairs: Vec<Two>) throws(IoError) {\n"
+                              "    _ = pairs.push(Two { x: open(\"x\")?, y: open(\"y\")? })\n"
                               "}\n");
-    const std::shared_ptr<Storage> pairs = store(buffer(0));
+    const std::shared_ptr<Storage> pairs = store(vec(0));
     EXPECT_EQ(events_of(run(made, {reference_to(pairs)}, {.failing_opens = {1}})),
               (Strings{"opened 1 x", "cleaned 1 x"}));
     EXPECT_EQ(events_of(run(made, {reference_to(pairs)}, failing_allocation(0))),
               (Strings{"opened 1 x", "opened 2 y", "cleaned 2 y", "cleaned 1 x"}));
-    EXPECT_EQ(pairs->value, buffer(0));
+    EXPECT_EQ(pairs->value, vec(0));
     EXPECT_EQ(events_of(run(made, {reference_to(pairs)})),
-              (Strings{"opened 1 x", "opened 2 y", "allocated 0 Buffer"}));
-    EXPECT_EQ(pairs->value, buffer(0, {parts({file(1, "x"), file(2, "y")})}));
+              (Strings{"opened 1 x", "opened 2 y", "allocated 0 provider 0 size 16 align 8"}));
+    EXPECT_EQ(pairs->value, vec(0, {parts({file(1, "x"), file(2, "y")})}));
 }
 
-// ----- try_reserve and push_reserved -----
+// ----- reserve and push_reserved -----
 
 TEST(LowerBuiltins, AReserveMakesRoomForPushesThatCannotFail) {
-    const Made made = lowered("fn f(edit files: Buffer<File>, take a: File, take b: File)"
+    const Made made = lowered("fn f(edit files: Vec<File>, take a: File, take b: File)"
                               " throws(AllocError) {\n"
-                              "    files.try_reserve(2)?\n"
+                              "    files.reserve(2)?\n"
                               "    files.push_reserved(a)\n"
                               "    files.push_reserved(b)\n"
                               "}\n");
-    const std::shared_ptr<Storage> files = store(buffer(0));
+    const std::shared_ptr<Storage> files = store(vec(0));
     const auto arguments = [&files] {
         return std::vector{reference_to(files), file(1, "a"), file(2, "b")};
     };
     const Outcome refused = run(made, arguments(), failing_allocation(0));
     EXPECT_EQ(value_of(made, refused), failed());
     EXPECT_EQ(events_of(refused), (Strings{"cleaned 2 b", "cleaned 1 a"}));
-    EXPECT_EQ(files->value, buffer(0));
+    EXPECT_EQ(files->value, vec(0));
     const Outcome outcome = run(made, arguments());
     EXPECT_EQ(value_of(made, outcome), done());
-    EXPECT_EQ(events_of(outcome), Strings{"allocated 0 Buffer"});
-    EXPECT_EQ(files->value, buffer(0, {file(1, "a"), file(2, "b")}));
+    EXPECT_EQ(events_of(outcome), Strings{"allocated 0 provider 0 size 16 align 8"});
+    EXPECT_EQ(files->value, vec(0, {file(1, "a"), file(2, "b")}));
 }
 
 // No cleanup follows the trap: not of the value, of the other parameter or of the local.
 TEST(LowerBuiltins, APushReservedWithoutCapacityTraps) {
-    const Made made = lowered("fn f(edit files: Buffer<File>, take a: File, take b: File) {\n"
+    const Made made = lowered("fn f(edit files: Vec<File>, take a: File, take b: File) {\n"
                               "    let held = b\n"
                               "    files.push_reserved(a)\n"
                               "    touch(held)\n"
                               "}\n");
     const auto run_with = [&made](std::uint64_t spare) {
-        return run(made, {reference_to(store(buffer(0, {file(3, "c")}, spare))), file(1, "a"),
-                          file(2, "b")});
+        return run(
+            made, {reference_to(store(vec(0, {file(3, "c")}, spare))), file(1, "a"), file(2, "b")});
     };
     EXPECT_EQ(lower_fixture::end_of(made, run_with(0)),
               "trap no capacity at 'files.push_reserved(a)'");
@@ -255,57 +260,167 @@ TEST(LowerBuiltins, APushReservedWithoutCapacityTraps) {
     EXPECT_EQ(events_of(run_with(1)), (Strings{"called main.touch", "cleaned 2 b"}));
 }
 
-// ----- clear and the cleanup of a Buffer -----
+// ----- clear and the cleanup of a Vec -----
 
 TEST(LowerBuiltins, AClearCleansTheElementsFromTheLastAndKeepsTheRoom) {
-    const Made made = lowered("fn f(edit pairs: Buffer<Two>, take next: Two) throws(AllocError) {\n"
+    const Made made = lowered("fn f(edit pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
                               "    pairs.clear()\n"
-                              "    pairs.try_push(next)?\n"
+                              "    pairs.push(next)?\n"
                               "}\n");
-    const std::shared_ptr<Storage> pairs = store(
-        buffer(0, {parts({file(1, "a"), file(2, "b")}), parts({file(3, "c"), file(4, "d")})}));
+    const std::shared_ptr<Storage> pairs =
+        store(vec(0, {parts({file(1, "a"), file(2, "b")}), parts({file(3, "c"), file(4, "d")})}));
     const Outcome outcome = run(made, {reference_to(pairs), parts({file(5, "e"), file(6, "f")})});
     EXPECT_EQ(value_of(made, outcome), done());
     EXPECT_EQ(events_of(outcome),
               (Strings{"cleaned 4 d", "cleaned 3 c", "cleaned 2 b", "cleaned 1 a"}));
-    EXPECT_EQ(pairs->value, buffer(0, {parts({file(5, "e"), file(6, "f")})}, 1));
+    EXPECT_EQ(pairs->value, vec(0, {parts({file(5, "e"), file(6, "f")})}, 1));
 }
 
-TEST(LowerBuiltins, ABufferThatIsAPartIsClearedWhereItIs) {
+TEST(LowerBuiltins, AVecThatIsAPartIsClearedWhereItIs) {
     const Made made = lowered("struct S {\n"
                               "    n: u8\n"
-                              "    files: Buffer<File>\n"
+                              "    files: Vec<File>\n"
                               "    edit fn reset() { files.clear() }\n"
                               "}\n"
-                              "fn f(edit s: S, edit rows: Buffer<Buffer<File>>, i: usize) {\n"
+                              "fn f(edit s: S, edit rows: Vec<Vec<File>>, i: usize) {\n"
                               "    s.reset()\n"
                               "    rows[i].clear()\n"
                               "}\n");
-    const std::shared_ptr<Storage> whole = store(parts({number(9), buffer(0, {file(1, "a")})}));
+    const std::shared_ptr<Storage> whole = store(parts({number(9), vec(0, {file(1, "a")})}));
     const std::shared_ptr<Storage> rows =
-        store(buffer(2, {buffer(3, {file(4, "b")}), buffer(5, {file(6, "c")})}));
+        store(vec(2, {vec(3, {file(4, "b")}), vec(5, {file(6, "c")})}));
     EXPECT_EQ(events_of(run(made, {reference_to(whole), reference_to(rows), number(1)})),
               (Strings{"called main.S.reset", "cleaned 1 a", "cleaned 6 c"}));
-    EXPECT_EQ(whole->value, parts({number(9), buffer(0, {}, 1)}));
-    EXPECT_EQ(rows->value, buffer(2, {buffer(3, {file(4, "b")}), buffer(5, {}, 1)}));
+    EXPECT_EQ(whole->value, parts({number(9), vec(0, {}, 1)}));
+    EXPECT_EQ(rows->value, vec(2, {vec(3, {file(4, "b")}), vec(5, {}, 1)}));
 }
 
-// The memory goes after the elements, and an inner Buffer is an element.
-TEST(LowerBuiltins, ABufferIsCleanedAfterItsElementsFromTheLast) {
-    const Made made = lowered("fn f(take rows: Buffer<Buffer<File>>, take file: File)"
+// The memory goes after the elements, and an inner Vec is an element.
+TEST(LowerBuiltins, AVecIsCleanedAfterItsElementsFromTheLast) {
+    const Made made = lowered("fn f(take rows: Vec<Vec<File>>, take file: File)"
                               " throws(AllocError) {\n"
-                              "    rows[0].try_push(file)?\n"
+                              "    rows[0].push(file)?\n"
                               "}\n");
     const auto arguments = [] {
-        return std::vector{buffer(0, {buffer(1, {file(2, "a")}), buffer(3, {file(4, "b")})}),
-                           file(5, "c")};
+        return std::vector{vec(0, {vec(1, {file(2, "a")}), vec(3, {file(4, "b")})}), file(5, "c")};
     };
-    EXPECT_EQ(events_of(run(made, arguments())),
-              (Strings{"allocated 1 Buffer", "cleaned 4 b", "cleaned 3 Buffer", "cleaned 5 c",
-                       "cleaned 2 a", "cleaned 1 Buffer", "cleaned 0 Buffer"}));
+    EXPECT_EQ(
+        events_of(run(made, arguments())),
+        (Strings{"allocated 3 provider 0 size 16 align 8", "released 1 provider 0 size 8 align 8",
+                 "cleaned 4 b", "released 2 provider 0 size 8 align 8", "cleaned 3 Vec",
+                 "cleaned 5 c", "cleaned 2 a", "released 3 provider 0 size 16 align 8",
+                 "cleaned 1 Vec", "released 0 provider 0 size 64 align 8", "cleaned 0 Vec"}));
     EXPECT_EQ(events_of(run(made, arguments(), failing_allocation(0))),
-              (Strings{"cleaned 5 c", "cleaned 4 b", "cleaned 3 Buffer", "cleaned 2 a",
-                       "cleaned 1 Buffer", "cleaned 0 Buffer"}));
+              (Strings{"cleaned 5 c", "cleaned 4 b", "released 2 provider 0 size 8 align 8",
+                       "cleaned 3 Vec", "cleaned 2 a", "released 1 provider 0 size 8 align 8",
+                       "cleaned 1 Vec", "released 0 provider 0 size 64 align 8", "cleaned 0 Vec"}));
+}
+
+// ----- Allocator and the operations of a Vec (ADR 0050, rows 19 to 21) -----
+
+// A Vec of bytes of that provider.
+[[nodiscard]] Value byte_vec(std::uint32_t resource, const std::vector<std::uint64_t>& of,
+                             std::uint64_t spare = 0, std::uint32_t provider = 0) {
+    std::vector<Value> elements;
+    elements.reserve(of.size());
+    for (const std::uint64_t byte : of) {
+        elements.push_back(number(byte));
+    }
+    Value made = vec(resource, std::move(elements), spare);
+    std::get<nex::ir::eval::FakeVec>(made.data).provider = provider;
+    return made;
+}
+
+TEST(LowerBuiltins, AVecIsMadeWithItsAllocator) {
+    const Made made = lowered("fn heap() -> Vec<u8> { return Vec.new() }\n"
+                              "fn given(mem: Allocator) -> Vec<u8> => Vec.new_in(mem)\n"
+                              "fn another(v: Vec<u8>) -> Vec<u8> => Vec.new_in(v.allocator())\n"
+                              "fn asked() -> Allocator => Allocator.heap()\n");
+    const auto ran = [&made](std::string_view function, std::vector<Value> arguments) {
+        return value_of(made, lower_fixture::run(made, function, std::move(arguments)));
+    };
+    EXPECT_EQ(ran("main.heap", {}), byte_vec(0, {}));
+    EXPECT_EQ(ran("main.given", {reference_to(store(allocator(2)))}), byte_vec(0, {}, 0, 2));
+    EXPECT_EQ(ran("main.another", {reference_to(store(byte_vec(4, {}, 0, 3)))}),
+              byte_vec(5, {}, 0, 3));
+    EXPECT_EQ(ran("main.asked", {}), allocator(0));
+    // Vec.new() is the heap allocator and then a Vec made with it.
+    const std::string heap = printed(made, "main.heap");
+    EXPECT_TRUE(heap.contains("call_builtin allocator_heap()")) << heap;
+    EXPECT_TRUE(heap.contains("call_builtin vec_new(")) << heap;
+}
+
+TEST(LowerBuiltins, ACloneCopiesThroughTheAllocatorThatItIsGiven) {
+    const Made made = lowered("fn f(v: Vec<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {\n"
+                              "    return v.clone(mem)?\n"
+                              "}\n");
+    const std::shared_ptr<Storage> source = store(byte_vec(0, {7, 8}, 3));
+    const Outcome outcome = run(made, {reference_to(source), reference_to(store(allocator(2)))});
+    EXPECT_EQ(value_of(made, outcome), chosen(kResultOk, {byte_vec(1, {7, 8}, 0, 2)}));
+    EXPECT_EQ(source->value, byte_vec(0, {7, 8}, 3));
+    EXPECT_EQ(events_of(outcome), Strings{"allocated 1 provider 2 size 2 align 1"});
+}
+
+TEST(LowerBuiltins, InsertRemoveAndPopMoveTheElements) {
+    const Made made = lowered("fn f(edit v: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+                              "    v.insert(v.len, x)?\n"
+                              "    v.insert(0, 1)?\n"
+                              "    return v.remove(1)\n"
+                              "}\n"
+                              "fn last(edit v: Vec<u8>) -> Option<u8> => v.pop()\n");
+    const std::shared_ptr<Storage> bytes_held = store(byte_vec(0, {10, 20}));
+    EXPECT_EQ(value_of(made, run(made, {reference_to(bytes_held), number(30)})),
+              chosen(kResultOk, {number(10)}));
+    EXPECT_EQ(bytes_held->value, byte_vec(0, {1, 20, 30}, 1));
+    const auto pop = [&made](const std::shared_ptr<Storage>& of) {
+        return value_of(made, lower_fixture::run(made, "main.last", {reference_to(of)}));
+    };
+    EXPECT_EQ(pop(bytes_held), some(30));
+    EXPECT_EQ(bytes_held->value, byte_vec(0, {1, 20}, 2));
+    EXPECT_EQ(pop(store(byte_vec(0, {}))), none());
+}
+
+// The value that an insert takes is cleaned up once where it fails, and an index that is past the
+// elements traps.
+TEST(LowerBuiltins, AnInsertTakesItsValueAlsoWhereItFails) {
+    const Made made = lowered("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
+                              " throws(AllocError) {\n"
+                              "    files.insert(i, a)?\n"
+                              "    touch(b)\n"
+                              "}\n"
+                              "fn g(edit files: Vec<File>, i: usize) -> File {\n"
+                              "    return files.remove(i)\n"
+                              "}\n");
+    const std::shared_ptr<Storage> files = store(vec(0));
+    const auto inserted = [&](std::uint64_t index, const Script& script) {
+        return run(made, {reference_to(files), number(index), file(1, "a"), file(2, "b")}, script);
+    };
+    const Outcome failed_one = inserted(0, failing_allocation(0));
+    EXPECT_EQ(value_of(made, failed_one), failed());
+    EXPECT_EQ(events_of(failed_one), (Strings{"cleaned 1 a", "cleaned 2 b"}));
+    EXPECT_EQ(files->value, vec(0));
+    EXPECT_EQ(lower_fixture::end_of(made, inserted(1, {})), "trap index at 'files.insert(i, a)'");
+    EXPECT_EQ(events_of(inserted(1, {})), Strings{});
+    EXPECT_EQ(lower_fixture::end_of(
+                  made, lower_fixture::run(made, "main.g", {reference_to(files), number(0)})),
+              "trap index at 'files.remove(i)'");
+}
+
+TEST(LowerBuiltins, AnExtendCopiesAVecAnArrayASliceOrAView) {
+    const Made made =
+        lowered("fn f(edit out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {\n"
+                "    let fixed: [u8; 2] = [3, 4]\n"
+                "    out.extend(more)?\n"
+                "    out.extend(fixed)?\n"
+                "    out.extend(fixed[1..])?\n"
+                "    out.extend(part)?\n"
+                "}\n");
+    const std::shared_ptr<Storage> out = store(byte_vec(0, {}));
+    const Outcome outcome = run(made, {reference_to(out), reference_to(store(byte_vec(1, {1, 2}))),
+                                       view_of(store(bytes({5})))});
+    EXPECT_EQ(value_of(made, outcome), done());
+    // 2 slots, then 4, then 8, of which 6 are held.
+    EXPECT_EQ(out->value, byte_vec(0, {1, 2, 3, 4, 4, 5}, 2));
 }
 
 // ----- get -----
@@ -322,9 +437,9 @@ TEST(LowerBuiltins, AGetReadsAnElementOrNone) {
     const std::vector<Row> rows{
         {.type = "View<u8>", .lent = by_view, .of = bytes({10, 20, 30})},
         {.type = "[u8; 3]", .lent = by_reference, .of = bytes({10, 20, 30})},
-        {.type = "Buffer<u8>",
+        {.type = "Vec<u8>",
          .lent = by_reference,
-         .of = buffer(0, {number(10), number(20), number(30)}, 5)},
+         .of = vec(0, {number(10), number(20), number(30)}, 5)},
     };
     for (const Row& row : rows) {
         const Made made = lowered(
@@ -565,18 +680,18 @@ TEST(LowerBuiltins, WhatAnExpectationReadIsCleanedOnce) {
 
 // ----- Addressable capacity -----
 
-// Whether an empty Buffer of the element takes the reserve. One that it refuses stays as it was.
+// Whether an empty Vec of the element takes the reserve. One that it refuses stays as it was.
 [[nodiscard]] bool reserves(std::string_view element, std::uint64_t more) {
     const Made made = lowered(std::format("struct Wide {{ a: u64, b: [u32; 6] }}\n"
                                           "struct Gap {{ gap: void }}\n"
-                                          "fn f(edit b: Buffer<{}>, n: usize)"
-                                          " throws(AllocError) {{\n    b.try_reserve(n)?\n}}\n",
+                                          "fn f(edit b: Vec<{}>, n: usize)"
+                                          " throws(AllocError) {{\n    b.reserve(n)?\n}}\n",
                                           element));
-    const std::shared_ptr<Storage> storage = store(buffer(0));
+    const std::shared_ptr<Storage> storage = store(vec(0));
     const Value result = value_of(made, run(made, {reference_to(storage), number(more)}));
     const bool reserved = result == done();
     EXPECT_TRUE(reserved || result == failed());
-    EXPECT_EQ(storage->value, reserved ? buffer(0, {}, more) : buffer(0));
+    EXPECT_EQ(storage->value, reserved ? vec(0, {}, more) : vec(0));
     return reserved;
 }
 
@@ -598,13 +713,13 @@ TEST(LowerBuiltins, AReserveBeyondAddressableCapacityFails) {
 // An element is as large as its largest case, so this value has no room anywhere.
 TEST(LowerBuiltins, APushBeyondAddressableCapacityFails) {
     const Made made = lowered("enum Large { small(File), large([u8; 0x8000_0000_0000_0000]) }\n"
-                              "fn f(edit b: Buffer<Large>, take x: File) throws(AllocError) {\n"
-                              "    b.try_push(.small(x))?\n}\n");
-    const std::shared_ptr<Storage> storage = store(buffer(0));
+                              "fn f(edit b: Vec<Large>, take x: File) throws(AllocError) {\n"
+                              "    b.push(.small(x))?\n}\n");
+    const std::shared_ptr<Storage> storage = store(vec(0));
     const Outcome outcome = run(made, {reference_to(storage), file(1, "a")});
     EXPECT_EQ(value_of(made, outcome), failed());
     EXPECT_EQ(events_of(outcome), Strings{"cleaned 1 a"});
-    EXPECT_EQ(storage->value, buffer(0));
+    EXPECT_EQ(storage->value, vec(0));
 }
 
 // ----- What is not lowered -----

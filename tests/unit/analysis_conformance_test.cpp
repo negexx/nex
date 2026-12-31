@@ -573,23 +573,23 @@ TEST(AnalysisConformance, ATargetWithAnErrorPartLacksNoMethod) {
 TEST(AnalysisConformance, TheSignatureOfABuiltInMethodIsCompared) {
     const names_fixture::Checked checked =
         names_fixture::check_one("interface Same {\n"
-                                 "    edit fn try_reserve(n: usize) throws(AllocError)\n"
+                                 "    edit fn reserve(n: usize) throws(AllocError)\n"
                                  "}\n"
                                  "interface AnotherType {\n"
-                                 "    edit fn try_reserve(n: u8) throws(AllocError)\n"
+                                 "    edit fn reserve(n: u8) throws(AllocError)\n"
                                  "}\n"
                                  "interface AnotherMode {\n"
-                                 "    edit fn try_reserve(take n: usize) throws(AllocError)\n"
+                                 "    edit fn reserve(take n: usize) throws(AllocError)\n"
                                  "}\n"
                                  "interface NoThrows {\n"
-                                 "    edit fn try_reserve(n: usize)\n"
+                                 "    edit fn reserve(n: usize)\n"
                                  "}\n");
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
     declare_types(context);
     auto& types = context.result.types;
     const TypeRef buffer =
-        types.intern(TypeData{.kind = TypeKind::buffer,
+        types.intern(TypeData{.kind = TypeKind::vec,
                               .arguments = types.list(std::array{types.of(TypeKind::u8)}),
                               .length = {},
                               .symbol = {}});
@@ -606,7 +606,7 @@ TEST(AnalysisConformance, TheSignatureOfABuiltInMethodIsCompared) {
     EXPECT_FALSE(implements(3));
 }
 
-// `get` of a Buffer gives a copy of an element. No type is Copy in a context that no walker has
+// `get` of a Vec gives a copy of an element. No type is Copy in a context that no walker has
 // registered with, so `get` implements nothing there. `clear` gives no element out and does.
 TEST(AnalysisConformance, WithoutAWalkerNoBuiltInMemberGivesAnElement) {
     const names_fixture::Checked checked =
@@ -621,7 +621,7 @@ TEST(AnalysisConformance, WithoutAWalkerNoBuiltInMemberGivesAnElement) {
     declare_types(context);
     auto& types = context.result.types;
     const TypeRef buffer =
-        types.intern(TypeData{.kind = TypeKind::buffer,
+        types.intern(TypeData{.kind = TypeKind::vec,
                               .arguments = types.list(std::array{types.of(TypeKind::u8)}),
                               .length = {},
                               .symbol = {}});

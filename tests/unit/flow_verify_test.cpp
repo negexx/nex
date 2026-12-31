@@ -913,10 +913,10 @@ TEST(FlowVerify, OpenMarksInArgumentsStoresAndCaseTests) {
     const BlockId b0 = draft.add_block();
     const BlockId b1 = draft.add_block();
     draft.emit(b0, Const{.result = value, .value = true});
-    draft.emit(
-        b0, CallInstr{.callee = draft.callee(
-                          {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"}),
-                      .arguments = {{.value = value, .mode = ArgumentMode::open}}});
+    draft.emit(b0,
+               CallInstr{.callee = draft.callee(
+                             {.kind = CalleeKind::builtin_member, .owner = "Vec", .name = "clear"}),
+                         .arguments = {{.value = value, .mode = ArgumentMode::open}}});
     draft.emit(b0, Store{.place = field, .value = value});
     draft.end(b0, is_case(draft, field, "ok", b1, b1));
     draft.end(b1, ReturnTerminator{});

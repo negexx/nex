@@ -12,7 +12,7 @@ ex.inspect-rejected inspect clears the packet while the view bytes is live, "Wha
 ex.inspect-fixed inspect saves the length before the clear and is accepted
 ex.counter-main Counter with an edit fn, and main with throws(IoError), File.open and file.close, "Calls and bindings"
 ex.display-code UserId, OrderId, Lookup and display_code with an exhaustive match, "Calls and bindings"
-ex.append-marker append_marker with try_reserve and push_reserved, "Make growth visible"
+ex.append-marker append_marker with reserve and push_reserved, "Make growth visible"
 ex.min min with T: Ordered + Copy, "Start with one code generation strategy"
 ex.add The add hot loop over views with MathError, "What a hot loop should look like"
 ex.select-field select_field with a from input origin, "Where a returned view comes from"
@@ -22,11 +22,13 @@ row.1 Return a view into a local array is rejected
 row.2 Save the length, clear the owning packet and return the saved integer is accepted
 row.3 Clear the packet before the last use of the view is rejected
 row.4 Move an owner on one branch and read it after the merge is rejected
-row.5 Failing halfway through constructing into a buffer with try_push cleans up once (runs in a later slice)
-row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps (runs in a later slice)
+row.5 Failing halfway through constructing into a buffer with push cleans up once
+row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps
 row.7 Changing a generic body in another module, two revisions that both pass and print different output (runs in a later slice)
 
 # Further rules of docs/reference.md
+rule.allocator-type-argument An Allocator is a type argument of Option and Result alone
+rule.allocator-value An Allocator is a Copy value that owns nothing
 rule.bad-digit-separator A trailing underscore in a number is reported at the number token
 rule.call-result-across-modules A view that a function of another module returns is a loan of its argument
 rule.call-result-origin The result of a call is a view of its origin alone, so the other arguments are free after it
@@ -109,6 +111,12 @@ rule.origin-from-one-name from names exactly one parameter, so from a, b is a sy
 rule.origin-from-self A method result with from self
 rule.origin-from-static A from static result borrows nothing from the receiver or the arguments
 rule.origin-static-conformance Where the interface says from static, the method says it too
+rule.two-allocators Two Allocator parameters and a result that holds an owner need from
+rule.vec-element The element of a new Vec comes from its context, and nothing to fix it is an error
+rule.vec-operations The allocator, clone, insert, remove, extend and pop of a Vec
+rule.vec-live-view A live view of a Vec denies insert, remove, extend and pop
+rule.vec-copy-elements clone and extend need Copy elements
+rule.origin-of-owner from on a result that holds an owner names where its allocator comes from
 rule.origin-static-return A from static function that returns a view of a parameter is rejected
 rule.origin-mismatch A returned view must have the declared origin
 rule.origin-mixed-declared A returned binding with an origin that is not the declared one, and no local origin, is rejected

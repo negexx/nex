@@ -10,7 +10,14 @@ struct View {
     uint64_t length;
 };
 
-struct Buffer {
+struct Vec {
+    void* data;
+    uint64_t length;
+    uint64_t capacity;
+    const void* provider;
+};
+
+struct String {
     void* data;
     uint64_t length;
     uint64_t capacity;
@@ -55,9 +62,9 @@ struct Handles {
     int32_t f0;
     const void* f1;
     bool f2;
-    struct Buffer f3;
+    struct Vec f3;
     bool f4;
-    struct Buffer f5;
+    struct String f5;
 };
 
 struct Last {
@@ -206,8 +213,12 @@ static const struct LayoutFact kFacts[] = {
     {"reference align", alignof(const void*)},
     {"view size", sizeof(struct View)},
     {"view align", alignof(struct View)},
-    {"buffer size", sizeof(struct Buffer)},
-    {"buffer align", alignof(struct Buffer)},
+    {"vec size", sizeof(struct Vec)},
+    {"vec align", alignof(struct Vec)},
+    {"string size", sizeof(struct String)},
+    {"string align", alignof(struct String)},
+    {"allocator size", sizeof(const void*)},
+    {"allocator align", alignof(const void*)},
     {"array size", sizeof(struct Tail[5][3])},
     {"array align", alignof(struct Tail[5][3])},
 

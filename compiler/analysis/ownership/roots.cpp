@@ -176,7 +176,7 @@ std::optional<TempId> Roots::viewed_by(const Place& place) const {
                : std::nullopt;
 }
 
-// An error, an array, a Buffer, a user struct or enum and a type argument hold none (NX0208,
+// An error, an array, a Vec, a user struct or enum and a type argument hold none (NX0208,
 // NX0602).
 bool Roots::has_view(TypeRef type) const { return is_view(unwrapped_kind_of(type)); }
 

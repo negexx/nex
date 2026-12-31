@@ -1,0 +1,8 @@
+//! expect: ok
+//! covers: rule.vec-operations
+// Reference: insert takes the value, owned or not, and the length is read before the Vec is lent.
+
+fn both(edit numbers: Vec<u32>, edit groups: Vec<Vec<u8>>, take group: Vec<u8>) throws(AllocError) {
+    numbers.insert(numbers.len, 7)?
+    groups.insert(0, group)?
+}

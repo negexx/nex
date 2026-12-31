@@ -91,7 +91,7 @@ TypeRef Walker::arm_type(const ExprWork& work, std::span<const ArrayElement> bod
     const TypeRef type = lead ? type_of(*lead) : literal_element(bodies);
     const bool read = work.site == ViewSite::read_parameter;
     const TypeData& data = data_of(type);
-    const bool holds = data.kind == TypeKind::array || data.kind == TypeKind::buffer ||
+    const bool holds = data.kind == TypeKind::array || data.kind == TypeKind::vec ||
                        data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
                        data.kind == TypeKind::str;
     if (!holds || (!read && work.site != ViewSite::edit_parameter)) {

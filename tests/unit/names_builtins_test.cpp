@@ -148,11 +148,12 @@ void expect_modes_agree(const nex::names::BuiltinMember& member) {
 
 }  // namespace
 
-TEST(NamesBuiltins, PreludeTypesAreTheTwentyTwoOfTheAppendixInOrder) {
-    EXPECT_EQ(names_of_home(BuiltinHome::prelude),
-              (Names{"bool", "i8",      "i16",    "i32",    "i64",    "u8",        "u16", "u32",
-                     "u64",  "isize",   "usize",  "f32",    "f64",    "void",      "str", "String",
-                     "View", "ViewMut", "Buffer", "Option", "Result", "AllocError"}));
+TEST(NamesBuiltins, PreludeTypesAreTheTwentyThreeInOrder) {
+    EXPECT_EQ(
+        names_of_home(BuiltinHome::prelude),
+        (Names{"bool", "i8",      "i16",   "i32",    "i64",    "u8",         "u16",      "u32",
+               "u64",  "isize",   "usize", "f32",    "f64",    "void",       "str",      "String",
+               "View", "ViewMut", "Vec",   "Option", "Result", "AllocError", "Allocator"}));
 }
 
 TEST(NamesBuiltins, NumericTypesAreTheIntegersAndFloats) {
@@ -166,15 +167,32 @@ TEST(NamesBuiltins, FileAndIoErrorLiveInStdFsNotInThePrelude) {
     EXPECT_EQ(names_of_home(BuiltinHome::hidden), (Names{"[T; n]", "expect"}));
 }
 
+TEST(NamesBuiltins, GetCloneAndExtendNeedCopyElements) {
+    std::vector<std::string> marked;
+    for (const BuiltinType& type : nex::names::builtin_types()) {
+        for (const nex::names::BuiltinMember& member : type.members) {
+            if (member.copy_element) {
+                marked.push_back(std::format("{}.{}", type.name, member.name));
+            }
+        }
+    }
+    EXPECT_EQ(marked, (std::vector<std::string>{"View.get", "Vec.get", "Vec.clone", "Vec.extend",
+                                                "[T; n].get"}));
+}
+
 TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
     using Lines = std::vector<std::string>;
     EXPECT_EQ(members_of("str"), (Lines{"len field usize", "bytes method View"}));
     EXPECT_EQ(members_of("View"), (Lines{"len field usize", "get method Option"}));
     EXPECT_EQ(members_of("ViewMut"), (Lines{"len field usize"}));
-    EXPECT_EQ(members_of("Buffer"),
+    EXPECT_EQ(members_of("Vec"),
               (Lines{"len field usize", "get method Option", "clear method void",
-                     "try_reserve method void AllocError", "push_reserved method void",
-                     "try_push method void AllocError"}));
+                     "reserve method void AllocError", "push_reserved method void",
+                     "push method void AllocError", "allocator method Allocator",
+                     "clone method Vec AllocError", "insert method void AllocError",
+                     "remove method T", "extend method void AllocError", "pop method Option",
+                     "new static Vec", "new_in static Vec"}));
+    EXPECT_EQ(members_of("Allocator"), (Lines{"heap static Allocator"}));
     EXPECT_EQ(members_of("File"), (Lines{"open static File IoError", "close method void IoError"}));
     EXPECT_EQ(members_of("[T; n]"), (Lines{"len field usize", "get method Option"}));
     EXPECT_EQ(members_of("expect"), (Lines{"error method void", "equal method void"}));
@@ -184,7 +202,7 @@ TEST(NamesBuiltins, MembersAndCasesAreThoseOfTheSpecTable) {
 
 TEST(NamesBuiltins, NoOtherTypeHasAMemberOrACase) {
     EXPECT_EQ(types_where([](const BuiltinType& type) { return !type.members.empty(); }),
-              (Names{"str", "View", "ViewMut", "Buffer", "File", "[T; n]", "expect"}));
+              (Names{"str", "View", "ViewMut", "Vec", "Allocator", "File", "[T; n]", "expect"}));
     EXPECT_EQ(types_where([](const BuiltinType& type) { return !type.cases.empty(); }),
               (Names{"Option", "Result"}));
 }
@@ -211,12 +229,21 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
         {.name = "View.len", .result = "usize", .element = "", .params = {}},
         {.name = "View.get", .result = "Option", .element = "T", .params = {"usize"}},
         {.name = "ViewMut.len", .result = "usize", .element = "", .params = {}},
-        {.name = "Buffer.len", .result = "usize", .element = "", .params = {}},
-        {.name = "Buffer.get", .result = "Option", .element = "T", .params = {"usize"}},
-        {.name = "Buffer.clear", .result = "void", .element = "", .params = {}},
-        {.name = "Buffer.try_reserve", .result = "void", .element = "", .params = {"usize"}},
-        {.name = "Buffer.push_reserved", .result = "void", .element = "", .params = {"T"}},
-        {.name = "Buffer.try_push", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Vec.len", .result = "usize", .element = "", .params = {}},
+        {.name = "Vec.get", .result = "Option", .element = "T", .params = {"usize"}},
+        {.name = "Vec.clear", .result = "void", .element = "", .params = {}},
+        {.name = "Vec.reserve", .result = "void", .element = "", .params = {"usize"}},
+        {.name = "Vec.push_reserved", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Vec.push", .result = "void", .element = "", .params = {"T"}},
+        {.name = "Vec.allocator", .result = "Allocator", .element = "", .params = {}},
+        {.name = "Vec.clone", .result = "Vec", .element = "T", .params = {"Allocator"}},
+        {.name = "Vec.insert", .result = "void", .element = "", .params = {"usize", "T"}},
+        {.name = "Vec.remove", .result = "T", .element = "", .params = {"usize"}},
+        {.name = "Vec.extend", .result = "void", .element = "", .params = {"View<T>"}},
+        {.name = "Vec.pop", .result = "Option", .element = "T", .params = {}},
+        {.name = "Vec.new", .result = "Vec", .element = "T", .params = {}},
+        {.name = "Vec.new_in", .result = "Vec", .element = "T", .params = {"Allocator"}},
+        {.name = "Allocator.heap", .result = "Allocator", .element = "", .params = {}},
         {.name = "File.open", .result = "File", .element = "", .params = {"str"}},
         {.name = "File.close", .result = "void", .element = "", .params = {}},
         {.name = "[T; n].len", .result = "usize", .element = "", .params = {}},
@@ -261,12 +288,21 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
         "View.len -",
         "View.get read read",
         "ViewMut.len -",
-        "Buffer.len -",
-        "Buffer.get read read",
-        "Buffer.clear edit",
-        "Buffer.try_reserve edit read",
-        "Buffer.push_reserved edit take",
-        "Buffer.try_push edit take",
+        "Vec.len -",
+        "Vec.get read read",
+        "Vec.clear edit",
+        "Vec.reserve edit read",
+        "Vec.push_reserved edit take",
+        "Vec.push edit take",
+        "Vec.allocator read",
+        "Vec.clone read read",
+        "Vec.insert edit read take",
+        "Vec.remove edit read",
+        "Vec.extend edit read",
+        "Vec.pop edit",
+        "Vec.new static",
+        "Vec.new_in static read",
+        "Allocator.heap static",
         "File.open static read",
         "File.close take",
         "[T; n].len -",

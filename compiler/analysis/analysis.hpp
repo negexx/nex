@@ -60,13 +60,14 @@ enum class TypeKind : std::uint8_t {
     string,
     view,
     view_mut,
-    buffer,
+    vec,
     array,
     option,
     result,
     alloc_error,
     file,
     io_error,
+    allocator,
     structure,
     enumeration,
     generic_param,
@@ -402,7 +403,7 @@ struct Origin {
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::set allocates when moved
 struct StorageHolders {
     // The structs and enums that contain borrowable storage (reference, Borrowable storage): a
-    // view, a str, an array, a Buffer or a String in a field or payload, directly or through
+    // view, a str, an array, a Vec or a String in a field or payload, directly or through
     // Option, Result, a struct or enum, or a type argument that is held by value. A bare T holds
     // none.
     std::set<names::SymbolId> borrowable;

@@ -3,10 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 const here = path.dirname(process.argv[1]);
 const R = (n, f) => Array.from({ length: n }, (_, i) => f(i)).join('');
-const own = `fn consume(take packet: Buffer<u8>) { }
-fn peek(packet: Buffer<u8>) { }
+const own = `fn consume(take packet: Vec<u8>) { }
+fn peek(packet: Vec<u8>) { }
 fn look(v: View<u8>) { }
-fn fresh() -> Buffer<u8> => fresh()
+fn fresh() -> Vec<u8> => fresh()
 `;
 // A module of ordinary code, about 100 lines a unit (k names it).
 const unit = k => `pub enum DecodeError${k} { missing_length, truncated }
@@ -92,13 +92,13 @@ fn sum${k}(input: View<u8>, scale: usize) -> usize {
     return total
 }
 
-fn fill${k}(edit packet: Buffer<u8>) {
+fn fill${k}(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     w[0] = 1
     w[1] = 2
 }
 
-fn run${k}(take spare: Buffer<u8>, flag: bool) -> usize throws(DecodeError${k}) {
+fn run${k}(take spare: Vec<u8>, flag: bool) -> usize throws(DecodeError${k}) {
     let packet: [u8; 6] = [3, 72, 81, 80, 1, 99]
     var report = Report${k} {}
     scan${k}(packet, report)?
@@ -200,19 +200,19 @@ fn use${i}(take x: T${i}, take z: T${i}, y: u32) -> u32 {
   // the same views, no branches
   views_flat: n => own + `fn g() {\n` + R(n, i => `    let b${i} = fresh()\n    let v${i} = b${i}[..]\n`) + R(n, i => `    look(v${i})\n`) + `}\n`,
   // one var view, given again on branches
-  view_rebound: n => own + `fn g(flag: bool, take p: Buffer<u8>, take q: Buffer<u8>) {\n    var v = p[..]\n` + R(n, i => `    if flag {\n        v = ${i % 2 ? 'p' : 'q'}[..]\n    }\n    look(v)\n`) + `}\n`,
+  view_rebound: n => own + `fn g(flag: bool, take p: Vec<u8>, take q: Vec<u8>) {\n    var v = p[..]\n` + R(n, i => `    if flag {\n        v = ${i % 2 ? 'p' : 'q'}[..]\n    }\n    look(v)\n`) + `}\n`,
   // holder struct, field stores on branches
   // moves on the arms of a long match
-  big_match: n => own + `enum K { ${Array.from({ length: n }, (_, i) => 'c' + i).join(', ')} }\nfn g(k: K, take p: Buffer<u8>) -> usize {\n    return match k {\n` + R(n, i => `        .c${i} => ${i},\n`) + `    }\n}\n`,
+  big_match: n => own + `enum K { ${Array.from({ length: n }, (_, i) => 'c' + i).join(', ')} }\nfn g(k: K, take p: Vec<u8>) -> usize {\n    return match k {\n` + R(n, i => `        .c${i} => ${i},\n`) + `    }\n}\n`,
   constants: n => `const c0: usize = 1\n` + R(n, i => `const c${i + 1}: usize = c${i} + 1\ncomptime assert(c${i + 1} > 0)\n`),
   array_lengths: n => `const c0: usize = 1\n` + R(n, i => `const c${i + 1}: usize = c${i} + 1\nfn a${i}(x: [u8; c${i + 1}]) -> usize { return x.len }\n`),
   tests: n => R(n, i => `test "case ${i}" {\n    let a: [u8; 3] = [1, 2, ${i % 200}]\n    expect.equal(a.len, 3)\n    expect.equal(a[0], 1)\n}\n`),
   // more shapes that look for growth
-  try_owners: n => own + 'enum E { bad }\nfn make(flag: bool) -> Buffer<u8> throws(E) {\n    if flag {\n        throw .bad\n    }\n    return fresh()\n}\nfn g(flag: bool) throws(E) {\n' + R(n, i => `    let b${i} = make(flag)?\n`) + R(n, i => `    consume(b${i})\n`) + '}\n',
+  try_owners: n => own + 'enum E { bad }\nfn make(flag: bool) -> Vec<u8> throws(E) {\n    if flag {\n        throw .bad\n    }\n    return fresh()\n}\nfn g(flag: bool) throws(E) {\n' + R(n, i => `    let b${i} = make(flag)?\n`) + R(n, i => `    consume(b${i})\n`) + '}\n',
   return_owners: n => own + 'fn g(flag: bool) {\n' + R(n, i => `    let b${i} = fresh()\n    if flag {\n        return\n    }\n`) + '}\n',
-  view_chain: n => own + 'fn g(take p: Buffer<u8>, flag: bool) {\n    let v0 = p[..]\n' + R(n, i => `    let v${i + 1} = v${i}[..]\n    if flag {\n        look(v${i})\n    }\n`) + `    look(v${n})\n    consume(p)\n}\n`,
-  views_one_owner: n => own + 'fn g(take p: Buffer<u8>, flag: bool) {\n' + R(n, i => `    let v${i} = p[..]\n    if flag {\n        look(v${i})\n    }\n`) + R(n, i => `    look(v${i})\n`) + '    consume(p)\n}\n',
-  views_loop: n => own + 'fn g(take p: Buffer<u8>, m: usize) {\n' + R(n, i => `    var v${i} = p[..]\n`) + '    for _ in 0..m {\n' + R(n, i => `        look(v${i})\n        v${i} = v${(i + 1) % n}[..]\n`) + '    }\n    consume(p)\n}\n',
+  view_chain: n => own + 'fn g(take p: Vec<u8>, flag: bool) {\n    let v0 = p[..]\n' + R(n, i => `    let v${i + 1} = v${i}[..]\n    if flag {\n        look(v${i})\n    }\n`) + `    look(v${n})\n    consume(p)\n}\n`,
+  views_one_owner: n => own + 'fn g(take p: Vec<u8>, flag: bool) {\n' + R(n, i => `    let v${i} = p[..]\n    if flag {\n        look(v${i})\n    }\n`) + R(n, i => `    look(v${i})\n`) + '    consume(p)\n}\n',
+  views_loop: n => own + 'fn g(take p: Vec<u8>, m: usize) {\n' + R(n, i => `    var v${i} = p[..]\n`) + '    for _ in 0..m {\n' + R(n, i => `        look(v${i})\n        v${i} = v${(i + 1) % n}[..]\n`) + '    }\n    consume(p)\n}\n',
   vars_loop: n => 'fn g(m: usize) -> usize {\n' + R(n, i => `    var v${i}: usize = ${i}\n`) + '    for _ in 0..m {\n' + R(n, i => `        v${i} += v${(i + 1) % n}\n`) + '    }\n    return v0\n}\n',
   owner_loop: n => own + 'fn g(m: usize) {\n' + R(n, i => `    var v${i} = fresh()\n`) + '    for _ in 0..m {\n' + R(n, i => `        consume(v${i})\n        v${i} = fresh()\n`) + '    }\n}\n',
   results: n => 'enum E { bad }\nfn t(a: u32) -> u32 throws(E) {\n    if a > 3 {\n        throw .bad\n    }\n    return a\n}\nfn g(a: u32) -> u32 throws(E) {\n    var y = a\n' + R(n, i => `    let r${i} = t(y)\n    y += match r${i} {\n        .ok(v) => v,\n        .err(_) => 0,\n    }\n`) + '    return y\n}\n',
@@ -222,20 +222,20 @@ fn use${i}(take x: T${i}, take z: T${i}, y: u32) -> u32 {
   methods: n => `struct M {\n    x: u32,\n\n${R(n, i => `    fn m${i}(a: u32) -> u32 {\n        return x + a\n    }\n`)}}\nfn all(m: M) -> u32 {\n    var t: u32 = 0\n${R(n, i => `    t += m.m${i}(${i})\n`)}    return t\n}\n`,
   impls: n => 'interface Area {\n    fn area() -> u32\n}\nfn twice<T: Area>(x: T) -> u32 { return x.area() + x.area() }\n' + R(n, i => `struct I${i}: Area {\n    v: u32,\n\n    fn area() -> u32 {\n        return v\n    }\n}\nfn z${i}(x: I${i}) -> u32 { return twice(x) }\n`),
   nested: n => R(n, j => `fn n${j}(a: u32) -> u32 {\n    var y = a\n` + R(60, i => `if y > ${i} {\nlet q${i} = y\nfor _ in 0..2 {\ny += q${i}\n`) + R(60, i => '}\n}\n') + '    return y\n}\n'),
-  edit_calls: n => own + 'fn put(edit p: Buffer<u8>, n: usize) { }\nfn g(edit p: Buffer<u8>, flag: bool) {\n' + R(n, i => `    put(p, ${i})\n    if flag {\n        put(p, p.len)\n    }\n`) + '}\n',
+  edit_calls: n => own + 'fn put(edit p: Vec<u8>, n: usize) { }\nfn g(edit p: Vec<u8>, flag: bool) {\n' + R(n, i => `    put(p, ${i})\n    if flag {\n        put(p, p.len)\n    }\n`) + '}\n',
   array_lit: n => 'fn g() -> usize {\n    let a: [usize; ' + n + '] = [' + R(n, i => (i ? ', ' : '') + (i % 200)) + ']\n    return a.len\n}\n',
   err_move_branch: n => own + 'fn e(flag: bool) {\n' + R(n, i => `    let p${i} = fresh()\n    if flag {\n        consume(p${i})\n    }\n    peek(p${i})\n`) + '}\n',
   err_loan_branch: n => own + 'fn e(flag: bool) {\n' + R(n, i => `    var p${i} = fresh()\n    let v${i} = p${i}[..]\n    if flag {\n        p${i}.clear()\n    }\n    look(v${i})\n`) + '}\n',
-  err_late_branch: n => own + 'fn e(flag: bool, p: Buffer<u8>) -> View<u8> {\n' + R(n, i => `    let x${i} = fresh()\n    if flag {\n        return x${i}[..]\n    }\n`) + '    return p[..]\n}\n',
-  one_binding: n => own + 'fn g(flag: bool' + R(n, i => `, take p${i}: Buffer<u8>`) + ') {\n    var v = p0[..]\n' + R(n - 1, i => `    if flag {\n        v = p${i + 1}[..]\n    }\n`) + '    look(v)\n' + R(n, i => `    consume(p${i})\n`) + '}\n',
+  err_late_branch: n => own + 'fn e(flag: bool, p: Vec<u8>) -> View<u8> {\n' + R(n, i => `    let x${i} = fresh()\n    if flag {\n        return x${i}[..]\n    }\n`) + '    return p[..]\n}\n',
+  one_binding: n => own + 'fn g(flag: bool' + R(n, i => `, take p${i}: Vec<u8>`) + ') {\n    var v = p0[..]\n' + R(n - 1, i => `    if flag {\n        v = p${i + 1}[..]\n    }\n`) + '    look(v)\n' + R(n, i => `    consume(p${i})\n`) + '}\n',
   views_edit_loop: n => own + 'fn g(m: usize, flag: bool) {\n' + R(n, i => `    var b${i} = fresh()\n`) + '    for _ in 0..m {\n' + R(n, i => `        let v${i} = b${i}[..]\n        if flag {\n            look(v${i})\n        }\n        b${i}.clear()\n`) + '    }\n}\n',
   comments: n => R(n, i => `// comment line number ${i} with some ordinary words in it, long enough\n`),
   err_oneline: n => 'fn e(a: u32) -> u32 { return a' + R(n, i => ' + missing' + i) + ' }\n',
   err_type: n => R(n, i => `fn e${i}(a: u32) -> u32 {\n    let x: bool = a\n    return a\n}\n`),
   err_name: n => R(n, i => `fn e${i}(a: u32) -> u32 {\n    return missing${i}\n}\n`),
   err_syntax: n => R(n, i => `fn e${i}(a: u32) -> u32 {\n    let = a\n    return a\n}\n`),
-  err_move: n => own + R(n, i => `fn e${i}(take p: Buffer<u8>) {\n    consume(p)\n    peek(p)\n}\n`),
-  err_loan: n => own + R(n, i => `fn e${i}(take p: Buffer<u8>) {\n    let v = p[..]\n    p.clear()\n    look(v)\n}\n`),
+  err_move: n => own + R(n, i => `fn e${i}(take p: Vec<u8>) {\n    consume(p)\n    peek(p)\n}\n`),
+  err_loan: n => own + R(n, i => `fn e${i}(take p: Vec<u8>) {\n    let v = p[..]\n    p.clear()\n    look(v)\n}\n`),
   err_loan_one: n => own + `fn e() {\n` + R(n, i => `    var p${i} = fresh()\n    let v${i} = p${i}[..]\n    p${i}.clear()\n    look(v${i})\n`) + `}\n`,
   err_move_one: n => own + `fn e() {\n` + R(n, i => `    let p${i} = fresh()\n    consume(p${i})\n    peek(p${i})\n`) + `}\n`,
 };

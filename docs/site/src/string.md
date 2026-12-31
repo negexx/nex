@@ -31,7 +31,7 @@ fn f(take s: String) {
 
 ## Lending as str
 
-The design says a `String` lends as `str`, as a `Buffer` lends as a `View`, so `String` repeats no read method: `bytes`, the range forms, `find`, `trim`, `split`, `==` and the rest come from `str`. It never lends as writable bytes. This is not built.
+The design says a `String` lends as `str`, as a `Vec` lends as a `View`, so `String` repeats no read method: `bytes`, the range forms, `find`, `trim`, `split`, `==` and the rest come from `str`. It never lends as writable bytes. This is not built.
 
 ```nex fails=NX0401
 fn f(s: String) {
@@ -135,11 +135,11 @@ fn build(mem: Allocator) -> String {
 
 ## from_utf8 {status=proposed group="Creating"}
 ```sig
-static fn from_utf8(take bytes: Buffer<u8>) -> String throws(Utf8Error)
+static fn from_utf8(take bytes: Vec<u8>) -> String throws(Utf8Error)
 ```
 Turns a byte buffer into a string without copying it.
 
-It takes ownership of the buffer and checks that it is UTF-8. `Utf8Error` is `invalid(usize)` or `incomplete(usize)`, with the offset of the first bad byte. ADR 0034 renames `Buffer` to `Vec`. By the Draft rule on `take` arguments, the buffer is consumed even when the call fails; the design does not say how to get the bytes back.
+It takes ownership of the buffer and checks that it is UTF-8. `Utf8Error` is `invalid(usize)` or `incomplete(usize)`, with the offset of the first bad byte. ADR 0034 names the type `Vec`. By the Draft rule on `take` arguments, the buffer is consumed even when the call fails; the design does not say how to get the bytes back.
 
 ### Parameters
 - `bytes`: the buffer, moved in.
@@ -155,7 +155,7 @@ No copy and no new allocation. Validation reads the input.
 
 ### Example
 ```nex
-fn decode(take bytes: Buffer<u8>) -> String throws(Utf8Error) {
+fn decode(take bytes: Vec<u8>) -> String throws(Utf8Error) {
     return String.from_utf8(bytes)?
 }
 ```
@@ -250,7 +250,7 @@ edit fn reserve(additional: usize) throws(AllocError)
 ```
 Makes room for at least `additional` more bytes.
 
-After success, that many bytes can be added without growing, as for `Buffer.try_reserve`. What the string does on failure is stated for `append`, not for `reserve`.
+After success, that many bytes can be added without growing, as for `Vec.reserve`. What the string does on failure is stated for `append`, not for `reserve`.
 
 ### Parameters
 - `additional`: extra bytes of room wanted.
@@ -392,13 +392,13 @@ fn reuse(edit buffer: String, next: str) throws(AllocError) {
 |---|---|---|
 | `s.clear()` | `s.clear()` | Rust keeps capacity |
 
-## try_clone {status=decided group="Creating"}
+## clone {status=decided group="Creating"}
 ```sig
-fn try_clone(alloc)
+fn clone(alloc)
 ```
 Makes an independent copy of the string.
 
-ADR 0021 keeps `try_clone` on `Buffer`, `String` and `Map` when their elements can be cloned, and the reference names `try_clone(alloc)` as the explicit deep copy. The parameter type, result type and error type are not written out; the example assumes a `String` result and `AllocError`. A deep copy of an owner is never implicit. It is not in the compiler.
+ADR 0021 keeps `clone` on `Vec`, `String` and `Map` when their elements can be cloned, and the reference names `clone(alloc)` as the explicit deep copy. The parameter type, result type and error type are not written out; the example assumes a `String` result and `AllocError`. A deep copy of an owner is never implicit. It is not in the compiler.
 
 ### Parameters
 - `alloc`: the allocator for the copy.
@@ -412,7 +412,7 @@ Allocates and copies all the bytes.
 ### Example
 ```nex
 fn duplicate(s: String, mem: Allocator) -> String throws(AllocError) {
-    return s.try_clone(mem)?
+    return s.clone(mem)?
 }
 ```
 

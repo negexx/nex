@@ -64,9 +64,6 @@ std::expected<llvm::Value*, std::string> FunctionEmitter::take_step(const Locate
                 builder_, from.address,
                 program_->layouts.payload_offset(type.enumeration, step.index, step.position));
         case ir::StepKind::element:
-            if (type.kind == ir::TypeKind::buffer) {
-                return not_lowered("a Buffer");
-            }
             return element_at(type.kind == ir::TypeKind::array ? from.address
                                                                : load_pointer(from.address),
                               type.element, load(step.subscript));
@@ -173,6 +170,12 @@ Done FunctionEmitter::lower(const ir::View& view) {
                  {source->address, builder_.getInt64(type.length)});
         return {};
     }
+    // The first two words of a Vec are those of a view, without what comes after.
+    if (type.kind == ir::TypeKind::vec) {
+        store_to(slots_[view.dst.index], type_of(view.dst),
+                 {load_pointer(source->address), load_length(source->address)});
+        return {};
+    }
     // A view of a view, and a str of a str, is that one again.
     return copy_value(slots_[view.dst.index], source->address, source->type);
 }
@@ -195,8 +198,8 @@ Done FunctionEmitter::lower(const ir::Len& len) {
         return std::unexpected(source.error());
     }
     const ir::Type& type = program_->module->types.get(source->type);
-    if (type.kind == ir::TypeKind::buffer || type.kind == ir::TypeKind::string) {
-        return not_lowered("the length of a Buffer or String");
+    if (type.kind == ir::TypeKind::string) {
+        return not_lowered("the length of a String");
     }
     store(len.dst, type.kind == ir::TypeKind::array ? builder_.getInt64(type.length)
                                                     : load_length(source->address));

@@ -297,9 +297,8 @@ TEST(AnalysisGenericBodies, AMoveThatIsNotTheReturnItselfIsLeftToTheOwnershipChe
 }
 
 TEST(AnalysisGenericBodies, GetNeedsACopyElement) {
-    EXPECT_EQ(type_errors("fn g<T>(b: Buffer<T>) {\n    _ = b.get(0)\n}\n"),
-              one_in_main("NX0401", 2));
-    EXPECT_EQ(type_errors("fn g<T: Copy>(b: Buffer<T>) {\n    _ = b.get(0)\n}\n"),
+    EXPECT_EQ(type_errors("fn g<T>(b: Vec<T>) {\n    _ = b.get(0)\n}\n"), one_in_main("NX0401", 2));
+    EXPECT_EQ(type_errors("fn g<T: Copy>(b: Vec<T>) {\n    _ = b.get(0)\n}\n"),
               std::vector<Reported>{});
 }
 

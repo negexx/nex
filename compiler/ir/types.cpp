@@ -31,7 +31,7 @@ namespace {
 }
 
 [[nodiscard]] constexpr bool is_owner(TypeKind kind) noexcept {
-    return kind == TypeKind::buffer || kind == TypeKind::string || kind == TypeKind::file;
+    return kind == TypeKind::vec || kind == TypeKind::string || kind == TypeKind::file;
 }
 
 [[nodiscard]] std::expected<TypeId, std::string> no(std::string why) {
@@ -125,7 +125,7 @@ std::expected<TypeId, std::string> type_of_step(const Module& module, const Func
         }
         case StepKind::element: {
             if (type.kind != TypeKind::array && type.kind != TypeKind::view &&
-                type.kind != TypeKind::view_mut && type.kind != TypeKind::buffer) {
+                type.kind != TypeKind::view_mut && type.kind != TypeKind::vec) {
                 return no("element of what has none");
             }
             const std::expected<TypeId, std::string> subscript =

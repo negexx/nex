@@ -40,6 +40,7 @@ target_link_libraries(nex_scripted_rt PRIVATE nex_ir_eval nex_options)
 
 add_executable(native_runner runner.cpp)
 target_compile_definitions(native_runner PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(native_runner PRIVATE "${PROJECT_SOURCE_DIR}")
 target_link_libraries(native_runner PRIVATE nex_native_image nex_options)
 
 unset(NEX_LLD_LINK_PROGRAM CACHE)

@@ -32,7 +32,6 @@ using nex::ir::kOptionNone;
 using nex::ir::kOptionSome;
 using nex::ir::kResultErr;
 using nex::ir::kResultOk;
-using nex::ir::eval::buffer;
 using nex::ir::eval::chosen;
 using nex::ir::eval::Event;
 using nex::ir::eval::EventKind;
@@ -46,6 +45,7 @@ using nex::ir::eval::Script;
 using nex::ir::eval::Storage;
 using nex::ir::eval::store;
 using nex::ir::eval::Value;
+using nex::ir::eval::vec;
 using nex::ir::eval::view_of;
 using Events = std::vector<std::string>;
 
@@ -80,6 +80,10 @@ constexpr std::string_view kHelpers{
             return std::format("~{}", event.name);
         case EventKind::allocated:
             return "allocated";
+        case EventKind::released:
+            return "released";
+        case EventKind::vec_cleaned:
+            return "~Vec";
         case EventKind::failed:
             return "failed";
         case EventKind::called:
@@ -522,13 +526,13 @@ TEST(LowerCleanup, AStoreToAPartCleansWhatWasThere) {
 }
 
 TEST(LowerCleanup, AStoreToAnElementCleansWhatWasThere) {
-    for (const std::string_view type : {"[File; 3]", "Buffer<File>", "ViewMut<File>"}) {
+    for (const std::string_view type : {"[File; 3]", "Vec<File>", "ViewMut<File>"}) {
         const Made elements = lowered(std::format("fn f(edit files: {}, i: usize, take p: File) {{ "
                                                   "files[i] = p }}\n",
                                                   type));
         const std::vector<Value> values{file(0, "a"), file(1, "b"), file(2, "c")};
         const std::shared_ptr<Storage> all =
-            store(type.starts_with("Buffer") ? buffer(3, values) : parts(values));
+            store(type.starts_with("Vec") ? vec(3, values) : parts(values));
         const Value lent = type.starts_with("ViewMut") ? view_of(all) : reference_to(all);
         EXPECT_EQ(run(elements, {lent, number(1), file(4, "p")}), (Events{"~b"})) << type;
         EXPECT_EQ(files_in(all->value), (Events{"a", "p", "c"})) << type;
@@ -563,10 +567,10 @@ TEST(LowerCleanup, AStoreToAPartWhoseRightSideFailsKeepsTheOldValue) {
     EXPECT_EQ(run(field, {reference_to(pair)}, failing_open(0)), Events{"= case 1"});
     EXPECT_EQ(files_in(pair->value), (Events{"x", "y"}));
 
-    const Made element = lowered("fn f(edit files: Buffer<File>, i: usize) throws(IoError) {\n"
+    const Made element = lowered("fn f(edit files: Vec<File>, i: usize) throws(IoError) {\n"
                                  "    files[i] = open(\"n\")?\n"
                                  "}\n");
-    const std::shared_ptr<Storage> all = store(buffer(2, {file(0, "a"), file(1, "b")}));
+    const std::shared_ptr<Storage> all = store(vec(2, {file(0, "a"), file(1, "b")}));
     EXPECT_EQ(run(element, {reference_to(all), number(1)}, failing_open(0)), Events{"= case 1"});
     EXPECT_EQ(files_in(all->value), (Events{"a", "b"}));
 }
@@ -740,10 +744,29 @@ TEST(LowerCleanup, TheActiveCaseIsCleaned) {
     EXPECT_EQ(cleaned("Result<File, IoError>", io_error()), Events{});
 }
 
-TEST(LowerCleanup, ABufferIsCleanedAfterItsElements) {
-    EXPECT_EQ(cleaned("Buffer<File>", buffer(2, {file(0, "f0"), file(1, "f1")})),
-              (Events{"~f1", "~f0", "~Buffer"}));
+TEST(LowerCleanup, AVecIsCleanedAfterItsElements) {
+    EXPECT_EQ(cleaned("Vec<File>", vec(2, {file(0, "f0"), file(1, "f1")})),
+              (Events{"~f1", "~f0", "released", "~Vec"}));
     EXPECT_EQ(cleaned("String", nex::ir::eval::string(0, "text")), Events{"~String"});
+}
+
+// A Vec that is made here is released at the end, and a value that is removed or popped and not
+// kept is cleaned up.
+TEST(LowerCleanup, WhatAVecGivesOrHoldsIsCleanedOnce) {
+    const Made made = lowered("fn made(take a: File, take b: File, take c: File)"
+                              " throws(AllocError) {\n"
+                              "    var files: Vec<File> = Vec.new()\n"
+                              "    files.push(a)?\n"
+                              "    files.push(b)?\n"
+                              "    files.push(c)?\n"
+                              "    _ = files.remove(0)\n"
+                              "    _ = files.pop()\n"
+                              "}\n");
+    const Outcome outcome =
+        lower_fixture::run(made, "main.made", {file(1, "a"), file(2, "b"), file(3, "c")});
+    EXPECT_EQ(events_of(made, outcome),
+              (Events{"made", "allocated", "allocated", "released", "allocated", "released", "~a",
+                      "~c", "~b", "released", "~Vec", "= case 0"}));
 }
 
 // ----- Results (IR-RESULT) -----

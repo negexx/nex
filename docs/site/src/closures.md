@@ -120,7 +120,7 @@ retain(fn(T) -> bool)      sort_by(fn(T, T) -> Order)
 ```
 The owner decided that `retain` and `sort_by` join the collections, and that `for_each` does not.
 
-`retain` is for `Buffer`, `Deque`, `Map` and `Set` and keeps the order of what remains. `sort_by` works on an editable view and takes a function returning `Order`. The collection designs do not have them yet and their speed is not measured.
+`retain` is for `Vec`, `Deque`, `Map` and `Set` and keeps the order of what remains. `sort_by` works on an editable view and takes a function returning `Order`. The collection designs do not have them yet and their speed is not measured.
 
 ### Example
 ```nex

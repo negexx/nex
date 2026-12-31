@@ -68,7 +68,7 @@ struct BuiltinShape {
     std::size_t arguments{};
 };
 
-inline constexpr std::array<BuiltinShape, 24> kBuiltinShapes{{
+inline constexpr std::array<BuiltinShape, 25> kBuiltinShapes{{
     {.kind = TypeKind::boolean, .name = "bool", .arguments = 0},
     {.kind = TypeKind::i8, .name = "i8", .arguments = 0},
     {.kind = TypeKind::i16, .name = "i16", .arguments = 0},
@@ -87,12 +87,13 @@ inline constexpr std::array<BuiltinShape, 24> kBuiltinShapes{{
     {.kind = TypeKind::string, .name = "String", .arguments = 0},
     {.kind = TypeKind::view, .name = "View", .arguments = 1},
     {.kind = TypeKind::view_mut, .name = "ViewMut", .arguments = 1},
-    {.kind = TypeKind::buffer, .name = "Buffer", .arguments = 1},
+    {.kind = TypeKind::vec, .name = "Vec", .arguments = 1},
     {.kind = TypeKind::option, .name = "Option", .arguments = 1},
     {.kind = TypeKind::result, .name = "Result", .arguments = 2},
     {.kind = TypeKind::alloc_error, .name = "AllocError", .arguments = 0},
     {.kind = TypeKind::file, .name = "File", .arguments = 0},
     {.kind = TypeKind::io_error, .name = "IoError", .arguments = 0},
+    {.kind = TypeKind::allocator, .name = "Allocator", .arguments = 0},
 }};
 
 // What a Diagnostic is made of if it is kept: a diagnostic of the checker is an error with one
@@ -244,7 +245,7 @@ using TypedParts = std::map<std::tuple<TypeRef, std::optional<TypeRef>, bool>, T
                                std::optional<TypeRef> expected, bool wide);
 
 // The elements of the value and of the view, where the view may be formed from the value: a view of
-// an array or a Buffer, and a ViewMut of a view or a str. Whether the place is a site of a view is
+// an array or a Vec, and a ViewMut of a view or a str. Whether the place is a site of a view is
 // the caller's question (Walker::form_view).
 [[nodiscard]] std::optional<std::pair<TypeRef, TypeRef>> view_elements(TypeTable& types,
                                                                        TypeRef value, TypeRef view);

@@ -1,0 +1,12 @@
+//! expect: ok
+//! covers: rule.vec-operations
+// Reference: pop gives the last element, or none.
+
+fn last(edit values: Vec<u32>) -> u32 {
+    let found = values.pop()
+    let value = match found {
+        .some(value) => value,
+        .none => 0,
+    }
+    return value
+}

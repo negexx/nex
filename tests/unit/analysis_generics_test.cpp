@@ -458,13 +458,13 @@ TEST(AnalysisGenerics, TheReceiverFixesTheOwnerAndTheCallItsOwn) {
 TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
     const std::string declarations{"fn first<T>(v: View<T>, take x: T) -> T { return x }\n"
                                    "fn pair<T>(x: T) -> [T; 2] { return pair(x) }\n"};
-    EXPECT_EQ(type_errors(declarations + "fn f(b: Buffer<u8>, a: [u8; 4]) {\n"
+    EXPECT_EQ(type_errors(declarations + "fn f(b: Vec<u8>, a: [u8; 4]) {\n"
                                          "    let x: u8 = first(b, 1)\n"
                                          "    let y: u8 = first(a, 1)\n"
                                          "    let v: View<u8> = pair(1)\n"
                                          "}\n"),
               std::vector<Reported>{});
-    EXPECT_EQ(type_errors(declarations + "fn f(b: Buffer<u8>, n: usize) {\n"
+    EXPECT_EQ(type_errors(declarations + "fn f(b: Vec<u8>, n: usize) {\n"
                                          "    _ = first(b, n)\n"
                                          "}\n"),
               (std::vector<Reported>{{"NX0401", "main", 4}}));
@@ -1151,6 +1151,62 @@ TEST(AnalysisGenerics, AUseOnAReceiverFixesTheParametersOfTheMethodOnly) {
     const Bindings on_u8{.signature = *signature,
                          .state = engine.receiver_state(*signature, of_u8)};
     EXPECT_EQ(engine.owner_arguments(on_u8), types.list(known));
+}
+
+// The element of a built-in static comes from what is expected, or from an alias (ADR 0050, rows 1
+// and 2).
+TEST(AnalysisGenerics, AStaticOfABuiltInTypeTakesItsElementFromTheContext) {
+    constexpr std::string_view kDeclarations{
+        "type Bytes = Vec<u8>\n"
+        "struct Holder { items: Vec<u8> }\n"
+        "fn take_it(take v: Vec<u8>) throws(AllocError) {}\n"
+        "fn make() -> Vec<u8> { return Vec.new() }\n"
+        "fn pass<T>(take x: T) -> T throws(AllocError) { return x }\n"
+        "fn through() throws(AllocError) { let v: Vec<u8> = pass(Vec.new())? }\n"
+        "fn inside<T>() { let v: Vec<T> = Vec.new() }\n"
+        "fn id<T>(take x: T) -> T { return x }\n"};
+    expect_rows(
+        {
+            {.statements = "let v: Vec<u8> = Vec.new()", .code = ""},
+            {.statements = "let m = Allocator.heap()\nlet v: Vec<u8> = Vec.new_in(m)", .code = ""},
+            {.statements = "var v = Bytes.new()\nlet n: Option<u8> = v.get(0)", .code = ""},
+            {.statements = "let v = Bytes.new_in(Allocator.heap())\nlet w: Vec<u8> = v",
+             .code = ""},
+            {.statements = "let h = Holder { items: Vec.new() }", .code = ""},
+            {.statements = "take_it(Vec.new()) catch {}", .code = ""},
+            {.statements = "let v: Vec<u8> = id(Vec.new())", .code = ""},
+            {.statements = "let o: Option<Vec<u8>> = .some(Vec.new())", .code = ""},
+            {.statements = "var v = Vec.new()", .code = "NX0405"},
+            {.statements = "let v = Vec.new_in(Allocator.heap())", .code = "NX0405"},
+            {.statements = "let v = id(Vec.new())", .code = "NX0405"},
+            {.statements = "let v: u8 = Vec.new()", .code = "NX0401"},
+            {.statements = "let v: Vec<u8> = Vec.new_in(1)", .code = "NX0401"},
+            {.statements = "let v: Vec<u8> = Vec.new(1)", .code = "NX0401"},
+            {.statements = "let v: Vec<u8> = Vec.new_in()", .code = "NX0401"},
+        },
+        kDeclarations);
+}
+
+// An element that a generic use infers is refused there, and once (ADR 0050, row 10).
+TEST(AnalysisGenerics, AnAllocatorInferredAsTheElementOfANewVecIsNX0602) {
+    constexpr std::string_view kDeclarations{"fn keep<T>(v: Vec<T>, x: T) {}\n"
+                                             "struct S<T> { v: Vec<T>, x: T }\n"};
+    expect_rows(
+        {
+            {.statements = "keep(Vec.new(), Allocator.heap())", .code = "NX0602"},
+            {.statements = "let s = S { v: Vec.new(), x: Allocator.heap() }", .code = "NX0602"},
+        },
+        kDeclarations);
+}
+
+// A built-in static has no body, so no use of it is an instance.
+TEST(AnalysisGenerics, AStaticOfABuiltInTypeIsNoGenericUse) {
+    const Typed typed =
+        type_check({{.path = "main", .text = "fn f() {\n    let v: Vec<u8> = Vec.new()\n}\n"}});
+    ASSERT_EQ(reported(typed), std::vector<Reported>{});
+    for (const auto& module : typed.analysis.modules) {
+        EXPECT_TRUE(module.generic_uses.empty());
+    }
 }
 
 }  // namespace

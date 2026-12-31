@@ -28,7 +28,7 @@ A function may also write `-> Result<T, E>` explicitly and build values with `.o
 |---|---|
 | Ordinary `+ - *` or unary `-` overflow, division by zero, a dynamic index out of bounds, a false `assert` | Trap. No cleanup is promised |
 | `get(i)` past the end | Not a failure. The result is `.none` |
-| Allocation failure in `try_reserve` or `try_push`, a failed `File.open` or `close`, malformed input | Recoverable typed error |
+| Allocation failure in `reserve` or `push`, a failed `File.open` or `close`, malformed input | Recoverable typed error |
 | A failed `expect` in a test | Recorded, and the test fails |
 | An error that reaches hosted `main` | Status 1 after normal cleanup |
 

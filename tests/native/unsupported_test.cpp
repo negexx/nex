@@ -56,36 +56,29 @@ using Strings = std::vector<std::string>;
         .has_value();
 }
 
-// ----- Buffer and String -----
+// ----- String -----
 
 struct Refused {
     std::string_view source;
     std::string_view at;  // the source of the report
     std::string_view what;
-    bool by_emit{};  // emit refuses it too: it only passes a Buffer or String on
+    bool by_emit{};  // emit refuses it too: it only passes a String on
 };
 
 // A parameter or a result is reported at the whole function, and a local where it is first used.
-TEST(NativeUnsupported, ABufferOrStringInASignatureOrALocal) {
+TEST(NativeUnsupported, AStringInASignatureOrALocal) {
     const std::vector<Refused> all{
-        {.source = "fn f(take b: Buffer<u8>) {}",
-         .at = "fn f(take b: Buffer<u8>) {}",
-         .what = "a Buffer",
-         .by_emit = true},
         {.source = "fn f(take s: String) {}",
          .at = "fn f(take s: String) {}",
          .what = "a String",
          .by_emit = true},
-        {.source = "fn f() -> Option<Buffer<u8>> { return .none }",
-         .at = "fn f() -> Option<Buffer<u8>> { return .none }",
-         .what = "a Buffer"},
+        {.source = "fn f(take b: Vec<String>) {}",
+         .at = "fn f(take b: Vec<String>) {}",
+         .what = "a String",
+         .by_emit = true},
         {.source = "fn f() -> Option<String> { return .none }",
          .at = "fn f() -> Option<String> { return .none }",
          .what = "a String"},
-        {.source = "fn f() { let a: Option<Buffer<u8>> = .none }",
-         .at = "let a: Option<Buffer<u8>> = .none",
-         .what = "a Buffer",
-         .by_emit = true},
         {.source = "fn f() { let a: Option<String> = .none }",
          .at = "let a: Option<String> = .none",
          .what = "a String",
@@ -99,16 +92,37 @@ TEST(NativeUnsupported, ABufferOrStringInASignatureOrALocal) {
 }
 
 // emit passes these as an address, so it would build them; the report is stricter.
-TEST(NativeUnsupported, ABufferOrStringThatIsOnlyLent) {
-    EXPECT_EQ(reports_of("fn f(read b: Buffer<u8>) {}\n"),
-              Strings{said("fn f(read b: Buffer<u8>) {}", "a Buffer")});
+TEST(NativeUnsupported, AStringThatIsOnlyLent) {
     EXPECT_EQ(reports_of("fn f(edit s: String) {}\n"),
               Strings{said("fn f(edit s: String) {}", "a String")});
-    // Through a view and an array.
+    // Through a view, an array and a Vec.
     EXPECT_EQ(reports_of("fn f(v: View<String>) {}\n"),
               Strings{said("fn f(v: View<String>) {}", "a String")});
     EXPECT_EQ(reports_of("fn f(read a: [String; 2]) {}\n"),
               Strings{said("fn f(read a: [String; 2]) {}", "a String")});
+    EXPECT_EQ(reports_of("fn f(read a: Vec<Vec<String>>) {}\n"),
+              Strings{said("fn f(read a: Vec<Vec<String>>) {}", "a String")});
+}
+
+// ----- Vec -----
+
+TEST(NativeUnsupported, AVecAndAnAllocatorAreBuilt) {
+    EXPECT_EQ(reports_of("fn f(take b: Vec<u8>, mem: Allocator) -> Option<Vec<u8>> {\n"
+                         "    return .some(b)\n"
+                         "}\n"),
+              Strings{});
+}
+
+TEST(NativeUnsupported, EveryOperationOfAVecIsBuilt) {
+    EXPECT_EQ(reports_of("fn f(edit v: Vec<u8>, mem: Allocator, more: View<u8>)"
+                         " throws(AllocError) {\n"
+                         "    let copy = v.clone(mem)?\n"
+                         "    v.insert(0, 1)?\n"
+                         "    _ = v.remove(0)\n"
+                         "    v.extend(more)?\n"
+                         "    _ = v.pop()\n"
+                         "}\n"),
+              Strings{});
 }
 
 // The lowering keeps the slots of code on no path, but not its instructions.
@@ -119,24 +133,24 @@ TEST(NativeUnsupported, ALocalThatNoInstructionNames) {
 
 TEST(NativeUnsupported, ATypeThatHoldsOneCountsWhereItIsUsed) {
     constexpr std::string_view kTypes = "struct S { text: String, n: u8 }\n"
-                                        "enum E { plain, held(Buffer<u8>) }\n";
+                                        "enum E { plain, held(Vec<String>) }\n";
     EXPECT_EQ(reports_of(std::string{kTypes} + "fn f() {}\n"), Strings{});
     EXPECT_EQ(reports_of(std::string{kTypes} + "fn f(read s: S) -> u8 { return s.n }\n"),
               Strings{said("fn f(read s: S) -> u8 { return s.n }", "a String")});
     EXPECT_EQ(reports_of(std::string{kTypes} + "fn f() { let e = E.plain }\n"),
-              Strings{said("let e = E.plain", "a Buffer")});
+              Strings{said("let e = E.plain", "a String")});
 }
 
 TEST(NativeUnsupported, OneForEachFunctionAtTheFirstInItsSource) {
     EXPECT_EQ(
         reports_of("fn f() {\n"
                    "    let a: Option<String> = .none\n"
-                   "    let b: Option<Buffer<u8>> = some_buffer()\n"
+                   "    let b: Option<Vec<String>> = some_buffer()\n"
                    "}\n"
-                   "fn some_buffer() -> Option<Buffer<u8>> { return .none }\n"
+                   "fn some_buffer() -> Option<Vec<String>> { return .none }\n"
                    "fn fine() -> u8 { return 1 }\n"),
         (Strings{said("let a: Option<String> = .none", "a String"),
-                 said("fn some_buffer() -> Option<Buffer<u8>> { return .none }", "a Buffer")}));
+                 said("fn some_buffer() -> Option<Vec<String>> { return .none }", "a String")}));
 }
 
 // ----- Tests -----

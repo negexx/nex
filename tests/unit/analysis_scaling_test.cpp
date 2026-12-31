@@ -770,7 +770,7 @@ TEST(AnalysisScaling, ManyViewsFormedFromALongType) {
                      .text = std::format("{}fn take_view(v: View<Long>) {{}}\n"
                                          "fn of<T>(v: View<T>) {{}}\n"
                                          "fn other(v: View<u8>) {{}}\n"
-                                         "fn g(a: [Long; 2], b: Buffer<Long>) {{\n{}{}}}\n",
+                                         "fn g(a: [Long; 2], b: Vec<Long>) {{\n{}{}}}\n",
                                          long_type(), repeated("    take_view(a)\n    of(b)\n"),
                                          repeated("    other(a)\n"))}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);

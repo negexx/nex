@@ -2,8 +2,8 @@
 //! covers: rule.take-then-use-in-call
 // Reference: Implicit transfer sites (the take argument moves packet before the second argument is evaluated).
 
-fn both(take a: Buffer<u8>, b: Buffer<u8>) { }
+fn both(take a: Vec<u8>, b: Vec<u8>) { }
 
-fn twice(take packet: Buffer<u8>) {
+fn twice(take packet: Vec<u8>) {
     both(packet, packet)
 }

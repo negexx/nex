@@ -1,6 +1,6 @@
 # 0046. `from` may name several parameters
 
-- Status: proposed on 29 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md).
+- Status: accepted by the owner on 30 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md).
 - Date: 2026-12-29
 
 ## Context

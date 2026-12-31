@@ -1,6 +1,6 @@
 // What of a module has IR but no native code (slice 10). It must name everything that emit would
-// refuse in a module from the lowering, so it goes by the types of what a function uses: a Buffer
-// or a String anywhere in one is enough.
+// refuse in a module from the lowering, so it goes by the types of what a function uses: a String
+// anywhere in one is enough.
 #include "ir/ir.hpp"
 #include "ir/layout.hpp"
 #include "llvm/function.hpp"
@@ -27,8 +27,8 @@ constexpr std::uint64_t kMostSlotBytes = std::uint64_t{512} << 20U;
 // What is not supported, in words; none where all is.
 using Found = std::optional<std::string>;
 
-// Calls visit with each type that a value of the type holds or leads to. A Buffer and a String are
-// not supported whatever they hold.
+// Calls visit with each type that a value of the type holds or leads to. A String is not supported
+// whatever it holds, and an Allocator holds nothing.
 void for_each_part(const ir::Module& module, const ir::Type& type, const auto& visit) {
     using enum ir::TypeKind;
     switch (type.kind) {
@@ -36,6 +36,7 @@ void for_each_part(const ir::Module& module, const ir::Type& type, const auto& v
         case view:
         case view_mut:
         case reference:
+        case vec:
             visit(type.element);
             break;
         case structure:
@@ -54,9 +55,6 @@ void for_each_part(const ir::Module& module, const ir::Type& type, const auto& v
 
 // What a type is not supported for by itself.
 [[nodiscard]] Found own_lack(ir::TypeKind kind, const ir::TypeLayout& layout) {
-    if (kind == ir::TypeKind::buffer) {
-        return "a Buffer";
-    }
     if (kind == ir::TypeKind::string) {
         return "a String";
     }

@@ -5,7 +5,7 @@ status: partly
 summary: A shared, read-only range of elements that another value owns.
 order: 10
 ---
-`View<T>` describes a contiguous run of initialized elements. It records a start and a length and owns nothing. An array, a `Buffer<T>` (named `Vec<T>` by ADR 0034, though `nex check` still says `Buffer`), another view or static data holds the elements.
+`View<T>` describes a contiguous run of initialized elements. It records a start and a length and owns nothing. An array, a `Vec<T>`, another view or static data holds the elements.
 
 Take a `View<T>` in a parameter when a function only reads a sequence. The same function then works on stack arrays, growable buffers and literals. Take [`ViewMut<T>`](view-mut.html) to change elements in place. Take the owner to change how many elements exist.
 
@@ -17,7 +17,7 @@ Today `nex check` knows `len`, `get`, indexing and the range forms. The other me
 
 | Written | Result | Origin |
 |---|---|---|
-| An array or `Buffer<T>` passed for a `View<T>` parameter, returned as `View<T>`, or bound with `let v: View<T> = owner` | A view of the whole owner | The owner |
+| An array or `Vec<T>` passed for a `View<T>` parameter, returned as `View<T>`, or bound with `let v: View<T> = owner` | A view of the whole owner | The owner |
 | `owner[a..b]`, `owner[a..]`, `owner[..b]`, `owner[..]` | A subview | The owner |
 | A range form on a view | A subview | The origin of that view |
 | `let w = view`, or passing a view on | Another view | The origin of that view |
@@ -38,7 +38,7 @@ A string literal is a `str`, not a `View<u8>`. Use `bytes()` to view its bytes.
 - A `var` view binding may be rebound. Its elements can never be written, and no `ViewMut<T>` can be formed from it (NX0207).
 
 ```nex fails=NX0201
-fn reuse(edit packet: Buffer<u8>) -> usize {
+fn reuse(edit packet: Vec<u8>) -> usize {
     let bytes: View<u8> = packet
     packet.clear()
     return bytes.len
@@ -47,7 +47,7 @@ fn reuse(edit packet: Buffer<u8>) -> usize {
 
 ## Returning a view
 
-A function result that holds a view borrows from one parameter. With exactly one parameter that visibly holds data (a view, array, `Buffer`, `String` or the receiver), the origin is inferred. With two or more, the signature needs `from name`, or it is rejected (NX0206). Each `return` must give a view of that origin or of static data (NX0205, NX0202). "Either of these two parameters" cannot be written.
+A function result that holds a view borrows from one parameter. With exactly one parameter that visibly holds data (a view, array, `Vec`, `String` or the receiver), the origin is inferred. With two or more, the signature needs `from name`, or it is rejected (NX0206). Each `return` must give a view of that origin or of static data (NX0205, NX0202). "Either of these two parameters" cannot be written.
 
 ```nex
 fn skip_header(input: View<u8>, scratch: View<u8>) -> View<u8> from input {
@@ -60,7 +60,7 @@ fn skip_header(input: View<u8>, scratch: View<u8>) -> View<u8> from input {
 
 ## Where a view cannot go
 
-- No struct field, enum payload, array element or `Buffer` element holds a view (NX0208).
+- No struct field, enum payload, array element or `Vec` element holds a view (NX0208).
 - A `View<T>` parameter cannot be `edit` or `take` (NX0208).
 - A user generic cannot be instantiated with a view type (NX0602).
 - The error type of `throws` or of a `Result` holds no view (NX0208).
@@ -87,7 +87,7 @@ fn sum(v: View<u8>) -> usize {
 |---|---|---|
 | Read existing elements | `View<T>` | Shared; other readers may use the elements |
 | Change elements in place | `edit dst: ViewMut<T>` | Exclusive access to existing elements |
-| Change how many elements exist | `edit out: Buffer<T>` | Grow, clear or replace the owner |
+| Change how many elements exist | `edit out: Vec<T>` | Grow, clear or replace the owner |
 | Read UTF-8 text | `str` | Shared, always valid UTF-8 |
 
 ## Representation and cost
@@ -110,7 +110,7 @@ Constant time, with no allocation.
 
 ### Example
 ```nex check
-fn packet_size(edit packet: Buffer<u8>) -> usize {
+fn packet_size(edit packet: Vec<u8>) -> usize {
     let bytes: View<u8> = packet
     let n = bytes.len
     packet.clear()
@@ -322,7 +322,7 @@ v[..] -> View<T>
 ```
 Borrows every element as a new view.
 
-The result has the length and origin of `v`. On an array or `Buffer` it is the explicit way to form a view without a type annotation.
+The result has the length and origin of `v`. On an array or `Vec` it is the explicit way to form a view without a type annotation.
 
 ### Returns
 A shared view of all `len` elements.

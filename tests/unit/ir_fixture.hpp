@@ -57,7 +57,7 @@ public:
 
     TypeId reference(TypeId element) { return of_element(TypeKind::reference, element); }
 
-    TypeId buffer(TypeId element) { return of_element(TypeKind::buffer, element); }
+    TypeId vec(TypeId element) { return of_element(TypeKind::vec, element); }
 
     TypeId structure(std::string name, std::vector<Field> fields) {
         const StructId id{static_cast<std::uint32_t>(module_.structs.size())};
@@ -130,7 +130,7 @@ private:
     const TypeId usize = b.type(TypeKind::usize);
     const TypeId str = b.type(TypeKind::str);
     const TypeId file = b.type(TypeKind::file);
-    const TypeId bytes = b.buffer(u8);
+    const TypeId bytes = b.vec(u8);
     const TypeId three = b.array(u8, 3);
     const TypeId two = b.array(u8, 2);
     const TypeId pair =
@@ -160,7 +160,7 @@ private:
     const SlotId small = b.slot(f, u8);
     const SlotId n = b.slot(f, usize);
     const SlotId window = b.slot(f, b.view(u8));
-    const SlotId buffer = b.slot(f, bytes);
+    const SlotId vec = b.slot(f, bytes);
     const SlotId borrowed = b.slot(f, b.reference(bytes));
     const SlotId path = b.slot(f, str);
     const SlotId result = b.slot(f, opened);
@@ -214,14 +214,14 @@ private:
     in(2, Drop{at(result)});
     b.end(f, blocks[2], Jump{blocks[3]});
 
-    in(3, Aggregate{.dst = at(made), .parts = {{.value = small}, {.value = buffer}}});
+    in(3, Aggregate{.dst = at(made), .parts = {{.value = small}, {.value = vec}}});
     in(3, Aggregate{.dst = at(maybe), .case_index = kOptionSome, .parts = {{.value = small}}});
     in(3, Aggregate{.dst = at(triple),
                     .parts = {{.value = small}, {.value = couple, .spread = true}}});
     in(3, Move{.dst = at(small), .source = at(maybe, {payload(kOptionSome, 0)})});
     in(3, SetCase{.dst = at(maybe), .case_index = kOptionNone});
     in(3, Move{.dst = at(ret), .source = at(small)});
-    in(3, Drop{at(buffer)});
+    in(3, Drop{at(vec)});
     b.end(f, blocks[3], Branch{.condition = flag, .on_true = blocks[4], .on_false = blocks[5]});
     b.end(f, blocks[4], Return{});
     b.end(f, blocks[5], Unreachable{});

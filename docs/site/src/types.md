@@ -35,7 +35,7 @@ The layout of a type in memory is not specified beyond that the native represent
 ```
 Declares a nominal type with named fields and optional methods.
 
-Fields are separated by commas or line breaks, and one trailing separator is allowed. Fields, and the methods of the type and of every `impl` for it, share one namespace. A field and a method cannot share a name. A field is private to its file unless `pub`. A field cannot hold a view (`NX0208`). A struct cannot contain itself by value, directly or through arrays, `Option`, `Result`, other structs or enums. Through a `Buffer<T>` or a view it may.
+Fields are separated by commas or line breaks, and one trailing separator is allowed. Fields, and the methods of the type and of every `impl` for it, share one namespace. A field and a method cannot share a name. A field is private to its file unless `pub`. A field cannot hold a view (`NX0208`). A struct cannot contain itself by value, directly or through arrays, `Option`, `Result`, other structs or enums. Through a `Vec<T>` or a view it may.
 
 ### Errors
 - `NX0303`: a duplicate member.
@@ -47,7 +47,7 @@ Fields are separated by commas or line breaks, and one trailing separator is all
 struct UserId { value: u64 }
 
 struct Node {
-    children: Buffer<Node>,
+    children: Vec<Node>,
     id: UserId,
 }
 ```

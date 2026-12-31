@@ -21,8 +21,9 @@ struct TypeLayout {
 // The layouts of all types of a module, found once. The types must verify. The module is not read
 // after the constructor, so a type that is made later has no layout here.
 //
-// - An integer or a bool has its width. A reference and a File are a pointer; a view and a str are
-//   a pointer and a length; a Buffer and a String are a pointer, a length and a capacity.
+// - An integer or a bool has its width. A reference, a File and an Allocator are a pointer; a view
+//   and a str are a pointer and a length; a String is a pointer, a length and a capacity, and a Vec
+//   has its provider after those.
 // - The fields of a struct keep their declaration order, each at the next multiple of its
 //   alignment.
 // - An enum has its tag, the case index, at 0. The payloads of each case are laid out as a struct

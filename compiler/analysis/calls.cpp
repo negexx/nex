@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <expected>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <ranges>
@@ -226,13 +227,13 @@ void Walker::begin_method_call(const ExprWork& work, const Call& call, TypeRef r
             return;
         }
         const BuiltinSignature& signature = members_.builtin_signature(receiver, *built_in);
-        if (built_in->name == "get") {
-            require_copy_element(receiver, work.expr);
+        if (built_in->copy_element) {
+            require_copy_element(receiver, work.expr, built_in->name);
         }
         begin_checked_call(work, call,
                            Callee{.form = CallForm::parameters,
                                   .params = signature.params,
-                                  .modes = {},
+                                  .modes = built_in->modes,
                                   .result = signature.result},
                            built_in->name);
         return;
@@ -302,25 +303,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         return;
     }
     if (!named.module) {
-        const names::Symbol& type = names::symbol(context.resolution, *owner);
-        const auto built_in = names::find_builtin_member(type.name, named.name);
-        const auto shape = std::ranges::find(kBuiltinShapes, type.name, &BuiltinShape::name);
-        if (!built_in || shape == kBuiltinShapes.end()) {
-            skip_call(work, call, of(TypeKind::error));
-            return;
-        }
-        name_callee(work, call,
-                    Target{.kind = TargetKind::builtin_member,
-                           .symbol = std::nullopt,
-                           .builtin_member = built_in->name,
-                           .type = {}});
-        const BuiltinSignature& signature = members_.builtin_signature(of(shape->kind), *built_in);
-        begin_checked_call(work, call,
-                           Callee{.form = CallForm::parameters,
-                                  .params = signature.params,
-                                  .modes = {},
-                                  .result = signature.result},
-                           built_in->name);
+        begin_builtin_static_call(work, call, method, *owner, *before);
         return;
     }
     name_callee(
@@ -355,6 +338,54 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
         callee->generic = generic_signatures_.of(method, true);
     }
     begin_checked_call(work, call, *callee, named.name);
+}
+
+// An alias before the member gives the element; else the use fixes it, as that of a generic one.
+void Walker::begin_builtin_static_call(const ExprWork& work, const Call& call,
+                                       names::SymbolId method, names::SymbolId owner,
+                                       names::SymbolId before) {
+    Context& context = context_;
+    const names::Symbol& type = names::symbol(context.resolution, owner);
+    const auto built_in =
+        names::find_builtin_member(type.name, names::symbol(context.resolution, method).name);
+    const auto shape = std::ranges::find(kBuiltinShapes, type.name, &BuiltinShape::name);
+    if (!built_in || shape == kBuiltinShapes.end()) {
+        skip_call(work, call, of(TypeKind::error));
+        return;
+    }
+    name_callee(work, call,
+                Target{.kind = TargetKind::builtin_member,
+                       .symbol = std::nullopt,
+                       .builtin_member = built_in->name,
+                       .type = {}});
+    TypeRef receiver = of(shape->kind);
+    std::optional<std::reference_wrapper<const GenericSignature>> generic;
+    if (shape->arguments != 0) {
+        if (names::symbol(context.resolution, before).kind == SymbolKind::type_alias) {
+            receiver = declared_type(context, before).value_or(of(TypeKind::error));
+            if (kind_of(receiver) != shape->kind) {
+                // What the alias stands for is reported where it is declared.
+                skip_call(work, call, of(TypeKind::error));
+                return;
+            }
+        } else {
+            generic = generic_signatures_.of(method);
+            if (generic) {
+                const ListRef element =
+                    context.result.types.list(std::array{generic->get().own.front()});
+                receiver = context.result.types.intern(TypeData{
+                    .kind = shape->kind, .arguments = element, .length = {}, .symbol = {}});
+            }
+        }
+    }
+    const BuiltinSignature& signature = members_.builtin_signature(receiver, *built_in);
+    begin_checked_call(work, call,
+                       Callee{.form = CallForm::parameters,
+                              .params = signature.params,
+                              .modes = built_in->modes,
+                              .result = signature.result,
+                              .generic = generic},
+                       built_in->name);
 }
 
 void Walker::begin_case_call(const ExprWork& work, const Call& call,

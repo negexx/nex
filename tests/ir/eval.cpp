@@ -5,6 +5,7 @@
 
 #include "ir/fakes.hpp"
 #include "ir/ir.hpp"
+#include "ir/layout.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -129,7 +130,7 @@ template <typename Predicate>
 [[nodiscard]] bool is_owner(const Value& value) noexcept {
     return std::holds_alternative<FakeFile>(value.data) ||
            std::holds_alternative<FakeString>(value.data) ||
-           std::holds_alternative<FakeBuffer>(value.data);
+           std::holds_alternative<FakeVec>(value.data);
 }
 
 [[nodiscard]] std::uint64_t count_values(const Value& value) {
@@ -144,7 +145,7 @@ template <typename Predicate>
 // Whether there is something to clean up, even in a value that is not whole.
 [[nodiscard]] bool holds_owner(const Value& value) { return any_within(value, is_owner); }
 
-// The length of an array, Buffer, view, String or str.
+// The length of an array, Vec, view, String or str.
 [[nodiscard]] std::uint64_t length_of(const Value& value) noexcept {
     if (const auto* window = std::get_if<Window>(&value.data)) {
         return window->length;
@@ -241,110 +242,6 @@ template <typename Predicate>
                               : parts(std::move(values));
 }
 
-// ----- Sizes -----
-
-[[nodiscard]] constexpr std::uint64_t saturated_sum(std::uint64_t a, std::uint64_t b) noexcept {
-    return a > kMost - b ? kMost : a + b;
-}
-
-[[nodiscard]] constexpr std::uint64_t saturated_product(std::uint64_t a, std::uint64_t b) noexcept {
-    return a != 0 && b > kMost / a ? kMost : a * b;
-}
-
-// How many bytes a value of each type takes at least, on a target of 64 bits: its parts with no
-// padding between them, a byte for the case of an enum, and the pointers and counts of a view or an
-// owner. The layout of a backend may only be larger. A size with no room is the largest number.
-class Sizes {
-public:
-    explicit Sizes(const Module& module) : module_{&module} {}
-
-    // The verifier has found that no type holds itself by value, so the walk ends.
-    [[nodiscard]] std::uint64_t of(TypeId type) {
-        std::vector<TypeId> left{type};
-        while (!left.empty()) {
-            const TypeId next = left.back();
-            const std::size_t before = left.size();
-            if (!known_.contains(next)) {
-                add_unknown_parts(module_->types.get(next), left);
-            }
-            if (left.size() == before) {
-                known_.emplace(next, size_of(module_->types.get(next)));
-                left.pop_back();
-            }
-        }
-        return known_.at(type);
-    }
-
-private:
-    void add_unknown(TypeId type, std::vector<TypeId>& left) const {
-        if (!known_.contains(type)) {
-            left.push_back(type);
-        }
-    }
-
-    void add_unknown_parts(const Type& type, std::vector<TypeId>& left) const {
-        if (type.kind == TypeKind::array) {
-            add_unknown(type.element, left);
-        } else if (type.kind == TypeKind::structure) {
-            for (const Field& field : module_->structs[type.structure.index].fields) {
-                add_unknown(field.type, left);
-            }
-        } else if (type.kind == TypeKind::enumeration) {
-            for (const Case& one : module_->enums[type.enumeration.index].cases) {
-                for (const TypeId payload : one.payloads) {
-                    add_unknown(payload, left);
-                }
-            }
-        }
-    }
-
-    // The sizes of its parts are known.
-    [[nodiscard]] std::uint64_t size_of(const Type& type) const {
-        constexpr std::uint64_t kWord = 8;
-        switch (type.kind) {
-            case TypeKind::void_type:
-                return 0;
-            case TypeKind::boolean:
-                return 1;
-            case TypeKind::array:
-                return saturated_product(known_.at(type.element), type.length);
-            case TypeKind::view:
-            case TypeKind::view_mut:
-            case TypeKind::str:
-                return 2 * kWord;
-            case TypeKind::buffer:
-            case TypeKind::string:
-                return 3 * kWord;
-            case TypeKind::reference:
-            case TypeKind::file:
-                return kWord;
-            case TypeKind::structure: {
-                std::uint64_t size = 0;
-                for (const Field& field : module_->structs[type.structure.index].fields) {
-                    size = saturated_sum(size, known_.at(field.type));
-                }
-                return size;
-            }
-            case TypeKind::enumeration: {
-                std::uint64_t largest = 0;
-                for (const Case& one : module_->enums[type.enumeration.index].cases) {
-                    std::uint64_t size = 0;
-                    for (const TypeId payload : one.payloads) {
-                        size = saturated_sum(size, known_.at(payload));
-                    }
-                    largest = std::max(largest, size);
-                }
-                return saturated_sum(largest, 1);
-            }
-            default:
-                return bit_width(type.kind) / 8;
-        }
-    }
-
-    const Module* module_;
-    std::map<TypeId, std::uint64_t> known_;
-};
-
 // ----- Arguments -----
 
 // A value that must be of a type.
@@ -389,11 +286,13 @@ template <typename TypeAt>
             return std::holds_alternative<Window>(data);
         case TypeKind::file:
             return std::holds_alternative<FakeFile>(data);
+        case TypeKind::allocator:
+            return std::holds_alternative<FakeAllocator>(data);
         case TypeKind::string:
             return std::holds_alternative<FakeString>(data);
-        case TypeKind::buffer:
-            return std::holds_alternative<FakeBuffer>(data) &&
-                   parts.size() <= std::get<FakeBuffer>(data).capacity &&
+        case TypeKind::vec:
+            return std::holds_alternative<FakeVec>(data) &&
+                   parts.size() <= std::get<FakeVec>(data).capacity &&
                    add_wants(parts, parts.size(), element, left);
         case array:
             return std::holds_alternative<Parts>(data) &&
@@ -466,10 +365,11 @@ struct Frame {
 class Machine {
 public:
     Machine(const Module& module, const Limits& limits, Fakes fakes)
-        : module_{&module}, cleanup_{module}, sizes_{module}, steps_{limits.steps},
+        : module_{&module}, cleanup_{module}, layouts_{module}, steps_{limits.steps},
           depth_{limits.depth}, fakes_{std::move(fakes)} {}
 
     [[nodiscard]] Outcome run(FunctionId function, std::vector<Value> arguments) {
+        adopt_blocks(module_->functions[function.index], arguments);
         enter(function, std::move(arguments), std::nullopt);
         while (!end_) {
             step();
@@ -480,6 +380,63 @@ public:
     }
 
 private:
+    // ----- The memory of the arguments -----
+
+    // Gives each Vec that has memory a block: those in the arguments and in what they refer to, in
+    // the order of the parameters and of the parts, a Vec before its elements. The storage that a
+    // view names is known by its elements alone.
+    void adopt_blocks(const Function& entered, std::vector<Value>& arguments) {
+        std::vector<std::pair<Value*, TypeId>> left;
+        for (std::size_t at = arguments.size(); at > 0; --at) {
+            left.emplace_back(&arguments[at - 1],
+                              entered.slots[entered.parameters[at - 1].index].type);
+        }
+        while (!left.empty()) {
+            const auto [value, type] = left.back();
+            left.pop_back();
+            const Type& of = module_->types.get(type);
+            if (const auto* reference = std::get_if<Reference>(&value->data)) {
+                if (reference->target.path.empty()) {
+                    left.emplace_back(&reference->target.storage->value, of.element);
+                }
+            } else if (const auto* window = std::get_if<Window>(&value->data)) {
+                add_elements(window->base.storage->value, of.element, left);
+            } else if (auto* vec = std::get_if<FakeVec>(&value->data)) {
+                fakes_.adopt(*vec, layouts_.of(of.element));
+                add_elements(*value, of.element, left);
+            } else if (std::holds_alternative<Parts>(value->data) && of.kind == TypeKind::array) {
+                add_elements(*value, of.element, left);
+            } else if (auto* fields = std::get_if<Parts>(&value->data)) {
+                const std::vector<Field>& declared = module_->structs[of.structure.index].fields;
+                for (std::size_t at = fields->values.size(); at > 0; --at) {
+                    left.emplace_back(&fields->values[at - 1], declared[at - 1].type);
+                }
+            } else if (auto* chosen = std::get_if<Chosen>(&value->data)) {
+                const std::vector<TypeId>& payloads =
+                    module_->enums[of.enumeration.index].cases[chosen->case_index].payloads;
+                for (std::size_t at = chosen->payloads.size(); at > 0; --at) {
+                    left.emplace_back(&chosen->payloads[at - 1], payloads[at - 1]);
+                }
+            }
+        }
+    }
+
+    // The elements of an array or a Vec, the first on top.
+    static void add_elements(Value& value, TypeId element,
+                             std::vector<std::pair<Value*, TypeId>>& left) {
+        std::vector<Value>* elements = nullptr;
+        if (auto* array = std::get_if<Parts>(&value.data)) {
+            elements = &array->values;
+        } else if (auto* vec = std::get_if<FakeVec>(&value.data)) {
+            elements = &vec->elements;
+        } else {
+            return;
+        }
+        for (std::size_t at = elements->size(); at > 0; --at) {
+            left.emplace_back(&(*elements)[at - 1], element);
+        }
+    }
+
     // ----- The end of the run -----
 
     // The first end is kept.
@@ -729,8 +686,8 @@ private:
             parts = there ? &chosen->payloads : nullptr;
         } else if (auto* fields = std::get_if<Parts>(&value.data)) {
             parts = &fields->values;
-        } else if (auto* buffer = std::get_if<FakeBuffer>(&value.data)) {
-            parts = &buffer->elements;
+        } else if (auto* vec = std::get_if<FakeVec>(&value.data)) {
+            parts = &vec->elements;
         }
         if (parts == nullptr || step.index >= parts->size()) {
             return nullptr;
@@ -1218,11 +1175,21 @@ private:
             case expect_error:
                 expect_error_of(call);
                 return std::nullopt;
-            case buffer_clear:
-            case buffer_try_push:
-            case buffer_try_reserve:
-            case buffer_push_reserved:
-                return on_buffer(call, arguments);
+            case allocator_heap:
+                return allocator(0);
+            case vec_new:
+                return fakes_.new_vec(std::get<FakeAllocator>(arguments[0].data).provider);
+            case vec_clear:
+            case vec_push:
+            case vec_reserve:
+            case vec_push_reserved:
+            case vec_allocator:
+            case vec_clone:
+            case vec_insert:
+            case vec_remove:
+            case vec_extend:
+            case vec_pop:
+                return on_vec(call, arguments);
         }
         std::unreachable();
     }
@@ -1255,36 +1222,142 @@ private:
         return target ? find_whole(*target, use, "used") : nullptr;
     }
 
-    // The Buffer is what the first argument refers to.
-    [[nodiscard]] std::optional<Value> on_buffer(const CallBuiltin& call,
-                                                 std::vector<Value>& arguments) {
+    // The Vec is what the first argument refers to. allocator and clone only read it.
+    [[nodiscard]] std::optional<Value> on_vec(const CallBuiltin& call,
+                                              std::vector<Value>& arguments) {
         using enum Builtin;
-        Value* value = find_referent(call.arguments[0], Use::take);
+        const bool reads = call.builtin == vec_allocator || call.builtin == vec_clone;
+        Value* value = find_referent(call.arguments[0], reads ? Use::read : Use::take);
         if (value == nullptr) {
             return std::nullopt;
         }
-        auto& buffer = std::get<FakeBuffer>(value->data);
+        auto& vec = std::get<FakeVec>(value->data);
         const TypeId reference = function().slots[call.arguments[0].index].type;
         const TypeId element = module_->types.get(module_->types.get(reference).element).element;
-        if (call.builtin == buffer_clear) {
-            fakes_.clean(parts(std::exchange(buffer.elements, {})));
+        const TypeLayout layout = layouts_.of(element);
+        const auto number_at = [&arguments](std::size_t at) {
+            return std::get<Number>(arguments[at].data).magnitude;
+        };
+        switch (call.builtin) {
+            case vec_clear:
+                fakes_.clean(parts(std::exchange(vec.elements, {})));
+                return std::nullopt;
+            case vec_reserve:
+                return done_if(fakes_.reserve(vec, number_at(1), layout), call);
+            case vec_push:
+                if (!fakes_.reserve(vec, 1, layout)) {
+                    fakes_.clean(arguments[1]);
+                    return error_for(call);
+                }
+                vec.elements.push_back(std::move(arguments[1]));
+                return chosen(kResultOk);
+            case vec_push_reserved:
+                if (vec.elements.size() >= vec.capacity) {
+                    trap(TrapKind::no_capacity);
+                    return std::nullopt;
+                }
+                vec.elements.push_back(std::move(arguments[1]));
+                return chosen(kResultOk);
+            case vec_allocator:
+                return allocator(vec.provider);
+            case vec_clone:
+                return clone_of(vec, arguments[1], layout, call);
+            case vec_insert:
+                return insert_into(vec, number_at(1), arguments[2], layout, call);
+            case vec_remove:
+                return remove_from(vec, number_at(1));
+            case vec_extend:
+                return extend_by(vec, std::get<Window>(arguments[1].data), layout, call);
+            case vec_pop: {
+                if (vec.elements.empty()) {
+                    return chosen(kOptionNone);
+                }
+                Value last = std::move(vec.elements.back());
+                vec.elements.pop_back();
+                return chosen(kOptionSome, {std::move(last)});
+            }
+            case file_open:
+            case file_close:
+            case get:
+            case expect_equal:
+            case expect_error:
+            case allocator_heap:
+            case vec_new:
+                break;  // none is on a Vec
+        }
+        std::unreachable();
+    }
+
+    [[nodiscard]] std::optional<Value> clone_of(const FakeVec& vec, const Value& through,
+                                                const TypeLayout& layout, const CallBuiltin& call) {
+        std::vector<Value> elements;
+        for (const Value& element : vec.elements) {
+            std::optional<Value> copied = copy_of(element);
+            if (!copied) {
+                return std::nullopt;
+            }
+            elements.push_back(std::move(*copied));
+        }
+        std::optional<Value> made = fakes_.clone_vec(
+            std::move(elements), std::get<FakeAllocator>(through.data).provider, layout);
+        return made ? std::optional{chosen(kResultOk, {std::move(*made)})} : error_for(call);
+    }
+
+    // The index is checked before any memory is asked for.
+    [[nodiscard]] std::optional<Value> insert_into(FakeVec& vec, std::uint64_t index, Value& value,
+                                                   const TypeLayout& layout,
+                                                   const CallBuiltin& call) {
+        if (index > vec.elements.size()) {
+            trap(TrapKind::index);
             return std::nullopt;
         }
-        if (call.builtin == buffer_try_reserve) {
-            return done_if(fakes_.reserve(buffer, std::get<Number>(arguments[1].data).magnitude,
-                                          sizes_.of(element)),
-                           call);
-        }
-        if (call.builtin == buffer_try_push && !fakes_.reserve(buffer, 1, sizes_.of(element))) {
-            fakes_.clean(arguments[1]);
+        if (!fakes_.reserve(vec, 1, layout)) {
+            fakes_.clean(value);
             return error_for(call);
         }
-        if (buffer.elements.size() >= buffer.capacity) {
-            trap(TrapKind::no_capacity);
+        vec.elements.insert(vec.elements.begin() + static_cast<std::ptrdiff_t>(index),
+                            std::move(value));
+        return chosen(kResultOk);
+    }
+
+    [[nodiscard]] std::optional<Value> remove_from(FakeVec& vec, std::uint64_t index) {
+        if (index >= vec.elements.size()) {
+            trap(TrapKind::index);
             return std::nullopt;
         }
-        buffer.elements.push_back(std::move(arguments[1]));
+        const auto at = vec.elements.begin() + static_cast<std::ptrdiff_t>(index);
+        Value removed = std::move(*at);
+        vec.elements.erase(at);
+        return removed;
+    }
+
+    // The elements are copied before the Vec grows.
+    [[nodiscard]] std::optional<Value> extend_by(FakeVec& vec, const Window& window,
+                                                 const TypeLayout& layout,
+                                                 const CallBuiltin& call) {
+        std::vector<Value> copies;
+        for (std::uint64_t index = 0; index < window.length; ++index) {
+            std::optional<Value> copied = copy_element(window, index, call.arguments[1]);
+            if (!copied) {
+                return std::nullopt;
+            }
+            copies.push_back(std::move(*copied));
+        }
+        if (!fakes_.reserve(vec, copies.size(), layout)) {
+            return error_for(call);
+        }
+        std::ranges::move(copies, std::back_inserter(vec.elements));
         return chosen(kResultOk);
+    }
+
+    // A copy of the element of a view at an index before its length. The view is in the slot.
+    [[nodiscard]] std::optional<Value> copy_element(const Window& window, std::uint64_t index,
+                                                    SlotId viewed) {
+        const Place place{.root = viewed, .steps = {}};
+        Target target{.place = &place, .at = window.base, .root_length = 0};
+        target.at.path.push_back({.index = window.offset + index});
+        const Value* element = find_whole(target, Use::read, "read");
+        return element != nullptr ? copy_of(*element) : std::nullopt;
     }
 
     // The Option of an element of a view.
@@ -1293,11 +1366,7 @@ private:
         if (index >= window.length) {
             return chosen(kOptionNone);
         }
-        const Place place{.root = call.arguments[0], .steps = {}};
-        Target target{.place = &place, .at = window.base, .root_length = 0};
-        target.at.path.push_back({.index = window.offset + index});
-        const Value* element = find_whole(target, Use::read, "read");
-        std::optional<Value> made = element != nullptr ? copy_of(*element) : std::nullopt;
+        std::optional<Value> made = copy_element(window, index, call.arguments[0]);
         return made ? std::optional{chosen(kOptionSome, {std::move(*made)})} : std::nullopt;
     }
 
@@ -1379,7 +1448,7 @@ private:
 
     const Module* module_;
     CleanupMemo cleanup_;
-    Sizes sizes_;
+    Layouts layouts_;
     std::uint64_t steps_;  // that are left
     std::uint32_t depth_;
     std::vector<Frame> frames_;
@@ -1405,8 +1474,13 @@ ValueData& ValueData::operator=(const ValueData& other) { return *this = ValueDa
 bool operator==(const Parts& a, const Parts& b) = default;
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
 bool operator==(const Chosen& a, const Chosen& b) = default;
+
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
-bool operator==(const FakeBuffer& a, const FakeBuffer& b) = default;
+bool operator==(const FakeVec& a, const FakeVec& b) {
+    return a.resource == b.resource && a.capacity == b.capacity && a.provider == b.provider &&
+           a.elements == b.elements;
+}
+
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so comparing two compares their parts
 bool operator==(const Value& a, const Value& b) = default;
 

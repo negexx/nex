@@ -59,7 +59,7 @@ struct Link {
     // Of an argument of a struct or enum: the generic parameter that it is given for. The link
     // counts where the declaration holds that parameter by value.
     CompactOptional<std::uint32_t> parameter;
-    bool by_value{};  // not through a view or a Buffer
+    bool by_value{};  // not through a view or a Vec
 };
 
 // The links by a number that some of them have, such as the node that is held.
@@ -144,6 +144,15 @@ public:
             }
         }
         return found;
+    }
+
+    // Whether a declaration holds a type of a sought kind at all.
+    [[nodiscard]] bool reaches(bool (*sought)(TypeKind)) const {
+        return std::ranges::any_of(
+            std::views::iota(std::size_t{0}, reached_.size()), [this, sought](std::size_t index) {
+                const TypeRef type{.index = static_cast<std::uint32_t>(index)};
+                return reached_[index] && sought(types_.get().get(type).kind);
+            });
     }
 
     // The declarations that hold a type of a kind that is sought in a field or a payload, or a type
@@ -411,7 +420,7 @@ void report_containment(Context& context, const HeldTypes& held_types, const Nom
         case view_mut:
         case str:
         case array:
-        case buffer:
+        case vec:
         case string:
             return true;
         default:
@@ -421,6 +430,11 @@ void report_containment(Context& context, const HeldTypes& held_types, const Nom
 
 [[nodiscard]] constexpr bool is_view(TypeKind kind) noexcept {
     return kind == TypeKind::view || kind == TypeKind::view_mut || kind == TypeKind::str;
+}
+
+// What makes a type one that holds an owner: an owner, or an allocator that one can come from.
+[[nodiscard]] constexpr bool is_owner(TypeKind kind) noexcept {
+    return kind == TypeKind::vec || kind == TypeKind::string || kind == TypeKind::allocator;
 }
 
 }  // namespace
@@ -437,6 +451,9 @@ void check_containment(Context& context, Nominals& nominals) {
     context.result.storage = StorageHolders{.borrowable = held.holders_of(is_borrowable),
                                             .parameters = held.parameters()};
     context.declared.view_holders = held.holders_of(is_view);
+    if (held.reaches(is_owner)) {
+        context.declared.owner_holders = held.holders_of(is_owner);
+    }
 }
 
 }  // namespace nex::analysis::detail

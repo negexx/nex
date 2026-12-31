@@ -330,7 +330,9 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
         agree_arguments(callee, signature, arguments);
     }
     retype(use.expr, generic_result(inference, callee.result, poisoned));
-    const std::optional<GenericUse> recorded = record_use(use.expr, inference);
+    // A static of a built-in type has no body to instantiate.
+    const std::optional<GenericUse> recorded =
+        signature.built_in ? std::nullopt : record_use(use.expr, inference);
     // What is wrong is reported already where there is a report, so nothing more is compared.
     const bool quiet = context.reports.size() != inference.reports;
     if (recorded && !quiet && !poisoned) {
@@ -699,7 +701,7 @@ TypeRef Walker::of_elements(TypeRef holder, TypeRef element) {
     if (kind == TypeKind::array) {
         return any_length(element);
     }
-    if (kind != TypeKind::view && kind != TypeKind::view_mut && kind != TypeKind::buffer) {
+    if (kind != TypeKind::view && kind != TypeKind::view_mut && kind != TypeKind::vec) {
         return holder;
     }
     TypeData data = data_of(holder);
@@ -803,7 +805,7 @@ void Walker::fill_indexed(const Filling& part, const Index& index, TypeRef type,
     const TypeKind kind = kind_of(type);
     const TypeRef base = type_of(index.base);
     const bool ranged = kind == TypeKind::array || kind == TypeKind::view ||
-                        kind == TypeKind::view_mut || kind == TypeKind::buffer;
+                        kind == TypeKind::view_mut || kind == TypeKind::vec;
     if (!index.subscript.is_range) {
         add_part(parts, part, holed, index.base, of_elements(base, type), ViewSite::none);
         return;

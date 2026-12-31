@@ -109,7 +109,7 @@ fn f(o: Option<u8>) -> u8 {
 ```sig
 v.get(i) -> Option<T>
 ```
-`get` on an array, `Buffer` or `View` returns an `Option` instead of trapping.
+`get` on an array, `Vec` or `View` returns an `Option` instead of trapping.
 
 `T` is `Copy`. An index past the end gives `.none`.
 

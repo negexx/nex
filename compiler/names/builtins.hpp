@@ -15,11 +15,12 @@ namespace nex::names {
 enum class BuiltinHome : std::uint8_t { prelude, std_fs, hidden };
 
 // A field or a method of a built-in type. The result and the error are names of built-in types,
-// and an error is empty when the member does not throw. The element is that of an Option or a View
-// result, and empty for any other. The parameters are the types in the order written. In the
-// element and the parameters, "T" is the element type of the receiver, and "E" the error type of
-// the Result before it. The receiver is none for a field and static_fn for a static method, and
-// modes holds one access mode for each parameter, both as the reference's described signatures
+// and an error is empty when the member does not throw. The element is that of an Option, View or
+// Vec result, and empty for any other. The parameters are the types in the order written. In the
+// result, the element and the parameters, "T" is the element type of the receiver, "View<T>" a
+// view of such, and "E" the error type of the Result before it. A static method with a "T" has the
+// element that its use fixes. The receiver is none for a field and static_fn for a static method,
+// and modes holds one access mode for each parameter, both as the reference's described signatures
 // give them.
 struct BuiltinMember {
     std::string_view name;
@@ -31,6 +32,7 @@ struct BuiltinMember {
     std::span<const std::string_view> params;
     Receiver receiver{};
     std::span<const AccessMode> modes;
+    bool copy_element{};  // only a receiver with a `Copy` element has the member
 };
 
 struct BuiltinType {

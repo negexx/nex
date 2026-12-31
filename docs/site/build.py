@@ -282,7 +282,7 @@ def shell(title, pages, current, main, toc):
 <div class="layout">
 <nav id="side" class="side" aria-label="Library">%s</nav>
 <main id="main" tabindex="-1">%s
-<footer>Nex is a draft language. <code>nex check</code> checks programs, and <code>nex build</code> compiles a subset of the language for Windows x86-64, without <code>Buffer</code>, <code>String</code>, floating point, generics or test built-ins. Examples marked accepted or rejected were run through <code>nex check</code> when this page was built.</footer></main>
+<footer>Nex is a draft language. <code>nex check</code> checks programs, and <code>nex build</code> compiles a subset of the language for Windows x86-64, without <code>String</code>, floating point, generics or test built-ins. Examples marked accepted or rejected were run through <code>nex check</code> when this page was built.</footer></main>
 <nav class="toc" aria-label="On this page">%s</nav>
 </div>
 <script src="search.js"></script><script src="site.js"></script>

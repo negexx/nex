@@ -49,11 +49,13 @@ namespace {
             return "String";
         case file:
             return "File";
+        case allocator:
+            return "Allocator";
         case array:
         case view:
         case view_mut:
         case reference:
-        case buffer:
+        case vec:
         case structure:
         case enumeration:
             return "";
@@ -160,8 +162,8 @@ private:
                     before += "ViewMut<";
                     after.insert(0, ">");
                     break;
-                case TypeKind::buffer:
-                    before += "Buffer<";
+                case TypeKind::vec:
+                    before += "Vec<";
                     after.insert(0, ">");
                     break;
                 case TypeKind::reference:

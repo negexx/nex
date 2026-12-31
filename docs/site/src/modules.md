@@ -17,7 +17,7 @@ For a bare name: the nearest lexical bindings, then the fields of the implicit r
 
 ## Names usable without an import
 
-`bool`, the integer and float types, `void`, `str`, `String`, `View`, `ViewMut`, `Buffer`, `Option`, `Result`, `AllocError`, `Copy`, `Ordered`, `print`, `assert`, the cases `.some .none .ok .err` where the type is known, and `expect` inside a `test` block. `File` and `IoError` need `import std.fs.{File, IoError}`. A user declaration may take a prelude name such as `print`, and today it replaces it in its module.
+`bool`, the integer and float types, `void`, `str`, `String`, `View`, `ViewMut`, `Vec`, `Option`, `Result`, `AllocError`, `Copy`, `Ordered`, `print`, `assert`, the cases `.some .none .ok .err` where the type is known, and `expect` inside a `test` block. `File` and `IoError` need `import std.fs.{File, IoError}`. A user declaration may take a prelude name such as `print`, and today it replaces it in its module.
 
 ## Diagnostics on this page
 

@@ -9,7 +9,7 @@ Every parameter has one of three modes: `read`, `edit` or `take`. The signature 
 
 A value that is not `Copy` moves when it is handed to a new owner. Nex writes no marker for a move either. After a move the old binding holds nothing, and using it is rejected. Exclusive access (`edit`) and live views add further rules, which [views and origins](views-and-origins.html) completes.
 
-Two kinds of binding matter. An owning binding holds a non-view type, such as a `Buffer<T>`, a `File`, an array, a struct or an integer. A view binding holds a `View<T>`, a `ViewMut<T>`, a `str` or an `Option` of one. The root binding of a place is the name before its first `.` or `[`, so the root of `pair.first[2]` is `pair`.
+Two kinds of binding matter. An owning binding holds a non-view type, such as a `Vec<T>`, a `File`, an array, a struct or an integer. A view binding holds a `View<T>`, a `ViewMut<T>`, a `str` or an `Option` of one. The root binding of a place is the name before its first `.` or `[`, so the root of `pair.first[2]` is `pair`.
 
 ## The three modes
 
@@ -52,19 +52,19 @@ A written `read` is decided to be cut ([ADR 0021](https://github.com/negexx/nex/
 
 ### Example
 ```nex check
-fn len_of(packet: Buffer<u8>) -> usize {
+fn len_of(packet: Vec<u8>) -> usize {
     return packet.len
 }
 
-fn twice(packet: Buffer<u8>) -> usize {
+fn twice(packet: Vec<u8>) -> usize {
     return len_of(packet) + len_of(packet)
 }
 ```
 
 ```nex fails=NX0211
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn leak(packet: Buffer<u8>) {
+fn leak(packet: Vec<u8>) {
     consume(packet)
 }
 ```
@@ -91,22 +91,22 @@ A `View<T>`, `str`, or an `Option` or `Result` of a view cannot be an `edit` par
 
 ### Example
 ```nex check
-fn reset(edit packet: Buffer<u8>) {
+fn reset(edit packet: Vec<u8>) {
     packet.clear()
 }
 
-fn tidy(edit scratch: Buffer<u8>, take spare: Buffer<u8>) {
+fn tidy(edit scratch: Vec<u8>, take spare: Vec<u8>) {
     reset(scratch)
     reset(spare)
 }
 ```
 
 ```nex fails=NX0207
-fn reset(edit packet: Buffer<u8>) {
+fn reset(edit packet: Vec<u8>) {
     packet.clear()
 }
 
-fn tidy(packet: Buffer<u8>) {
+fn tidy(packet: Vec<u8>) {
     reset(packet)
 }
 ```
@@ -133,17 +133,17 @@ A `take` parameter is consumed even when the call fails. A view cannot be a `tak
 
 ### Example
 ```nex check
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn send(take packet: Buffer<u8>) {
+fn send(take packet: Vec<u8>) {
     consume(packet)
 }
 ```
 
 ```nex fails=NX0203
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn send(take packet: Buffer<u8>) {
+fn send(take packet: Vec<u8>) {
     consume(packet)
     consume(packet)
 }
@@ -279,7 +279,7 @@ A `Copy` value is duplicated wherever another value would move, and the original
 | An enum with no payload case | Yes |
 | `Option<T>`, `Result<T, E>` | Yes when every type argument is `Copy`, and `void` is |
 | A struct, or an enum with a payload | No, unless declared `@derive(Copy)` with `Copy` fields (Prototype, not built) |
-| `ViewMut<T>`, `[T; n]`, `Buffer<T>`, `String`, `File` | No |
+| `ViewMut<T>`, `[T; n]`, `Vec<T>`, `String`, `File` | No |
 
 A struct or enum that contains a type marked No is not `Copy`. No deep copy is ever implicit. Copying a view does not end the borrow.
 
@@ -296,9 +296,9 @@ fn total(input: View<u8>, n: usize) -> usize {
 ```
 
 ```nex fails=NX0203
-fn peek(packet: Buffer<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn dup(take packet: Buffer<u8>) {
+fn dup(take packet: Vec<u8>) {
     let copy = packet
     peek(packet)
 }
@@ -307,7 +307,7 @@ fn dup(take packet: Buffer<u8>) {
 ### In Rust and C++
 | Rust | C++23 | Difference |
 |---|---|---|
-| `Copy` trait, derived | Copy constructor | Nex has no user-defined copy. Deep copies will be named calls such as `try_clone`, which is not built |
+| `Copy` trait, derived | Copy constructor | Nex has no user-defined copy. Deep copies will be named calls such as `clone`, which is not built |
 
 ## Implicit transfer {status=checks group="Moves"}
 ```sig
@@ -333,18 +333,18 @@ Any other mention is a use and moves nothing: passing to a `read` or `edit` para
 
 ### Example
 ```nex check
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn pass_on(take packet: Buffer<u8>) {
+fn pass_on(take packet: Vec<u8>) {
     let moved = packet
     consume(moved)
 }
 ```
 
 ```nex fails=NX0211
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn pass_on(edit packet: Buffer<u8>) {
+fn pass_on(edit packet: Vec<u8>) {
     consume(packet)
 }
 ```
@@ -368,10 +368,10 @@ Reading a field or `len`, indexing, calling a method, forming a view, moving aga
 
 ### Example
 ```nex check
-fn consume(take packet: Buffer<u8>) { }
-fn peek(packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn restart(take first: Buffer<u8>, take second: Buffer<u8>) {
+fn restart(take first: Vec<u8>, take second: Vec<u8>) {
     var current = first
     consume(current)
     current = second
@@ -380,10 +380,10 @@ fn restart(take first: Buffer<u8>, take second: Buffer<u8>) {
 ```
 
 ```nex fails=NX0203
-fn consume(take packet: Buffer<u8>) { }
-fn peek(packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn twice(take packet: Buffer<u8>) {
+fn twice(take packet: Vec<u8>) {
     consume(packet)
     peek(packet)
 }
@@ -408,10 +408,10 @@ A branch ending in `return` or `throw` does not continue. A successful `?` does 
 
 ### Example
 ```nex check
-fn consume(take packet: Buffer<u8>) { }
-fn peek(packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn route(take packet: Buffer<u8>, flag: bool) {
+fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
         consume(packet)
         return
@@ -421,10 +421,10 @@ fn route(take packet: Buffer<u8>, flag: bool) {
 ```
 
 ```nex fails=NX0203
-fn consume(take packet: Buffer<u8>) { }
-fn peek(packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn route(take packet: Buffer<u8>, flag: bool) {
+fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
         consume(packet)
     }
@@ -450,10 +450,10 @@ A move that reaches the end of the body without a restoring assignment is a use 
 
 ### Example
 ```nex check
-fn consume(take packet: Buffer<u8>) { }
-fn peek(packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn first_only(take packet: Buffer<u8>, n: usize) {
+fn first_only(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
         consume(packet)
         return
@@ -463,9 +463,9 @@ fn first_only(take packet: Buffer<u8>, n: usize) {
 ```
 
 ```nex fails=NX0203
-fn consume(take packet: Buffer<u8>) { }
+fn consume(take packet: Vec<u8>) { }
 
-fn drain(take packet: Buffer<u8>, n: usize) {
+fn drain(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
         consume(packet)
     }
@@ -492,9 +492,9 @@ Decided, not implemented ([ADR 0021](https://github.com/negexx/nex/blob/main/doc
 
 ### Example
 ```nex check
-struct Pair { first: Buffer<u8>, second: Buffer<u8> }
+struct Pair { first: Vec<u8>, second: Vec<u8> }
 
-fn peek(packet: Buffer<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
 fn inspect_first(pair: Pair) {
     peek(pair.first)
@@ -502,9 +502,9 @@ fn inspect_first(pair: Pair) {
 ```
 
 ```nex fails=NX0210
-struct Pair { first: Buffer<u8>, second: Buffer<u8> }
+struct Pair { first: Vec<u8>, second: Vec<u8> }
 
-fn split(take pair: Pair) -> Buffer<u8> {
+fn split(take pair: Pair) -> Vec<u8> {
     return pair.first
 }
 ```
@@ -540,19 +540,19 @@ Decided, not implemented (ruling 19): different named fields will not conflict w
 
 ### Example
 ```nex check
-fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }
-fn resize(edit packet: Buffer<u8>, n: usize) { }
+fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }
+fn resize(edit packet: Vec<u8>, n: usize) { }
 
-fn merge(edit first: Buffer<u8>, edit second: Buffer<u8>) {
+fn merge(edit first: Vec<u8>, edit second: Vec<u8>) {
     exchange(first, second)
     resize(first, first.len)
 }
 ```
 
 ```nex fails=NX0204
-fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }
+fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }
 
-fn merge(edit packet: Buffer<u8>) {
+fn merge(edit packet: Vec<u8>) {
     exchange(packet, packet)
 }
 ```
@@ -576,9 +576,9 @@ A `ViewMut` is live from its creation to its last use. A read of the owner in th
 
 ### Example
 ```nex check
-fn peek(packet: Buffer<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn read_after_last_use(edit packet: Buffer<u8>) {
+fn read_after_last_use(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     w[0] = 1
     peek(packet)
@@ -586,9 +586,9 @@ fn read_after_last_use(edit packet: Buffer<u8>) {
 ```
 
 ```nex fails=NX0209
-fn peek(packet: Buffer<u8>) { }
+fn peek(packet: Vec<u8>) { }
 
-fn fill_then_read(edit packet: Buffer<u8>) {
+fn fill_then_read(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     peek(packet)
     w[0] = 1
@@ -640,11 +640,11 @@ fn run() throws(IoError) {
 
 ## Take arguments of failing calls {status=checks group="Consumption"}
 ```sig
-files.try_push(file)?     // file is consumed even on failure
+files.push(file)?     // file is consumed even on failure
 ```
 A `take` argument is consumed even when the call returns an error.
 
-`try_push` and `push_reserved` follow the rule. On success the buffer owns the element. On failure the callee cleans the value up once, and the caller does not. A `Copy` value is copied. In `match files.try_push(file) { ... }` the binding has moved in every arm.
+`push` and `push_reserved` follow the rule. On success the vector owns the element. On failure the callee cleans the value up once, and the caller does not. A `Copy` value is copied. In `match files.push(file) { ... }` the binding has moved in every arm.
 
 ### Errors
 - `NX0203`.
@@ -653,8 +653,8 @@ A `take` argument is consumed even when the call returns an error.
 ```nex check
 import std.fs.{File}
 
-fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
-    files.try_push(file)?
+fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
+    files.push(file)?
 }
 ```
 
@@ -663,8 +663,8 @@ import std.fs.{File}
 
 fn touch(file: File) { }
 
-fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
-    files.try_push(file)?
+fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
+    files.push(file)?
     touch(file)
 }
 ```
@@ -684,7 +684,7 @@ Decided in [ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/002
 
 ### Example
 ```nex
-fn run(edit scratch: Buffer<u8>) {
+fn run(edit scratch: Vec<u8>) {
     reset(edit scratch)
     inspect(scratch)
     scratch.clear()      // a receiver takes no marker

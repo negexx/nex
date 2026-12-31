@@ -113,13 +113,13 @@ TEST(NamesDeclaredTypes, EachSourceOfAKnownType) {
 
     // A field of a value of known type.
     const Checked field = check_one("struct Pair {\n"
-                                    "    first: Buffer<u8>,\n"
+                                    "    first: Vec<u8>,\n"
                                     "}\n"
                                     "fn f(pair: Pair) {\n"
                                     "    print(pair.first.len)\n"
                                     "}\n");
     EXPECT_EQ(reported(field), Diagnostics{});
-    EXPECT_EQ(owner_of(field, "len"), "Buffer");
+    EXPECT_EQ(owner_of(field, "len"), "Vec");
 
     // A struct literal.
     const Checked literal = check_one("struct C {\n"

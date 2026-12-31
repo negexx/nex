@@ -274,12 +274,13 @@ TEST(LowerExports, ATypeThatCDoesNotHave) {
                                          type));
     };
     for (const std::string_view type :
-         {"void", "str", "String", "File", "Buffer<u8>", "[u8; 4]", "Option<u8>", "S", "E"}) {
+         {"void", "str", "String", "File", "Vec<u8>", "[u8; 4]", "Option<u8>", "S", "E"}) {
         expect_rejected(std::format("{}pub struct S {{ a: u8 }}\npub enum E {{ bad }}\n"
                                     "@export(C)\npub fn f(x: {}) {{}}\n",
                                     type == "File" ? "import std.fs.{File}\n" : "", type),
                         {parameter(type)});
     }
+    expect_rejected("@export(C)\npub fn f(x: Allocator) {}\n", {parameter("Allocator")});
     expect_rejected("@export(C)\npub fn f() -> str { return \"a\" }\n",
                     {invalid("str", "a result of type str has no C type, so the function cannot be "
                                     "exported")});

@@ -7,6 +7,7 @@
 // to the result and to each argument, so nothing here depends on a type. When the function returns,
 // the memory of the image and of the program are written out; a trap ends the process before that.
 #include "native/image.hpp"
+#include "native/scripted_rt.hpp"
 
 #ifdef _MSC_VER
 #pragma warning(push)
@@ -22,11 +23,13 @@
 // architecture macros that they cannot do without.
 #include <errhandlingapi.h>
 #include <libloaderapi.h>
+#include <minwindef.h>
 #include <processthreadsapi.h>
 #include <psapi.h>
 #include <winbase.h>
 
 #include <algorithm>
+#include <array>
 #include <bit>
 #include <cstddef>
 #include <cstdint>
@@ -37,6 +40,7 @@
 #include <ios>
 #include <iterator>
 #include <print>
+#include <ranges>
 #include <span>
 #include <string>
 #include <string_view>
@@ -64,6 +68,59 @@ using Probe = void (*)(void* result, void* const* arguments);
     return !file.fail();
 }
 
+// A function that the program exports, found by its name.
+template <typename Function> [[nodiscard]] Function exported(HMODULE program, const char* name) {
+    return std::bit_cast<Function>(std::bit_cast<std::uintptr_t>(GetProcAddress(program, name)));
+}
+
+// The functions of scripted_rt.hpp in the program.
+struct Runtime {
+    decltype(&nex_test_provider) provider{};
+    decltype(&nex_test_adopt) adopt{};
+    decltype(&nex_test_live) live{};
+};
+
+// The addresses of the providers and, for each block of the image, a block of the runtime with what
+// the image holds for it. The image is placed already.
+struct Placed {
+    std::array<std::uint64_t, kProviders> providers{};
+    std::vector<std::uint64_t> blocks;
+};
+
+[[nodiscard]] std::expected<Placed, std::string> place(const Runtime& runtime, Image& image) {
+    Placed placed;
+    for (std::uint32_t at = 0; at < kProviders; ++at) {
+        placed.providers.at(at) = std::bit_cast<std::uintptr_t>(runtime.provider(at));
+    }
+    std::vector<void*> made;
+    for (const BlockUse& block : image.blocks) {
+        made.push_back(runtime.adopt(block.number, block.provider, block.size, block.align));
+        if (made.back() == nullptr) {
+            return std::unexpected("a block of an argument cannot be made");
+        }
+        placed.blocks.push_back(std::bit_cast<std::uintptr_t>(made.back()));
+    }
+    write_pointers(image, placed.providers, placed.blocks);
+    // After the addresses are written, as a block may hold another Vec.
+    for (const auto& [block, to] : std::views::zip(image.blocks, made)) {
+        std::ranges::copy(std::span{image.bytes}.subspan(block.begin, block.size),
+                          static_cast<std::byte*>(to));
+    }
+    return placed;
+}
+
+[[nodiscard]] std::vector<LiveBlock> live_blocks(const Runtime& runtime) {
+    std::vector<LiveBlock> blocks;
+    const void* block = nullptr;
+    std::uint64_t size = 0;
+    for (std::uint64_t at = 0; runtime.live(at, &block, &size) != 0; ++at) {
+        const std::span bytes{static_cast<const std::byte*>(block), size};
+        blocks.push_back({.address = std::bit_cast<std::uintptr_t>(block),
+                          .bytes = {bytes.begin(), bytes.end()}});
+    }
+    return blocks;
+}
+
 [[nodiscard]] Done call(const char* symbol) {
     const std::string bytes = read_file(kImageFile);
     auto image = decode_image(std::as_bytes(std::span{bytes}));
@@ -79,8 +136,14 @@ using Probe = void (*)(void* result, void* const* arguments);
     if (GetModuleInformation(GetCurrentProcess(), program, &loaded, sizeof loaded) == 0) {
         return std::unexpected("the program has no size");
     }
-    const auto probe =
-        std::bit_cast<Probe>(std::bit_cast<std::uintptr_t>(GetProcAddress(program, symbol)));
+    const auto probe = exported<Probe>(program, symbol);
+    const Runtime runtime{.provider =
+                              exported<decltype(&nex_test_provider)>(program, "nex_test_provider"),
+                          .adopt = exported<decltype(&nex_test_adopt)>(program, "nex_test_adopt"),
+                          .live = exported<decltype(&nex_test_live)>(program, "nex_test_live")};
+    if (runtime.provider == nullptr || runtime.adopt == nullptr || runtime.live == nullptr) {
+        return std::unexpected("the program has no scripted runtime");
+    }
     if (probe == nullptr) {
         return std::unexpected("the program has no such symbol");
     }
@@ -88,6 +151,10 @@ using Probe = void (*)(void* result, void* const* arguments);
     const std::span<std::byte> memory{image->bytes};
     const auto base = std::bit_cast<std::uintptr_t>(memory.data());
     relocate(*image, base);
+    const auto placed = place(runtime, *image);
+    if (!placed) {
+        return std::unexpected(placed.error());
+    }
     std::vector<void*> arguments;
     for (const std::uint64_t argument : image->arguments) {
         arguments.push_back(memory.subspan(argument).data());
@@ -98,7 +165,10 @@ using Probe = void (*)(void* result, void* const* arguments);
     const Dump dump{.image_base = base,
                     .program_base = std::bit_cast<std::uintptr_t>(loaded.lpBaseOfDll),
                     .image = image->bytes,
-                    .program = {own.begin(), own.end()}};
+                    .program = {own.begin(), own.end()},
+                    .providers = placed->providers,
+                    .adopted = placed->blocks,
+                    .blocks = live_blocks(runtime)};
     if (!write_file(kDumpFile, encode(dump))) {
         return std::unexpected("the memory cannot be written out");
     }

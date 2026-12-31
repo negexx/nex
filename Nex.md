@@ -11,7 +11,7 @@ Nex aims to make three questions easy to answer when reading a function. **Who o
 The performance ambition is to compete with well-written C, C++ and Rust on native workloads. The usability ambition is to let people write ordinary code without routinely naming lifetimes, selecting a runtime or inspecting generated assembly to discover an allocation.
 
 > **Project status**  
-> This is a design proposal. All syntax, commands, diagnostics and measurements below describe intended behavior or experiments. A partial checker, `nex check`, exists; it generates and runs no code, and of the ownership rules checks only moves. No benchmark result is claimed. “Core” identifies a proposed commitment, “prototype” identifies a hypothesis to test, and “later” identifies work outside the first implementation.
+> This is a design proposal. All syntax, commands, diagnostics and measurements below describe intended behavior or experiments. A partial compiler exists: `nex check` checks names, types, results and ownership, and `nex build` compiles a subset for Windows x86-64, which includes `Vec` on the process heap and not `String`, floating point or generics. No benchmark result is claimed. “Core” identifies a proposed commitment, “prototype” identifies a hypothesis to test, and “later” identifies work outside the first implementation.
 
 ### Nex at a glance
 
@@ -140,7 +140,7 @@ The parameter supplies the element type of `[]`. The raw result gives `expect.er
 ### What the compiler should reject
 
 ```text
-fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+fn inspect(edit packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?
     packet.clear()
     return bytes.len
@@ -165,7 +165,7 @@ help  Save the length before clearing the packet.
 A valid version retains only the information the caller needs.
 
 ```text
-fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+fn inspect(edit packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?
     let size = bytes.len
     packet.clear()
@@ -190,16 +190,16 @@ If decoding fails, `?` propagates the error before the clear. On success, the bo
 | `View<T>` | Read-only access to a contiguous range | Storage and contents remain valid for the view |
 | `ViewMut<T>` | Exclusive access to a range | Cannot be copied into a second active mutable view |
 
-Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes nothing for reading, such as `inspect(packet)`, for a method receiver or for `take`. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `try_clone(alloc)` remains explicit. A `ViewMut` parameter without `edit` is rejected. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
+Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes nothing for reading, such as `inspect(packet)`, for a method receiver or for `take`. A `take` parameter, owning binding or assignment transfers a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `clone(alloc)` remains explicit. A `ViewMut` parameter without `edit` is rejected. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
 
 A move transfers responsibility. Large inline values may still require moving bytes. The compiler should report expensive copies and moves it can identify. Construct same-type fresh results directly in their destination. Treat eliminating relocation of a named local as a separate optimization.
 
 ### Where a returned view comes from
 
-**Prototype.** If a function takes one borrowed input that visibly holds data (a view, array, `Buffer`, `String` or the receiver), a returned view inherits that source. Borrowing from any other struct parameter needs `from`. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
+**Prototype.** If a function takes one borrowed input that visibly holds data (a view, array, `Vec`, `String` or the receiver), a returned view inherits that source. Borrowing from any other struct parameter needs `from`. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
 
 ```text
-fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
+fn select_field(input: View<u8>, edit scratch: Vec<u8>)
     -> View<u8> from input throws(DecodeError)
 ```
 
@@ -312,15 +312,15 @@ Use a single recoverable-error mechanism initially. An error enum containing an 
 A borrowed view, a fixed array and a growable buffer serve different purposes. Their names and APIs should tell the programmer when memory can move.
 
 ```text
-fn append_marker(edit bytes: Buffer<u8>) throws(AllocError) {
-    bytes.try_reserve(1)?
+fn append_marker(edit bytes: Vec<u8>) throws(AllocError) {
+    bytes.reserve(1)?
     bytes.push_reserved(0xFF)
 }
 ```
 
-Here `try_reserve(1)` requests space for one **additional** byte. It may grow the allocation and must leave the original buffer intact on failure. `push_reserved` uses existing capacity and traps if the caller violated its precondition. A normal convenience operation such as `try_push` can combine both steps.
+Here `reserve(1)` requests space for one **additional** byte. It may grow the allocation and must leave the original buffer intact on failure. `push_reserved` uses existing capacity and traps if the caller violated its precondition. A normal convenience operation such as `push` can combine both steps.
 
-A growable container needs access to a compatible allocator when it reallocates and when it is destroyed. For the prototype, store a stable allocator handle in the owning container and restrict these handles to implementations that outlive the container. Measure the extra space and indirect calls. Caller-owned fixed storage suits contexts that cannot pay those costs. Scoped arena handles need an explicit lifetime rule before they can safely escape.
+A growable container needs access to a compatible allocator when it reallocates and when it is destroyed. For the prototype, store a stable allocator handle in the owning container and restrict these handles to implementations that outlive the container. Measure the extra space and indirect calls. Caller-owned fixed storage suits contexts that cannot pay those costs. Scoped arena handles need an explicit lifetime rule before they can safely escape. The first `Vec` of the compiler stores such a handle, and the only one that a program can get is the process heap; nothing about the extra space or the indirect calls is measured yet.
 
 ### Allocation strategies
 
@@ -547,7 +547,7 @@ The estimates below assume a small team reusing a native backend. **Low** means 
 
 A zero-allocation function can still copy a megabyte. A constant-time operation can block on a lock. A generic abstraction with no indirect calls can cause instruction-cache misses. A function that merely returns can trigger a chain of destructors.
 
-For that reason, library documentation should describe the dimensions that matter for each operation. For `buffer.try_reserve`, document when it allocates, how many elements might move, which views it invalidates and what remains true after failure. For `payload`, document the returned view's source, length validation and absence of copying.
+For that reason, library documentation should describe the dimensions that matter for each operation. For `buffer.reserve`, document when it allocates, how many elements might move, which views it invalidates and what remains true after failure. For `payload`, document the returned view's source, length validation and absence of copying.
 
 ### Where a small team should spend its time
 
@@ -597,7 +597,7 @@ The length test and access rules give the optimizer a chance to remove repeated 
 |---|---|---|
 | Record decoder | Empty, truncated, short and full records, mixed randomly | Records per second, failure cost, copied bytes and allocations |
 | Vector addition and reduction | Array length, alignment, cache residency and allowed floating-point rules | Elements per second, memory bandwidth and remaining checks |
-| Buffer of owned resources | Growth pattern and injected allocation failure at each allocation point | Copies, peak memory, latency and exactly-once cleanup |
+| Vec of owned resources | Growth pattern and injected allocation failure at each allocation point | Copies, peak memory, latency and exactly-once cleanup |
 | Graph with deletions | Node churn, stale handles and traversal locality | Lookup time, memory per node and rejected stale accesses |
 | C boundary | Scalar calls, small records and batches using the same external library | Time per call, conversions and data movement |
 | Generic multi-module application | Type count, private edit, public change and generic body change | Cold and warm times, peak compiler memory, cache hits and code size |

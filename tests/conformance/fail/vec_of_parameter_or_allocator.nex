@@ -1,0 +1,11 @@
+//! expect: NX0602 line 6
+//! covers: rule.allocator-type-argument
+// Reference: a type parameter may stand for a Copy type, and then the argument is Copy.
+
+struct Pool<T> {
+    slots: Vec<Result<T, Allocator>>,
+}
+
+fn count(pool: Pool<u8>) -> usize {
+    return pool.slots.len
+}

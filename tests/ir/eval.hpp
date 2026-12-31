@@ -72,7 +72,7 @@ struct Reference {
     friend bool operator==(const Reference&, const Reference&) = default;
 };
 
-// A View or a ViewMut: a range of the elements of the array or Buffer at base. Two are equal when
+// A View or a ViewMut: a range of the elements of the array or Vec at base. Two are equal when
 // they are the same range of the same storage.
 struct Window {
     Location base;
@@ -117,18 +117,38 @@ struct FakeString {
     friend bool operator==(const FakeString&, const FakeString&) = default;
 };
 
+// The memory of a Vec: the number that tells one block from another, its bytes and alignment.
+struct VecBlock {
+    std::uint32_t number{};
+    std::uint64_t size{};
+    std::uint32_t align{};
+};
+
+// An Allocator: the number of its provider, 0 for the heap.
+struct FakeAllocator {
+    std::uint32_t provider{};
+
+    friend bool operator==(const FakeAllocator&, const FakeAllocator&) = default;
+};
+
 // NOLINTNEXTLINE(misc-no-recursion): a value holds values, so copying one copies its parts
-struct FakeBuffer {
+struct FakeVec {
     std::uint32_t resource{};
     std::uint64_t capacity{};  // in elements
     std::vector<Value> elements;
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::uint32_t provider{};  // of the allocator that it was made with; 0 is the heap
+    // None until it has memory. A Vec of elements of size zero never has one.
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::optional<VecBlock> block = std::nullopt;
 
-    friend bool operator==(const FakeBuffer& a, const FakeBuffer& b);
+    // Two are equal whatever their blocks are, which the events tell.
+    friend bool operator==(const FakeVec& a, const FakeVec& b);
 };
 
 // What a value may be. A copy copies its parts too, so it recurses; eval.cpp defines it, once.
 struct ValueData : std::variant<std::monostate, Number, bool, Text, Reference, Window, Parts,
-                                Chosen, FakeFile, FakeString, FakeBuffer> {
+                                Chosen, FakeFile, FakeString, FakeVec, FakeAllocator> {
     using variant::variant;
 
     ValueData() = default;
@@ -159,16 +179,17 @@ struct Storage {
 [[nodiscard]] Value text(std::string bytes);
 [[nodiscard]] Value parts(std::vector<Value> values);
 [[nodiscard]] Value chosen(std::uint32_t case_index, std::vector<Value> payloads = {});
+[[nodiscard]] Value allocator(std::uint32_t provider);
 
 // A caller's storage, to view, to lend and to look at after the run.
 [[nodiscard]] std::shared_ptr<Storage> store(Value value);
 [[nodiscard]] Value reference_to(std::shared_ptr<Storage> storage);
-// Of all elements of the array or Buffer in the storage.
+// Of all elements of the array or Vec in the storage.
 [[nodiscard]] Value view_of(std::shared_ptr<Storage> storage);
 
-// Which calls fail, each kind counted from 0 over the whole run. Only a call that needs more
-// memory is an allocation, and a Buffer grows to exactly what is asked for. A Buffer of more than
-// kAddressableBytes fails with no allocation, whatever the script says.
+// Which calls fail, each kind counted from 0 over the whole run. An allocation is one request for
+// a block: a Vec grows as runtime/vec_growth.hpp says, and one that cannot, or that needs no
+// memory, asks for none, whatever the script says.
 struct Script {
     // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::vector<std::uint32_t> failing_opens = {};
@@ -203,19 +224,37 @@ struct LimitReached {
 };
 
 // opened: an open that succeeds. closed: a close, whether it fails or not. cleaned: a drop, or the
-// cleanup by a built-in of what it took. allocated: a Buffer that grew. called: a function of the
-// module is entered, the first one included. failed: a failure of a test is recorded.
-enum class EventKind : std::uint8_t { opened, closed, cleaned, allocated, called, failed };
+// cleanup by a built-in of what it took. called: a function of the
+// module is entered, the first one included. failed: a failure of a test is recorded. allocated
+// and released: a block of a Vec. vec_cleaned: the Vec itself
+// is cleaned up, which native code has no event for.
+enum class EventKind : std::uint8_t {
+    opened,
+    closed,
+    cleaned,
+    allocated,
+    released,
+    vec_cleaned,
+    called,
+    failed
+};
 
 struct Event {
     EventKind kind{};
-    std::uint32_t resource{};  // 0 for called; of failed, the place in Outcome::failures
-    std::string name;          // a File's path, "Buffer", "String" or the function; none of failed
+    // 0 for called; of failed, the place in Outcome::failures; of allocated and released, the
+    // number of the block.
+    std::uint32_t resource{};
+    // A File's path, "Vec", "String" or the function; none of failed, allocated and released.
+    std::string name;
+    // Of allocated and released.
+    std::uint32_t provider = 0;
+    std::uint64_t size = 0;
+    std::uint32_t align = 0;
 
     friend bool operator==(const Event&, const Event&) = default;
 };
 
-// Such as "cleaned 0 a.bin", "called m.f" and "failed 0".
+// Such as "cleaned 0 a.bin", "called m.f", "failed 0" and "allocated 0 provider 0 size 8 align 8".
 [[nodiscard]] std::string to_string(const Event& event);
 
 // A failure of a test: an expectation that is not met, or an error that is passed on.

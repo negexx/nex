@@ -53,7 +53,7 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
                             "}\n",
                  .items = 1},
         Accepted{.program = "fn area() -> f32 => width * height\n", .items = 1},
-        Accepted{.program = "fn select_field(input: View<u8>, edit scratch: Buffer<u8>)\n"
+        Accepted{.program = "fn select_field(input: View<u8>, edit scratch: Vec<u8>)\n"
                             "    -> View<u8> from input throws(DecodeError) {\n"
                             "    return input\n"
                             "}\n",
@@ -72,7 +72,7 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
                             "}\n",
                  .items = 1},
         Accepted{.program = "fn name(e: DecodeError) -> str {\n    return\n}\n", .items = 1},
-        Accepted{.program = "fn edit_head(edit buf: Buffer<u8>) -> ViewMut<u8> {\n    return\n}\n",
+        Accepted{.program = "fn edit_head(edit buf: Vec<u8>) -> ViewMut<u8> {\n    return\n}\n",
                  .items = 1},
         // Trailing commas, contextual mode words used as names, dotted constraints, empty bodies.
         Accepted{.program = "fn f<T,>(x: T,) {\n}\n", .items = 1},
@@ -89,7 +89,7 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
         // rules that reject some of them are checked later, not here.
         Accepted{.program = "fn pick(a: View<u8>, b: View<u8>) -> View<u8> {\n}\n", .items = 1},
         Accepted{.program = "fn make(n: usize) -> View<u8> {\n}\n", .items = 1},
-        Accepted{.program = "fn f(take p: Buffer<u8>) -> View<u8> from p {\n}\n", .items = 1},
+        Accepted{.program = "fn f(take p: Vec<u8>) -> View<u8> from p {\n}\n", .items = 1},
         Accepted{.program = "fn g(n: usize) -> View<u8> from n {\n}\n", .items = 1},
         Accepted{.program = "fn h(input: View<u8>) -> usize from input {\n}\n", .items = 1},
         Accepted{.program = "fn w(read src: View<u8>) -> ViewMut<u8> from src {\n}\n", .items = 1},

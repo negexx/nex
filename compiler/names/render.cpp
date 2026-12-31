@@ -204,16 +204,19 @@ void append_generics(std::string& out, const ModuleView& view, GenericListId gen
     out += '>';
 }
 
-// The name after `from`: the origin that the caller of the printer gives for the site, or else the
-// one written. A written `static` is no origin that was checked, so it is asked for first.
+// The name after `from`: the origin that the caller of the printer gives for the site, and the one
+// written where no caller gives any.
 [[nodiscard]] std::optional<std::string_view>
 origin_name(const ModuleView& view, const FnSignature& signature, SymbolSite site) {
-    if (!view.origin_of.get() || (signature.from && signature.from->static_data)) {
+    if (!view.origin_of.get()) {
         return signature.from ? std::optional{text_of(view, signature.from->name)} : std::nullopt;
     }
     const std::optional<PrintedOrigin> origin = view.origin_of.get()(view.module, site);
     if (!origin) {
         return std::nullopt;
+    }
+    if (origin->static_data) {
+        return "static";
     }
     if (origin->self) {
         return "self";

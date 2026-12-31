@@ -569,7 +569,7 @@ private:
     [[nodiscard]] bool is_copy(TypeRef type) { return copies_.is_copy(type); }
 
     // get needs a Copy element (NX0401); a type parameter is Copy where it declares it.
-    void require_copy_element(TypeRef receiver, ExprId call);
+    void require_copy_element(TypeRef receiver, ExprId call, std::string_view name);
     // A spread copies the elements of its source, so they are Copy (NX0401).
     void require_copy_spreads(std::span<const ArrayElement> elements, TypeRef element);
     void require_copy_spread(ExprId source, TypeRef element);
@@ -607,6 +607,9 @@ private:
     void begin_member_call(const ExprWork& work, const Call& call, const Member& access);
     void begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
                            const FoundMember& method);
+    // A static of a built-in type, `owner`, that `before` names.
+    void begin_builtin_static_call(const ExprWork& work, const Call& call, names::SymbolId method,
+                                   names::SymbolId owner, names::SymbolId before);
     // A method without a receiver, named through its type.
     void begin_static_call(const ExprWork& work, const Call& call, const SegmentList& segments,
                            names::SymbolId method);

@@ -189,10 +189,10 @@ TEST(EnumMethods, TheViewRulesApplyToASignature) {
 
 TEST(EnumMethods, OwnershipIsCheckedInABody) {
     const Typed typed = type_check({{.path = "main",
-                                     .text = "fn consume(take b: Buffer<u8>) {}\n"
+                                     .text = "fn consume(take b: Vec<u8>) {}\n"
                                              "enum E {\n"
                                              "    a,\n"
-                                             "    fn g(take b: Buffer<u8>) {\n"
+                                             "    fn g(take b: Vec<u8>) {\n"
                                              "        consume(b)\n"
                                              "        consume(b)\n"
                                              "    }\n"

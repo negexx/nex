@@ -9,7 +9,7 @@ A view type is `View<T>`, `ViewMut<T>` or `str`. A view owns no elements. It rec
 
 Two rules are Core. A view never outlives its owner, and a live view blocks changes to its whole owner. `nex check` enforces both inside one function at a time, and it follows what a call returns or may store from the signature of the callee alone. Origin inference and the `from` clause are Prototype hypotheses ([ADR 0006](https://github.com/negexx/nex/blob/main/docs/decisions/0006-origin-clause.md)).
 
-The types that contain borrowable storage, and so can own views, are the view types, `[T; n]`, `Buffer<T>`, `String`, and any struct, enum, `Option` or `Result` with such a field or payload. A `File` is not one.
+The types that contain borrowable storage, and so can own views, are the view types, `[T; n]`, `Vec<T>`, `String`, and any struct, enum, `Option` or `Result` with such a field or payload. A `File` is not one.
 
 ## Diagnostics on this page
 
@@ -36,8 +36,8 @@ A view is formed in constant time, copies no element, and takes its origin from 
 
 | Written | Result | Origin |
 |---|---|---|
-| An array or `Buffer<T>` where a `View<T>` is expected (argument, `return`, `let` or `var`) | View of the whole owner | The owner |
-| A range of an array or `Buffer<T>` (Prototype) | Subview | The owner |
+| An array or `Vec<T>` where a `View<T>` is expected (argument, `return`, `let` or `var`) | View of the whole owner | The owner |
+| A range of an array or `Vec<T>` (Prototype) | Subview | The owner |
 | A range of a view (Prototype) | Subview | The origin of that view |
 | `let w = view` or passing a view on | Another view | The same origin |
 | A call whose result holds a view | The callee's view | See [the from clause](#from-clause) |
@@ -51,7 +51,7 @@ Bounds are `usize`. The range checks `a <= b <= len` run when the program runs a
 
 ### Example
 ```nex check
-fn demo(input: View<u8>, edit packet: Buffer<u8>) -> usize {
+fn demo(input: View<u8>, edit packet: Vec<u8>) -> usize {
     let whole: View<u8> = packet
     let tail = input[1..]
     let again = tail
@@ -90,14 +90,14 @@ A range of a `ViewMut` is a `ViewMut`. A part of one may only be an `edit` argum
 
 ### Example
 ```nex check
-fn demo(edit packet: Buffer<u8>) {
+fn demo(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     w[0] = 1
 }
 ```
 
 ```nex fails=NX0207
-fn demo(packet: Buffer<u8>) {
+fn demo(packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
 }
 ```
@@ -122,7 +122,7 @@ Reading it, passing it in any mode, returning it, storing it, deriving a subview
 ```nex check
 enum DecodeError { missing }
 
-fn first_and_size(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+fn first_and_size(edit packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes: View<u8> = packet
     let first = bytes[0]
     let size = bytes.len
@@ -132,7 +132,7 @@ fn first_and_size(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
 ```
 
 ```nex fails=NX0201
-fn f(edit packet: Buffer<u8>) -> usize {
+fn f(edit packet: Vec<u8>) -> usize {
     let bytes: View<u8> = packet
     packet.clear()
     return bytes.len
@@ -159,14 +159,14 @@ A view is live where some path forward reaches a use without first reassigning t
 
 ### Example
 ```nex check
-fn grow(edit packet: Buffer<u8>) throws(AllocError) {
+fn grow(edit packet: Vec<u8>) throws(AllocError) {
     let bytes: View<u8> = packet
-    packet.try_reserve(bytes.len)?
+    packet.reserve(bytes.len)?
 }
 ```
 
 ```nex fails=NX0201
-fn loop_clear(edit packet: Buffer<u8>, n: usize) {
+fn loop_clear(edit packet: Vec<u8>, n: usize) {
     let bytes: View<u8> = packet
     for _ in 0..n {
         print(bytes.len)
@@ -187,7 +187,7 @@ edit or take owner    // NX0201
 ```
 While any view of an owner is live, an `edit` or `take` use of that owner is rejected.
 
-The owner is the root binding, so a view of `pair.first` blocks an edit of `pair.second`. A `read` use of the owner is allowed, except that a live `ViewMut` makes it `NX0209`. An `edit` use includes passing it to an `edit` parameter, calling `clear`, `try_reserve`, `push_reserved` or `try_push`, assigning to it or an element, and forming a `ViewMut`. A `take` use includes `let b = owner`, `return owner` and calling `close`. A view of static data or of another owner blocks nothing.
+The owner is the root binding, so a view of `pair.first` blocks an edit of `pair.second`. A `read` use of the owner is allowed, except that a live `ViewMut` makes it `NX0209`. An `edit` use includes passing it to an `edit` parameter, calling `clear`, `reserve`, `push_reserved` or `push`, assigning to it or an element, and forming a `ViewMut`. A `take` use includes `let b = owner`, `return owner` and calling `close`. A view of static data or of another owner blocks nothing.
 
 Decided, not implemented (ruling 19): different named fields will not conflict.
 
@@ -196,7 +196,7 @@ Decided, not implemented (ruling 19): different named fields will not conflict.
 
 ### Example
 ```nex check
-fn inspect(edit packet: Buffer<u8>) -> usize {
+fn inspect(edit packet: Vec<u8>) -> usize {
     let bytes: View<u8> = packet
     let size = bytes.len
     packet.clear()
@@ -205,9 +205,9 @@ fn inspect(edit packet: Buffer<u8>) -> usize {
 ```
 
 ```nex fails=NX0201
-struct Pair { first: Buffer<u8>, second: Buffer<u8> }
+struct Pair { first: Vec<u8>, second: Vec<u8> }
 
-fn reset(edit packet: Buffer<u8>) { }
+fn reset(edit packet: Vec<u8>) { }
 
 fn two_parts(edit pair: Pair) {
     let v: View<u8> = pair.first
@@ -227,7 +227,7 @@ return local[..]     // NX0202
 ```
 A view may be used only while its origin is alive in the current function.
 
-A local array or `Buffer` and a `take` parameter end when the function returns, and a local also ends with its block. A `read` or `edit` parameter and static data outlive the call. The diagnostic is at the use of the dead view, which for a return is the `return` line.
+A local array or `Vec` and a `take` parameter end when the function returns, and a local also ends with its block. A `read` or `edit` parameter and static data outlive the call. The diagnostic is at the use of the dead view, which for a return is the `return` line.
 
 ### Errors
 - `NX0202`.
@@ -247,7 +247,7 @@ fn local_view() -> View<u8> {
 ```
 
 ```nex fails=NX0202
-fn keep(take b: Buffer<u8>) -> View<u8> {
+fn keep(take b: Vec<u8>) -> View<u8> {
     return b
 }
 ```
@@ -271,11 +271,11 @@ The result of a call such as `pass(b)` in `pass(b)[..1]` is a temporary owner, a
 
 ### Example
 ```nex check
-fn pass(take b: Buffer<u8>) -> Buffer<u8> {
+fn pass(take b: Vec<u8>) -> Vec<u8> {
     return b
 }
 
-fn temp_len(take b: Buffer<u8>) -> usize {
+fn temp_len(take b: Vec<u8>) -> usize {
     let n = pass(b)[..1].len
     let s: View<u8> = [1, 2]
     return n + s.len
@@ -283,11 +283,11 @@ fn temp_len(take b: Buffer<u8>) -> usize {
 ```
 
 ```nex fails=NX0202
-fn pass(take b: Buffer<u8>) -> Buffer<u8> {
+fn pass(take b: Vec<u8>) -> Vec<u8> {
     return b
 }
 
-fn temp_bound(take b: Buffer<u8>) -> usize {
+fn temp_bound(take b: Vec<u8>) -> usize {
     let v = pass(b)[..1]
     return v.len
 }
@@ -350,7 +350,7 @@ fn head(v: View<u8>) -> View<u8> {
     return v[..1]
 }
 
-fn peek(edit p: Buffer<u8>) -> usize {
+fn peek(edit p: Vec<u8>) -> usize {
     let n = head(p).len
     p.clear()
     return n
@@ -362,9 +362,9 @@ fn head(v: View<u8>) -> View<u8> {
     return v[..1]
 }
 
-fn append_view(edit dst: Buffer<u8>, src: View<u8>) { }
+fn append_view(edit dst: Vec<u8>, src: View<u8>) { }
 
-fn twice(edit p: Buffer<u8>) {
+fn twice(edit p: Vec<u8>) {
     append_view(p, head(p))
 }
 ```
@@ -414,14 +414,14 @@ fn f(input: View<u8>) -> View<u8>      // origin: input
 ```
 With exactly one parameter that visibly holds data, a view result takes that parameter as its origin.
 
-A parameter visibly holds data when its type, after aliases, is a view, a fixed array, a `Buffer`, a `String`, an `Option` of one, or a `Result` with one as its success type. The receiver of a plain method or `edit fn` counts when its type contains borrowable storage. A struct parameter, or a bare `T`, is never inferred from. A `take` parameter and every scalar are not eligible. `nex check --emit=interface` prints each inferred origin.
+A parameter visibly holds data when its type, after aliases, is a view, a fixed array, a `Vec`, a `String`, an `Option` of one, or a `Result` with one as its success type. The receiver of a plain method or `edit fn` counts when its type contains borrowable storage. A struct parameter, or a bare `T`, is never inferred from. A `take` parameter and every scalar are not eligible. `nex check --emit=interface` prints each inferred origin.
 
 ### Errors
 - `NX0205`: a `return` gives a view of something else.
 
 ### Example
 ```nex check
-struct Packet { bytes: Buffer<u8> }
+struct Packet { bytes: Vec<u8> }
 
 fn rest(packet: Packet, input: View<u8>) -> View<u8> {
     return input[1..]
@@ -429,7 +429,7 @@ fn rest(packet: Packet, input: View<u8>) -> View<u8> {
 ```
 
 ```nex fails=NX0205
-struct Packet { bytes: Buffer<u8> }
+struct Packet { bytes: Vec<u8> }
 
 fn unnamed(packet: Packet) -> View<u8> {
     return packet.bytes[..1]
@@ -443,7 +443,7 @@ fn unnamed(packet: Packet) -> View<u8> {
 
 ## from clause {status=checks group="Signatures"}
 ```sig
-fn f(a: View<u8>, edit b: Buffer<u8>) -> View<u8> from a
+fn f(a: View<u8>, edit b: Vec<u8>) -> View<u8> from a
 fn m() -> View<u8> from self
 fn kind(bytes: View<u8>) -> str from static
 ```
@@ -460,13 +460,13 @@ It is needed when two or more parameters visibly hold data. It may name a struct
 
 ### Example
 ```nex check
-fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
+fn select_field(input: View<u8>, edit scratch: Vec<u8>)
     -> View<u8> from input {
     return input[1..]
 }
 
 struct Frame {
-    bytes: Buffer<u8>,
+    bytes: Vec<u8>,
 
     fn body() -> View<u8> from self {
         return bytes[1..]
@@ -481,7 +481,7 @@ fn pick(a: View<u8>, b: View<u8>) -> View<u8> {
 ```
 
 ```nex fails=NX0205
-fn pick(input: View<u8>, edit scratch: Buffer<u8>) -> View<u8> from input {
+fn pick(input: View<u8>, edit scratch: Vec<u8>) -> View<u8> from input {
     return scratch[..1]
 }
 ```
@@ -493,7 +493,7 @@ fn pick(input: View<u8>, edit scratch: Buffer<u8>) -> View<u8> from input {
 
 ## ViewMut results {status=checks group="Signatures"}
 ```sig
-fn whole_mut(edit packet: Buffer<u8>) -> ViewMut<u8>
+fn whole_mut(edit packet: Vec<u8>) -> ViewMut<u8>
 ```
 A `ViewMut` result needs an `edit` origin.
 
@@ -505,14 +505,14 @@ Forming one from an owner at the `return` is accepted, and so is returning a loc
 
 ### Example
 ```nex check
-fn leading(edit packet: Buffer<u8>) -> ViewMut<u8> {
+fn leading(edit packet: Vec<u8>) -> ViewMut<u8> {
     let w: ViewMut<u8> = packet
     return w
 }
 ```
 
 ```nex fails=NX0206
-fn whole_mut(packet: Buffer<u8>) -> ViewMut<u8> {
+fn whole_mut(packet: Vec<u8>) -> ViewMut<u8> {
     return packet
 }
 ```
@@ -618,7 +618,7 @@ fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
     return input[1..]
 }
 
-fn size_or_zero(edit packet: Buffer<u8>) -> usize {
+fn size_or_zero(edit packet: Vec<u8>) -> usize {
     let r = payload(packet)
     let n = match r {
         .ok(data) => data.len,
@@ -636,7 +636,7 @@ fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
     return input
 }
 
-fn size_or_zero(edit packet: Buffer<u8>) -> usize {
+fn size_or_zero(edit packet: Vec<u8>) -> usize {
     let r = payload(packet)
     packet.clear()
     return match r {
@@ -655,7 +655,7 @@ fn size_or_zero(edit packet: Buffer<u8>) -> usize {
 ```sig
 struct S { v: View<u8> }      // NX0208
 ```
-No struct, enum payload, array element or `Buffer` element holds a view.
+No struct, enum payload, array element or `Vec` element holds a view.
 
 A field of type `View`, `ViewMut`, `str`, or an `Option`, `Result` or array of one, is rejected whether used or not. `Option<View<T>>` and `Result<View<T>, E>` stay legal as bindings and results. A view of views, such as `View<str>`, is accepted as a parameter, result or binding. Returnable view structs need their own design.
 

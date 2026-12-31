@@ -201,7 +201,7 @@ Needs::FormKind Needs::builtin_form(std::string_view name) noexcept {
     if (name == "Result") {
         return FormKind::result;
     }
-    if (name == "View" || name == "ViewMut" || name == "Buffer") {
+    if (name == "View" || name == "ViewMut" || name == "Vec") {
         return FormKind::sequence;
     }
     return FormKind::unknown;

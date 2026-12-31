@@ -3,6 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/constants.hpp"
+#include "analysis/constraints.hpp"
 #include "analysis/context.hpp"
 #include "analysis/integer.hpp"
 #include "analysis/walker.hpp"
@@ -21,6 +22,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <variant>
 #include <vector>
@@ -434,7 +436,7 @@ TypeRef Walker::index_type(ExprId expr, const Index& index) {
             check_bounds(base, index);
             return base;
         case TypeKind::array:
-        case TypeKind::buffer:
+        case TypeKind::vec:
         case TypeKind::view:
         case TypeKind::view_mut:
             break;
@@ -449,7 +451,16 @@ TypeRef Walker::index_type(ExprId expr, const Index& index) {
         return base;  // slice 8 rejects one from a read parameter
     }
     Context& context = context_;
-    const ListRef element = context.result.types.list(std::array{type_table().argument(base, 0)});
+    // A view of an array is where its element becomes a type argument. That of a view or a Vec is
+    // one already.
+    const TypeRef held = type_table().argument(base, 0);
+    if (data.kind == TypeKind::array && copies_allocator(context, held)) {
+        report(kViewTypeArgument, span_of(expr),
+               std::format("`{}` is or holds an `Allocator`, which `View` cannot take as a type "
+                           "argument",
+                           spell(held)));
+    }
+    const ListRef element = context.result.types.list(std::array{held});
     return context.result.types.intern(
         TypeData{.kind = TypeKind::view, .arguments = element, .length = {}, .symbol = {}});
 }
@@ -533,16 +544,16 @@ std::optional<std::uint64_t> Walker::constant_bound(std::optional<ExprId> bound,
     return value ? value->as_unsigned() : std::nullopt;
 }
 
-// ----- get -----
+// ----- Members that copy elements -----
 
-void Walker::require_copy_element(TypeRef receiver, ExprId call) {
+void Walker::require_copy_element(TypeRef receiver, ExprId call, std::string_view name) {
     if (type_table().arity(receiver) == 0) {
         return;
     }
     const TypeRef element = type_table().argument(receiver, 0);
     if (!is_copy(element)) {
         report(kTypeMismatch, span_of(call),
-               std::format("`get` needs a `Copy` element, and `{}` is not", spell(element)));
+               std::format("`{}` needs a `Copy` element, and `{}` is not", name, spell(element)));
     }
 }
 

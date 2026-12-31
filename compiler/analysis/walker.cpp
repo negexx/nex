@@ -301,7 +301,7 @@ namespace {
 
 [[nodiscard]] constexpr bool can_be_viewed(TypeKind kind) noexcept {
     using enum TypeKind;
-    return kind == array || kind == buffer || kind == view || kind == view_mut || kind == str;
+    return kind == array || kind == vec || kind == view || kind == view_mut || kind == str;
 }
 
 // Whether a number with no type of its own can be of the type, or the type is not known.

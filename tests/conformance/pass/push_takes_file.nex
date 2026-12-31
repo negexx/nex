@@ -1,0 +1,14 @@
+//! expect: ok
+//! covers: row.5, rule.take-failing-call
+//! runs: slice 9
+
+import std.fs.{File}
+
+fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
+    files.push(file)?
+}
+
+fn store_two(edit files: Vec<File>, take first: File, take second: File) throws(AllocError) {
+    files.push(first)?
+    files.push(second)?
+}
