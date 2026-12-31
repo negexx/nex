@@ -230,6 +230,9 @@ parse_request(std::span<const std::string_view> args) {
         } else {
             symbol = queries.declared(module, names::SymbolKind::method, site);
         }
+        if (symbol && analysis::says_static(analysis, *symbol)) {
+            return names::PrintedOrigin{.static_data = true};
+        }
         const auto found = symbol ? analysis.origins.find(*symbol) : analysis.origins.end();
         if (found == analysis.origins.end()) {
             return std::nullopt;
@@ -248,7 +251,7 @@ parse_request(std::span<const std::string_view> args) {
         case Emit::interface:
             return emit_interface(map, package, resolution, analysis);
         case Emit::deps:
-            return printed(names::render_dependencies(package, resolution));
+            return printed(names::render_dependencies(package, resolution, analysis.impl_edges));
         case Emit::cfg:
             return emit_graphs(map, package, resolution, analysis);
         case Emit::instances:

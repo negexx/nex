@@ -43,6 +43,15 @@ using Fault = std::unexpected<std::string>;
 
 constexpr std::uint64_t kPointerBytes = 8;
 
+// Where the words of a Vec are, after its pointer (runtime/nex_rt.hpp).
+constexpr std::uint64_t kVecLength = 8;
+constexpr std::uint64_t kVecCapacity = 16;
+constexpr std::uint64_t kVecProvider = 24;
+
+// The most bytes of a block of an argument, and the most elements of size zero that are read.
+constexpr std::uint64_t kMostBlock = 1ULL << 20U;
+constexpr std::uint64_t kMostEmpty = 1ULL << 16U;
+
 [[nodiscard]] constexpr std::size_t size(std::uint64_t number) noexcept {
     return static_cast<std::size_t>(number);
 }
@@ -314,8 +323,8 @@ private:
     void put(const Item& item) {
         using enum TypeKind;
         const TypeKind kind = types_.get(item.type).kind;
-        if (kind == buffer || kind == TypeKind::string) {
-            refuse("native code has no Buffer or String yet");
+        if (kind == TypeKind::string) {
+            refuse("native code has no String yet");
         } else if (!std::visit([&](const auto& data) { return put(item, kind, data); },
                                item.value->data)) {
             refuse_type();
@@ -412,9 +421,52 @@ private:
         return false;
     }
 
-    [[nodiscard]] static bool put(const Item& /*item*/, TypeKind /*kind*/,
-                                  const ir::eval::FakeBuffer& /*buffer*/) {
-        return false;
+    // The header of the Vec, and the content of its block where it has one. A Vec comes before its
+    // elements, as the interpreter numbers its blocks.
+    [[nodiscard]] bool put(const Item& item, TypeKind kind, const ir::eval::FakeVec& vec) {
+        if (kind != TypeKind::vec || vec.elements.size() > vec.capacity) {
+            return false;
+        }
+        // The interpreter numbers its files past those of the Vecs in the arguments too.
+        made_.first_file = std::max(made_.first_file, vec.resource + 1);
+        const TypeId element = types_.get(item.type).element;
+        const ir::TypeLayout layout = types_.layouts().of(element);
+        put_number(item.at, kPointerBytes, 0);
+        put_number(item.at + kVecLength, kPointerBytes, vec.elements.size());
+        put_number(item.at + kVecCapacity, kPointerBytes, vec.capacity);
+        if (!put_provider(item.at + kVecProvider, vec.provider)) {
+            return false;
+        }
+        if (layout.size == 0 || vec.capacity == 0) {
+            return true;
+        }
+        if (vec.capacity > kMostBlock / layout.size) {
+            refuse("a Vec of an argument is too large");
+            return true;
+        }
+        const std::uint64_t bytes = layout.size * vec.capacity;
+        const std::uint64_t begin =
+            add({.role = Role::block, .size = bytes, .type = element, .count = vec.capacity});
+        made_.image.blocks.push_back(
+            {.at = item.at,
+             .begin = begin,
+             .size = bytes,
+             .number = static_cast<std::uint32_t>(made_.image.blocks.size()),
+             .provider = vec.provider,
+             .align = layout.align});
+        put_parts(vec.elements, elements_of(types_, element, vec.elements.size()), begin);
+        return true;
+    }
+
+    [[nodiscard]] bool put(const Item& item, TypeKind kind,
+                           const ir::eval::FakeAllocator& allocator) {
+        return kind == TypeKind::allocator && put_provider(item.at, allocator.provider);
+    }
+
+    [[nodiscard]] bool put_provider(std::uint64_t at, std::uint32_t number) {
+        put_number(at, kPointerBytes, 0);
+        made_.image.providers.push_back({.at = at, .number = number});
+        return number < kProviders;
     }
 
     Types types_;
@@ -505,8 +557,12 @@ private:
     // ----- Memory -----
 
     [[nodiscard]] Expected<View> bytes_at(std::uint64_t address, std::uint64_t length) const {
-        for (const auto& [base, bytes] : {std::pair{dump_->image_base, View{dump_->image}},
-                                          std::pair{dump_->program_base, View{dump_->program}}}) {
+        std::vector<std::pair<std::uint64_t, View>> all{{dump_->image_base, dump_->image},
+                                                        {dump_->program_base, dump_->program}};
+        for (const LiveBlock& block : dump_->blocks) {
+            all.emplace_back(block.address, block.bytes);
+        }
+        for (const auto& [base, bytes] : all) {
             if (address >= base && is_within(address - base, length, bytes.size())) {
                 return bytes.subspan(size(address - base), size(length));
             }
@@ -574,13 +630,17 @@ private:
                 return expand_view(held);
             case file:
                 return expand_file(held);
+            case vec:
+                return expand_vec(held);
+            case allocator:
+                return expand_allocator(held);
             case array:
             case structure:
                 return node_of("[", parts_of(*types_, held.type, 0), held.address, "]");
             case enumeration:
                 return expand_enum(held);
             default:
-                return Fault("native code has no Buffer or String yet");
+                return Fault("native code has no String yet");
         }
     }
 
@@ -592,7 +652,6 @@ private:
             return Fault(std::format("a view has {} elements", count));
         }
         // Elements of no size take no memory, so nothing else limits their count.
-        constexpr std::uint64_t kMostEmpty = 1ULL << 16U;
         if (each == 0 && count > kMostEmpty) {
             return Fault(std::format("a view has {} elements", count));
         }
@@ -699,6 +758,59 @@ private:
         });
     }
 
+    [[nodiscard]] Expected<std::uint32_t> provider_at(std::uint64_t address) const {
+        return number_at(address, kPointerBytes)
+            .and_then([this](std::uint64_t to) -> Expected<std::uint32_t> {
+                const auto found = std::ranges::find(dump_->providers, to);
+                if (found == dump_->providers.end()) {
+                    return Fault("an Allocator is no provider");
+                }
+                return static_cast<std::uint32_t>(found - dump_->providers.begin());
+            });
+    }
+
+    [[nodiscard]] Made expand_allocator(const Held& held) const {
+        return provider_at(held.address).and_then([](std::uint32_t provider) {
+            return leaf(std::format("allocator {}", provider));
+        });
+    }
+
+    // A Vec owns a block of exactly its capacity, or none where that takes no memory.
+    [[nodiscard]] Made expand_vec(const Held& held) const {
+        const auto data = number_at(held.address, kPointerBytes);
+        const auto length = number_at(held.address + kVecLength, kPointerBytes);
+        const auto capacity = number_at(held.address + kVecCapacity, kPointerBytes);
+        const auto provider = provider_at(held.address + kVecProvider);
+        if (!data || !length || !capacity) {
+            return Fault("a Vec is cut off");
+        }
+        if (!provider) {
+            return Fault(provider.error());
+        }
+        if (*length > *capacity) {
+            return Fault(std::format("a Vec has {} elements and room for {}", *length, *capacity));
+        }
+        const TypeId element = types_->get(held.type).element;
+        const std::uint64_t each = types_->size_of(element);
+        const bool has_block = *data != 0;
+        const bool is_right =
+            has_block ? std::ranges::any_of(dump_->blocks,
+                                            [&](const LiveBlock& block) {
+                                                return block.address == *data && each != 0 &&
+                                                       block.bytes.size() / each == *capacity &&
+                                                       block.bytes.size() % each == 0;
+                                            })
+                      : each == 0 || *capacity == 0;
+        if (!is_right) {
+            return Fault("a Vec leads to no block of its size");
+        }
+        if (each == 0 && *length > kMostEmpty) {
+            return Fault(std::format("a Vec has {} elements", *length));
+        }
+        return node_of("vec [", elements_of(*types_, element, *length), *data,
+                       std::format("] capacity {} provider {}", *capacity, *provider));
+    }
+
     [[nodiscard]] Made expand_enum(const Held& held) const {
         const ir::EnumId id = types_->get(held.type).enumeration;
         return number_at(held.address, types_->layouts().tag_bytes(id))
@@ -724,6 +836,7 @@ private:
                                                              const Dump& dump) {
     Image before = call.image;
     relocate(before, dump.image_base);
+    write_pointers(before, dump.providers, dump.adopted);
     Bytes after = dump.image;
     for (const Object& object : call.objects) {
         if (object.role == Role::result || object.role == Role::storage) {
@@ -779,6 +892,23 @@ private:
         return *std::ranges::next(of_storages.begin(), storage);
     }
 
+    // Whether what is at the location is, or is inside, a Vec, whose elements are in a block.
+    [[nodiscard]] bool is_in_vec(const Object& object, const ir::eval::Location& at) const {
+        TypeId type = object.type;
+        std::span<const ir::eval::PathStep> path{at.path};
+        if (object.count && !path.empty()) {
+            path = path.subspan(1);
+        }
+        for (const ir::eval::PathStep& step : path) {
+            if (types_->get(type).kind == TypeKind::vec) {
+                return true;
+            }
+            const std::uint32_t of_case = step.payload ? step.payload->case_index : 0;
+            type = parts_of(*types_, type, of_case)[size(step.index)].type;
+        }
+        return types_->get(type).kind == TypeKind::vec;
+    }
+
     // The type at the location, and how far into its storage it is, in bytes.
     [[nodiscard]] Part part_at(const Object& object, const ir::eval::Location& at) const {
         Part part{.type = object.type, .offset = 0};
@@ -829,7 +959,10 @@ private:
     }
 
     [[nodiscard]] Node<Item> expand(const ir::eval::Reference& reference) const {
-        if (const auto storage = number_of(reference.target)) {
+        // A Vec itself is found in the storage; what is inside one is not.
+        if (const auto storage = number_of(reference.target);
+            storage &&
+            (reference.target.path.empty() || !is_in_vec(object(*storage), reference.target))) {
             return leaf(ref_to(*storage, part_at(object(*storage), reference.target).offset));
         }
         const Value* const to = value_at(reference.target);
@@ -837,7 +970,8 @@ private:
     }
 
     [[nodiscard]] Node<Item> expand(const ir::eval::Window& window) const {
-        if (const auto storage = number_of(window.base)) {
+        if (const auto storage = number_of(window.base);
+            storage && !is_in_vec(object(*storage), window.base)) {
             const Object& from = object(*storage);
             const Part base = part_at(from, window.base);
             const bool is_elements = from.count.has_value() && window.base.path.empty();
@@ -875,8 +1009,13 @@ private:
         return leaf("a String");
     }
 
-    [[nodiscard]] static Node<Item> expand(const ir::eval::FakeBuffer& /*buffer*/) {
-        return leaf("a Buffer");
+    [[nodiscard]] static Node<Item> expand(const ir::eval::FakeVec& vec) {
+        return node_of("vec [", vec.elements,
+                       std::format("] capacity {} provider {}", vec.capacity, vec.provider));
+    }
+
+    [[nodiscard]] static Node<Item> expand(const ir::eval::FakeAllocator& allocator) {
+        return leaf(std::format("allocator {}", allocator.provider));
     }
 
     const Types* types_;
@@ -898,6 +1037,19 @@ std::vector<std::byte> encode(const Image& image) {
         add_number(bytes, argument);
     }
     add_number(bytes, image.result);
+    add_number(bytes, image.providers.size());
+    for (const auto& [at, number] : image.providers) {
+        add_number(bytes, at);
+        add_number(bytes, number);
+    }
+    add_number(bytes, image.blocks.size());
+    for (const BlockUse& block : image.blocks) {
+        for (const std::uint64_t word :
+             {block.at, block.begin, block.size, std::uint64_t{block.number},
+              std::uint64_t{block.provider}, std::uint64_t{block.align}}) {
+            add_number(bytes, word);
+        }
+    }
     return bytes;
 }
 
@@ -907,6 +1059,18 @@ std::vector<std::byte> encode(const Dump& dump) {
     add_number(bytes, dump.program_base);
     add_bytes(bytes, dump.image);
     add_bytes(bytes, dump.program);
+    for (const std::uint64_t provider : dump.providers) {
+        add_number(bytes, provider);
+    }
+    add_number(bytes, dump.adopted.size());
+    for (const std::uint64_t block : dump.adopted) {
+        add_number(bytes, block);
+    }
+    add_number(bytes, dump.blocks.size());
+    for (const LiveBlock& block : dump.blocks) {
+        add_number(bytes, block.address);
+        add_bytes(bytes, block.bytes);
+    }
     return bytes;
 }
 
@@ -921,12 +1085,36 @@ std::expected<Image, std::string> decode_image(std::span<const std::byte> bytes)
         image.arguments.push_back(input.number());
     }
     image.result = input.number();
+    for (std::uint64_t left = input.count(2 * kPointerBytes); left > 0; --left) {
+        const std::uint64_t at = input.number();
+        image.providers.push_back({.at = at, .number = static_cast<std::uint32_t>(input.number())});
+    }
+    for (std::uint64_t left = input.count(6 * kPointerBytes); left > 0; --left) {
+        BlockUse block{.at = input.number()};
+        block.begin = input.number();
+        block.size = input.number();
+        block.number = static_cast<std::uint32_t>(input.number());
+        block.provider = static_cast<std::uint32_t>(input.number());
+        block.align = static_cast<std::uint32_t>(input.number());
+        image.blocks.push_back(block);
+    }
     const std::uint64_t whole = image.bytes.size();
     const auto is_inside = [whole](std::uint64_t offset) { return offset <= whole; };
     if (!input.is_all_read() || !is_inside(image.result) ||
         !std::ranges::all_of(image.arguments, is_inside) ||
-        !std::ranges::all_of(image.relocations, [&](const Relocation& each) {
-            return is_within(each.at, kPointerBytes, whole) && is_inside(each.target);
+        !std::ranges::all_of(image.relocations,
+                             [&](const Relocation& each) {
+                                 return is_within(each.at, kPointerBytes, whole) &&
+                                        is_inside(each.target);
+                             }) ||
+        !std::ranges::all_of(image.providers,
+                             [&](const ProviderUse& each) {
+                                 return is_within(each.at, kPointerBytes, whole) &&
+                                        each.number < kProviders;
+                             }) ||
+        !std::ranges::all_of(image.blocks, [&](const BlockUse& each) {
+            return is_within(each.at, kPointerBytes, whole) &&
+                   is_within(each.begin, each.size, whole) && each.provider < kProviders;
         })) {
         return Fault("the file of the image is damaged");
     }
@@ -942,6 +1130,16 @@ std::expected<Dump, std::string> decode_dump(std::span<const std::byte> bytes) {
               .program_base = program_base,
               .image = std::move(image),
               .program = input.bytes()};
+    for (std::uint64_t& provider : dump.providers) {
+        provider = input.number();
+    }
+    for (std::uint64_t left = input.count(kPointerBytes); left > 0; --left) {
+        dump.adopted.push_back(input.number());
+    }
+    for (std::uint64_t left = input.count(2 * kPointerBytes); left > 0; --left) {
+        const std::uint64_t address = input.number();
+        dump.blocks.push_back({.address = address, .bytes = input.bytes()});
+    }
     if (!input.is_all_read()) {
         return Fault("the file of the memory is damaged");
     }
@@ -951,6 +1149,19 @@ std::expected<Dump, std::string> decode_dump(std::span<const std::byte> bytes) {
 void relocate(Image& image, std::uint64_t base) {
     for (const auto& [at, target] : image.relocations) {
         write_number(std::span{image.bytes}.subspan(size(at), size(kPointerBytes)), base + target);
+    }
+}
+
+void write_pointers(Image& image, std::span<const std::uint64_t, kProviders> providers,
+                    std::span<const std::uint64_t> blocks) {
+    const auto put = [&image](std::uint64_t at, std::uint64_t address) {
+        write_number(std::span{image.bytes}.subspan(size(at), size(kPointerBytes)), address);
+    };
+    for (const auto& [at, number] : image.providers) {
+        put(at, providers[number]);
+    }
+    for (const auto& [block, address] : std::views::zip(image.blocks, blocks)) {
+        put(block.at, address);
     }
 }
 

@@ -2,6 +2,6 @@
 //! covers: rule.origin-from-eligible
 // Reference: The from clause names one eligible parameter (a take parameter ends with the function).
 
-fn first(take p: Buffer<u8>) -> View<u8> from p {
+fn first(take p: Vec<u8>) -> View<u8> from p {
     return []
 }

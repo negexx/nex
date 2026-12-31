@@ -1,0 +1,8 @@
+//! expect: ok
+//! covers: rule.origin-of-owner, rule.two-allocators
+// Reference: any written `from` answers for two allocators, and `static` says that the result is
+// from neither.
+
+fn heap(first: Allocator, second: Allocator) -> Allocator from static {
+    return Allocator.heap()
+}

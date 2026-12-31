@@ -3,6 +3,7 @@
 // expected line and text is written from the reference by hand.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
@@ -32,24 +33,23 @@ namespace ownership = nex::analysis::ownership;
 using flow_fixture::Draft;
 
 // The helpers of the reference, on lines of their own before each program.
-constexpr std::string_view kHelpers{
-    "import std.fs.{File, IoError}\n"
-    "enum DecodeError { missing_length, truncated }\n"
-    "struct Pair { first: Buffer<u8>, second: Buffer<u8> }\n"
-    "fn consume(take packet: Buffer<u8>) { }\n"
-    "fn peek(packet: Buffer<u8>) { }\n"
-    "fn touch(file: File) { }\n"
-    "fn fill(edit dst: ViewMut<u8>) { }\n"
-    "fn both(take a: Buffer<u8>, b: Buffer<u8>) { }\n"
-    "fn sized(n: usize, take a: Buffer<u8>) { }\n"
-    "fn take_view(take a: Buffer<u8>, b: View<u8>) { }\n"
-    "fn pair(take a: u32, b: u32) { }\n"
-    "fn append(edit dst: Buffer<u8>, src: Buffer<u8>) { }\n"
-    "fn exchange(edit a: Buffer<u8>, edit b: Buffer<u8>) { }\n"
-    "fn resize(edit packet: Buffer<u8>, n: usize) { }\n"
-    "fn fresh() -> Buffer<u8> => fresh()\n"
-    "fn accepts(take packet: Buffer<u8>) -> bool => true\n"
-    "fn first_of(take pair: Pair) -> Buffer<u8> => first_of(pair)\n"};
+constexpr std::string_view kHelpers{"import std.fs.{File, IoError}\n"
+                                    "enum DecodeError { missing_length, truncated }\n"
+                                    "struct Pair { first: Vec<u8>, second: Vec<u8> }\n"
+                                    "fn consume(take packet: Vec<u8>) { }\n"
+                                    "fn peek(packet: Vec<u8>) { }\n"
+                                    "fn touch(file: File) { }\n"
+                                    "fn fill(edit dst: ViewMut<u8>) { }\n"
+                                    "fn both(take a: Vec<u8>, b: Vec<u8>) { }\n"
+                                    "fn sized(n: usize, take a: Vec<u8>) { }\n"
+                                    "fn take_view(take a: Vec<u8>, b: View<u8>) { }\n"
+                                    "fn pair(take a: u32, b: u32) { }\n"
+                                    "fn append(edit dst: Vec<u8>, src: Vec<u8>) { }\n"
+                                    "fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }\n"
+                                    "fn resize(edit packet: Vec<u8>, n: usize) { }\n"
+                                    "fn fresh() -> Vec<u8> => fresh()\n"
+                                    "fn accepts(take packet: Vec<u8>) -> bool => true\n"
+                                    "fn first_of(take pair: Pair) -> Vec<u8> => first_of(pair)\n"};
 
 // One diagnostic: its line in the program after the helpers, its message, and the place that
 // explains it. The note about what was not reported has no such place, and so line 0.
@@ -150,12 +150,11 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
     let m = n
     return again.len + input.len + m
 })"},
-        {.name = "Implicit transfer sites, pass_on",
-         .text = R"(fn pass_on(take packet: Buffer<u8>) {
+        {.name = "Implicit transfer sites, pass_on", .text = R"(fn pass_on(take packet: Vec<u8>) {
     let moved = packet
     consume(moved)
 })"},
-        {.name = "Implicit transfer sites, sizes", .text = R"(fn sizes(take packet: Buffer<u8>) {
+        {.name = "Implicit transfer sites, sizes", .text = R"(fn sizes(take packet: Vec<u8>) {
     sized(packet.len, packet)
 })"},
         {.name = "Implicit transfer sites, unwrap",
@@ -171,14 +170,14 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
     }
 })"},
         {.name = "Use after move",
-         .text = R"(fn restart(take first: Buffer<u8>, take second: Buffer<u8>) {
+         .text = R"(fn restart(take first: Vec<u8>, take second: Vec<u8>) {
     var current = first
     consume(current)
     current = second
     peek(current)
 })"},
         {.name = "Moves across branches, route",
-         .text = R"(fn route(take packet: Buffer<u8>, flag: bool) {
+         .text = R"(fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
         consume(packet)
         return
@@ -186,7 +185,7 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
     peek(packet)
 })"},
         {.name = "Moves across branches, swap_in",
-         .text = R"(fn swap_in(take packet: Buffer<u8>, take other: Buffer<u8>, flag: bool) {
+         .text = R"(fn swap_in(take packet: Vec<u8>, take other: Vec<u8>, flag: bool) {
     var current = packet
     if flag {
         consume(current)
@@ -209,7 +208,7 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
     }
 })"},
         {.name = "Moves in loops, first_only",
-         .text = R"(fn first_only(take packet: Buffer<u8>, n: usize) {
+         .text = R"(fn first_only(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
         consume(packet)
         return
@@ -219,12 +218,12 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
         {.name = "Edit exclusivity", .text = R"(fn use_pair(n: u32) {
     pair(n, n)
 }
-fn merge(edit first: Buffer<u8>, edit second: Buffer<u8>) {
+fn merge(edit first: Vec<u8>, edit second: Vec<u8>) {
     append(first, second)
     exchange(first, second)
     resize(first, first.len)
 }
-fn read_after_last_use(edit packet: Buffer<u8>) {
+fn read_after_last_use(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     w[0] = 1
     peek(packet)
@@ -235,8 +234,43 @@ fn read_after_last_use(edit packet: Buffer<u8>) {
     file.close()?
 })"},
         {.name = "Take arguments of failing calls",
-         .text = R"(fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
-    files.try_push(file)?
+         .text = R"(fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
+    files.push(file)?
+})"},
+    };
+    for (const auto& [name, text] : programs) {
+        EXPECT_EQ(found_in(text), Founds{}) << name;
+    }
+}
+
+TEST(OwnershipMoves, AValueMovedOnlyInALeavingArmStaysUsable) {
+    const std::vector<Program> programs{
+        {.name = "return", .text = R"(fn f(take a: Vec<u8>, o: Option<u8>) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            return },
+    }
+    peek(a)
+})"},
+        {.name = "throw", .text = R"(fn f(take a: Vec<u8>, o: Option<u8>) throws(DecodeError) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            throw DecodeError.truncated },
+    }
+    peek(a)
+})"},
+        {.name = "a dead arm inside", .text = R"(fn f(take a: Vec<u8>, o: Option<u8>) {
+    let n = match o {
+        .some(v) => v,
+        .none => { consume(a)
+            match o {
+                _ => { return },
+                .none => {},
+            } },
+    }
+    peek(a)
 })"},
     };
     for (const auto& [name, text] : programs) {
@@ -247,7 +281,7 @@ fn read_after_last_use(edit packet: Buffer<u8>) {
 TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
     const std::vector<Rejected> programs{
         {.name = "Copy types",
-         .text = R"(fn dup(take packet: Buffer<u8>) {
+         .text = R"(fn dup(take packet: Vec<u8>) {
     let copy = packet
     peek(packet)
 })",
@@ -256,7 +290,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 2,
                    .moved = "moved here, into `copy`"}},
         {.name = "Implicit transfer sites, twice",
-         .text = R"(fn twice(take packet: Buffer<u8>) {
+         .text = R"(fn twice(take packet: Vec<u8>) {
     both(packet, packet)
 })",
          .found = {.line = 2,
@@ -297,7 +331,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 3,
                    .moved = "moved here, as the value of this branch"}},
         {.name = "Implicit transfer sites, reborrow",
-         .text = R"(fn reborrow(edit packet: Buffer<u8>) {
+         .text = R"(fn reborrow(edit packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     fill(w)
     let w2 = w
@@ -308,7 +342,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 4,
                    .moved = "moved here, into `w2`"}},
         {.name = "Use after move",
-         .text = R"(fn twice(take packet: Buffer<u8>) {
+         .text = R"(fn twice(take packet: Vec<u8>) {
     consume(packet)
     peek(packet)
 })",
@@ -317,7 +351,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 2,
                    .moved = "moved here: the parameter of `consume` is `take`"}},
         {.name = "Moves across branches, route",
-         .text = R"(fn route(take packet: Buffer<u8>, flag: bool) {
+         .text = R"(fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
         consume(packet)
     }
@@ -341,7 +375,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 3,
                    .moved = "moved here, as the value of this branch"}},
         {.name = "Moves in loops, drain",
-         .text = R"(fn drain(take packet: Buffer<u8>, n: usize) {
+         .text = R"(fn drain(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
         consume(packet)
     }
@@ -352,7 +386,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved = "moved here: the parameter of `consume` is `take`, in an earlier pass "
                             "of the loop"}},
         {.name = "Edit exclusivity, take_first",
-         .text = R"(fn take_first(take packet: Buffer<u8>) {
+         .text = R"(fn take_first(take packet: Vec<u8>) {
     take_view(packet, packet)
 })",
          .found = {.line = 2,
@@ -370,17 +404,17 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 3,
                    .moved = "moved here: `close` takes its receiver"}},
         {.name = "Take arguments of failing calls, store",
-         .text = R"(fn store(edit files: Buffer<File>, take file: File) throws(AllocError) {
-    files.try_push(file)?
+         .text = R"(fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
+    files.push(file)?
     touch(file)
 })",
          .found = {.line = 3,
                    .message = "`file` is used after it was moved",
                    .moved_line = 2,
-                   .moved = "moved here: the parameter of `try_push` is `take`"}},
+                   .moved = "moved here: the parameter of `push` is `take`"}},
         {.name = "Take arguments of failing calls, store_match",
-         .text = R"(fn store_match(edit files: Buffer<File>, take file: File) {
-    match files.try_push(file) {
+         .text = R"(fn store_match(edit files: Vec<File>, take file: File) {
+    match files.push(file) {
         .ok()   => { }
         .err(_) => touch(file)
     }
@@ -388,7 +422,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
          .found = {.line = 4,
                    .message = "`file` is used after it was moved",
                    .moved_line = 2,
-                   .moved = "moved here: the parameter of `try_push` is `take`"}},
+                   .moved = "moved here: the parameter of `push` is `take`"}},
     };
     for (const auto& [name, text, found] : programs) {
         EXPECT_EQ(found_in(text), Founds{found}) << name;
@@ -397,8 +431,23 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
 
 // ----- The other sites that move -----
 
+// ADR 0044: an error that owns memory is moved out of the Result into the case, once. The IR
+// verifier runs on the graph in found_in.
+TEST(OwnershipMoves, AnErrorThatOwnsMemoryIsMovedIntoItsFromCase) {
+    EXPECT_EQ(found_in(R"(enum Held { kept(Vec<u8>) }
+enum Wider { held(from Held) }
+fn step() -> u8 throws(Held) => step()?
+fn run(take p: Vec<u8>) -> u8 throws(Wider) {
+    let a = step()?
+    let b = step()?
+    consume(p)
+    return a + b
+})"),
+              Founds{});
+}
+
 TEST(OwnershipMoves, AnAssignmentAndALiteralSayWhereTheyMoved) {
-    EXPECT_EQ(found_in(R"(fn f(take a: Buffer<u8>, take b: Buffer<u8>) {
+    EXPECT_EQ(found_in(R"(fn f(take a: Vec<u8>, take b: Vec<u8>) {
     var slot = b
     slot = a
     peek(a)
@@ -407,7 +456,7 @@ TEST(OwnershipMoves, AnAssignmentAndALiteralSayWhereTheyMoved) {
                        .message = "`a` is used after it was moved",
                        .moved_line = 3,
                        .moved = "moved here, by this assignment"}}));
-    EXPECT_EQ(found_in(R"(fn f(take a: Buffer<u8>, take b: Buffer<u8>) {
+    EXPECT_EQ(found_in(R"(fn f(take a: Vec<u8>, take b: Vec<u8>) {
     let made = Pair { first: a, second: b }
     peek(b)
 })"),
@@ -429,7 +478,7 @@ TEST(OwnershipMoves, TheFallbackOfACatchMovesOnThePathThatEvaluatesIt) {
 }
 
 TEST(OwnershipMoves, TheRightOperandOfAnAndIsABranch) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, flag: bool) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, flag: bool) {
     if flag && accepts(p) { }
     peek(p)
 })"),
@@ -442,7 +491,7 @@ TEST(OwnershipMoves, TheRightOperandOfAnAndIsABranch) {
 // ----- Joins and paths that nothing reaches -----
 
 TEST(OwnershipMoves, AValueRestoredOnOneBranchOnlyIsMovedAfterTheJoin) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, take other: Buffer<u8>, flag: bool) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, take other: Vec<u8>, flag: bool) {
     var current = p
     consume(current)
     if flag {
@@ -457,7 +506,7 @@ TEST(OwnershipMoves, AValueRestoredOnOneBranchOnlyIsMovedAfterTheJoin) {
 }
 
 TEST(OwnershipMoves, CodeThatIsNotReachedIsSilent) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>) {
     consume(p)
     return
     peek(p)
@@ -468,7 +517,7 @@ TEST(OwnershipMoves, CodeThatIsNotReachedIsSilent) {
 }
 
 TEST(OwnershipMoves, OneMoveIsReportedOnceAtItsFirstUse) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, flag: bool) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, flag: bool) {
     consume(p)
     if flag {
         peek(p)
@@ -484,7 +533,7 @@ TEST(OwnershipMoves, OneMoveIsReportedOnceAtItsFirstUse) {
 }
 
 TEST(OwnershipMoves, MovesThatShareTheirFirstUseGiveOneReport) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, flag: bool) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, flag: bool) {
     if flag {
         consume(p)
     } else {
@@ -501,7 +550,7 @@ TEST(OwnershipMoves, MovesThatShareTheirFirstUseGiveOneReport) {
 // ----- Loops -----
 
 TEST(OwnershipMoves, AMoveThatTheNextPassRepeatsIsReportedAtTheMove) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         peek(p)
         consume(p)
@@ -513,7 +562,7 @@ TEST(OwnershipMoves, AMoveThatTheNextPassRepeatsIsReportedAtTheMove) {
                        .moved = "moved here: the parameter of `consume` is `take`, in an earlier "
                                 "pass of the loop"}}));
     // The way from the use to the move passes the blocks of another loop.
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         peek(p)
         for _ in 0..n { }
@@ -535,7 +584,7 @@ TEST(OwnershipMoves, AMoveBetweenTwoUsesInALoopIsReportedAtTheMove) {
          .moved_line = 4,
          .moved = "moved here: the parameter of `consume` is `take`, in an earlier pass of the "
                   "loop"}};
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         peek(p)
         consume(p)
@@ -544,7 +593,7 @@ TEST(OwnershipMoves, AMoveBetweenTwoUsesInALoopIsReportedAtTheMove) {
 })"),
               at_the_move);
     // The later use is in another block.
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         peek(p)
         consume(p)
@@ -557,7 +606,7 @@ TEST(OwnershipMoves, AMoveBetweenTwoUsesInALoopIsReportedAtTheMove) {
 
 // The only other use follows the move.
 TEST(OwnershipMoves, AMoveBeforeTheOnlyOtherUseOfItsLoopIsReportedAtTheMove) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         consume(p)
         peek(p)
@@ -571,7 +620,7 @@ TEST(OwnershipMoves, AMoveBeforeTheOnlyOtherUseOfItsLoopIsReportedAtTheMove) {
 }
 
 TEST(OwnershipMoves, TwoMovesInALoopGiveOneReportAtTheSecond) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         consume(p)
         consume(p)
@@ -600,7 +649,7 @@ TEST(OwnershipMoves, AUseBeforeTheRestoringWriteOfTheNextPassIsReportedAtTheUse)
 }
 
 TEST(OwnershipMoves, AMoveInALoopIsAlsoSeenAfterTheLoop) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>, n: usize) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for i in 0..n {
         if i == 3 {
             p = fresh()
@@ -660,7 +709,7 @@ fn g<T: Copy>(take value: T) {
 }
 
 TEST(OwnershipMoves, TheBodyOfACalleeChangesNothingForItsCaller) {
-    constexpr std::string_view kCaller{R"(fn caller(take p: Buffer<u8>) {
+    constexpr std::string_view kCaller{R"(fn caller(take p: Vec<u8>) {
     let got = callee(p)
     peek(p)
 }
@@ -669,11 +718,11 @@ TEST(OwnershipMoves, TheBodyOfACalleeChangesNothingForItsCaller) {
                            .message = "`p` is used after it was moved",
                            .moved_line = 2,
                            .moved = "moved here: the parameter of `callee` is `take`"}};
-    EXPECT_EQ(found_in(std::format("{}fn callee(take p: Buffer<u8>) -> Buffer<u8> {{ return p }}\n",
+    EXPECT_EQ(
+        found_in(std::format("{}fn callee(take p: Vec<u8>) -> Vec<u8> {{ return p }}\n", kCaller)),
+        expected);
+    EXPECT_EQ(found_in(std::format("{}fn callee(take p: Vec<u8>) -> Vec<u8> {{ return fresh() }}\n",
                                    kCaller)),
-              expected);
-    EXPECT_EQ(found_in(std::format(
-                  "{}fn callee(take p: Buffer<u8>) -> Buffer<u8> {{ return fresh() }}\n", kCaller)),
               expected);
 }
 
@@ -698,7 +747,7 @@ TEST(OwnershipMoves, ManyValuesAreToldApart) {
     std::string uses;
     Founds expected;
     for (std::int64_t at = 0; at < kValues; ++at) {
-        parameters += std::format(", take p{}: Buffer<u8>", at);
+        parameters += std::format(", take p{}: Vec<u8>", at);
         moves += std::format("    if flag {{ consume(p{}) }}\n", at);
         if (at % 3 == 0) {
             uses += std::format("    peek(p{})\n", at);
@@ -711,13 +760,13 @@ TEST(OwnershipMoves, ManyValuesAreToldApart) {
     EXPECT_EQ(found_in(std::format("fn f({}) {{\n{}{}}}\n", parameters, moves, uses)), expected);
 }
 
-constexpr std::string_view kThreeBad{R"(fn f(take a: Buffer<u8>, take b: Buffer<u8>) {
+constexpr std::string_view kThreeBad{R"(fn f(take a: Vec<u8>, take b: Vec<u8>) {
     consume(b)
     consume(a)
     peek(a)
     peek(b)
 }
-fn g(take c: Buffer<u8>) {
+fn g(take c: Vec<u8>) {
     consume(c)
     peek(c)
 })"};
@@ -747,7 +796,7 @@ TEST(OwnershipMoves, TheLimitKeepsTheFirstErrorsAndCountsTheRest) {
 }
 
 TEST(OwnershipMoves, TheLimitHoldsForTheErrorsOfOneValueToo) {
-    EXPECT_EQ(found_in(R"(fn f(take p: Buffer<u8>) {
+    EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>) {
     consume(p)
     consume(p)
     consume(p)

@@ -70,11 +70,38 @@ TEST(FlowHandling, QuestionMarkAndEarlyReturn) {
                                     "  jump c1\n");
 }
 
+// ADR 0044: the case is built on the error edge alone, from the error that leaves the Result.
+TEST(FlowHandling, AWrappedErrorIsBuiltOnTheErrorEdge) {
+    const Lowered made = lowered_main("enum Io { failed }\n"
+                                      "enum E { io(from Io) }\n"
+                                      "fn open() throws(Io) {}\n"
+                                      "fn run() throws(E) { open()? }\n");
+    EXPECT_EQ(printed(made, "run"), "fn main.run\n"
+                                    "  local $ret: Result<void, E>\n"
+                                    "b0:\n"
+                                    "  %1: Result<void, Io> = call main.open()\n"
+                                    "  case %1 .ok -> b1, b2\n"
+                                    "b1:\n"
+                                    "  init $ret = .ok\n"
+                                    "  jump c1\n"
+                                    "b2:\n"
+                                    "  %2: Io = copy %1.err\n"
+                                    "  begin %3\n"
+                                    "  %3: E = aggregate main.E.io(%2)\n"
+                                    "  init $ret = .err(%3)\n"
+                                    "  jump c2\n"
+                                    "c1:\n"
+                                    "  return\n"
+                                    "c2:\n"
+                                    "  end-scope %3\n"
+                                    "  jump c1\n");
+}
+
 // The payload leaves the Result for a temporary and enters the binding; the Result then ends with
 // nothing in it.
 TEST(FlowHandling, OwnershipLeavesAResultPayloadForABinding) {
     const Lowered made = lowered_main("enum E { bad }\n"
-                                      "struct Holder { buf: Buffer<u8> }\n"
+                                      "struct Holder { buf: Vec<u8> }\n"
                                       "fn open() -> Holder throws(E) => open()?\n"
                                       "fn keep(take h: Holder) {}\n"
                                       "fn run() throws(E) {\n"
@@ -405,8 +432,8 @@ TEST(FlowHandling, OnlyAMatchPatternMarksItsRead) {
 TEST(FlowHandling, AnExitInAnArmSeesTemporariesOfLaterArms) {
     const Lowered made = lowered_main("enum E { bad }\n"
                                       "enum K { a, b }\n"
-                                      "fn f() -> Buffer<u8> throws(E) => f()?\n"
-                                      "fn make() -> Buffer<u8> => make()\n"
+                                      "fn f() -> Vec<u8> throws(E) => f()?\n"
+                                      "fn make() -> Vec<u8> => make()\n"
                                       "fn run(k: K) throws(E) {\n"
                                       "    let x = match k {\n"
                                       "        .a => f()?,\n"
@@ -416,8 +443,8 @@ TEST(FlowHandling, AnExitInAnArmSeesTemporariesOfLaterArms) {
     EXPECT_EQ(printed(made, "run"), "fn main.run\n"
                                     "  param k: K\n"
                                     "  local $ret: Result<void, E>\n"
-                                    "  local x: Buffer<u8>\n"
-                                    "  local $1: Buffer<u8>\n"
+                                    "  local x: Vec<u8>\n"
+                                    "  local $1: Vec<u8>\n"
                                     "b0:\n"
                                     "  begin x\n"
                                     "  %1: K = copy k\n"
@@ -428,7 +455,7 @@ TEST(FlowHandling, AnExitInAnArmSeesTemporariesOfLaterArms) {
                                     "  case %1 .a -> b3, b2\n"
                                     "b1:\n"
                                     "  begin %6\n"
-                                    "  %6: Buffer<u8> = move $1\n"
+                                    "  %6: Vec<u8> = move $1\n"
                                     "  init x = %6\n"
                                     "  end-scope %6\n"
                                     "  end-scope %5\n"
@@ -440,10 +467,10 @@ TEST(FlowHandling, AnExitInAnArmSeesTemporariesOfLaterArms) {
                                     "b2:\n"
                                     "  case %1 .b -> b7, b6\n"
                                     "b3:\n"
-                                    "  %2: Result<Buffer<u8>, E> = call main.f()\n"
+                                    "  %2: Result<Vec<u8>, E> = call main.f()\n"
                                     "  case %2 .ok -> b4, b5\n"
                                     "b4:\n"
-                                    "  %3: Buffer<u8> = move %2.ok\n"
+                                    "  %3: Vec<u8> = move %2.ok\n"
                                     "  init $1 = %3\n"
                                     "  jump b1\n"
                                     "b5:\n"
@@ -453,7 +480,7 @@ TEST(FlowHandling, AnExitInAnArmSeesTemporariesOfLaterArms) {
                                     "b6:\n"
                                     "  unreachable\n"
                                     "b7:\n"
-                                    "  %5: Buffer<u8> = call main.make()\n"
+                                    "  %5: Vec<u8> = call main.make()\n"
                                     "  init $1 = %5\n"
                                     "  jump b1\n"
                                     "c1:\n"
@@ -479,8 +506,8 @@ TEST(FlowHandling, AnExitInAnArmSeesTemporariesOfLaterArms) {
 TEST(FlowHandling, ATemporaryInOneArmOfAMatchStatementVerifies) {
     const Lowered made = lowered_main("enum E { bad }\n"
                                       "enum K { a, b }\n"
-                                      "fn make() -> Buffer<u8> => make()\n"
-                                      "fn consume(take b: Buffer<u8>) {}\n"
+                                      "fn make() -> Vec<u8> => make()\n"
+                                      "fn consume(take b: Vec<u8>) {}\n"
                                       "fn save() throws(E) {}\n"
                                       "fn f(k: K) {\n"
                                       "    match k {\n"
@@ -503,7 +530,7 @@ TEST(FlowHandling, ATemporaryInOneArmOfAMatchStatementVerifies) {
                                   "b2:\n"
                                   "  case %1 .b -> b5, b4\n"
                                   "b3:\n"
-                                  "  %2: Buffer<u8> = call main.make()\n"
+                                  "  %2: Vec<u8> = call main.make()\n"
                                   "  call main.consume(take %2)\n"
                                   "  jump b1\n"
                                   "b4:\n"
@@ -520,7 +547,7 @@ TEST(FlowHandling, ATemporaryInOneArmOfAMatchStatementVerifies) {
                                   "b1:\n"
                                   "  jump b3\n"
                                   "b2:\n"
-                                  "  %2: Buffer<u8> = call main.make()\n"
+                                  "  %2: Vec<u8> = call main.make()\n"
                                   "  call main.consume(take %2)\n"
                                   "  jump b3\n"
                                   "b3:\n"
@@ -629,7 +656,7 @@ TEST(FlowHandling, TestsRecordFailures) {
 TEST(FlowHandling, AQuestionMarkInALoopLeavesThroughItsItems) {
     const Lowered made = lowered_main("enum E { bad }\n"
                                       "fn check(i: usize) -> usize throws(E) => i\n"
-                                      "fn run(take buf: Buffer<u8>, n: usize) throws(E) {\n"
+                                      "fn run(take buf: Vec<u8>, n: usize) throws(E) {\n"
                                       "    for i in 0..n {\n"
                                       "        let b = check(i)?\n"
                                       "    }\n"
@@ -645,14 +672,14 @@ TEST(FlowHandling, AQuestionMarkInALoopLeavesThroughItsItems) {
 TEST(FlowHandling, AFailingQuestionMarkSkipsTheRest) {
     const Lowered made = lowered_main("enum E { bad }\n"
                                       "fn byte() -> u8 throws(E) => 1\n"
-                                      "fn f(edit p: Buffer<u8>) throws(E) {\n"
+                                      "fn f(edit p: Vec<u8>) throws(E) {\n"
                                       "    p[0] = byte()?\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param edit p: Buffer<u8>\n"
+                                  "  param edit p: Vec<u8>\n"
                                   "  local $ret: Result<void, E>\n"
                                   "b0:\n"
-                                  "  %1: Buffer<u8> = borrow edit p\n"
+                                  "  %1: Vec<u8> = borrow edit p\n"
                                   "  %2: usize = const 0\n"
                                   "  %3: usize = len %1\n"
                                   "  check-index %2, %3\n"
@@ -674,8 +701,8 @@ TEST(FlowHandling, AFailingQuestionMarkSkipsTheRest) {
 
 TEST(FlowHandling, TracesOfAFailingQuestionMark) {
     const Lowered made = lowered_main("enum E { bad }\n"
-                                      "fn open() -> Buffer<u8> throws(E) => open()?\n"
-                                      "fn size(b: Buffer<u8>) -> usize throws(E) => b.len\n"
+                                      "fn open() -> Vec<u8> throws(E) => open()?\n"
+                                      "fn size(b: Vec<u8>) -> usize throws(E) => b.len\n"
                                       "fn run() throws(E) {\n"
                                       "    let buf = open()?\n"
                                       "    let n = size(buf)?\n"
@@ -694,7 +721,7 @@ TEST(FlowHandling, TracesOfAFailingQuestionMark) {
 // An owned temporary is moved into a local of the statement, so an arm that binds the whole value
 // does not consume what another arm reads.
 TEST(FlowHandling, AnOwnedTemporaryScrutineeIsMovedIntoAHiddenLocal) {
-    const Lowered made = lowered_main("enum Shape { flat(u8), deep(Buffer<u8>) }\n"
+    const Lowered made = lowered_main("enum Shape { flat(u8), deep(Vec<u8>) }\n"
                                       "fn make() -> Shape => make()\n"
                                       "fn keep(take s: Shape) {}\n"
                                       "fn show(n: u8) {}\n"
@@ -745,7 +772,7 @@ TEST(FlowHandling, AnOwnedTemporaryScrutineeIsMovedIntoAHiddenLocal) {
 // The value of a match is in a local of the statement already, so it is tested and bound there.
 TEST(FlowHandling, AJoinedValueIsTestedWhereItIs) {
     const Lowered made = lowered_main("enum K { a, b }\n"
-                                      "enum W { full(Buffer<u8>), bare }\n"
+                                      "enum W { full(Vec<u8>), bare }\n"
                                       "fn make() -> W => make()\n"
                                       "fn keep(take w: W) {}\n"
                                       "fn f(k: K) {\n"
@@ -800,45 +827,44 @@ TEST(FlowHandling, AJoinedValueIsTestedWhereItIs) {
 
 // The operand of ? and catch, and a fallback, are transferred where they are bare bindings.
 TEST(FlowHandling, ABareBindingOperandIsTransferredFirst) {
-    const Lowered made =
-        lowered_main("enum E { bad }\n"
-                     "fn f(take r: Result<Buffer<u8>, E>) throws(E) {\n"
-                     "    let b = r?\n"
-                     "}\n"
-                     "fn g(take r: Result<Buffer<u8>, E>, take spare: Buffer<u8>) {\n"
-                     "    let b = r catch spare\n"
-                     "}\n");
+    const Lowered made = lowered_main("enum E { bad }\n"
+                                      "fn f(take r: Result<Vec<u8>, E>) throws(E) {\n"
+                                      "    let b = r?\n"
+                                      "}\n"
+                                      "fn g(take r: Result<Vec<u8>, E>, take spare: Vec<u8>) {\n"
+                                      "    let b = r catch spare\n"
+                                      "}\n");
     const std::string propagated = printed(made, "f");
     auto blocks = block_lines(propagated);
     EXPECT_EQ(blocks["b0"], (std::vector<std::string>{"begin r", "begin b", "begin %1",
-                                                      "%1: Result<Buffer<u8>, E> = move r",
+                                                      "%1: Result<Vec<u8>, E> = move r",
                                                       "case %1 .ok -> b1, b2"}));
     EXPECT_EQ(printed(made, "g"), "fn main.g\n"
-                                  "  param take r: Result<Buffer<u8>, E>\n"
-                                  "  param take spare: Buffer<u8>\n"
-                                  "  local b: Buffer<u8>\n"
-                                  "  local $1: Buffer<u8>\n"
+                                  "  param take r: Result<Vec<u8>, E>\n"
+                                  "  param take spare: Vec<u8>\n"
+                                  "  local b: Vec<u8>\n"
+                                  "  local $1: Vec<u8>\n"
                                   "b0:\n"
                                   "  begin r\n"
                                   "  begin spare\n"
                                   "  begin b\n"
                                   "  begin %1\n"
-                                  "  %1: Result<Buffer<u8>, E> = move r\n"
+                                  "  %1: Result<Vec<u8>, E> = move r\n"
                                   "  begin $1\n"
                                   "  begin %2\n"
                                   "  begin %3\n"
                                   "  case %1 .ok -> b1, b2\n"
                                   "b1:\n"
-                                  "  %2: Buffer<u8> = move %1.ok\n"
+                                  "  %2: Vec<u8> = move %1.ok\n"
                                   "  init $1 = %2\n"
                                   "  jump b3\n"
                                   "b2:\n"
-                                  "  %3: Buffer<u8> = move spare\n"
+                                  "  %3: Vec<u8> = move spare\n"
                                   "  init $1 = %3\n"
                                   "  jump b3\n"
                                   "b3:\n"
                                   "  begin %4\n"
-                                  "  %4: Buffer<u8> = move $1\n"
+                                  "  %4: Vec<u8> = move $1\n"
                                   "  init b = %4\n"
                                   "  end-scope %4\n"
                                   "  end-scope %3\n"
@@ -867,9 +893,9 @@ TEST(FlowHandling, OperandsThatNoPathLeavesAreStillLowered) {
                                       "enum K { a, b }\n"
                                       "struct H { v: u8 }\n"
                                       "fn one() {}\n"
-                                      "fn two(a: u8, b: Buffer<u8>) {}\n"
+                                      "fn two(a: u8, b: Vec<u8>) {}\n"
                                       "fn id<T>(take x: T) -> T => x\n"
-                                      "fn make() -> Buffer<u8> => make()\n"
+                                      "fn make() -> Vec<u8> => make()\n"
                                       "fn check() -> bool throws(E) => true\n"
                                       "fn cond(e: Never) {\n"
                                       "    if match e {} {\n"
@@ -887,7 +913,7 @@ TEST(FlowHandling, OperandsThatNoPathLeavesAreStillLowered) {
                                       "fn part(e: Never) {\n"
                                       "    let h = H { v: match e {} }\n"
                                       "}\n"
-                                      "fn element(e: Never, edit p: Buffer<u8>) {\n"
+                                      "fn element(e: Never, edit p: Vec<u8>) {\n"
                                       "    p[match e {}] = 1\n"
                                       "    p[0] += match e {}\n"
                                       "}\n"

@@ -33,7 +33,7 @@ An integer literal or a `const` name used as an index or range bound on a fixed 
 | Need | Use |
 |---|---|
 | A size known while compiling, no heap | `[T; n]` |
-| A size that changes at run time | `Buffer<T>` (named `Vec<T>` by ADR 0034) |
+| A size that changes at run time | `Vec<T>` |
 | Read any sequence in a function | `View<T>` |
 | Change elements of any sequence | `ViewMut<T>` |
 

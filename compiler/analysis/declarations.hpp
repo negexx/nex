@@ -4,6 +4,7 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/flat_map.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 
@@ -91,12 +92,17 @@ struct DeclaredTypes {
     std::vector<std::optional<TypeRef>> symbols;
     FnTable functions;
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;  // by enum case
+    // The case that ? wraps an error into, by the numbers of its enum and of the error type.
+    FlatMap<2, names::SymbolId> from_cases;
     // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
     // are not in functions: a call of one is not a call of an implementation.
     std::map<names::SymbolId, FnTypes> interface_methods;
     // The structs and enums with a view in a field or a payload, directly or through what they
     // hold. Each such field or payload is reported where it is written.
     std::set<names::SymbolId> view_holders;
+    // The structs and enums with a Vec, a String or an Allocator in a field or a payload, likewise
+    // (ADR 0050, row 9). None where a package has none of the three, which costs no allocation.
+    std::optional<std::set<names::SymbolId>> owner_holders;
 };
 
 // The type of a written type, a body annotation included: the one function that types them, so R14

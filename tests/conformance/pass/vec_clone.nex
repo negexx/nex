@@ -1,0 +1,8 @@
+//! expect: ok
+//! covers: rule.vec-operations
+// Reference: clone copies the elements into a new Vec, through the allocator that it is given.
+
+fn copied(values: Vec<u32>) -> Vec<u32> throws(AllocError) {
+    let copy = values.clone(values.allocator())?
+    return copy
+}

@@ -1,0 +1,14 @@
+//! expect: NX0505 line 11
+//! covers: rule.error-from-case
+// ADR 0044 (two from cases of one enum cannot hold the same type, also through an alias).
+
+enum ParseError {
+    truncated,
+}
+
+enum LoadError {
+    header(from ParseError),
+    body(from BodyError),
+}
+
+type BodyError = ParseError

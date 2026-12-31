@@ -342,7 +342,7 @@ constexpr auto kContextualNames =
 constexpr auto kTypeNames = std::to_array<std::string_view>(
     {"u8", "u16", "u32", "usize", "f32", "bool", "T", "Packet", "Counter"});
 constexpr auto kLibraryTypes =
-    std::to_array<std::string_view>({"View", "Option", "Result", "Buffer", "ViewMut"});
+    std::to_array<std::string_view>({"View", "Option", "Result", "Vec", "ViewMut"});
 constexpr auto kModules = std::to_array<std::string_view>({"std", "fs", "records", "m"});
 constexpr auto kAttributeNames =
     std::to_array<std::string_view>({"repr", "export", "align", "derive", "frobnicate"});
@@ -952,6 +952,10 @@ private:
         use(Prod::conformance);
         out.glue(":");
         type_path(out);
+        while (rng_.get().chance(25)) {
+            out.tok("+");
+            type_path(out);
+        }
     }
 
     void struct_decl(Out& out, Ctx ctx) {
@@ -983,7 +987,24 @@ private:
         if (rng_.get().chance(15)) {
             conformance(out);
         }
-        body(out, ctx, Sym::enum_case, 4);
+        enum_body(out, ctx);
+    }
+
+    // Cases, and after at least one of them, methods.
+    void enum_body(Out& out, Ctx ctx) {
+        out.tok("{");
+        const std::size_t cases = lean(ctx) ? rng_.get().below(2) : rng_.get().below(5);
+        const std::size_t methods = cases == 0 || lean(ctx) ? 0 : rng_.get().below(3);
+        for (std::size_t index = 0; index < cases + methods; ++index) {
+            if (index >= cases && rng_.get().chance(12)) {
+                out.sym(Sym::attributes, ctx);
+            }
+            out.sym(index < cases ? Sym::enum_case : Sym::method_decl, ctx);
+            if (index + 1 < cases + methods || rng_.get().chance(40)) {
+                list_sep(out);
+            }
+        }
+        out.tok("}");
     }
 
     void interface_decl(Out& out, Ctx ctx) {
@@ -1035,6 +1056,9 @@ private:
         }
         out.glue("(");
         const std::size_t count = 1 + rng_.get().below(2);
+        if (count == 1 && rng_.get().chance(30)) {
+            out.tok("from");
+        }
         for (std::size_t index = 0; index < count; ++index) {
             out.sym(Sym::type, nested(ctx));
             if (index + 1 < count || rng_.get().chance(20)) {

@@ -3,7 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/flow/graph.hpp"
-#include "analysis/ownership/moves.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "frontend/syntax.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
@@ -53,7 +53,7 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
         switch (read.place.projections.back().kind) {
             case ProjectionKind::element:
                 return violation(kMoveOfBorrowed, at,
-                                 "an element cannot be moved out of its array or buffer");
+                                 "an element cannot be moved out of its array or Vec");
             case ProjectionKind::field:
             case ProjectionKind::open_field:
                 return violation(kPartialMove, at, "a field cannot be moved out of its value");

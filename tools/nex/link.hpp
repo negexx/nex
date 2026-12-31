@@ -5,7 +5,9 @@
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace nex {
@@ -16,6 +18,9 @@ struct LinkJob {
     std::filesystem::path output;
     bool executable{};  // else a library
     bool lines{};       // a program gets a PDB beside it, under its name with .pdb
+    // The text of the C header of a library, which goes beside it under its name with .h. None for
+    // a program and for a library without exports.
+    std::optional<std::string> header = std::nullopt;
 };
 
 // The path of lld-link.exe: what NEX_LINKER names, else the one beside the running program, else
@@ -27,7 +32,13 @@ struct LinkJob {
 //
 // With lines, a program comes with its PDB, and the two are replaced together or not at all. A file
 // at the path of the PDB that is no PDB is an error. Neither file holds the folder of the object or
-// of the output. A success that leaves something to warn of says so in warning, where one is given.
+// of the output.
+//
+// A library with a header is replaced together with it in the same way. A file at the path of the
+// header that does not start with ir::kCHeaderMarker is an error. Where a library has no header,
+// one of an earlier build beside it stays and is warned of.
+//
+// A success that leaves something to warn of says so in warning, where one is given.
 //
 // The folder of the object must be private to nex: it is the current directory of lld-link, which
 // looks there for libcmt.lib and kernel32.lib before the folders of LIB.
@@ -38,13 +49,15 @@ struct LinkJob {
 [[nodiscard]] std::expected<void, std::string> link(const LinkJob& job,
                                                     std::string* warning = nullptr);
 
-// The files with which a program and its PDB are put in their places, all in one folder.
+// The files with which an output and its companion are put in their places, all in one folder: a
+// program and its PDB, or a library and its header.
 struct Replacement {
-    std::filesystem::path staged_program;
-    std::filesystem::path program;
-    std::filesystem::path staged_pdb;
-    std::filesystem::path pdb;
-    std::filesystem::path aside;  // a free name, where an earlier PDB waits
+    std::filesystem::path staged_output;
+    std::filesystem::path output;
+    std::filesystem::path staged_companion;
+    std::filesystem::path companion;
+    std::filesystem::path aside;  // a free name, where an earlier companion waits
+    std::string_view kind;        // what the messages call the companion: PDB or header
 };
 
 // What a replacement does to files. A test has one of them fail.
@@ -58,11 +71,11 @@ struct FileActions {
 // Those of the system.
 [[nodiscard]] FileActions file_actions();
 
-// Puts the new program and its PDB in their places, or leaves those that were there. The error
-// names the file that could not be written, and also what could not be put back: the earlier PDB
-// that stays under the aside name, or a new one that stays. A success gives what there is to warn
-// of, which is nothing or that the earlier PDB is still there.
-[[nodiscard]] std::expected<std::string, std::string> replace_with_pdb(const Replacement& files,
+// Puts the new output and its companion in their places, or leaves those that were there. The error
+// names the file that could not be written, and also what could not be put back: the earlier
+// companion that stays under the aside name, or a new one that stays. A success gives what there is
+// to warn of, which is nothing or that the earlier companion is still there.
+[[nodiscard]] std::expected<std::string, std::string> replace_together(const Replacement& files,
                                                                        const FileActions& actions);
 
 }  // namespace nex

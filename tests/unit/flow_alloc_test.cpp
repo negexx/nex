@@ -249,8 +249,8 @@ constexpr std::size_t kUnits = 40;
 
 // One function so large that the verifier takes its lists from the heap and not from the stack.
 [[nodiscard]] std::string one_function() {
-    std::string text{"fn fresh() -> Buffer<u8> => fresh()\nfn look(v: View<u8>) {}\n"
-                     "fn consume(take b: Buffer<u8>) {}\nfn g(flag: bool) {\n"};
+    std::string text{"fn fresh() -> Vec<u8> => fresh()\nfn look(v: View<u8>) {}\n"
+                     "fn consume(take b: Vec<u8>) {}\nfn g(flag: bool) {\n"};
     for (std::size_t k = 0; k < kUnits * 5; ++k) {
         text += std::format("    let b{0} = fresh()\n    let v{0} = b{0}[..]\n    look(v{0})\n"
                             "    if flag {{\n        look(b{0})\n    }}\n    consume(b{0})\n",
@@ -288,9 +288,9 @@ constexpr std::size_t kUnits = 40;
 // each of them.
 [[nodiscard]] std::string payload_moves() {
     std::string text{"enum E { bad }\n"
-                     "fn make(take b: Buffer<u8>) -> Buffer<u8> throws(E) { return b }\n"};
+                     "fn make(take b: Vec<u8>) -> Vec<u8> throws(E) { return b }\n"};
     for (std::size_t k = 0; k < kUnits; ++k) {
-        text += std::format("fn m{}(take b: Buffer<u8>) -> Buffer<u8> throws(E) {{\n"
+        text += std::format("fn m{}(take b: Vec<u8>) -> Vec<u8> throws(E) {{\n"
                             "    let made = make(b)?\n    return made\n}}\n",
                             k);
     }

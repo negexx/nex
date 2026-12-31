@@ -65,6 +65,7 @@ void Needs::index_declarations() {
                 methods(syntax.list(syntax.impl_decl(*impl).methods));
             } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
                 index_payloads(module, *enumeration);
+                methods(syntax.list(syntax.enum_decl(*enumeration).methods));
             }
         }
     }
@@ -200,7 +201,7 @@ Needs::FormKind Needs::builtin_form(std::string_view name) noexcept {
     if (name == "Result") {
         return FormKind::result;
     }
-    if (name == "View" || name == "ViewMut" || name == "Buffer") {
+    if (name == "View" || name == "ViewMut" || name == "Vec") {
         return FormKind::sequence;
     }
     return FormKind::unknown;

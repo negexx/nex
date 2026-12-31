@@ -27,10 +27,10 @@ using Events = std::vector<std::string>;
 }
 
 // What the conditions of the tests call. make gives a value that is owned.
-constexpr std::string_view kCalls{"fn make() -> Buffer<u8> => make()\n"
-                                  "fn check(b: Buffer<u8>) -> bool => true\n"
+constexpr std::string_view kCalls{"fn make() -> Vec<u8> => make()\n"
+                                  "fn check(b: Vec<u8>) -> bool => true\n"
                                   "fn same(c: bool) -> bool => c\n"
-                                  "fn keep(c: bool, b: Buffer<u8>) {}\n"
+                                  "fn keep(c: bool, b: Vec<u8>) {}\n"
                                   "fn yes() -> bool => true\n"
                                   "fn no() -> bool => false\n"
                                   "fn one() {}\n"
@@ -213,8 +213,8 @@ TEST(FlowControl, AnElseIfIsAStatementOfItsOwn) {
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
                                   "b0:\n"
                                   "  begin %1\n"
-                                  "  %1: Buffer<u8> = call main.make()\n"
-                                  "  %2: Buffer<u8> = borrow read %1\n"
+                                  "  %1: Vec<u8> = call main.make()\n"
+                                  "  %2: Vec<u8> = borrow read %1\n"
                                   "  %3: bool = call main.check(%2)\n"
                                   "  branch %3 -> b1, b2\n"
                                   "b1:\n"
@@ -222,8 +222,8 @@ TEST(FlowControl, AnElseIfIsAStatementOfItsOwn) {
                                   "  jump b3\n"
                                   "b2:\n"
                                   "  begin %4\n"
-                                  "  %4: Buffer<u8> = call main.make()\n"
-                                  "  %5: Buffer<u8> = borrow read %4\n"
+                                  "  %4: Vec<u8> = call main.make()\n"
+                                  "  %5: Vec<u8> = borrow read %4\n"
                                   "  %6: bool = call main.check(%5)\n"
                                   "  branch %6 -> b4, b5\n"
                                   "b3:\n"
@@ -257,8 +257,8 @@ TEST(FlowControl, ATemporaryOfTheRightOperandIsBegunAtTheFork) {
                                   "  end-scope %2\n"
                                   "  jump c1\n"
                                   "b3:\n"
-                                  "  %2: Buffer<u8> = call main.make()\n"
-                                  "  %3: Buffer<u8> = borrow read %2\n"
+                                  "  %2: Vec<u8> = call main.make()\n"
+                                  "  %3: Vec<u8> = borrow read %2\n"
                                   "  %4: bool = call main.check(%3)\n"
                                   "  branch %4 -> b1, b2\n"
                                   "c1:\n"
@@ -291,8 +291,8 @@ TEST(FlowControl, AForkInTheLeftOperandKeepsTheOuterForkFirst) {
                                   "  end-scope %3\n"
                                   "  jump c1\n"
                                   "b3:\n"
-                                  "  %3: Buffer<u8> = call main.make()\n"
-                                  "  %4: Buffer<u8> = borrow read %3\n"
+                                  "  %3: Vec<u8> = call main.make()\n"
+                                  "  %4: Vec<u8> = borrow read %3\n"
                                   "  %5: bool = call main.check(%4)\n"
                                   "  branch %5 -> b1, b2\n"
                                   "b4:\n"
@@ -332,8 +332,8 @@ TEST(FlowControl, ATemporaryAfterARejoinedForkIsBegunWhereItIsMade) {
                                   "b3:\n"
                                   "  %5: bool = copy $1\n"
                                   "  begin %6\n"
-                                  "  %6: Buffer<u8> = call main.make()\n"
-                                  "  %7: Buffer<u8> = borrow read %6\n"
+                                  "  %6: Vec<u8> = call main.make()\n"
+                                  "  %7: Vec<u8> = borrow read %6\n"
                                   "  call main.keep(%5, %7)\n"
                                   "  end-scope %6\n"
                                   "  end-scope $1\n"
@@ -443,8 +443,8 @@ TEST(FlowControl, ALoopBeginsItsBindingOnEachPass) {
 
 // Bounds of a type parameter are not known to be Copy: what a step makes must end in that step.
 TEST(FlowControl, ALoopBoundIsEvaluatedOnce) {
-    const Lowered made = lowered_main("fn size(p: Buffer<u8>) -> usize => 0\n"
-                                      "fn f(p: Buffer<u8>) {\n"
+    const Lowered made = lowered_main("fn size(p: Vec<u8>) -> usize => 0\n"
+                                      "fn f(p: Vec<u8>) {\n"
                                       "    for i in 0..size(p) {\n"
                                       "    }\n"
                                       "}\n");
@@ -455,7 +455,7 @@ TEST(FlowControl, ALoopBoundIsEvaluatedOnce) {
 
 // A return in a loop ends the binding of the pass and then the parameter.
 TEST(FlowControl, TracesOfAReturnInALoop) {
-    const Lowered made = lowered_main("fn stop(take b: Buffer<u8>, n: u32) {\n"
+    const Lowered made = lowered_main("fn stop(take b: Vec<u8>, n: u32) {\n"
                                       "    for i in 0..n {\n"
                                       "        if i == 2 {\n"
                                       "            return\n"

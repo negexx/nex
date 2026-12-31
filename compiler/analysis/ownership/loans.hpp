@@ -7,8 +7,8 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/holders.hpp"
-#include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
@@ -18,6 +18,7 @@
 #include <functional>
 #include <optional>
 #include <span>
+#include <variant>
 #include <vector>
 
 namespace nex::analysis::ownership::detail {
@@ -34,9 +35,9 @@ namespace nex::analysis::ownership::detail {
 // NX0205 is at a return, as an NX0202 is, and not where that return has an NX0202.
 class Loans {
 public:
-    // The arguments must outlive it.
+    // The arguments must outlive it. The facts are those of the graph.
     Loans(const flow::Graph& graph, const Analysis& analysis, const names::Resolution& resolution,
-          Classify classify);
+          const GraphFacts& facts, Classify classify);
 
     // Its parts refer to one another.
     Loans(const Loans&) = delete;
@@ -68,10 +69,11 @@ private:
     // a returned view, and as the owner a parameter that is not its origin.
     struct Late {
         RootId owner;
-        std::optional<Handover> handover = std::nullopt;
-        std::optional<Blocked> end = std::nullopt;
+        std::variant<Handover, Blocked> at;  // the handover, or the block that ended
     };
 
+    // Whether the signature of the graph says `from static`.
+    [[nodiscard]] bool says_static() const noexcept;
     // The local that a report names as the owner; none for a temporary.
     [[nodiscard]] std::optional<flow::LocalId> owner_of(RootId root) const;
     void explain_late(Violation& violation, const Late& late) const;
@@ -91,8 +93,7 @@ private:
     std::reference_wrapper<const Analysis> analysis_;
     std::reference_wrapper<const names::Resolution> resolution_;
     std::optional<flow::LocalId> origin_;  // the parameter that the result is borrowed from
-    std::vector<bool> reached_;            // by BlockId
-    Edges edges_;
+    std::reference_wrapper<const GraphFacts> facts_;
     Roots roots_;
     Holders holders_;
     // What live_view of a violation is a place in: of an NX0202 and an NX0205 the second.

@@ -1,0 +1,7 @@
+//! expect: NX0602 line 5
+//! covers: rule.allocator-type-argument
+// Reference: an Allocator is no type argument of a Vec, though a Vec stores one.
+
+fn count(pool: Vec<Allocator>) -> usize {
+    return pool.len
+}

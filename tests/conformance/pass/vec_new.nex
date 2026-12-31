@@ -1,0 +1,36 @@
+//! expect: ok
+//! covers: rule.vec-element
+// Reference: the element of a new Vec comes from the expected type or from an alias.
+
+type Bytes = Vec<u8>
+
+struct Holder {
+    items: Vec<u32>,
+}
+
+fn empty() -> Vec<u8> {
+    return Vec.new()
+}
+
+fn with(mem: Allocator) -> Holder {
+    return Holder { items: Vec.new_in(mem) }
+}
+
+fn pass<T>(take x: T) -> T throws(AllocError) {
+    return x
+}
+
+fn through() -> Vec<u8> throws(AllocError) {
+    return pass(Vec.new())?
+}
+
+fn inside<T>() -> usize {
+    let values: Vec<T> = Vec.new()
+    return values.len
+}
+
+fn aliased(mem: Allocator) -> usize {
+    let bytes = Bytes.new_in(mem)
+    let other = Bytes.new()
+    return bytes.len + other.len
+}

@@ -87,7 +87,9 @@ constexpr std::array kProfiles{Profile::debug, Profile::release};
 // The definition of a function, from "define" to its last line, without numbers; empty where there
 // is none.
 [[nodiscard]] std::string definition(const std::string& ir, std::string_view symbol) {
-    const std::string name = std::format(" @\"{}\"(", symbol);
+    // LLVM quotes a name that is no identifier, as that of every Nex function is.
+    const std::string name =
+        symbol.contains('$') ? std::format(" @\"{}\"(", symbol) : std::format(" @{}(", symbol);
     std::size_t begin = ir.find("\ndefine ");
     while (
         begin != std::string::npos &&
@@ -537,6 +539,131 @@ TEST(NativeCodegen, EachFunctionHasAnUnwindTable) {
     }
 }
 
+// ----- Exports for C (ADR 0035); exports_test.cpp calls them -----
+
+// The LLVM IR of a library of one module "main".
+[[nodiscard]] std::string library_ir(std::string source, Profile profile) {
+    return emitted(made_one(std::move(source), {.for_build = true}),
+                   options_for(Form::llvm_ir, profile));
+}
+
+[[nodiscard]] std::size_t count_of(std::string_view text, std::string_view part) {
+    std::size_t count = 0;
+    for (std::size_t found = text.find(part); found != std::string_view::npos;
+         found = text.find(part, found + part.size())) {
+        ++count;
+    }
+    return count;
+}
+
+constexpr std::string_view kDecoder{"pub enum E { missing, truncated }\n"
+                                    "@export(C)\n"
+                                    "pub fn size(input: View<u8>, by: u8) -> usize throws(E) {\n"
+                                    "    if input.len == 0 { throw .missing }\n"
+                                    "    if by > 9 { throw .truncated }\n"
+                                    "    return input.len\n"
+                                    "}\n"
+                                    "@export(C)\n"
+                                    "pub fn check(input: View<u8>) throws(E) {\n"
+                                    "    if input.len == 0 { throw .missing }\n"
+                                    "}\n"
+                                    "@export(C)\n"
+                                    "pub fn half(x: i8) -> i8 { return x / 2 }\n"};
+
+// The function of an export is there, and C can see it.
+void expect_plain_definition(const std::string& ir, std::string_view name) {
+    const std::string made = definition(ir, name);
+    EXPECT_FALSE(made.empty()) << name;
+    EXPECT_FALSE(has(made.substr(0, made.find('(')), "internal")) << made;
+    EXPECT_FALSE(has(made.substr(0, made.find('(')), "private")) << made;
+}
+
+// LLVM's verifier has seen the code of both profiles before it is printed.
+TEST(NativeCodegen, AnExportIsAFunctionOfItsPlainName) {
+    for (const Profile profile : kProfiles) {
+        const std::string ir = library_ir(std::string(kDecoder), profile);
+        for (const std::string_view name : {"size", "check", "half"}) {
+            expect_plain_definition(ir, name);
+        }
+        // The internal function is there as before.
+        EXPECT_FALSE(definition(ir, "nex$main$size").empty());
+    }
+}
+
+TEST(NativeCodegen, AnExportThatDoesNotThrowForwards) {
+    const std::string half = definition(library_ir(std::string(kDecoder), Profile::debug), "half");
+    EXPECT_TRUE(has_in_order(
+        half, {"define i8 @half(i8 %x) ", "call i8 @\"nex$main$half\"(i8 %x)", "ret i8 %"}));
+    EXPECT_FALSE(has(half, "br ")) << half;
+}
+
+TEST(NativeCodegen, AnExportChecksItsArgumentsBeforeTheCall) {
+    const std::string size = definition(library_ir(std::string(kDecoder), Profile::debug), "size");
+    constexpr std::string_view kHead{"define i32 @size(ptr %input, i64 %input_len, i8 %by, "
+                                     "ptr %out) "};
+    constexpr std::string_view kCall{"call void @\"nex$main$size\"(ptr %result, ptr %input, "
+                                     "i64 %input_len, i8 %by)"};
+    EXPECT_TRUE(has_in_order(size, {kHead, "icmp eq ptr %out, null", "icmp eq ptr %input, null",
+                                    "icmp ne i64 %input_len, 0", "i64 %input_len, 92233720368547",
+                                    "br i1 ", "ret i32 3", kCall, "load i8, ptr %result"}));
+    // A result of void has nowhere to go.
+    EXPECT_TRUE(has(definition(library_ir(std::string(kDecoder), Profile::debug), "check"),
+                    "define i32 @check(ptr %input, i64 %input_len) "));
+}
+
+TEST(NativeCodegen, AnExportStoresItsValueInOnePlace) {
+    for (const Profile profile : kProfiles) {
+        const std::string size = definition(library_ir(std::string(kDecoder), profile), "size");
+        EXPECT_EQ(count_of(size, ", ptr %out,"), 1U) << size;
+        EXPECT_TRUE(has_in_order(size, {"store i64 %", ", ptr %out, align 8"}));
+    }
+}
+
+// Each of these would let LLVM trust what C says nothing of, such as the bits above a small integer
+// or that a pointer is not null.
+TEST(NativeCodegen, AnExportAssumesNothingOfItsParameters) {
+    const std::string unoptimized = library_ir(std::string(kDecoder), Profile::debug);
+    for (const std::string& ir :
+         {unoptimized, library_ir(std::string(kDecoder), Profile::release)}) {
+        for (const std::string_view name :
+             {"size", "check", "half", "nex$main$size", "nex$main$check", "nex$main$half"}) {
+            const std::string made = definition(ir, name);
+            const std::string parameters =
+                match(made, R"re(\ndefine [^\n]*@[^(]*(\([^\n]*) \{\n)re")[1].str();
+            EXPECT_TRUE(has(parameters, "%"));
+            for (const std::string_view word :
+                 {"nonnull", "noalias", "zeroext", "signext", "noundef", "dereferenceable",
+                  "range(", " align "}) {
+                EXPECT_FALSE(has(parameters, word)) << word << " in " << parameters;
+            }
+        }
+    }
+}
+
+// "site" and "path" are what the backend calls the constants of a trap, which are LLVM's to rename.
+TEST(NativeCodegen, AnExportKeepsANameThatTheBackendUses) {
+    const std::string source = "@export(C)\npub fn site(x: u8) -> u8 { return x + 1 }\n"
+                               "@export(C)\npub fn path(x: u8) -> u8 { return x + 2 }\n"
+                               "@export(C)\npub fn text() -> usize { return \"abc\".len }\n";
+    for (const Profile profile : kProfiles) {
+        const std::string ir = library_ir(source, profile);
+        for (const std::string_view name : {"site", "path", "text"}) {
+            EXPECT_FALSE(definition(ir, name).empty());
+        }
+    }
+}
+
+// So that a debugger can step from C into the Nex function.
+TEST(NativeCodegen, AnExportHasTheLineOfItsFunction) {
+    const std::string ir = library_ir(std::string(kDecoder), Profile::debug);
+    const std::string scope = match(ir, R"re(define i32 @size\([^\n]* !dbg !(\d+) \{)re")[1].str();
+    EXPECT_TRUE(has(match(ir, "\n!" + scope + " = ([^\n]*)")[1].str(),
+                    "!DISubprogram(name: \"size\", linkageName: \"size\""));
+    EXPECT_TRUE(std::regex_search(
+        ir, std::regex("DILocation\\(line: 3, column: \\d+, scope: !" + scope + "\\)")))
+        << ir;
+}
+
 // ----- Values in memory -----
 
 // The callee must not write to the memory of its caller, and a result may be a part of an argument.
@@ -656,11 +783,8 @@ TEST(NativeCodegen, WhatIsNotLoweredIsNamed) {
     const auto refusal = [](std::string source) { return llvm_ir_of(std::move(source)); };
     EXPECT_EQ(refusal("fn f(take s: String) { }"),
               "error: main.f: the native backend does not lower a String yet");
-    EXPECT_EQ(refusal("fn f(take b: Buffer<u8>) { }"),
-              "error: main.f: the native backend does not lower a Buffer yet");
-    EXPECT_EQ(refusal("fn f(b: Buffer<u8>) -> usize { return b.len }"),
-              "error: main.f: the native backend does not lower the length of a Buffer or String "
-              "yet");
+    EXPECT_EQ(refusal("fn f(take b: Vec<String>) { }"),
+              "error: the native backend does not lower the cleanup of a String yet");
     EXPECT_EQ(refusal("test \"t\" { expect.equal(1, 2) }"),
               "error: \"t\": the native backend does not lower expect_equal yet");
 }

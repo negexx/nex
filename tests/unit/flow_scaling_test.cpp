@@ -229,7 +229,7 @@ TEST(FlowScaling, BodiesThatNameManyDeclarationsInEitherOrder) {
 
 // The function a<at>, which has locals, a name that it uses and a conversion in parentheses.
 [[nodiscard]] std::string small_function(std::size_t at) {
-    return std::format("fn a{}(b: Buffer<u8>) {{\n    let x: u8 = 1\n    see((b))\n}}\n", at);
+    return std::format("fn a{}(b: Vec<u8>) {{\n    let x: u8 = 1\n    see((b))\n}}\n", at);
 }
 
 // see, names small functions, a huge one that calls each of them, and small + 1 more after it.
@@ -238,7 +238,7 @@ TEST(FlowScaling, BodiesThatNameManyDeclarationsInEitherOrder) {
     for (std::size_t at = 0; at < names; ++at) {
         text += small_function(at);
     }
-    text += "fn huge(b: Buffer<u8>) {\n";
+    text += "fn huge(b: Vec<u8>) {\n";
     for (std::size_t at = 0; at < names; ++at) {
         std::format_to(std::back_inserter(text),
                        "    let x{0}: u8 = 1\n    a{0}(b)\n    see((b))\n", at);

@@ -15,15 +15,19 @@ namespace {
 // The types of the parameters, as BuiltinMember describes them.
 using Params = std::span<const std::string_view>;
 
+constexpr std::array<std::string_view, 1> kAllocator{"Allocator"};
 constexpr std::array<std::string_view, 1> kBool{"bool"};
 constexpr std::array<std::string_view, 1> kElement{"T"};
 constexpr std::array<std::string_view, 1> kStr{"str"};
 constexpr std::array<std::string_view, 1> kUsize{"usize"};
+constexpr std::array<std::string_view, 1> kViewOfElements{"View<T>"};
+constexpr std::array<std::string_view, 2> kUsizeAndElement{"usize", "T"};
 constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
 
 constexpr std::array<AccessMode, 1> kRead{AccessMode::read};
 constexpr std::array<AccessMode, 1> kTake{AccessMode::take};
 constexpr std::array<AccessMode, 2> kReadRead{AccessMode::read, AccessMode::read};
+constexpr std::array<AccessMode, 2> kReadTake{AccessMode::read, AccessMode::take};
 
 using Modes = std::span<const AccessMode>;
 
@@ -42,23 +46,26 @@ using Modes = std::span<const AccessMode>;
 
 [[nodiscard]] constexpr BuiltinMember method(std::string_view name, std::string_view result,
                                              Receiver receiver, Params params = {},
-                                             Modes modes = {},
-                                             std::string_view error = {}) noexcept {
+                                             Modes modes = {}, std::string_view error = {},
+                                             std::string_view element = {},
+                                             bool copy_element = false) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
                          .is_static = false,
                          .result = result,
                          .error = error,
-                         .element = {},
+                         .element = element,
                          .params = params,
                          .receiver = receiver,
-                         .modes = modes};
+                         .modes = modes,
+                         .copy_element = copy_element};
 }
 
 // A method whose result has an element: an Option or a View. It reads its receiver.
 [[nodiscard]] constexpr BuiltinMember method_of(std::string_view name, std::string_view result,
                                                 std::string_view element, Params params = {},
-                                                Modes modes = {}) noexcept {
+                                                Modes modes = {},
+                                                bool copy_element = false) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
                          .is_static = false,
@@ -67,18 +74,20 @@ using Modes = std::span<const AccessMode>;
                          .element = element,
                          .params = params,
                          .receiver = Receiver::read,
-                         .modes = modes};
+                         .modes = modes,
+                         .copy_element = copy_element};
 }
 
 [[nodiscard]] constexpr BuiltinMember static_method(std::string_view name, std::string_view result,
                                                     Params params, Modes modes,
-                                                    std::string_view error) noexcept {
+                                                    std::string_view error,
+                                                    std::string_view element = {}) noexcept {
     return BuiltinMember{.name = name,
                          .method = true,
                          .is_static = true,
                          .result = result,
                          .error = error,
-                         .element = {},
+                         .element = element,
                          .params = params,
                          .receiver = Receiver::static_fn,
                          .modes = modes};
@@ -88,17 +97,29 @@ constexpr std::array kStrMembers{field("len", "usize"), method_of("bytes", "View
 
 // The members of View<T>, which the array type has too.
 constexpr std::array kViewMembers{field("len", "usize"),
-                                  method_of("get", "Option", "T", kUsize, kRead)};
+                                  method_of("get", "Option", "T", kUsize, kRead, true)};
 
 constexpr std::array kViewMutMembers{field("len", "usize")};
 
-constexpr std::array kBufferMembers{
+constexpr std::array kVecMembers{
     field("len", "usize"),
-    method_of("get", "Option", "T", kUsize, kRead),
+    method_of("get", "Option", "T", kUsize, kRead, true),
     method("clear", "void", Receiver::edit),
-    method("try_reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
+    method("reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
     method("push_reserved", "void", Receiver::edit, kElement, kTake),
-    method("try_push", "void", Receiver::edit, kElement, kTake, "AllocError"),
+    method("push", "void", Receiver::edit, kElement, kTake, "AllocError"),
+    method("allocator", "Allocator", Receiver::read),
+    method("clone", "Vec", Receiver::read, kAllocator, kRead, "AllocError", "T", true),
+    method("insert", "void", Receiver::edit, kUsizeAndElement, kReadTake, "AllocError"),
+    method("remove", "T", Receiver::edit, kUsize, kRead),
+    method("extend", "void", Receiver::edit, kViewOfElements, kRead, "AllocError", {}, true),
+    method("pop", "Option", Receiver::edit, {}, {}, {}, "T"),
+    static_method("new", "Vec", {}, {}, {}, "T"),
+    static_method("new_in", "Vec", kAllocator, kRead, {}, "T"),
+};
+
+constexpr std::array kAllocatorMembers{
+    static_method("heap", "Allocator", {}, {}, {}),
 };
 
 constexpr std::array kFileMembers{
@@ -150,10 +171,11 @@ constexpr std::array kTypes{
     prelude_type("String"),
     prelude_type("View", kViewMembers),
     prelude_type("ViewMut", kViewMutMembers),
-    prelude_type("Buffer", kBufferMembers),
+    prelude_type("Vec", kVecMembers),
     prelude_type("Option", {}, kOptionCases),
     prelude_type("Result", {}, kResultCases),
     prelude_type("AllocError"),
+    prelude_type("Allocator", kAllocatorMembers),
     type_in(BuiltinHome::std_fs, "File", kFileMembers),
     type_in(BuiltinHome::std_fs, "IoError"),
     type_in(BuiltinHome::hidden, "[T; n]", kViewMembers),

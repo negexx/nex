@@ -31,16 +31,16 @@ using flow_fixture::trace;
     return flow_fixture::lowered({{.path = "main", .text = std::move(text)}});
 }
 
-constexpr std::string_view kAdd{"fn add(a: u8, take b: Buffer<u8>) -> u8 {\n"
+constexpr std::string_view kAdd{"fn add(a: u8, take b: Vec<u8>) -> u8 {\n"
                                 "    let c = a + 1\n"
                                 "    consume(b)\n"
                                 "    return c\n"
                                 "}\n"
-                                "fn consume(take b: Buffer<u8>) { }\n"};
+                                "fn consume(take b: Vec<u8>) { }\n"};
 
 constexpr std::string_view kAddGraph{"fn main.add\n"
                                      "  param a: u8\n"
-                                     "  param take b: Buffer<u8>\n"
+                                     "  param take b: Vec<u8>\n"
                                      "  local $ret: u8\n"
                                      "  local c: u8\n"
                                      "b0:\n"
@@ -51,7 +51,7 @@ constexpr std::string_view kAddGraph{"fn main.add\n"
                                      "  %3: u8 = add %1, %2\n"
                                      "  init c = %3\n"
                                      "  begin %4\n"
-                                     "  %4: Buffer<u8> = move b\n"
+                                     "  %4: Vec<u8> = move b\n"
                                      "  call main.consume(take %4)\n"
                                      "  end-scope %4\n"
                                      "  %5: u8 = copy c\n"
@@ -70,7 +70,7 @@ TEST(FlowLower, StraightLineCodeIsLeftToRight) {
     const Lowered made = lowered_main(std::string{kAdd});
     EXPECT_EQ(printed(made, "add"), kAddGraph);
     EXPECT_EQ(printed(made, "consume"), "fn main.consume\n"
-                                        "  param take b: Buffer<u8>\n"
+                                        "  param take b: Vec<u8>\n"
                                         "b0:\n"
                                         "  begin b\n"
                                         "  jump c2\n"
@@ -82,30 +82,30 @@ TEST(FlowLower, StraightLineCodeIsLeftToRight) {
 }
 
 TEST(FlowLower, ReadArgumentsBorrowAndCopyArgumentsCopy) {
-    const Lowered made = lowered_main("fn peek(b: Buffer<u8>) {}\n"
+    const Lowered made = lowered_main("fn peek(b: Vec<u8>) {}\n"
                                       "fn count(n: u8) {}\n"
-                                      "fn make() -> Buffer<u8> => make()\n"
-                                      "fn reads(take b: Buffer<u8>, n: u8) {\n"
+                                      "fn make() -> Vec<u8> => make()\n"
+                                      "fn reads(take b: Vec<u8>, n: u8) {\n"
                                       "    peek(b)\n"
                                       "    peek(make())\n"
                                       "    count(n)\n"
                                       "    peek((b))\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "reads"), "fn main.reads\n"
-                                      "  param take b: Buffer<u8>\n"
+                                      "  param take b: Vec<u8>\n"
                                       "  param n: u8\n"
                                       "b0:\n"
                                       "  begin b\n"
-                                      "  %1: Buffer<u8> = borrow read b\n"
+                                      "  %1: Vec<u8> = borrow read b\n"
                                       "  call main.peek(%1)\n"
                                       "  begin %2\n"
-                                      "  %2: Buffer<u8> = call main.make()\n"
-                                      "  %3: Buffer<u8> = borrow read %2\n"
+                                      "  %2: Vec<u8> = call main.make()\n"
+                                      "  %3: Vec<u8> = borrow read %2\n"
                                       "  call main.peek(%3)\n"
                                       "  end-scope %2\n"
                                       "  %4: u8 = copy n\n"
                                       "  call main.count(%4)\n"
-                                      "  %5: Buffer<u8> = borrow read b\n"
+                                      "  %5: Vec<u8> = borrow read b\n"
                                       "  call main.peek(%5)\n"
                                       "  jump c2\n"
                                       "c1:\n"
@@ -123,9 +123,9 @@ TEST(FlowLower, EditArgumentsAndReceivers) {
                                       "    edit fn add(m: u8) {}\n"
                                       "    take fn finish() {}\n"
                                       "}\n"
-                                      "fn fill(edit b: Buffer<u8>) {}\n"
+                                      "fn fill(edit b: Vec<u8>) {}\n"
                                       "fn make() -> Counter => make()\n"
-                                      "fn f(edit b: Buffer<u8>, take c: Counter) {\n"
+                                      "fn f(edit b: Vec<u8>, take c: Counter) {\n"
                                       "    fill(b)\n"
                                       "    c.bump()\n"
                                       "    c.add(c.n)\n"
@@ -133,12 +133,12 @@ TEST(FlowLower, EditArgumentsAndReceivers) {
                                       "    c.finish()\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param edit b: Buffer<u8>\n"
+                                  "  param edit b: Vec<u8>\n"
                                   "  param take c: Counter\n"
                                   "  local x: u8\n"
                                   "b0:\n"
                                   "  begin c\n"
-                                  "  %1: Buffer<u8> = borrow edit b\n"
+                                  "  %1: Vec<u8> = borrow edit b\n"
                                   "  call main.fill(%1)\n"
                                   "  %2: Counter = borrow edit c\n"
                                   "  call main.Counter.bump(%2)\n"
@@ -169,21 +169,21 @@ TEST(FlowLower, EditArgumentsAndReceivers) {
 
 TEST(FlowLower, ReadAndEditArgumentsAreToldApart) {
     using Mode = flow::ArgumentMode;
-    const Lowered made = lowered_main(
-        "struct Counter {\n"
-        "    n: u8\n"
-        "    fn get() -> u8 => n\n"
-        "    edit fn bump() {}\n"
-        "    take fn finish() {}\n"
-        "}\n"
-        "fn mix(a: Buffer<u8>, edit b: Buffer<u8>, take c: Buffer<u8>, read d: Buffer<u8>) {}\n"
-        "fn f(a: Buffer<u8>, edit b: Buffer<u8>, take c: Buffer<u8>, d: Buffer<u8>,\n"
-        "     edit x: Counter, take y: Counter) {\n"
-        "    mix(a, b, c, d)\n"
-        "    let v = x.get()\n"
-        "    x.bump()\n"
-        "    y.finish()\n"
-        "}\n");
+    const Lowered made =
+        lowered_main("struct Counter {\n"
+                     "    n: u8\n"
+                     "    fn get() -> u8 => n\n"
+                     "    edit fn bump() {}\n"
+                     "    take fn finish() {}\n"
+                     "}\n"
+                     "fn mix(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, read d: Vec<u8>) {}\n"
+                     "fn f(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, d: Vec<u8>,\n"
+                     "     edit x: Counter, take y: Counter) {\n"
+                     "    mix(a, b, c, d)\n"
+                     "    let v = x.get()\n"
+                     "    x.bump()\n"
+                     "    y.finish()\n"
+                     "}\n");
     const flow::Graph* graph = flow_fixture::graph_of(made, "f");
     ASSERT_NE(graph, nullptr);
     std::vector<std::vector<Mode>> calls;
@@ -210,7 +210,7 @@ TEST(FlowLower, ACallNamesTheArgumentThatItsResultIsBorrowedFrom) {
     using Origins = std::vector<std::optional<std::uint32_t>>;
     constexpr std::string_view kCallees{
         "struct Frame {\n"
-        "    b: Buffer<u8>\n"
+        "    b: Vec<u8>\n"
         "    fn all() -> View<u8> { return b }\n"
         "    fn size() -> usize { return b.len }\n"
         "    fn pick(n: u8, v: View<u8>) -> View<u8> from v { return v }\n"
@@ -266,14 +266,14 @@ TEST(FlowLower, ACallNamesTheArgumentThatItsResultIsBorrowedFrom) {
 
 // The body leaves its one statement, so the exit chain ends what the statement made.
 TEST(FlowLower, ExpressionBodiesWriteTheResult) {
-    const Lowered made = lowered_main("fn pass(take b: Buffer<u8>) -> Buffer<u8> => b\n");
+    const Lowered made = lowered_main("fn pass(take b: Vec<u8>) -> Vec<u8> => b\n");
     EXPECT_EQ(printed(made, "pass"), "fn main.pass\n"
-                                     "  param take b: Buffer<u8>\n"
-                                     "  local $ret: Buffer<u8>\n"
+                                     "  param take b: Vec<u8>\n"
+                                     "  local $ret: Vec<u8>\n"
                                      "b0:\n"
                                      "  begin b\n"
                                      "  begin %1\n"
-                                     "  %1: Buffer<u8> = move b\n"
+                                     "  %1: Vec<u8> = move b\n"
                                      "  init $ret = %1\n"
                                      "  jump c3\n"
                                      "c1:\n"
@@ -344,7 +344,7 @@ TEST(FlowLower, ShadowedNamesAreDistinctLocals) {
 }
 
 TEST(FlowLower, EveryExitEndsTheOpenBindings) {
-    const Lowered made = lowered_main("fn f(take b: Buffer<u8>) {\n"
+    const Lowered made = lowered_main("fn f(take b: Vec<u8>) {\n"
                                       "    let x: u8 = 1\n"
                                       "    {\n"
                                       "        let y: u8 = 2\n"
@@ -352,7 +352,7 @@ TEST(FlowLower, EveryExitEndsTheOpenBindings) {
                                       "    }\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param take b: Buffer<u8>\n"
+                                  "  param take b: Vec<u8>\n"
                                   "  local x: u8\n"
                                   "  local y: u8\n"
                                   "b0:\n"
@@ -502,19 +502,19 @@ TEST(FlowLower, ACallThroughAConstraintNamesTheSignature) {
 
 TEST(FlowLower, AConstraintCallUsesEditAndTakeModes) {
     const Lowered made = lowered_main("interface Sink {\n"
-                                      "    edit fn put(take b: Buffer<u8>)\n"
+                                      "    edit fn put(take b: Vec<u8>)\n"
                                       "}\n"
-                                      "fn fill<T: Sink>(edit x: T, take b: Buffer<u8>) {\n"
+                                      "fn fill<T: Sink>(edit x: T, take b: Vec<u8>) {\n"
                                       "    x.put(b)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "fill"), "fn main.fill\n"
                                      "  param edit x: T\n"
-                                     "  param take b: Buffer<u8>\n"
+                                     "  param take b: Vec<u8>\n"
                                      "b0:\n"
                                      "  begin b\n"
                                      "  %1: T = borrow edit x\n"
                                      "  begin %2\n"
-                                     "  %2: Buffer<u8> = move b\n"
+                                     "  %2: Vec<u8> = move b\n"
                                      "  call main.Sink.put(%1, take %2)\n"
                                      "  end-scope %2\n"
                                      "  jump c2\n"
@@ -689,8 +689,8 @@ TEST(FlowLower, ConversionsAndLengths) {
     const Lowered made = lowered_main("struct Pair {\n"
                                       "    bytes: [u8; 2]\n"
                                       "}\n"
-                                      "fn make() -> Buffer<u8> => make()\n"
-                                      "fn f(n: u8, s: str, p: Pair, take b: Buffer<u8>) {\n"
+                                      "fn make() -> Vec<u8> => make()\n"
+                                      "fn f(n: u8, s: str, p: Pair, take b: Vec<u8>) {\n"
                                       "    let wide = u32(n)\n"
                                       "    let a = b.len\n"
                                       "    let c = s.len\n"
@@ -702,7 +702,7 @@ TEST(FlowLower, ConversionsAndLengths) {
                                   "  param n: u8\n"
                                   "  param s: str\n"
                                   "  param p: Pair\n"
-                                  "  param take b: Buffer<u8>\n"
+                                  "  param take b: Vec<u8>\n"
                                   "  local wide: u32\n"
                                   "  local a: usize\n"
                                   "  local c: usize\n"
@@ -716,7 +716,7 @@ TEST(FlowLower, ConversionsAndLengths) {
                                   "  %2: u32 = convert %1\n"
                                   "  init wide = %2\n"
                                   "  begin a\n"
-                                  "  %3: Buffer<u8> = borrow read b\n"
+                                  "  %3: Vec<u8> = borrow read b\n"
                                   "  %4: usize = len %3\n"
                                   "  init a = %4\n"
                                   "  begin c\n"
@@ -729,8 +729,8 @@ TEST(FlowLower, ConversionsAndLengths) {
                                   "  init d = %8\n"
                                   "  begin e\n"
                                   "  begin %9\n"
-                                  "  %9: Buffer<u8> = call main.make()\n"
-                                  "  %10: Buffer<u8> = borrow read %9\n"
+                                  "  %9: Vec<u8> = call main.make()\n"
+                                  "  %10: Vec<u8> = borrow read %9\n"
                                   "  %11: usize = len %10\n"
                                   "  init e = %11\n"
                                   "  end-scope %9\n"
@@ -822,8 +822,8 @@ TEST(FlowLower, DiscardsAndParentheses) {
     const Lowered made = lowered_main("struct Pair {\n"
                                       "    n: u8\n"
                                       "}\n"
-                                      "fn make() -> Buffer<u8> => make()\n"
-                                      "fn f(take a: Buffer<u8>, take b: Buffer<u8>, p: Pair) {\n"
+                                      "fn make() -> Vec<u8> => make()\n"
+                                      "fn f(take a: Vec<u8>, take b: Vec<u8>, p: Pair) {\n"
                                       "    _ = a\n"
                                       "    _ = make()\n"
                                       "    _ = p.n\n"
@@ -832,25 +832,25 @@ TEST(FlowLower, DiscardsAndParentheses) {
                                       "    let e = ((c))\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param take a: Buffer<u8>\n"
-                                  "  param take b: Buffer<u8>\n"
+                                  "  param take a: Vec<u8>\n"
+                                  "  param take b: Vec<u8>\n"
                                   "  param p: Pair\n"
-                                  "  local c: Buffer<u8>\n"
+                                  "  local c: Vec<u8>\n"
                                   "  local d: u8\n"
-                                  "  local e: Buffer<u8>\n"
+                                  "  local e: Vec<u8>\n"
                                   "b0:\n"
                                   "  begin a\n"
                                   "  begin b\n"
                                   "  begin %1\n"
-                                  "  %1: Buffer<u8> = move a\n"
+                                  "  %1: Vec<u8> = move a\n"
                                   "  end-scope %1\n"
                                   "  begin %2\n"
-                                  "  %2: Buffer<u8> = call main.make()\n"
+                                  "  %2: Vec<u8> = call main.make()\n"
                                   "  end-scope %2\n"
                                   "  %3: u8 = copy p.n\n"
                                   "  begin c\n"
                                   "  begin %4\n"
-                                  "  %4: Buffer<u8> = move b\n"
+                                  "  %4: Vec<u8> = move b\n"
                                   "  init c = %4\n"
                                   "  end-scope %4\n"
                                   "  begin d\n"
@@ -858,7 +858,7 @@ TEST(FlowLower, DiscardsAndParentheses) {
                                   "  init d = %5\n"
                                   "  begin e\n"
                                   "  begin %6\n"
-                                  "  %6: Buffer<u8> = move c\n"
+                                  "  %6: Vec<u8> = move c\n"
                                   "  init e = %6\n"
                                   "  end-scope %6\n"
                                   "  jump c6\n"
@@ -895,15 +895,15 @@ using Lines = std::vector<std::string>;
 TEST(FlowLower, ParenthesesAroundAnOwnerConvertedToAViewDoNotMoveIt) {
     const Lowered made = lowered_main("fn see(v: View<u8>) {}\n"
                                       "fn fill(edit w: ViewMut<u8>) {}\n"
-                                      "fn returned(take x: Buffer<u8>) -> View<u8> {\n"
+                                      "fn returned(take x: Vec<u8>) -> View<u8> {\n"
                                       "    return (x)\n"
                                       "}\n"
-                                      "fn passed(x: Buffer<u8>) { see((x)) }\n"
-                                      "fn filled(edit x: Buffer<u8>) { fill((x)) }\n"
-                                      "fn bound(x: Buffer<u8>) {\n"
+                                      "fn passed(x: Vec<u8>) { see((x)) }\n"
+                                      "fn filled(edit x: Vec<u8>) { fill((x)) }\n"
+                                      "fn bound(x: Vec<u8>) {\n"
                                       "    let v: View<u8> = (x)\n"
                                       "}\n"
-                                      "fn nested(x: Buffer<u8>) {\n"
+                                      "fn nested(x: Vec<u8>) {\n"
                                       "    let v: View<u8> = ((x))\n"
                                       "}\n");
     EXPECT_EQ(first_block(made, "returned"),
@@ -921,26 +921,26 @@ TEST(FlowLower, ParenthesesAroundAnOwnerThatIsIndexedOrReadDoNotMoveIt) {
     const Lowered made = lowered_main("struct S {\n"
                                       "    a: u8\n"
                                       "}\n"
-                                      "fn ranged(x: Buffer<u8>) {\n"
+                                      "fn ranged(x: Vec<u8>) {\n"
                                       "    let v: View<u8> = (x)[1..]\n"
                                       "}\n"
-                                      "fn length(x: Buffer<u8>) -> usize => (x).len\n"
-                                      "fn element(x: Buffer<u8>) -> u8 => (x)[0]\n"
+                                      "fn length(x: Vec<u8>) -> usize => (x).len\n"
+                                      "fn element(x: Vec<u8>) -> u8 => (x)[0]\n"
                                       "fn set(edit s: S) { (s).a = 1 }\n"
-                                      "fn set_element(edit x: Buffer<u8>) { (x)[0] = 1 }\n");
+                                      "fn set_element(edit x: Vec<u8>) { (x)[0] = 1 }\n");
     EXPECT_EQ(first_block(made, "ranged"),
-              (Lines{"begin v", "%1: Buffer<u8> = borrow read x", "%2: usize = const 1",
+              (Lines{"begin v", "%1: Vec<u8> = borrow read x", "%2: usize = const 1",
                      "%3: usize = len %1", "check-range %2, %3, %3",
                      "%4: View<u8> = subview %1[%2..%3]", "init v = %4", "jump c2"}));
-    EXPECT_EQ(first_block(made, "length"),
-              (Lines{"%1: Buffer<u8> = borrow read x", "%2: usize = len %1", "init $ret = %2",
-                     "jump c1"}));
+    EXPECT_EQ(
+        first_block(made, "length"),
+        (Lines{"%1: Vec<u8> = borrow read x", "%2: usize = len %1", "init $ret = %2", "jump c1"}));
     EXPECT_EQ(first_block(made, "element"),
-              (Lines{"%1: Buffer<u8> = borrow read x", "%2: usize = const 0", "%3: usize = len %1",
+              (Lines{"%1: Vec<u8> = borrow read x", "%2: usize = const 0", "%3: usize = len %1",
                      "check-index %2, %3", "%4: u8 = copy %1[%2]", "init $ret = %4", "jump c1"}));
     EXPECT_EQ(first_block(made, "set"), (Lines{"%1: u8 = const 1", "store s.a = %1", "jump c1"}));
     EXPECT_EQ(first_block(made, "set_element"),
-              (Lines{"%1: Buffer<u8> = borrow edit x", "%2: usize = const 0", "%3: usize = len %1",
+              (Lines{"%1: Vec<u8> = borrow edit x", "%2: usize = const 0", "%3: usize = len %1",
                      "check-index %2, %3", "%4: u8 = const 1", "store %1[%2] = %4", "jump c1"}));
 }
 
@@ -952,23 +952,23 @@ struct Form {
 };
 
 constexpr std::string_view kDeclarations{"enum E { bad }\n"
-                                         "enum Shape { flat(u8), deep(Buffer<u8>) }\n"
+                                         "enum Shape { flat(u8), deep(Vec<u8>) }\n"
                                          "struct S {\n"
                                          "    a: u8\n"
                                          "    fn get() -> u8 => a\n"
                                          "    edit fn bump() {}\n"
                                          "    take fn eat() {}\n"
                                          "}\n"
-                                         "fn peek(b: Buffer<u8>) {}\n"
-                                         "fn grow(edit b: Buffer<u8>) {}\n"
-                                         "fn eat(take b: Buffer<u8>) {}\n"
+                                         "fn peek(b: Vec<u8>) {}\n"
+                                         "fn grow(edit b: Vec<u8>) {}\n"
+                                         "fn eat(take b: Vec<u8>) {}\n"
                                          "fn see(v: View<u8>) {}\n"
                                          "fn fill(edit w: ViewMut<u8>) {}\n"
                                          "fn show(n: u8) {}\n"
                                          "fn keep(take s: Shape) {}\n"
                                          "fn one() {}\n"
                                          "struct H {\n"
-                                         "    buf: Buffer<u8>\n"
+                                         "    buf: Vec<u8>\n"
                                          "    r: Result<u8, E>\n"
                                          "}\n"
                                          "fn mkh() -> H => mkh()\n"};
@@ -983,7 +983,7 @@ constexpr std::array kForms{
          .function = "fn f() { see({}) }",
          .operand = "mkh().buf"},
     Form{.name = "range converted to a ViewMut",
-         .function = "fn f(edit x: Buffer<u8>) { fill({}) }",
+         .function = "fn f(edit x: Vec<u8>) { fill({}) }",
          .operand = "x[1..]"},
     Form{.name = "scrutinee that is a field",
          .function = "fn f(h: H) { match {} { .ok(_) => one(), .err(_) => one() } }",
@@ -992,23 +992,17 @@ constexpr std::array kForms{
          .function = "fn f(h: H) throws(E) { let y = {}? }",
          .operand = "h.r"},
     Form{.name = "discard of a field", .function = "fn f(h: H) { _ = {} }", .operand = "h.r"},
-    Form{.name = "read argument",
-         .function = "fn f(take x: Buffer<u8>) { peek({}) }",
-         .operand = "x"},
-    Form{.name = "edit argument",
-         .function = "fn f(edit x: Buffer<u8>) { grow({}) }",
-         .operand = "x"},
-    Form{.name = "take argument",
-         .function = "fn f(take x: Buffer<u8>) { eat({}) }",
-         .operand = "x"},
+    Form{.name = "read argument", .function = "fn f(take x: Vec<u8>) { peek({}) }", .operand = "x"},
+    Form{.name = "edit argument", .function = "fn f(edit x: Vec<u8>) { grow({}) }", .operand = "x"},
+    Form{.name = "take argument", .function = "fn f(take x: Vec<u8>) { eat({}) }", .operand = "x"},
     Form{.name = "read receiver", .function = "fn f(s: S) -> u8 => {}.get()", .operand = "s"},
     Form{.name = "edit receiver", .function = "fn f(edit s: S) { {}.bump() }", .operand = "s"},
     Form{.name = "take receiver", .function = "fn f(take s: S) { {}.eat() }", .operand = "s"},
     Form{.name = "built-in receiver",
-         .function = "fn f(edit x: Buffer<u8>) { {}.clear() }",
+         .function = "fn f(edit x: Vec<u8>) { {}.clear() }",
          .operand = "x"},
     Form{.name = "scrutinee",
-         .function = "fn f(take o: Option<Buffer<u8>>) { match {} { .some(_) => one(), .none => "
+         .function = "fn f(take o: Option<Vec<u8>>) { match {} { .some(_) => one(), .none => "
                      "one() } }",
          .operand = "o"},
     Form{.name = "scrutinee bound whole",
@@ -1016,57 +1010,53 @@ constexpr std::array kForms{
              "fn f(take s: Shape) { match {} { .flat(n) => show(n), other => keep(other) } }",
          .operand = "s"},
     Form{.name = "field", .function = "fn f(s: S) -> u8 => {}.a", .operand = "s"},
-    Form{.name = "length", .function = "fn f(x: Buffer<u8>) -> usize => {}.len", .operand = "x"},
-    Form{.name = "index", .function = "fn f(x: Buffer<u8>) -> u8 => {}[0]", .operand = "x"},
+    Form{.name = "length", .function = "fn f(x: Vec<u8>) -> usize => {}.len", .operand = "x"},
+    Form{.name = "index", .function = "fn f(x: Vec<u8>) -> u8 => {}[0]", .operand = "x"},
     Form{.name = "range",
-         .function = "fn f(x: Buffer<u8>) { let v: View<u8> = {}[1..] }",
+         .function = "fn f(x: Vec<u8>) { let v: View<u8> = {}[1..] }",
          .operand = "x"},
-    Form{.name = "indexed write",
-         .function = "fn f(edit x: Buffer<u8>) { {}[0] = 1 }",
-         .operand = "x"},
+    Form{
+        .name = "indexed write", .function = "fn f(edit x: Vec<u8>) { {}[0] = 1 }", .operand = "x"},
     Form{.name = "field write", .function = "fn f(edit s: S) { {}.a = 1 }", .operand = "s"},
     Form{.name = "view binding",
-         .function = "fn f(x: Buffer<u8>) { let v: View<u8> = {} }",
+         .function = "fn f(x: Vec<u8>) { let v: View<u8> = {} }",
          .operand = "x"},
     Form{.name = "view result",
-         .function = "fn f(take x: Buffer<u8>) -> View<u8> { return {} }",
+         .function = "fn f(take x: Vec<u8>) -> View<u8> { return {} }",
          .operand = "x"},
-    Form{.name = "view argument", .function = "fn f(x: Buffer<u8>) { see({}) }", .operand = "x"},
+    Form{.name = "view argument", .function = "fn f(x: Vec<u8>) { see({}) }", .operand = "x"},
     Form{.name = "static view", .function = "fn f() { see({}) }", .operand = "[1, 2]"},
     Form{.name = "ViewMut reborrow",
          .function = "fn f(edit w: ViewMut<u8>) { fill({}) }",
          .operand = "w"},
     Form{.name = "ViewMut of an owner",
-         .function = "fn f(edit x: Buffer<u8>) { fill({}) }",
+         .function = "fn f(edit x: Vec<u8>) { fill({}) }",
          .operand = "x"},
-    Form{.name = "binding", .function = "fn f(take x: Buffer<u8>) { let c = {} }", .operand = "x"},
+    Form{.name = "binding", .function = "fn f(take x: Vec<u8>) { let c = {} }", .operand = "x"},
     Form{.name = "result",
-         .function = "fn f(take x: Buffer<u8>) -> Buffer<u8> { return {} }",
+         .function = "fn f(take x: Vec<u8>) -> Vec<u8> { return {} }",
          .operand = "x"},
-    Form{.name = "discard", .function = "fn f(take x: Buffer<u8>) { _ = {} }", .operand = "x"},
+    Form{.name = "discard", .function = "fn f(take x: Vec<u8>) { _ = {} }", .operand = "x"},
     Form{.name = "assignment",
-         .function = "fn f(take x: Buffer<u8>, edit y: Buffer<u8>) { y = {} }",
+         .function = "fn f(take x: Vec<u8>, edit y: Vec<u8>) { y = {} }",
          .operand = "x"},
     Form{.name = "array element",
-         .function = "fn f(take x: Buffer<u8>) { let a = [{}] }",
+         .function = "fn f(take x: Vec<u8>) { let a = [{}] }",
          .operand = "x"},
     Form{.name = "operator", .function = "fn f(n: u8, m: u8) -> bool => {} < m", .operand = "n"},
     Form{.name = "condition", .function = "fn f(b: bool) { if {} { one() } }", .operand = "b"},
     Form{.name = "arm value",
-         .function =
-             "fn f(o: Option<u8>, take a: Buffer<u8>, take b: Buffer<u8>) { let y = match o { "
-             ".some(_) => {}, .none => b } }",
+         .function = "fn f(o: Option<u8>, take a: Vec<u8>, take b: Vec<u8>) { let y = match o { "
+                     ".some(_) => {}, .none => b } }",
          .operand = "a"},
     Form{.name = "catch operand",
-         .function =
-             "fn f(take r: Result<Buffer<u8>, E>, take b: Buffer<u8>) { let y = {} catch b }",
+         .function = "fn f(take r: Result<Vec<u8>, E>, take b: Vec<u8>) { let y = {} catch b }",
          .operand = "r"},
     Form{.name = "catch fallback",
-         .function =
-             "fn f(take r: Result<Buffer<u8>, E>, take b: Buffer<u8>) { let y = r catch {} }",
+         .function = "fn f(take r: Result<Vec<u8>, E>, take b: Vec<u8>) { let y = r catch {} }",
          .operand = "b"},
     Form{.name = "question mark",
-         .function = "fn f(take r: Result<Buffer<u8>, E>) throws(E) { let y = {}? }",
+         .function = "fn f(take r: Result<Vec<u8>, E>) throws(E) { let y = {}? }",
          .operand = "r"},
 };
 
@@ -1097,35 +1087,35 @@ TEST(FlowLower, ParenthesesLowerAsWhatTheyHold) {
 // on is reborrowed. Nothing is moved but where the unparenthesized binding is.
 TEST(FlowLower, AParenthesizedBindingIsBorrowedWhereItsSiteBorrows) {
     const Lowered made = lowered_main(std::string{kDeclarations} +
-                                      "fn reads(take x: Buffer<u8>) { peek((x)) }\n"
-                                      "fn edits(edit x: Buffer<u8>) { grow(((x))) }\n"
-                                      "fn clears(edit x: Buffer<u8>) { (x).clear() }\n"
+                                      "fn reads(take x: Vec<u8>) { peek((x)) }\n"
+                                      "fn edits(edit x: Vec<u8>) { grow(((x))) }\n"
+                                      "fn clears(edit x: Vec<u8>) { (x).clear() }\n"
                                       "fn reborrows(edit w: ViewMut<u8>) { fill((w)) }\n"
-                                      "fn takes(take x: Buffer<u8>) { eat((x)) }\n");
-    EXPECT_EQ(first_block(made, "reads"), (Lines{"begin x", "%1: Buffer<u8> = borrow read x",
-                                                 "call main.peek(%1)", "jump c2"}));
+                                      "fn takes(take x: Vec<u8>) { eat((x)) }\n");
+    EXPECT_EQ(first_block(made, "reads"),
+              (Lines{"begin x", "%1: Vec<u8> = borrow read x", "call main.peek(%1)", "jump c2"}));
     EXPECT_EQ(first_block(made, "edits"),
-              (Lines{"%1: Buffer<u8> = borrow edit x", "call main.grow(%1)", "jump c1"}));
+              (Lines{"%1: Vec<u8> = borrow edit x", "call main.grow(%1)", "jump c1"}));
     EXPECT_EQ(first_block(made, "clears"),
-              (Lines{"%1: Buffer<u8> = borrow edit x", "call Buffer.clear(%1)", "jump c1"}));
+              (Lines{"%1: Vec<u8> = borrow edit x", "call Vec.clear(%1)", "jump c1"}));
     EXPECT_EQ(first_block(made, "reborrows"),
               (Lines{"%1: ViewMut<u8> = borrow edit w", "call main.fill(%1)", "jump c1"}));
     EXPECT_EQ(first_block(made, "takes"),
-              (Lines{"begin x", "begin %1", "%1: Buffer<u8> = move x", "call main.eat(take %1)",
+              (Lines{"begin x", "begin %1", "%1: Vec<u8> = move x", "call main.eat(take %1)",
                      "end-scope %1", "jump c2"}));
 }
 
 // The parentheses make no instruction, so the spans are those of what they hold.
 TEST(FlowLower, ParenthesesAddNoSpanOfTheirOwn) {
-    const Lowered made = lowered_main("fn peek(b: Buffer<u8>) {}\n"
-                                      "fn f(b: Buffer<u8>) {\n"
+    const Lowered made = lowered_main("fn peek(b: Vec<u8>) {}\n"
+                                      "fn f(b: Vec<u8>) {\n"
                                       "    peek((b))\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f", {.spans = true, .work = false}),
               "fn main.f @2:1\n"
-              "  param b: Buffer<u8> @2:6\n"
+              "  param b: Vec<u8> @2:6\n"
               "b0:\n"
-              "  %1: Buffer<u8> = borrow read b @3:11\n"
+              "  %1: Vec<u8> = borrow read b @3:11\n"
               "  call main.peek(%1) @3:5\n"
               "  jump c1 @4:1\n"
               "c1:\n"
@@ -1180,15 +1170,15 @@ TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
 TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {
     const Lowered made = lowered_main("fn see(v: View<u8>) {}\n"
                                       "fn fill(edit w: ViewMut<u8>) {}\n"
-                                      "fn make() -> Buffer<u8> => make()\n"
-                                      "fn f(edit b: Buffer<u8>) {\n"
+                                      "fn make() -> Vec<u8> => make()\n"
+                                      "fn f(edit b: Vec<u8>) {\n"
                                       "    see(b)\n"
                                       "    fill(b)\n"
                                       "    see(make())\n"
                                       "    let v: View<u8> = b\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param edit b: Buffer<u8>\n"
+                                  "  param edit b: Vec<u8>\n"
                                   "  local v: View<u8>\n"
                                   "b0:\n"
                                   "  %1: View<u8> = view read b\n"
@@ -1196,7 +1186,7 @@ TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {
                                   "  %2: ViewMut<u8> = view edit b\n"
                                   "  call main.fill(%2)\n"
                                   "  begin %3\n"
-                                  "  %3: Buffer<u8> = call main.make()\n"
+                                  "  %3: Vec<u8> = call main.make()\n"
                                   "  %4: View<u8> = view read %3\n"
                                   "  call main.see(%4)\n"
                                   "  end-scope %3\n"
@@ -1304,37 +1294,36 @@ TEST(FlowLower, BuiltInCalls) {
 // A built-in method takes its receiver, which comes first, and its arguments as the built-in table
 // says. Every array has one built-in type.
 TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
-    const Lowered made = lowered_main("fn f(a: [u8; 2], v: View<u8>, edit b: Buffer<Buffer<u8>>,\n"
-                                      "     take item: Buffer<u8>) {\n"
+    const Lowered made = lowered_main("fn f(a: [u8; 2], v: View<u8>, edit b: Vec<Vec<u8>>,\n"
+                                      "     take item: Vec<u8>) {\n"
                                       "    _ = a.get(0)\n"
                                       "    _ = v.get(0)\n"
-                                      "    _ = b.try_push(item)\n"
+                                      "    _ = b.push(item)\n"
                                       "}\n");
-    EXPECT_EQ(printed(made, "f"),
-              "fn main.f\n"
-              "  param a: [u8; 2]\n"
-              "  param v: View<u8>\n"
-              "  param edit b: Buffer<Buffer<u8>>\n"
-              "  param take item: Buffer<u8>\n"
-              "b0:\n"
-              "  begin item\n"
-              "  %1: [u8; 2] = borrow read a\n"
-              "  %2: usize = const 0\n"
-              "  %3: Option<u8> = call [T; n].get(%1, %2)\n"
-              "  %4: View<u8> = borrow read v\n"
-              "  %5: usize = const 0\n"
-              "  %6: Option<u8> = call View.get(%4, %5)\n"
-              "  %7: Buffer<Buffer<u8>> = borrow edit b\n"
-              "  begin %8\n"
-              "  %8: Buffer<u8> = move item\n"
-              "  %9: Result<void, AllocError> = call Buffer.try_push(%7, take %8)\n"
-              "  end-scope %8\n"
-              "  jump c2\n"
-              "c1:\n"
-              "  return\n"
-              "c2:\n"
-              "  end-scope item\n"
-              "  jump c1\n");
+    EXPECT_EQ(printed(made, "f"), "fn main.f\n"
+                                  "  param a: [u8; 2]\n"
+                                  "  param v: View<u8>\n"
+                                  "  param edit b: Vec<Vec<u8>>\n"
+                                  "  param take item: Vec<u8>\n"
+                                  "b0:\n"
+                                  "  begin item\n"
+                                  "  %1: [u8; 2] = borrow read a\n"
+                                  "  %2: usize = const 0\n"
+                                  "  %3: Option<u8> = call [T; n].get(%1, %2)\n"
+                                  "  %4: View<u8> = borrow read v\n"
+                                  "  %5: usize = const 0\n"
+                                  "  %6: Option<u8> = call View.get(%4, %5)\n"
+                                  "  %7: Vec<Vec<u8>> = borrow edit b\n"
+                                  "  begin %8\n"
+                                  "  %8: Vec<u8> = move item\n"
+                                  "  %9: Result<void, AllocError> = call Vec.push(%7, take %8)\n"
+                                  "  end-scope %8\n"
+                                  "  jump c2\n"
+                                  "c1:\n"
+                                  "  return\n"
+                                  "c2:\n"
+                                  "  end-scope item\n"
+                                  "  jump c1\n");
 }
 
 TEST(FlowLower, TestsAndFieldDefaultsHaveGraphs) {

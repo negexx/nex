@@ -9,7 +9,7 @@ A `struct` or `enum` declaration creates a distinct nominal type. Two identical 
 
 A `match` looks at an enum value and picks one arm. It must cover every case.
 
-The layout of a type in memory is not specified beyond that the native representation must never be treated as a portable wire layout. `@repr(C)` is the Prototype attribute for a C layout, and `nex build` does not support a C export yet.
+The layout of a type in memory is not specified beyond that the native representation must never be treated as a portable wire layout. `@repr(C)` is the Prototype attribute for a C layout, and `nex build` does not support it in a C export yet.
 
 ## Fundamental types
 
@@ -31,11 +31,11 @@ The layout of a type in memory is not specified beyond that the native represent
 
 ## struct declaration {status=checks group="Structs"}
 ```sig
-[pub] struct Name [<T, ...>] [: Interface] { field: Type [= default], ... methods }
+[pub] struct Name [<T, ...>] [: A + B] { field: Type [= default], ... methods }
 ```
 Declares a nominal type with named fields and optional methods.
 
-Fields are separated by commas or line breaks, and one trailing separator is allowed. Fields, and the methods of the type and of every `impl` for it, share one namespace. A field and a method cannot share a name. A field is private to its file unless `pub`. A field cannot hold a view (`NX0208`). A struct cannot contain itself by value, directly or through arrays, `Option`, `Result`, other structs or enums. Through a `Buffer<T>` or a view it may.
+Fields are separated by commas or line breaks, and one trailing separator is allowed. Fields, and the methods of the type and of every `impl` for it, share one namespace. A field and a method cannot share a name. A field is private to its file unless `pub`. A field cannot hold a view (`NX0208`). A struct cannot contain itself by value, directly or through arrays, `Option`, `Result`, other structs or enums. Through a `Vec<T>` or a view it may.
 
 ### Errors
 - `NX0303`: a duplicate member.
@@ -47,7 +47,7 @@ Fields are separated by commas or line breaks, and one trailing separator is all
 struct UserId { value: u64 }
 
 struct Node {
-    children: Buffer<Node>,
+    children: Vec<Node>,
     id: UserId,
 }
 ```
@@ -165,7 +165,7 @@ fn move_x(p: Point) {
 ```
 A function inside a struct body, with a receiver chosen by the modifier.
 
-See [access modes](access-modes.html#method-receivers). `Type.name(...)` calls a `static fn`, `value.name(...)` calls the others. Functions are not overloaded. Enums have no methods in the body, and an `impl` block gives them one.
+See [access modes](access-modes.html#method-receivers). `Type.name(...)` calls a `static fn`, `value.name(...)` calls the others. Functions are not overloaded. An enum body takes methods after its cases, with the same rules.
 
 ### Example
 ```nex check
@@ -201,14 +201,14 @@ fn f(c: Counter) -> Counter {
 
 ## enum declaration {status=checks group="Enums"}
 ```sig
-[pub] enum Name [<T, ...>] [: Interface] { case, case(T1, T2), ... }
+[pub] enum Name [<T, ...>] [: A + B] { case, case(T1, T2), case(from T), ... methods }
 ```
 Declares a type whose value is exactly one of its cases.
 
 A case lists its payload types in parentheses. There is no discriminant syntax, and no explicit numbering. Cases are as visible as the enum. Two cases cannot share a name, and an enum cannot contain itself by value or hold a view. A payload-free enum is `Copy` and can be printed. An enum with a payload is not `Copy`.
 
 ### Errors
-- `NX0303`: a duplicate case.
+- `NX0303`: a duplicate case, or a method with the name of a case.
 - `NX0208`: a payload holds a view.
 - `NX0102`: `a = 1` or a missing separator.
 
@@ -220,6 +220,24 @@ enum Lookup {
     found(UserId),
     missing,
     unavailable,
+}
+```
+
+An enum body may declare methods after its cases, and a local enum states its interfaces in the declaration.
+
+```nex check
+interface Sized { fn size() -> u8 }
+
+enum Shape: Sized {
+    dot,
+    line(u8),
+
+    fn size() -> u8 {
+        return match self {
+            .dot => 1,
+            .line(n) => n,
+        }
+    }
 }
 ```
 

@@ -38,9 +38,12 @@ using names::SymbolKind;
 // payload is reported there, and not again where it is named.
 struct ViewFacts {
     bool view{};       // contains a view (reference, Views stored in structs)
-    bool misplaced{};  // has a view in an array, a Buffer or the error of a Result, at any depth
+    bool misplaced{};  // has a view in an array, a Vec or the error of a Result, at any depth
     bool refused{};    // has a type argument that is NX0602
     bool reported{};   // has a struct or an enum with a view in it, at any depth
+    // Holds an owner: a Vec, a String or an Allocator, or a struct, an enum, an array, an Option
+    // or a Result with one of them in it (ADR 0050, row 9). A File is none.
+    bool owner{};
     // All of the above has been found: the entry of a type in the memo. A flag, and not an
     // optional around the struct, as tidy cannot follow the checks of an optional in a vector.
     bool found{};
@@ -108,6 +111,9 @@ private:
     void find_facts(TypeRef type);
     // The facts of a type from those of its type arguments, which are found.
     [[nodiscard]] ViewFacts facts_from_parts(TypeRef type);
+    // Whether a struct or an enum holds an owner, in a member or in an argument that it holds by
+    // value. The facts of the arguments are found.
+    [[nodiscard]] bool nominal_owner(TypeRef type, names::SymbolId declaration) const;
 
     // Whether something was reported in the span before these rules looked.
     [[nodiscard]] bool is_reported(ModuleId module, Span at) const;
@@ -124,6 +130,7 @@ private:
     [[nodiscard]] std::optional<SymbolId> symbol_of(ModuleId module, FnId fn) const;
     void check_struct(ModuleId module, StructId id);
     void check_enum(ModuleId module, EnumId id);
+    void check_method(ModuleId module, const MethodDecl& method, std::optional<TypeRef> self);
     void check_impl(ModuleId module, ImplId id);
     void check_signature(ModuleId module, const Header& header);
     // What the view, or the Option or Result of one, is; nullopt for any other type.
@@ -135,7 +142,20 @@ private:
     // right but for them. Records the origin, where there is one.
     void report_several_origins(ModuleId module, const Header& header, TypeId result,
                                 const std::vector<Origin>& origins);
+    void record_static(SymbolId symbol);
     void check_origin(ModuleId module, const Header& header, TypeId result);
+    // Where the result holds no view.
+    void check_unviewed_origin(ModuleId module, const Header& header, TypeId result,
+                               const ViewFacts& held);
+    // The rules of a result that holds an owner and no view (ADR 0050, rows 6 to 8). They record
+    // nothing: what `from` says there is not read by callers.
+    void check_owner_origin(ModuleId module, const Header& header, TypeId result);
+    // Whether `from` may describe an owner: `self`, or a parameter that is or holds an allocator,
+    // an owner or a type parameter.
+    [[nodiscard]] bool may_provide(ModuleId module, const Header& header, const FromClause& from);
+    // Without `from`, two or more `Allocator` parameters leave it open which one the result is
+    // from.
+    void check_one_allocator(ModuleId module, const Header& header, TypeId result);
     // What `from` may name: what is not taken and may lend, so also what holds a type parameter by
     // value.
     [[nodiscard]] Lenders nameable(ModuleId module, const Header& header);
@@ -203,13 +223,15 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type) {
     const TypeData& data = types.get(type);
     const std::size_t arity = types.arity(type);
     ViewFacts whole{.found = true};
-    bool view = false;  // in one of the parts
+    bool view = false;   // in one of the parts
+    bool owner = false;  // likewise
     for (std::size_t at = 0; at < arity; ++at) {
         const ViewFacts& held = facts_[types.argument(type, at).index];
         whole.misplaced = whole.misplaced || held.misplaced;
         whole.refused = whole.refused || held.refused;
         whole.reported = whole.reported || held.reported;
         view = view || held.view;
+        owner = owner || held.owner;
     }
     switch (data.kind) {
         case TypeKind::view:
@@ -217,14 +239,20 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type) {
         case TypeKind::str:
             whole.view = true;
             break;
+        case TypeKind::string:
+        case TypeKind::allocator:
+            whole.owner = true;
+            break;
         case TypeKind::array:
-        case TypeKind::buffer:
+        case TypeKind::vec:
             whole.view = view;
+            whole.owner = owner || data.kind == TypeKind::vec;
             whole.misplaced = whole.misplaced || view;
             break;
         case TypeKind::option:
         case TypeKind::result:
             whole.view = view;
+            whole.owner = owner;
             whole.misplaced =
                 whole.misplaced || (data.kind == TypeKind::result &&
                                     facts_[types.argument(type, arity - 1).index].view);
@@ -235,12 +263,28 @@ ViewFacts ViewRules::facts_from_parts(TypeRef type) {
                 whole.refused = whole.refused || view_bearing(context, data.arguments);
                 whole.reported =
                     whole.reported || context.declared.view_holders.contains(*data.symbol);
+                whole.owner = nominal_owner(type, *data.symbol);
             }
             break;
         default:
             break;
     }
     return whole;
+}
+
+bool ViewRules::nominal_owner(TypeRef type, names::SymbolId declaration) const {
+    const Context& context = context_;
+    const TypeTable& types = context.result.types;
+    if (context.declared.owner_holders && context.declared.owner_holders->contains(declaration)) {
+        return true;
+    }
+    for (std::size_t at = 0; at < types.arity(type); ++at) {
+        if (context.result.storage.parameters.contains(std::pair{declaration, at}) &&
+            facts_[types.argument(type, at).index].owner) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // ----- Written types -----
@@ -313,7 +357,7 @@ void ViewRules::report_misplaced(ModuleId module, TypeId type, Placement placeme
         }
         const TypeKind kind = types.get(*typed).kind;
         const bool is_result = kind == TypeKind::result;
-        if (!is_result && kind != TypeKind::array && kind != TypeKind::buffer) {
+        if (!is_result && kind != TypeKind::array && kind != TypeKind::vec) {
             continue;
         }
         const TypeRef held = types.argument(*typed, is_result ? 1 : 0);
@@ -322,7 +366,7 @@ void ViewRules::report_misplaced(ModuleId module, TypeId type, Placement placeme
             report(context, module, kHeldView, span_of(module, part),
                    std::format("`{}` holds a view, which {} cannot", spell(held),
                                is_result ? "the error type of a `Result`"
-                                         : "an element of an array or a `Buffer`"),
+                                         : "an element of an array or a `Vec`"),
                    placement);
         }
     }
@@ -378,10 +422,7 @@ void ViewRules::check_struct(ModuleId module, StructId id) {
         const MemberData& data = syntax.member(member).data;
         if (const auto* method = std::get_if<MethodDecl>(&data)) {
             if (self) {
-                check_signature(module, Header{.symbol = symbol_of(module, method->fn),
-                                               .signature = &syntax.fn(method->fn).signature,
-                                               .receiver = method->receiver,
-                                               .self = self});
+                check_method(module, *method, self);
             }
             continue;
         }
@@ -405,6 +446,14 @@ void ViewRules::check_struct(ModuleId module, StructId id) {
     }
 }
 
+void ViewRules::check_method(ModuleId module, const MethodDecl& method,
+                             std::optional<TypeRef> self) {
+    check_signature(module, Header{.symbol = symbol_of(module, method.fn),
+                                   .signature = &tree(context_, module).fn(method.fn).signature,
+                                   .receiver = method.receiver,
+                                   .self = self});
+}
+
 void ViewRules::check_enum(ModuleId module, EnumId id) {
     const SyntaxTree& syntax = tree(context_, module);
     for (const EnumCase enum_case : syntax.list(syntax.enum_decl(id).cases)) {
@@ -418,6 +467,16 @@ void ViewRules::check_enum(ModuleId module, EnumId id) {
             }
         }
     }
+    const std::optional<SymbolId> symbol =
+        context_.get().queries.declared(module, SymbolKind::enum_type, id);
+    const std::optional<TypeRef> self =
+        symbol ? context_.get().declared.symbols[symbol->index] : std::nullopt;
+    for (const MemberId member : syntax.list(syntax.enum_decl(id).methods)) {
+        const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data);
+        if (method != nullptr && self) {
+            check_method(module, *method, self);
+        }
+    }
 }
 
 void ViewRules::check_impl(ModuleId module, ImplId id) {
@@ -429,10 +488,7 @@ void ViewRules::check_impl(ModuleId module, ImplId id) {
     const std::optional<TypeRef> self = known_type(module, declaration.type);
     for (const MemberId member : syntax.list(declaration.methods)) {
         if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-            check_signature(module, Header{.symbol = symbol_of(module, method->fn),
-                                           .signature = &syntax.fn(method->fn).signature,
-                                           .receiver = method->receiver,
-                                           .self = self});
+            check_method(module, *method, self);
         }
     }
 }
@@ -635,6 +691,28 @@ void ViewRules::report_several_origins(ModuleId module, const Header& header, Ty
                               choices));
 }
 
+void ViewRules::record_static(SymbolId symbol) {
+    std::vector<bool>& said = context_.get().result.static_results;
+    if (symbol.index >= said.size()) {
+        said.resize(symbol.index + std::size_t{1});
+    }
+    said[symbol.index] = true;
+}
+
+void ViewRules::check_unviewed_origin(ModuleId module, const Header& header, TypeId result,
+                                      const ViewFacts& held) {
+    // The view of a struct or an enum is what is wrong, and is reported there.
+    if (held.reported) {
+        return;
+    }
+    if (held.owner) {
+        check_owner_origin(module, header, result);
+    } else if (header.signature->from) {
+        report_origin(module, header, result,
+                      "`from` names an origin, but the result holds no view and no owner");
+    }
+}
+
 void ViewRules::check_origin(ModuleId module, const Header& header, TypeId result) {
     const std::optional<TypeRef> type = known_type(module, result);
     const std::optional<FromClause>& from = header.signature->from;
@@ -643,14 +721,21 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
     }
     const ViewFacts held = facts(*type);
     if (!held.view) {
-        // The view of a struct or an enum is what is wrong, and is reported there.
-        if (from && !held.reported) {
-            report_origin(module, header, result,
-                          "`from` names an origin, but the result holds no view");
-        }
+        check_unviewed_origin(module, header, result, held);
         return;
     }
     std::optional<Origin> origin;
+    const std::optional<PassedView> returned = passed_view(*type);
+    if (from && from->static_data) {
+        if (returned && returned->mut) {
+            report_origin(module, header, result,
+                          "a `ViewMut` result needs an `edit` origin, and static data is never "
+                          "edited");
+        } else if (header.symbol) {
+            record_static(*header.symbol);
+        }
+        return;
+    }
     if (from) {
         origin = written_origin(module, header, result, *from);
         if (!origin) {
@@ -666,7 +751,6 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
             origin = origins.front();
         }
     }
-    const std::optional<PassedView> returned = passed_view(*type);
     if (returned && returned->mut) {
         if (std::optional<std::string> wrong = view_mut_error(module, header, origin)) {
             report_origin(module, header, result, *std::move(wrong));
@@ -675,6 +759,49 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
     }
     if (origin && header.symbol) {
         context_.get().result.origins.insert_or_assign(*header.symbol, *origin);
+    }
+    if (!from && held.owner) {
+        check_one_allocator(module, header, result);
+    }
+}
+
+void ViewRules::check_owner_origin(ModuleId module, const Header& header, TypeId result) {
+    const std::optional<FromClause>& from = header.signature->from;
+    if (!from) {
+        check_one_allocator(module, header, result);
+    } else if (!from->static_data && !may_provide(module, header, *from)) {
+        report_origin(module, header, result,
+                      std::format("`{}` cannot be an origin of an owner: `from` names `static`, "
+                                  "`self` or a parameter that is or holds an `Allocator`, an owner "
+                                  "or a type parameter",
+                                  spelling(context_, tree(context_, module).span(from->name))));
+    }
+}
+
+bool ViewRules::may_provide(ModuleId module, const Header& header, const FromClause& from) {
+    if (from.self) {
+        return header.receiver && *header.receiver != Receiver::static_fn;
+    }
+    const SyntaxTree& syntax = tree(context_, module);
+    const std::string_view name = spelling(context_, syntax.span(from.name));
+    return std::ranges::any_of(syntax.list(header.signature->params), [&](const Param& param) {
+        const std::optional<TypeRef> type = known_type(module, param.type);
+        return type && spelling(context_, param.name) == name &&
+               (facts(*type).owner || storage_.holds_parameter(*type));
+    });
+}
+
+void ViewRules::check_one_allocator(ModuleId module, const Header& header, TypeId result) {
+    const TypeTable& types = context_.get().result.types;
+    std::size_t allocators = 0;
+    for (const Param param : tree(context_, module).list(header.signature->params)) {
+        const std::optional<TypeRef> type = known_type(module, param.type);
+        allocators += type && types.get(*type).kind == TypeKind::allocator ? 1U : 0U;
+    }
+    if (allocators >= 2) {
+        report_origin(module, header, result,
+                      "the result holds an owner, and there are two or more `Allocator` "
+                      "parameters: say with `from` which one it is from");
     }
 }
 

@@ -22,7 +22,7 @@ pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
     return body[..count]
 }
 
-fn inspect(edit packet: Buffer<u8>) -> usize throws(DecodeError) {
+fn inspect(edit packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?
     packet.clear()
     return bytes.len

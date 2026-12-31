@@ -2,7 +2,9 @@
 
 **Accepted** by the owner on 22 December 2026 · written 19 December 2026 · Slice 5, type checking. The acceptance includes the spec's rules R14 and R15.
 
-This record fixes the decisions that slice 5 took inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-18-slice-5-types.md) and [plan](https://github.com/negexx/nex/blob/765a180/docs/plans/2026-12-18-slice-5-types.md), and the rulings made while building it. It describes the code of the slice. `nex check` now checks syntax, names, types, result handling and required constants. There is no generic constraint checker, no ownership checker and no code generation, and nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
+Amended by [ADR 0021](0021-feature-audit-rulings.md), rulings 4 and 7. Not implemented.
+
+This record fixes the decisions that slice 5 took inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-18-slice-5-types.md) and [plan](https://github.com/negexx/nex/blob/765a180/docs/plans/2026-12-18-slice-5-types.md), and the rulings made while building it. It describes the code of the slice. `nex check` now checks syntax, names, types, result handling and required constants. At that time there was no generic constraint checker, no ownership checker and no code generation. Nothing here is a benchmark. Where this record and the spec differ, the spec is the approved text.
 
 ## Context
 
@@ -81,7 +83,7 @@ These are cases that the spec and the reference left open. The [reference](../re
 
 ## Consequences
 
-Slice 7 reads types and targets from the tables and needs no lookup of its own. Name resolution changed for the rulings proposed for [ADR 0011](0011-names-and-modules.md): generic parameters are searched before the module namespace in expressions, `FnInfo::self_generic` is gone, and the built-in table has parameter types. That record stays proposed.
+Slice 7 reads types and targets from the tables and needs no lookup of its own. Name resolution changed for the rulings proposed for [ADR 0011](0011-names-and-modules.md): generic parameters are searched before the module namespace in expressions, `FnInfo::self_generic` is gone, and the built-in table has parameter types. That record was accepted on 29 December 2026.
 
 Known gaps of this version:
 

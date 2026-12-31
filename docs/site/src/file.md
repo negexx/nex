@@ -25,9 +25,9 @@ Bindings are cleaned up in the reverse of their initialization order, also on `r
 
 ## IoError
 
-`IoError` is the single error type of these operations. In the reference's stub declarations it is a payload-free enum, so it is `Copy` and holds no borrowed data. The reference names no case, and code matches it with `_`. Whether it will keep the platform's error code is open. To convert it into your own error, use `catch` with a block that throws.
+`IoError` is the single error type of these operations. In the reference's stub declarations it is a payload-free enum, so it is `Copy` and holds no borrowed data. The reference names no case, and code matches it with `_`. Whether it will keep the platform's error code is open. To convert it into your own error, give your enum a `from` case that holds it, or use `catch` with a block that throws.
 
-`?` needs identical error types. A function that declares `throws(DecodeError)` cannot use `?` on an `IoError` (NX0502).
+`?` needs identical error types or a `from` case. A function that declares `throws(DecodeError)` cannot use `?` on an `IoError` (NX0502) unless `DecodeError` has a case such as `io(from IoError)`.
 
 ## Rules for reading and writing
 

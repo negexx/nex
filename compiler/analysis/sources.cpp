@@ -1,6 +1,7 @@
 // Where the type of an expression can come from: one post-order pass over its parts, and over the
 // initializers of the unannotated constants that it names, memoized for the whole package.
 #include "analysis/analysis.hpp"
+#include "analysis/block_endings.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/integer.hpp"
@@ -443,8 +444,16 @@ void Walker::match_shape(Shape& shape, ExprRef at, const Match& match) {
             shape.waits = match.scrutinee;
         }
     }
-    for (const Arm arm : tree(context, at.module).list(match.arms)) {
-        shape.parts.push_back(ExprRef{.module = at.module, .expr = arm.body});
+    // A block gives no type where another arm gives one, and whether it leaves is not known yet.
+    const SyntaxTree& syntax_tree = tree(context, at.module);
+    const auto is_block = [&syntax_tree](Arm arm) {
+        return is_blocks_alone(syntax_tree, arm.body);
+    };
+    const bool blocks_alone = std::ranges::all_of(syntax_tree.list(match.arms), is_block);
+    for (const Arm arm : syntax_tree.list(match.arms)) {
+        if (blocks_alone || !is_block(arm)) {
+            shape.parts.push_back(ExprRef{.module = at.module, .expr = arm.body});
+        }
     }
     shape.passes_array = true;
 }
@@ -476,7 +485,7 @@ void Walker::call_shape(Shape& shape, names::ModuleId module, const Call& call) 
     } else if (const auto function = id ? id : called_function(module, callee, shape)) {
         // A call of a generic function or method, or of a case of a generic enum.
         const bool owner_fixed = path != nullptr && given_by_alias(context, module, *path);
-        if (const auto signature = generic_signature(*function, owner_fixed)) {
+        if (const auto signature = generic_signatures_.of(*function, owner_fixed)) {
             generic_shape(shape, signature->get(), module, syntax_tree.list(call.args));
         }
     }
@@ -499,7 +508,8 @@ void Walker::literal_shape(Shape& shape, names::ModuleId module, const StructLit
             values.push_back(fields[static_cast<std::ptrdiff_t>(at)].value);
         }
     }
-    generic_shape(shape, constructor(*structure, given).signature, module, values);
+    generic_shape(shape, generic_signatures_.constructor(*structure, given).signature, module,
+                  values);
 }
 
 std::optional<names::SymbolId> Walker::inferred_struct(names::ModuleId module,
@@ -508,7 +518,7 @@ std::optional<names::SymbolId> Walker::inferred_struct(names::ModuleId module,
     const std::optional<names::SymbolId> named =
         resolved_in(context, module, tree(context, module).list(literal.path.segments).back());
     if (!named || names::symbol(context.resolution, *named).kind != SymbolKind::struct_type ||
-        !nominal_signature(*named)) {
+        !generic_signatures_.of_nominal(*named)) {
         return std::nullopt;
     }
     return named;
@@ -526,7 +536,7 @@ void Walker::path_shape(Shape& shape, names::ModuleId module, const PathExpr& pa
         shape.base = given_by_alias(context, module, path) ? Source::itself : Source::context;
     } else if (named.kind == SymbolKind::enum_case && named.module) {
         // A case of a generic enum that holds nothing has its type arguments from the context.
-        if (!given_by_alias(context, module, path) && generic_signature(*id)) {
+        if (!given_by_alias(context, module, path) && generic_signatures_.of(*id)) {
             shape.base = Source::context;
         }
     } else if (const std::optional<ExprRef> init = unannotated_initializer(named)) {

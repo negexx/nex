@@ -195,8 +195,8 @@ void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId i
     const StructDecl& declaration = syntax.struct_decl(id);
     const TypeScope scope =
         declare_generics(context, module, declaration.generics, type, id, TypeScope{});
-    if (declaration.conformance) {
-        static_cast<void>(resolve_constraint(context, module, *declaration.conformance, scope));
+    for (const Path& conformance : syntax.list(declaration.conformances)) {
+        static_cast<void>(resolve_constraint(context, module, conformance, scope));
     }
     for (const MemberId member : syntax.list(declaration.members)) {
         const MemberNode& node = syntax.member(member);
@@ -218,8 +218,8 @@ void resolve_enum(Context& context, ModuleId module, SymbolId type, EnumId id) {
     const EnumDecl& declaration = syntax.enum_decl(id);
     const TypeScope scope =
         declare_generics(context, module, declaration.generics, type, id, TypeScope{});
-    if (declaration.conformance) {
-        static_cast<void>(resolve_constraint(context, module, *declaration.conformance, scope));
+    for (const Path& conformance : syntax.list(declaration.conformances)) {
+        static_cast<void>(resolve_constraint(context, module, conformance, scope));
     }
     std::uint32_t index = 0;
     for (const EnumCase enum_case : syntax.list(declaration.cases)) {
@@ -227,6 +227,15 @@ void resolve_enum(Context& context, ModuleId module, SymbolId type, EnumId id) {
             for (const TypeId payload : syntax.list(enum_case.payload)) {
                 resolve_written(context, module, payload, scope, Placement::signature);
             }
+        }
+    }
+    for (const MemberId member : syntax.list(declaration.methods)) {
+        const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data);
+        if (method == nullptr) {
+            continue;
+        }
+        if (const auto own = live_member(context, type, module, SymbolKind::method, member)) {
+            resolve_method(context, module, member, *method, function_info(*own, scope, type));
         }
     }
 }

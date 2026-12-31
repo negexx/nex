@@ -55,9 +55,14 @@ nex_add_unit_test(ir_print_test ir_print_test.cpp)
 target_link_libraries(ir_print_test PRIVATE nex_ir)
 nex_add_unit_test(ir_verify_test ir_verify_test.cpp)
 target_link_libraries(ir_verify_test PRIVATE nex_ir)
+# The C header of the exports of a module.
+nex_add_unit_test(c_header_test c_header_test.cpp)
+target_link_libraries(c_header_test PRIVATE nex_ir)
 nex_add_unit_test(ir_layout_test ir_layout_test.cpp)
 target_link_libraries(ir_layout_test PRIVATE nex_ir)
 # The test interpreter (tests/ir/). A run that did not stop would run past the timeout.
+nex_add_unit_test(vec_growth_test vec_growth_test.cpp)
+target_include_directories(vec_growth_test PRIVATE "${PROJECT_SOURCE_DIR}")
 add_executable(ir_eval_test ir_eval_test.cpp)
 target_link_libraries(ir_eval_test PRIVATE nex_ir_eval nex_options GTest::gtest_main)
 gtest_discover_tests(ir_eval_test PROPERTIES TIMEOUT 60)
@@ -83,6 +88,16 @@ add_executable(lower_entry_test lower_entry_test.cpp)
 target_link_libraries(lower_entry_test PRIVATE nex_lower nex_ir_eval nex_options
     GTest::gtest_main)
 gtest_discover_tests(lower_entry_test PROPERTIES TIMEOUT 60)
+# The @export(C) functions of a build: what is recorded for C, and each rejection.
+add_executable(lower_exports_test lower_exports_test.cpp)
+target_link_libraries(lower_exports_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(lower_exports_test PROPERTIES TIMEOUT 60)
+# The methods of an enum body, from names to the lowering (ADR 0039).
+add_executable(enum_methods_test enum_methods_test.cpp)
+target_link_libraries(enum_methods_test PRIVATE nex_lower nex_ir_eval nex_options
+    GTest::gtest_main)
+gtest_discover_tests(enum_methods_test PROPERTIES TIMEOUT 60)
 # The corpus in the IR. It links nex_cli for the package loader.
 add_executable(lower_corpus_test lower_corpus_test.cpp)
 target_link_libraries(lower_corpus_test PRIVATE nex_lower nex_ir_eval nex_cli
@@ -157,12 +172,16 @@ nex_add_analysis_test(analysis_generics_test analysis_generics_test.cpp)
 nex_add_analysis_test(analysis_generic_types_test analysis_generic_types_test.cpp)
 # Declared conformances (slice 6, task 10).
 nex_add_analysis_test(analysis_conformance_test analysis_conformance_test.cpp)
+# Public signatures, impl edges and the checked interface (ADR 0041).
+nex_add_analysis_test(analysis_boundary_test analysis_boundary_test.cpp)
 # Constraint names, the signatures of interfaces and NX0604 (slice 6, task 9).
 nex_add_analysis_test(analysis_constraints_test analysis_constraints_test.cpp)
 # What a generic body may do with a type parameter (slice 6, task 12).
 nex_add_analysis_test(analysis_generic_bodies_test analysis_generic_bodies_test.cpp)
 # A Result as a type argument, through the conditions of the parameters (slice 6, task 13).
 nex_add_analysis_test(analysis_generic_results_test analysis_generic_results_test.cpp)
+# The numbers of types and lists and the order of instances (slice 6 refactor, step 2).
+nex_add_analysis_test(analysis_generics_order_test analysis_generics_order_test.cpp)
 # The instances that a package reaches and their listing (slice 6, task 14).
 nex_add_analysis_test(analysis_instances_test analysis_instances_test.cpp)
 # Arrays, views and indexing (slice 5, task 8).

@@ -430,6 +430,68 @@ TEST(PersistentArrays, APairOfArraysIsMergedOnce) {
     EXPECT_EQ(arrays.at(merged.array, kLength - 1), kLength + 1);
 }
 
+// The longest array that a size of 32 bits counts, which has the longest paths.
+constexpr std::uint32_t kLongest = 0xFFFF'FFFF;
+
+// Zeros but for 1 and so on at places spread over the longest array, the last among them: more
+// than kFanout of them, so that a restriction walks the nodes.
+[[nodiscard]] ArrayRef spread(PersistentArrays& arrays) {
+    ArrayRef made = arrays.filled(kLongest, 0);
+    for (std::uint32_t at = 0; at < 32; ++at) {
+        made = arrays.set(made, std::size_t{at} * 134'217'727U, at + 1);
+    }
+    return arrays.set(made, kLongest - 1, 33);
+}
+
+// Every operation that goes down the arrays reaches the leaves of the longest one.
+TEST(PersistentArrays, TheLongestArrayIsWalkedToItsLeaves) {
+    PersistentArrays arrays;
+    const ArrayRef made = spread(arrays);
+    ASSERT_EQ(arrays.node(made).size, kLongest);
+    ASSERT_EQ(arrays.node(made).nonzero, 33U);
+    EXPECT_EQ(arrays.at(made, kLongest - 1), 33U);
+
+    const ArrayRef shorter = arrays.resized(made, kLongest - 1);
+    EXPECT_EQ(arrays.node(shorter).size, kLongest - 1);
+    EXPECT_EQ(arrays.node(shorter).nonzero, 32U);
+    EXPECT_EQ(arrays.at(shorter, std::size_t{31} * 134'217'727U), 32U);
+    EXPECT_EQ(arrays.set(arrays.resized(shorter, kLongest), kLongest - 1, 33), made);
+}
+
+TEST(PersistentArrays, TheLongestArraysAreCombinedToTheirLeaves) {
+    PersistentArrays arrays;
+    const ArrayRef made = spread(arrays);
+    const ArrayRef mask = arrays.set(made, 0, 0);
+    EXPECT_EQ(arrays.restrict(made, mask), mask);
+
+    const auto combine = [](std::uint32_t first, std::uint32_t second) {
+        return Combined{.element = first + second, .fits = true};
+    };
+    MergeMemo memo;
+    const ArrayRef doubled = arrays.merge(made, made, memo, combine).array;
+    EXPECT_EQ(arrays.at(doubled, kLongest - 1), 66U);
+    const std::array<ArrayRef, 2> twice{made, made};
+    EXPECT_EQ(arrays.merge(
+                  twice, [](std::uint32_t first, std::uint32_t second) { return first + second; }),
+              doubled);
+}
+
+// As many arrays as one merge takes, all of which hold an element at one place.
+TEST(PersistentArrays, AMergeTakesAsManyArraysAsANodeHasItems) {
+    PersistentArrays arrays;
+    std::array<ArrayRef, nex::analysis::kFanout> parts{};
+    for (std::uint32_t at = 0; at < parts.size(); ++at) {
+        parts.at(at) = arrays.set(only(arrays, 512, std::size_t{at} * 32, at + 1), 511, 1);
+    }
+    const ArrayRef merged = arrays.merge(
+        parts, [](std::uint32_t first, std::uint32_t second) { return first + second; });
+    EXPECT_EQ(arrays.node(merged).nonzero, 17U);
+    for (std::uint32_t at = 0; at < parts.size(); ++at) {
+        EXPECT_EQ(arrays.at(merged, std::size_t{at} * 32), at + 1);
+    }
+    EXPECT_EQ(arrays.at(merged, 511), 16U);
+}
+
 // A structure type with these arguments.
 [[nodiscard]] TypeRef instance(TypeTable& types, const std::vector<TypeRef>& arguments) {
     return types.intern(TypeData{.kind = TypeKind::structure,

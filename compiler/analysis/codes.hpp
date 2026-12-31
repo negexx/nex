@@ -30,6 +30,9 @@ inline constexpr DiagnosticCode kMoveOfBorrowed = DiagnosticCode::code<211>();
 inline constexpr DiagnosticCode kUnresolvedName = DiagnosticCode::code<301>();
 inline constexpr DiagnosticCode kPrivateName = DiagnosticCode::code<302>();
 inline constexpr DiagnosticCode kDuplicateName = DiagnosticCode::code<303>();
+// A public signature names a type that its callers cannot name (ADR 0041). A code of the names
+// group, which needs the types.
+inline constexpr DiagnosticCode kUnnameableType = DiagnosticCode::code<307>();
 inline constexpr DiagnosticCode kTypeMismatch = DiagnosticCode::code<401>();
 inline constexpr DiagnosticCode kNonExhaustive = DiagnosticCode::code<402>();
 inline constexpr DiagnosticCode kBadConversion = DiagnosticCode::code<403>();
@@ -43,6 +46,8 @@ inline constexpr DiagnosticCode kUnhandledResult = DiagnosticCode::code<501>();
 inline constexpr DiagnosticCode kBadPropagate = DiagnosticCode::code<502>();
 inline constexpr DiagnosticCode kBadThrow = DiagnosticCode::code<503>();
 inline constexpr DiagnosticCode kBadReturn = DiagnosticCode::code<504>();
+// A `from` case that shares its type, or whose type has a type parameter (ADR 0044).
+inline constexpr DiagnosticCode kBadFrom = DiagnosticCode::code<505>();
 // Generics and constraints (slice 6): a type argument that misses a constraint, one that holds a
 // view, a method that a declared conformance lacks or has with another signature, and a
 // conformance to Copy or Ordered.

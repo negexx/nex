@@ -316,7 +316,7 @@ TEST(AnalysisConstraints, WhatHoldsAViewIsFoundThroughDeclarations) {
     // whatever the struct is an argument of (ADR 0022).
     const std::string declarations{"struct Box<T> { v: T }\n"
                                    "struct Holder { v: View<u8> }\n"
-                                   "struct Deep { h: Buffer<Holder> }\n"
+                                   "struct Deep { h: Vec<Holder> }\n"
                                    "struct Slice<T> { v: View<T> }\n"
                                    "enum Pick { a(Holder), b }\n"};
     EXPECT_EQ(type_errors(declarations + "fn a(x: Box<Holder>) {}\n"
@@ -424,7 +424,7 @@ TEST(AnalysisConstraints, EveryPlaceThatWritesAWrongTypeSaysIt) {
                                      {"NX0601", "main", 4},
                                      {"NX0601", "main", 5}}));
     // Inside another type, and as an argument of a generic that is not constrained.
-    EXPECT_EQ(type_errors(box + "fn f(x: Option<Box<f64>>, y: Buffer<Box<u8>>) {}\n"),
+    EXPECT_EQ(type_errors(box + "fn f(x: Option<Box<f64>>, y: Vec<Box<u8>>) {}\n"),
               (std::vector<Reported>{{"NX0601", "main", 2}}));
 }
 

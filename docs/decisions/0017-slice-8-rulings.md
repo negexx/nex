@@ -2,6 +2,8 @@
 
 **Accepted** by the owner on 22 December 2026 · Slice 8, ownership and borrow checking. Extends [ADR 0009](0009-ownership-rulings.md).
 
+Amended by [ADR 0021](0021-feature-audit-rulings.md), rulings 12, 13, 19 and 21. Not implemented.
+
 ## Context
 
 The [open points of ADR 0015](0015-control-flow-form.md#open-points) and a review of 21 December 2026 ([memory safety plan](../plans/memory-safety.md#slice-8)) left cases that the reference does not decide. The answers follow that plan and the ownership notes of branch `codex/ownership-and-resources` (commit `e23817e`).
@@ -34,7 +36,7 @@ Whole-owner conflicts stay: no field-precise borrowing.
 
 Slice 8 is delivered in three pull requests: moves and use after move, then loans and conflicts in one function, then returned origins across modules. `nex check` checks ownership only in part until the third merges. [ADR 0019](0019-loan-rulings.md) splits the second into two, so there are four.
 
-[ADR 0022](0022-view-cuts.md) (proposed) supersedes the rows above on views of named constant arrays (and the second half of the row on constant values), on view field defaults, on `take` parameters of a view type and on assigning a view field of a holder.
+[ADR 0022](0022-view-cuts.md) supersedes the rows above on views of named constant arrays (and the second half of the row on constant values), on view field defaults, on `take` parameters of a view type and on assigning a view field of a holder.
 
 ## Clarifications
 

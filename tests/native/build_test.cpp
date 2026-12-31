@@ -1,5 +1,6 @@
 // nex build as a user runs it: the nex binary in a process of its own, with the real lld-link and
 // nex_rt, and the programs and libraries that come out.
+#include "ir/c_header.hpp"
 #include "nex/process.hpp"
 #include "repo_root.hpp"
 #include "temp_directory.hpp"
@@ -18,6 +19,7 @@
 #include <iterator>
 #include <map>
 #include <optional>
+#include <regex>
 #include <set>
 #include <string>
 #include <string_view>
@@ -35,6 +37,7 @@ constexpr std::uint32_t kTrapped = 0xC0000409;
 
 constexpr std::string_view kProgram{"fn main() -> i32 { return 7 }\n"};
 constexpr std::string_view kLibrary{"pub fn double(n: u32) -> u32 { return n + n }\n"};
+constexpr std::string_view kExport{"@export(C)\npub fn size(x: u32) -> u32 { return x }\n"};
 constexpr std::string_view kTrap{"fn next(x: u8) -> u8 { return x + 1 }\n"
                                  "fn main() { _ = next(255) }\n"};
 
@@ -64,6 +67,15 @@ void write_text(const fs::path& path, std::string_view text) {
         names.insert(entry.path().filename());
     }
     return names;
+}
+
+// The files of a folder with their bytes. A folder in it is not expected.
+[[nodiscard]] std::map<fs::path, std::string> files_in(const fs::path& folder) {
+    std::map<fs::path, std::string> files;
+    for (const fs::path& name : names_in(folder)) {
+        files.emplace(name, read_text(folder / name));
+    }
+    return files;
 }
 
 [[nodiscard]] fs::path corpus_file(std::string_view name) {
@@ -145,6 +157,17 @@ protected:
         EXPECT_EQ(names_in(work()), before);
     }
 
+    // The build fails with the status, says this among other things, and leaves every file of the
+    // folder as it was. The output is where the arguments say.
+    void expect_unchanged(const Arguments& arguments, std::string_view said,
+                          std::uint32_t status) const {
+        const std::map<fs::path, std::string> before = files_in(work());
+        const Ended ended = build(arguments);
+        EXPECT_EQ(ended.status, status);
+        EXPECT_TRUE(ended.output.contains(said)) << said << " is not in: " << ended.output;
+        EXPECT_TRUE(files_in(work()) == before);
+    }
+
 private:
     nex_test::TempDirectory directory_;
     fs::path root_{directory_.file("")};
@@ -196,9 +219,81 @@ TEST_F(NativeBuild, AProgramReserves8MiBOfStack) {
     }
 }
 
-TEST_F(NativeBuild, AnExportForCIsReported) {
+TEST_F(NativeBuild, AnExportForCHasItsPlainNameInTheLibrary) {
     write_text(work() / "lib.nex", "@export(C)\npub fn size(x: u32) -> u32 { return x }\n");
-    expect_refused({L"lib.nex"}, "error[NX1001]: @export is not lowered yet");
+    for (const Arguments& options : {Arguments{}, Arguments{L"--release"}}) {
+        Arguments arguments = options;
+        arguments.emplace_back(L"lib.nex");
+        expect_built(arguments);
+        const auto read =
+            run_process(NEX_NATIVE_READOBJ, Arguments{L"--symbols", L"lib.lib"}, work());
+        ASSERT_TRUE(read.has_value()) << read.error();
+        EXPECT_EQ(read->status, 0U);
+        EXPECT_TRUE(std::regex_search(read->output,
+                                      std::regex(R"re(Name: size\s[^}]*StorageClass: External)re")))
+            << read->output;
+    }
+}
+
+// The programs of Nex.md, as the corpus has them, each with a main that gives a status of its own
+// for each thing that is wrong. print has no lowering, so the status is all that a program says.
+constexpr std::string_view kPayloadMain{
+    "fn score(input: View<u8>) -> i32 {\n"
+    "    let bytes = payload(input) catch |err| {\n"
+    "        return match err { .missing_length => 101, .truncated => 102 }\n"
+    "    }\n"
+    "    var sum: i32 = 0\n"
+    "    for i in 0..bytes.len { sum += i32(bytes[i]) }\n"
+    "    return sum\n"
+    "}\n"
+    // The rows of the table in Nex.md. 78, 101 and 120 are "Nex".
+    "fn main() -> i32 {\n"
+    "    if score([]) != 101 { return 1 }\n"
+    "    if score([0]) != 0 { return 2 }\n"
+    "    if score([3, 78, 101, 120, 255]) != 299 { return 3 }\n"
+    "    if score([3, 78, 101]) != 102 { return 4 }\n"
+    "    return 42\n"
+    "}\n"};
+
+// The Vec is emptied only where its payload is there, and the caller keeps it either way.
+constexpr std::string_view kInspectMain{
+    "fn packet_of(bytes: View<u8>) -> Vec<u8> throws(AllocError) {\n"
+    "    var packet: Vec<u8> = Vec.new()\n"
+    "    packet.extend(bytes)?\n"
+    "    return packet\n"
+    "}\n"
+    "fn size_of(edit packet: Vec<u8>) -> usize {\n"
+    "    return inspect(packet) catch 99\n"
+    "}\n"
+    "fn check() -> i32 throws(AllocError) {\n"
+    "    var whole = packet_of([3, 78, 101, 120, 255])?\n"
+    "    if size_of(whole) != 3 { return 1 }\n"
+    "    if whole.len != 0 { return 2 }\n"
+    "    var cut = packet_of([3, 78, 101])?\n"
+    "    if size_of(cut) != 99 { return 3 }\n"
+    "    if cut.len != 3 { return 4 }\n"
+    "    return 42\n"
+    "}\n"
+    "fn main() -> i32 {\n"
+    "    return check() catch 5\n"
+    "}\n"};
+
+TEST_F(NativeBuild, ThePayloadAndInspectProgramsRunInBothProfiles) {
+    struct Row {
+        std::string_view file;
+        std::string_view main;
+    };
+
+    for (const auto& [file, main] :
+         {Row{.file = "payload_decoder.nex", .main = kPayloadMain},
+          Row{.file = "inspect_save_length.nex", .main = kInspectMain}}) {
+        SCOPED_TRACE(file);
+        write_text(work() / "program.nex", read_text(corpus_file(file)) + std::string{main});
+        expect_built({L"-o", L"debug.exe", L"program.nex"});
+        expect_end(work() / "debug.exe", {}, 42, "");
+        expect_built({L"--release", L"-o", L"release.exe", L"program.nex"});
+        expect_end(work() / "release.exe", {}, 42, "");
+    }
 }
 
 // The file has test blocks, whose built-ins have no native code.
@@ -336,6 +431,131 @@ TEST_F(NativeBuild, AnEarlierOutputIsReplaced) {
     EXPECT_TRUE(read_text(work() / "-o.lib").starts_with("MZ"));
 }
 
+// ----- The header of a library with exports -----
+
+// The header of kExport.
+void expect_header_of_size(const std::string& header) {
+    EXPECT_TRUE(header.starts_with(std::string{ir::kCHeaderMarker} + "\n")) << header;
+    EXPECT_TRUE(header.contains("\nuint32_t size(uint32_t x);\n")) << header;
+    EXPECT_FALSE(header.contains('\r'));
+}
+
+TEST_F(NativeBuild, ALibraryWithExportsComesWithAHeader) {
+    write_text(work() / "a.nex", kExport);
+    for (const Arguments& options : {Arguments{}, Arguments{L"--release"}}) {
+        Arguments arguments = options;
+        arguments.emplace_back(L"a.nex");
+        expect_built(arguments);
+        EXPECT_EQ(names_in(work()), (Names{"a.nex", "a.lib", "a.h"}));
+        expect_header_of_size(read_text(work() / "a.h"));
+    }
+    // The next build replaces it.
+    write_text(work() / "a.nex", "@export(C)\npub fn other() {}\n");
+    expect_built({L"a.nex"});
+    const std::string header = read_text(work() / "a.h");
+    EXPECT_TRUE(header.contains("other(")) << header;
+    EXPECT_FALSE(header.contains("size(")) << header;
+}
+
+TEST_F(NativeBuild, TheHeaderHasTheNameOfTheLibrary) {
+    write_text(work() / "pkg" / "src" / "lib.nex", kExport);
+    write_text(work() / "pkg" / "nex.toml", "[package]\nname = \"records\"\n");
+    fs::create_directory(work() / "out");
+    expect_built({L"pkg"});
+    expect_built({L"-o", L"out/x.y.lib", L"pkg"});
+    expect_built({L"-o", L"out/plain", L"pkg"});
+    EXPECT_EQ(names_in(work()), (Names{"pkg", "out", "records.lib", "records.h"}));
+    EXPECT_EQ(names_in(work() / "out"), (Names{"x.y.lib", "x.y.h", "plain", "plain.h"}));
+}
+
+TEST_F(NativeBuild, TheSameExportsGiveTheSameHeader) {
+    for (const std::wstring_view name : {L"first", L"second one"}) {
+        const fs::path in = work() / name;
+        write_text(in / "src" / "lib.nex", kExport);
+        fs::create_directory(in / "out");
+        expect_built({L"-o", std::wstring{name} + L"/out/a.lib", std::wstring{name}});
+    }
+    const auto first = files_in(work() / "first" / "out");
+    EXPECT_EQ(first.size(), 2U);
+    EXPECT_TRUE(first == files_in(work() / "second one" / "out"));
+}
+
+TEST_F(NativeBuild, AFileThatIsNoHeaderOfNexIsNotReplaced) {
+    write_text(work() / "a.nex", kExport);
+    write_text(work() / "a.h", "int size(void);\n");
+    expect_unchanged({L"a.nex"}, "a.h is no header of nex build and is not replaced", 1);
+    write_text(work() / "a.lib", "before");
+    expect_unchanged({L"a.nex"}, "a.h is no header of nex build and is not replaced", 1);
+}
+
+// A file on its own may have any name.
+TEST_F(NativeBuild, AHeaderThatWouldReplaceASourceIsRefused) {
+    write_text(work() / "x.h", kExport);
+    expect_unchanged({L"x.h"}, "nex: the header would replace a source: ", 2);
+    expect_unchanged({L"-o", L"../work/X.lib", L"x.h"},
+                     "nex: the header would replace a source: ", 2);
+    expect_built({L"-o", L"y.lib", L"x.h"});
+    EXPECT_EQ(names_in(work()), (Names{"x.h", "y.h", "y.lib"}));
+}
+
+// A host that finds it first would lose the header of the C library, which the header includes.
+TEST_F(NativeBuild, AHeaderWithTheNameOfOneOfCIsRefused) {
+    write_text(work() / "stdint.nex", kExport);
+    expect_unchanged({L"stdint.nex"}, "stdint.h", 2);
+    for (const std::wstring_view output :
+         {L"stddef.lib", L"STDINT.LIB", L"StdDef", L"stdint.x", L"../work/stddef.lib."}) {
+        expect_unchanged({L"-o", std::wstring{output}, L"stdint.nex"},
+                         "nex: the header would hide one of C: ", 2);
+    }
+    expect_built({L"-o", L"stdint2.lib", L"stdint.nex"});
+    // Without a header there is nothing to refuse.
+    write_text(work() / "stdint.nex", kLibrary);
+    expect_built({L"stdint.nex"});
+}
+
+TEST_F(NativeBuild, ALibraryWithTheNameOfItsHeaderIsRefused) {
+    write_text(work() / "a.nex", kExport);
+    for (const std::wstring_view output : {L"a.h", L"A.H", L"a.h."}) {
+        expect_unchanged({L"-o", std::wstring{output}, L"a.nex"},
+                         "nex: the library would be its own header, so name it without .h: ", 2);
+    }
+}
+
+// A stream holds its file so that it cannot be renamed or replaced.
+TEST_F(NativeBuild, ALibraryOrHeaderThatIsHeldChangesNeither) {
+    write_text(work() / "a.nex", kExport);
+    expect_built({L"a.nex"});
+    write_text(work() / "a.nex", "@export(C)\npub fn other() {}\n");
+    for (const std::string_view name : {"a.h", "a.lib"}) {
+        const std::ifstream held(work() / name, std::ios::binary);
+        ASSERT_TRUE(held.is_open());
+        expect_unchanged({L"a.nex"}, std::format("{} cannot be written", name), 1);
+    }
+    expect_built({L"a.nex"});
+}
+
+TEST_F(NativeBuild, AHeaderLeftBesideALibraryWithoutExportsIsKept) {
+    write_text(work() / "a.nex", kExport);
+    expect_built({L"a.nex"});
+    const std::string header = read_text(work() / "a.h");
+    const std::string library = read_text(work() / "a.lib");
+    write_text(work() / "a.nex", kLibrary);
+    const Ended ended = build({L"a.nex"});
+    EXPECT_EQ(ended.status, 0U);
+    EXPECT_TRUE(ended.output.starts_with("nex: warning: ")) << ended.output;
+    EXPECT_TRUE(ended.output.contains("a.h ")) << ended.output;
+    EXPECT_EQ(read_text(work() / "a.h"), header);
+    EXPECT_FALSE(read_text(work() / "a.lib") == library);
+}
+
+// Nor does a printed form look at what a header would replace.
+TEST_F(NativeBuild, APrintedFormWritesNoHeader) {
+    write_text(work() / "stdint.h", kExport);
+    for (const std::wstring_view form : {L"--emit=ir", L"--emit=asm", L"--emit=llvm-ir"}) {
+        expect_unchanged({std::wstring{form}, L"stdint.h"}, "size", 0);
+    }
+}
+
 // ----- Packages that are not built -----
 
 TEST_F(NativeBuild, APackageWithADiagnosticIsNotBuilt) {
@@ -359,18 +579,18 @@ TEST_F(NativeBuild, APackageWithADiagnosticIsNotBuilt) {
     expect_refused({L"none.nex"}, "error[NX0001]: ");
 }
 
-TEST_F(NativeBuild, ABufferIsReportedWhereItIsUsed) {
+TEST_F(NativeBuild, AStringIsReportedWhereItIsUsed) {
     write_text(work() / "a.nex", "fn main() {\n"
-                                 "    let a: Option<Buffer<u8>> = .none\n"
+                                 "    let a: Option<String> = .none\n"
                                  "}\n");
     expect_nothing_made({L"a.nex"});
     expect_refused({L"a.nex"},
-                   "error[NX1002]: a Buffer is not supported in native code yet: a limit of this "
+                   "error[NX1002]: a String is not supported in native code yet: a limit of this "
                    "compiler, not a rule of the language\n"
                    " --> a.nex:2:5\n"
                    "  |\n"
-                   "2 |     let a: Option<Buffer<u8>> = .none\n"
-                   "  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n");
+                   "2 |     let a: Option<String> = .none\n"
+                   "  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n");
 }
 
 // So many functions with one report each, one on a line.

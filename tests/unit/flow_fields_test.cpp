@@ -314,12 +314,12 @@ template <class Visit> [[nodiscard]] Lines each_instruction(const flow::Graph& g
 // where it is taken, and a counter and the result never do.
 TEST(FlowFields, ALocalSaysWhatItIsAndWhetherItHasMarkers) {
     const Lowered made =
-        lowered_main("fn make() -> Option<Buffer<u8>> => make()\n"
+        lowered_main("fn make() -> Option<Vec<u8>> => make()\n"
                      "struct Counter {\n"
                      "    n: u8\n"
                      "    fn get() -> u8 => n\n"
-                     "    take fn drain(a: Buffer<u8>, read b: Buffer<u8>, edit c: Buffer<u8>,\n"
-                     "                  take d: Buffer<u8>, o: Option<u8>) -> u8 {\n"
+                     "    take fn drain(a: Vec<u8>, read b: Vec<u8>, edit c: Vec<u8>,\n"
+                     "                  take d: Vec<u8>, o: Option<u8>) -> u8 {\n"
                      "        let x: u8 = 1\n"
                      "        var y: u8 = 2\n"
                      "        for i in 0..x {}\n"
@@ -350,12 +350,12 @@ TEST(FlowFields, ALocalSaysWhatItIsAndWhetherItHasMarkers) {
 // A value that may not be Copy is owned, and a loan never is, whatever its type. The span is of the
 // expression, without parentheses around it.
 TEST(FlowFields, ATemporarySaysWhetherItIsALoanAndWhetherItIsOwned) {
-    const Lowered made = lowered_main("fn make() -> Buffer<u8> => make()\n"
-                                      "fn keep(take b: Buffer<u8>) {}\n"
-                                      "fn peek(b: Buffer<u8>) {}\n"
-                                      "fn fill(edit b: Buffer<u8>) {}\n"
+    const Lowered made = lowered_main("fn make() -> Vec<u8> => make()\n"
+                                      "fn keep(take b: Vec<u8>) {}\n"
+                                      "fn peek(b: Vec<u8>) {}\n"
+                                      "fn fill(edit b: Vec<u8>) {}\n"
                                       "fn see(v: View<u8>) {}\n"
-                                      "fn f(take a: Buffer<u8>, edit e: Buffer<u8>, n: u8) {\n"
+                                      "fn f(take a: Vec<u8>, edit e: Vec<u8>, n: u8) {\n"
                                       "    _ = (n) + 1\n"
                                       "    keep(make())\n"
                                       "    peek((a))\n"
@@ -390,16 +390,16 @@ TEST(FlowFields, AReadSaysWhetherAPatternMadeIt) {
 TEST(FlowFields, ACallSaysHowItTakesWhatItIsGiven) {
     const Lowered made =
         lowered_main("struct Frame {\n"
-                     "    b: Buffer<u8>\n"
+                     "    b: Vec<u8>\n"
                      "    fn all() -> View<u8> { return b }\n"
-                     "    edit fn put(n: u8, take c: Buffer<u8>) {}\n"
+                     "    edit fn put(n: u8, take c: Vec<u8>) {}\n"
                      "    take fn end() {}\n"
                      "    static fn of(n: u8, v: View<u8>) -> View<u8> { return v }\n"
                      "}\n"
-                     "fn mix(a: Buffer<u8>, edit b: Buffer<u8>, take c: Buffer<u8>) {}\n"
+                     "fn mix(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>) {}\n"
                      "fn see(v: View<u8>) {}\n"
-                     "fn f(a: Buffer<u8>, edit b: Buffer<u8>, take c: Buffer<u8>,\n"
-                     "     take d: Buffer<u8>, take x: Frame) {\n"
+                     "fn f(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>,\n"
+                     "     take d: Vec<u8>, take x: Frame) {\n"
                      "    mix(a, b, c)\n"
                      "    x.put(1, d)\n"
                      "    see(Frame.of(1, x.all()))\n"
@@ -547,18 +547,18 @@ TEST(FlowFields, AGraphNamesItsDeclaration) {
 }
 
 constexpr std::string_view kShared{"enum E { bad }\n"
-                                   "enum K { a(Buffer<u8>), b }\n"
+                                   "enum K { a(Vec<u8>), b }\n"
                                    "struct P { x: u8, y: u8 = limit }\n"
                                    "const limit: u8 = 3\n"
-                                   "fn load() -> Buffer<u8> throws(E) => load()?\n"
-                                   "fn held(b: Buffer<u8>) -> bool => true\n"
+                                   "fn load() -> Vec<u8> throws(E) => load()?\n"
+                                   "fn held(b: Vec<u8>) -> bool => true\n"
                                    "fn see(v: View<u8>) {}\n"};
 
 // Declarations of one graph each. The names in them are the same, and so is what they use. N stands
 // for what tells two of them apart.
 constexpr std::array<std::string_view, 9> kBodies{
     // A match, whose arms bind and give a value.
-    "fn N(c: bool, take a: Buffer<u8>, take k: K) -> Buffer<u8> {\n"
+    "fn N(c: bool, take a: Vec<u8>, take k: K) -> Vec<u8> {\n"
     "    let x = match k {\n"
     "        .a(b) => b,\n"
     "        .b => a,\n"
@@ -567,14 +567,14 @@ constexpr std::array<std::string_view, 9> kBodies{
     "    return x\n"
     "}\n",
     // A && for its value and one that is branched on.
-    "fn N(c: bool, take a: Buffer<u8>, take k: K) {\n"
+    "fn N(c: bool, take a: Vec<u8>, take k: K) {\n"
     "    let x = c && held(a) && limit == 3\n"
     "    if x || held(a) {\n"
     "        let b = a\n"
     "    }\n"
     "}\n",
     // Errors that leave and one that is caught.
-    "fn N(c: bool, take a: Buffer<u8>, take k: K) throws(E) {\n"
+    "fn N(c: bool, take a: Vec<u8>, take k: K) throws(E) {\n"
     "    let x = load()?\n"
     "    let b = load() catch |e| {\n"
     "        throw .bad\n"
@@ -582,7 +582,7 @@ constexpr std::array<std::string_view, 9> kBodies{
     "    see((x))\n"
     "}\n",
     // A loop, left from its middle.
-    "fn N(c: bool, take a: Buffer<u8>, take k: K) {\n"
+    "fn N(c: bool, take a: Vec<u8>, take k: K) {\n"
     "    for x in 0..limit {\n"
     "        let b = P { x: x }\n"
     "        if c && held(a) {\n"
@@ -591,13 +591,13 @@ constexpr std::array<std::string_view, 9> kBodies{
     "    }\n"
     "}\n",
     // An expression alone, which throws nothing and leaves nothing open.
-    "fn N(c: bool, take a: Buffer<u8>, take k: K) -> Buffer<u8> => a\n",
+    "fn N(c: bool, take a: Vec<u8>, take k: K) -> Vec<u8> => a\n",
     // Nothing at all.
-    "fn N(c: bool, a: Buffer<u8>, k: K) {}\n",
+    "fn N(c: bool, a: Vec<u8>, k: K) {}\n",
     // A receiver.
     "struct SN {\n"
-    "    x: Buffer<u8>\n"
-    "    take fn m(c: bool, take a: Buffer<u8>) throws(E) {\n"
+    "    x: Vec<u8>\n"
+    "    take fn m(c: bool, take a: Vec<u8>) throws(E) {\n"
     "        see(x)\n"
     "        return\n"
     "    }\n"
@@ -675,9 +675,9 @@ TEST(FlowFields, EachBodyListsWhatItUsesAndBinds) {
 // parentheses that become a view in one are a plain loan in the other.
 TEST(FlowFields, AConversionStaysInItsModule) {
     constexpr std::string_view kViews{"fn see(v: View<u8>) {}\n"
-                                      "fn f(b: Buffer<u8>) { see((b)) }\n"};
-    constexpr std::string_view kLoans{"fn see(v: Buffer<u8>) {}\n"
-                                      "fn f(b: Buffer<u8>) { see((b)) }\n"};
+                                      "fn f(b: Vec<u8>) { see((b)) }\n"};
+    constexpr std::string_view kLoans{"fn see(v: Vec<u8>) {}\n"
+                                      "fn f(b: Vec<u8>) { see((b)) }\n"};
     const auto accesses = [](std::string_view first, std::string_view second) {
         const Lowered made = flow_fixture::lowered({{.path = "a", .text = std::string{first}},
                                                     {.path = "b", .text = std::string{second}}});

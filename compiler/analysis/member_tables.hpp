@@ -47,6 +47,9 @@ struct BuiltinSignature {
 // Result<success, failure>, or error when either of them is.
 [[nodiscard]] TypeRef result_type(TypeTable& types, TypeRef success, TypeRef failure);
 
+// The type that a name in the built-in table stands for on the receiver (names::BuiltinMember).
+[[nodiscard]] TypeRef builtin_type(TypeTable& types, TypeRef receiver, std::string_view name);
+
 // It refers to the context, which must outlive it.
 class MemberTables {
 public:

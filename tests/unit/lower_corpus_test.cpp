@@ -47,7 +47,6 @@ using names_fixture::Checked;
 using names_fixture::Module;
 using nex::ir::kResultErr;
 using nex::ir::kResultOk;
-using nex::ir::eval::buffer;
 using nex::ir::eval::chosen;
 using nex::ir::eval::file;
 using nex::ir::eval::number;
@@ -57,6 +56,7 @@ using nex::ir::eval::Script;
 using nex::ir::eval::Storage;
 using nex::ir::eval::store;
 using nex::ir::eval::Value;
+using nex::ir::eval::vec;
 using Strings = std::vector<std::string>;
 
 [[nodiscard]] std::vector<Module> modules_of(const Checked& checked) {
@@ -73,8 +73,8 @@ using Strings = std::vector<std::string>;
 
 // ----- The cases that run -----
 
-constexpr std::string_view kEncodeCase{"pass/row5_try_push_fails_midway.nex"};
-constexpr std::string_view kStoreCase{"pass/try_push_takes_file.nex"};
+constexpr std::string_view kEncodeCase{"pass/row5_push_fails_midway.nex"};
+constexpr std::string_view kStoreCase{"pass/push_takes_file.nex"};
 
 // A case that runs, lowered with nothing left out.
 [[nodiscard]] Made made_case(std::string_view name) {
@@ -97,12 +97,13 @@ constexpr std::string_view kStoreCase{"pass/try_push_takes_file.nex"};
 }
 
 // One run: which push fails, what the function gives, the events after its entry, and what the
-// Buffer of the caller holds then. An empty Buffer has no room, so each push is an allocation.
+// Vec of the caller holds then. An empty Vec has no room, so each push is an allocation.
 struct Row {
     Script script;
     Value result;
     Strings events;
     std::vector<Value> kept;
+    std::uint64_t spare = 0;
 };
 
 [[nodiscard]] Script failing_push(std::uint32_t push) { return {.failing_allocations = {push}}; }
@@ -111,10 +112,10 @@ struct Row {
 
 [[nodiscard]] Value out_of_memory() { return chosen(kResultErr, {chosen(0)}); }
 
-// Runs the function on a Buffer that the caller lends and on what it takes.
+// Runs the function on a Vec that the caller lends and on what it takes.
 void expect_run(const Made& made, std::string_view function, const std::vector<Value>& taken,
                 const Row& row) {
-    const std::shared_ptr<Storage> lent = store(buffer(0));
+    const std::shared_ptr<Storage> lent = store(vec(0));
     std::vector<Value> arguments{reference_to(lent)};
     arguments.insert(arguments.end(), taken.begin(), taken.end());
     const Outcome outcome = lower_fixture::run(made, function, std::move(arguments), row.script);
@@ -124,7 +125,7 @@ void expect_run(const Made& made, std::string_view function, const std::vector<V
     Strings events{std::format("called {}", function)};
     events.insert(events.end(), row.events.begin(), row.events.end());
     EXPECT_EQ(events_of(outcome), events);
-    EXPECT_EQ(lent->value, buffer(0, row.kept));
+    EXPECT_EQ(lent->value, vec(0, row.kept, row.spare));
 }
 
 // Another case that says it runs needs a test here.
@@ -137,39 +138,46 @@ TEST(LowerCorpus, TheCasesThatRunAreThoseTestedHere) {
             found.push_back(program.name);
         }
     }
-    EXPECT_EQ(found, (Strings{std::string{kEncodeCase}, std::string{kStoreCase}}));
+    EXPECT_EQ(found, (Strings{std::string{kStoreCase}, std::string{kEncodeCase}}));
 }
 
 // What was pushed before the failure stays, and spare is cleaned once on every path.
 TEST(LowerCorpus, EncodeWithEachPushFailingInTurn) {
     const Made made = made_case(kEncodeCase);
-    const std::string grown{"allocated 0 Buffer"};
-    const std::string spare{"cleaned 1 Buffer"};
+    const std::string one{"allocated 0 provider 0 size 1 align 1"};
+    const std::string two{"allocated 1 provider 0 size 2 align 1"};
+    const std::string four{"allocated 2 provider 0 size 4 align 1"};
+    const std::string first_gone{"released 0 provider 0 size 1 align 1"};
+    const std::string second_gone{"released 1 provider 0 size 2 align 1"};
+    const std::string spare{"cleaned 1 Vec"};
     const std::vector<Row> rows{
         {.script = {},
          .result = done(),
-         .events = {grown, grown, grown, spare},
-         .kept = {number(1), number(2), number(3)}},
+         .events = {one, two, first_gone, four, second_gone, spare},
+         .kept = {number(1), number(2), number(3)},
+         .spare = 1},
         {.script = failing_push(0), .result = out_of_memory(), .events = {spare}, .kept = {}},
         {.script = failing_push(1),
          .result = out_of_memory(),
-         .events = {grown, spare},
+         .events = {one, spare},
          .kept = {number(1)}},
         {.script = failing_push(2),
          .result = out_of_memory(),
-         .events = {grown, grown, spare},
+         .events = {one, two, first_gone, spare},
          .kept = {number(1), number(2)}},
     };
     for (const Row& row : rows) {
-        expect_run(made, "row5_try_push_fails_midway.encode", {buffer(1)}, row);
+        expect_run(made, "row5_push_fails_midway.encode", {vec(1)}, row);
     }
 }
 
-// A File is in the Buffer or is cleaned once: by the push that took it and failed, or as a
+// A File is in the Vec or is cleaned once: by the push that took it and failed, or as a
 // parameter that no push has taken.
 TEST(LowerCorpus, StoreWithEachPushFailingInTurn) {
     const Made made = made_case(kStoreCase);
-    const std::string grown{"allocated 0 Buffer"};
+    const std::string grown{"allocated 0 provider 0 size 8 align 8"};
+    const std::string more{"allocated 1 provider 0 size 16 align 8"};
+    const std::string gone{"released 0 provider 0 size 8 align 8"};
     const std::vector<Row> one{
         {.script = {}, .result = done(), .events = {grown}, .kept = {file(1, "a")}},
         {.script = failing_push(0),
@@ -178,12 +186,12 @@ TEST(LowerCorpus, StoreWithEachPushFailingInTurn) {
          .kept = {}},
     };
     for (const Row& row : one) {
-        expect_run(made, "try_push_takes_file.store", {file(1, "a")}, row);
+        expect_run(made, "push_takes_file.store", {file(1, "a")}, row);
     }
     const std::vector<Row> two{
         {.script = {},
          .result = done(),
-         .events = {grown, grown},
+         .events = {grown, more, gone},
          .kept = {file(1, "a"), file(2, "b")}},
         {.script = failing_push(0),
          .result = out_of_memory(),
@@ -195,7 +203,7 @@ TEST(LowerCorpus, StoreWithEachPushFailingInTurn) {
          .kept = {file(1, "a")}},
     };
     for (const Row& row : two) {
-        expect_run(made, "try_push_takes_file.store_two", {file(1, "a"), file(2, "b")}, row);
+        expect_run(made, "push_takes_file.store_two", {file(1, "a"), file(2, "b")}, row);
     }
 }
 

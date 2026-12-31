@@ -1,0 +1,29 @@
+// NX0405 in generic code: type arguments that nothing fixes.
+struct Box<T> {
+    value: T,
+
+    static fn count() -> usize {
+        return 0
+    }
+}
+
+enum Pick<T> {
+    some_of(T),
+    none,
+}
+
+fn first<T: Copy>(xs: View<T>) -> usize {
+    return xs.len
+}
+
+fn nothing<T>() -> usize {
+    return 0
+}
+
+fn calls() {
+    let a = first([])
+    let b = Box.count()
+    let c = Pick.none
+    let d = nothing()
+    let e = Option.none
+}

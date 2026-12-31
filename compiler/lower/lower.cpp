@@ -100,6 +100,17 @@ namespace {
 
 }  // namespace
 
+Diagnostic not_lowered(const Unlowered& found) {
+    return {.code = kNotLowered,
+            .severity = Severity::error,
+            .message = std::format("{} is not lowered yet: a limit of this compiler, not a rule "
+                                   "of the language",
+                                   found.what),
+            .primary = found.at,
+            .related = {},
+            .help = std::nullopt};
+}
+
 Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const names::Resolution& resolution, const analysis::Analysis& analysis,
                  bool for_build)
@@ -136,40 +147,10 @@ void Lowerer::declare_functions() {
         const names::ModuleId module{.index = at};
         for (const DeclId item : tree(module).items()) {
             const DeclId id = tree(module).declaration_of(item);
-            if (for_build_) {
-                report_exports(module, item);
-            }
             if (for_build_ && std::holds_alternative<TestDecl>(tree(module).decl(id).data)) {
                 continue;
             }
             declare_item(module, id);
-        }
-    }
-}
-
-// An export has no C symbol yet, so a build that passed one over could not be linked against.
-void Lowerer::report_exports(names::ModuleId module, DeclId item) {
-    const SyntaxTree& syntax = tree(module);
-    const auto look = [&](const auto& attributes) {
-        for (const auto& attribute : attributes) {
-            if (spelled(attribute.name) != "export") {
-                continue;
-            }
-            build_reports_.push_back({.code = kNotLowered,
-                                      .severity = Severity::error,
-                                      .message =
-                                          "@export is not lowered yet: a limit of this compiler, "
-                                          "not a rule of the language",
-                                      .primary = attribute.span,
-                                      .related = {},
-                                      .help = std::nullopt});
-        }
-    };
-    look(syntax.attributes_of(item));
-    if (const auto* structure =
-            std::get_if<StructId>(&syntax.decl(syntax.declaration_of(item)).data)) {
-        for (const MemberId member : syntax.list(syntax.struct_decl(*structure).members)) {
-            look(syntax.list(syntax.member(member).attributes));
         }
     }
 }
@@ -182,6 +163,10 @@ void Lowerer::declare_item(names::ModuleId module, DeclId id) {
     } else if (const auto* structure = std::get_if<StructId>(&node.data)) {
         const StructDecl& declared = syntax.struct_decl(*structure);
         declare_members(module, syntax.list(declared.members) | std::ranges::to<std::vector>(),
+                        !syntax.list(declared.generics).empty());
+    } else if (const auto* enumeration = std::get_if<EnumId>(&node.data)) {
+        const EnumDecl& declared = syntax.enum_decl(*enumeration);
+        declare_members(module, syntax.list(declared.methods) | std::ranges::to<std::vector>(),
                         !syntax.list(declared.generics).empty());
     } else if (const auto* implementation = std::get_if<ImplId>(&node.data)) {
         declare_members(module,
@@ -372,15 +357,7 @@ std::expected<Lowered, std::string> Lowerer::finish(std::size_t max_diagnostics)
     }
     std::vector<Diagnostic> found = std::move(build_reports_);
     for (const Unlowered& unlowered : reports_ | std::views::values) {
-        found.push_back(
-            {.code = kNotLowered,
-             .severity = Severity::error,
-             .message = std::format("{} is not lowered yet: a limit of this compiler, not a rule "
-                                    "of the language",
-                                    unlowered.what),
-             .primary = unlowered.at,
-             .related = {},
-             .help = std::nullopt});
+        found.push_back(not_lowered(unlowered));
     }
     if (max_diagnostics != kNoDiagnosticLimit && found.size() > max_diagnostics) {
         const std::size_t more = found.size() - max_diagnostics;
@@ -551,6 +528,7 @@ std::expected<Lowered, std::string> lower(const SourceMap& map, const names::Pac
     detail::Lowerer lowerer{map, package, resolution, analysis, options.for_build};
     lowerer.declare_functions();
     if (options.for_build) {
+        lowerer.find_exports();
         lowerer.find_entry();
     }
     analysis::flow::visit_graphs(

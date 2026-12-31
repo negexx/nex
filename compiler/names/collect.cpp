@@ -58,6 +58,16 @@ void collect_import(Context& context, ModuleId module, DeclId id, const ImportDe
     declare_binding(context, module, id, name, import.pub, 0);
 }
 
+void declare_method(Context& context, ModuleId module, SymbolId type, MemberId member,
+                    const MethodDecl& method) {
+    const SyntaxTree& syntax = tree(context, module);
+    const FnDecl& function = syntax.fn(method.fn);
+    Symbol symbol = source_symbol(context, module, SymbolKind::method,
+                                  syntax.span(function.signature.name), member, function.pub);
+    symbol.is_static = method.receiver == Receiver::static_fn;
+    declare_member(context, module, type, std::move(symbol));
+}
+
 void collect_struct(Context& context, ModuleId module, StructId id) {
     const SyntaxTree& syntax = tree(context, module);
     const StructDecl& declaration = syntax.struct_decl(id);
@@ -76,12 +86,7 @@ void collect_struct(Context& context, ModuleId module, StructId id) {
                                          syntax.span(field->name), member, field->pub),
                            Placement::signature);
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
-            const FnDecl& function = syntax.fn(method->fn);
-            Symbol symbol =
-                source_symbol(context, module, SymbolKind::method,
-                              syntax.span(function.signature.name), member, function.pub);
-            symbol.is_static = method->receiver == Receiver::static_fn;
-            declare_member(context, module, *type, std::move(symbol));
+            declare_method(context, module, *type, member, *method);
         }
     }
 }
@@ -102,6 +107,12 @@ void collect_enum(Context& context, ModuleId module, EnumId id) {
                                       declaration.pub);
         symbol.index = index++;
         declare_member(context, module, *type, std::move(symbol));
+    }
+    // After the cases: a method with the name of one is the duplicate.
+    for (const MemberId member : syntax.list(declaration.methods)) {
+        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
+            declare_method(context, module, *type, member, *method);
+        }
     }
 }
 

@@ -538,7 +538,7 @@ void Lowerer::finish_call(const ExprFrame& frame, const Call& call) {
         target ? modes_.call_modes(*target, named.owner) : std::nullopt;
     const Span span = span_of(frame.expr);
     const TypeRef type = info(frame.expr).type;
-    // Only a built-in method has one with no view in the result, as get of a Buffer does.
+    // Only a built-in method has one with no view in the result, as get of a Vec does.
     const std::optional<Origin> origin =
         modes && modes_.holds_view(type) ? modes->origin : std::nullopt;
     instruction.arguments.reserve(count_temps(taken) + (passed ? 1U : 0U));

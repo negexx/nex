@@ -1,0 +1,13 @@
+//! expect: ok
+//! covers: rule.allocator-value
+// Reference: an Allocator is a Copy value that owns nothing and is passed like a number.
+
+fn keep(take mem: Allocator) {}
+
+fn pick() -> Allocator {
+    let mem = Allocator.heap()
+    let other = mem
+    keep(mem)
+    keep(mem)
+    return other
+}

@@ -157,7 +157,7 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     const TypeRef usize = types.of(TypeKind::usize);
     const TypeRef boolean = types.of(TypeKind::boolean);
     const TypeRef buffer = types.intern(
-        {.kind = TypeKind::buffer, .arguments = list_of({u8}), .length = {}, .symbol = {}});
+        {.kind = TypeKind::vec, .arguments = list_of({u8}), .length = {}, .symbol = {}});
     const TypeRef view = types.intern(
         {.kind = TypeKind::view, .arguments = list_of({u8}), .length = {}, .symbol = {}});
     const TypeRef view_mut = types.intern(
@@ -292,11 +292,11 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
                CallInstr{.callee = draft.callee(
                              {.kind = CalleeKind::builtin_function, .owner = {}, .name = "print"}),
                          .arguments = {{.value = t4, .mode = ArgumentMode::read}}});
-    draft.emit(
-        b0, CallInstr{.callee = draft.callee(
-                          {.kind = CalleeKind::builtin_member, .owner = "Buffer", .name = "clear"}),
-                      .arguments = {{.value = t5, .mode = ArgumentMode::read}},
-                      .receiver = true});
+    draft.emit(b0,
+               CallInstr{.callee = draft.callee(
+                             {.kind = CalleeKind::builtin_member, .owner = "Vec", .name = "clear"}),
+                         .arguments = {{.value = t5, .mode = ArgumentMode::read}},
+                         .receiver = true});
     draft.emit(
         b0, CallInstr{.callee = draft.callee(
                           {.kind = CalleeKind::builtin_member, .owner = "expect", .name = "equal"}),
@@ -374,7 +374,7 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
         "  param a: u8\n"
         "  param read b: u8\n"
         "  param edit c: u8\n"
-        "  param take d: Buffer<u8>\n"
+        "  param take d: Vec<u8>\n"
         "  param edit self: Counter\n"
         "  local x: u8\n"
         "  local $1: u8\n"
@@ -382,10 +382,10 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
         "  local $ret: Result<u8, E>\n"
         "b0:\n"
         "  %1: u8 = copy a\n"
-        "  %2: Buffer<u8> = move d\n"
+        "  %2: Vec<u8> = move d\n"
         "  %3: u8 = transfer? x\n"
         "  %4: u8 = borrow read x\n"
-        "  %5: Buffer<u8> = borrow edit d\n"
+        "  %5: Vec<u8> = borrow edit d\n"
         "  %6: View<u8> = view read d\n"
         "  %7: ViewMut<u8> = view edit d\n"
         "  %8: u8 = access? x\n"
@@ -422,11 +422,11 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
         "  %37: u8 = call main.f(%1, take %2)\n"
         "  call main.Counter.bump(%5)\n"
         "  call print(%4)\n"
-        "  call Buffer.clear(%5)\n"
+        "  call Vec.clear(%5)\n"
         "  call expect.equal(%1, %1)\n"
         "  call? grow(%8)\n"
         "  %38: Point = aggregate main.Point { x: %1, y: %9 }\n"
-        "  %39: Buffer<u8> = aggregate [%1, ..%20]\n"
+        "  %39: Vec<u8> = aggregate [%1, ..%20]\n"
         "  %40: Result<u8, E> = aggregate .some(%1)\n"
         "  %41: E = aggregate main.E.worse(%1)\n"
         "  %42: Result<u8, E> = aggregate .none\n"
@@ -722,7 +722,7 @@ TEST(FlowPrint, OpenTypesPrintAQuestionMark) {
     const Checked checked = check_one("fn f() {}\n");
     TypeTable types;
     const TypeRef open = types.of(TypeKind::handed_off);
-    const TypeRef nested = types.intern({.kind = TypeKind::buffer,
+    const TypeRef nested = types.intern({.kind = TypeKind::vec,
                                          .arguments = types.list(std::array{open}),
                                          .length = {},
                                          .symbol = {}});

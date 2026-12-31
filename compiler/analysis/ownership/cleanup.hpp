@@ -32,7 +32,7 @@ struct PlannedDrop {
     friend bool operator==(const PlannedDrop&, const PlannedDrop&) = default;
 };
 
-// Which types have cleanup (reference, Partial moves): a Buffer, a String, a File, and a type that
+// Which types have cleanup (reference, Partial moves): a Vec, a String, a File, and a type that
 // holds one by value. A view holds nothing, and neither does a bare type parameter: the graph of a
 // generic body is not lowered. It refers to the analysis, which must outlive it. What is found of a
 // type is kept, and every walk is iterative.

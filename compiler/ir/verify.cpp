@@ -1,5 +1,6 @@
 // The checks of a module, in three stages: the types, declarations and globals; the slots and
 // signatures of the functions; and their blocks. Each stage reads what the one before found sound.
+#include "ir/c_signature.hpp"
 #include "ir/ir.hpp"
 
 #include <algorithm>
@@ -46,7 +47,7 @@ namespace {
 
 [[nodiscard]] constexpr bool has_element(TypeKind kind) noexcept {
     using enum TypeKind;
-    return kind == array || kind == view || kind == view_mut || kind == reference || kind == buffer;
+    return kind == array || kind == view || kind == view_mut || kind == reference || kind == vec;
 }
 
 [[nodiscard]] std::uint64_t saturated_sum(std::uint64_t a, std::uint64_t b) noexcept {
@@ -115,7 +116,7 @@ private:
         }
     }
 
-    // The types that a value of the type holds by value. A view, a reference and a Buffer hold
+    // The types that a value of the type holds by value. A view, a reference and a Vec hold
     // theirs elsewhere.
     [[nodiscard]] std::vector<TypeId> by_value(const Type& type) const {
         std::vector<TypeId> parts;
@@ -365,6 +366,38 @@ void check_entry(const Module& module, std::vector<Problem>& problems) {
     }
 }
 
+// C calls a function by a name that it can take and by a signature that it has. The signatures of
+// the functions must be sound.
+void check_exports(const Module& module, std::vector<Problem>& problems) {
+    if (module.entry && !module.exports.empty()) {
+        problems.push_back({.message = "a module with an entry has exports"});
+    }
+    const auto is_c_name = [](std::string_view name) {
+        constexpr std::string_view kDigits{"0123456789"};
+        constexpr std::string_view kLetters{"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"};
+        return !is_reserved_c_name(name) && !kDigits.contains(name.front()) &&
+               std::ranges::all_of(name, [&](char c) {
+                   return c == '_' || kDigits.contains(c) || kLetters.contains(c);
+               });
+    };
+    std::set<std::string_view> names;
+    for (const Export& one : module.exports) {
+        const auto fail = [&](std::string_view why) {
+            problems.push_back({.message = std::format("the export {}: {}", one.name, why)});
+        };
+        if (!is_c_name(one.name)) {
+            fail("C cannot call a function by the name");
+        } else if (!names.insert(one.name).second) {
+            fail("another export has the name");
+        }
+        if (const auto signature = c_signature(module, one); !signature) {
+            fail(signature.error());
+        } else if (module.functions[one.function.index].test) {
+            fail("the function is a test");
+        }
+    }
+}
+
 // The blocks of one function. Each instruction reports its first fault only.
 class Body {
 public:
@@ -549,7 +582,7 @@ private:
             return false;
         }
         // A ViewMut does not become a View.
-        const bool owner = source.kind == array || source.kind == buffer;
+        const bool owner = source.kind == array || source.kind == vec;
         return (owner || source.kind == target.kind) && source.element == target.element;
     }
 
@@ -583,7 +616,7 @@ private:
         const std::optional<TypeId> source = place("len", len.source);
         if (source) {
             const TypeKind of = kind(*source);
-            require(of == array || of == TypeKind::view || of == view_mut || of == buffer ||
+            require(of == array || of == TypeKind::view || of == view_mut || of == vec ||
                         of == str || of == string,
                     "len", "the place has no length");
         }
@@ -735,19 +768,58 @@ private:
                of->cases[kResultErr].payloads.size() == 1;
     }
 
-    // The element of a reference to a Buffer; none for any other type.
+    // Whether the type is an Option of the element.
+    [[nodiscard]] bool is_option(std::optional<TypeId> type, TypeId element) const {
+        const Enum* of = two_cases(type);
+        return of != nullptr && of->cases[kOptionSome].payloads == std::vector{element} &&
+               of->cases[kOptionNone].payloads.empty();
+    }
+
+    // The element of a reference to a Vec; none for any other type.
     [[nodiscard]] std::optional<TypeId> borrowed_element(TypeId type) const noexcept {
-        if (kind(type) != TypeKind::reference || kind(data(type).element) != TypeKind::buffer) {
+        if (kind(type) != TypeKind::reference || kind(data(type).element) != TypeKind::vec) {
             return std::nullopt;
         }
         return data(data(type).element).element;
     }
 
+    [[nodiscard]] static std::size_t argument_count(Builtin builtin) noexcept {
+        using enum Builtin;
+        switch (builtin) {
+            case allocator_heap:
+                return 0;
+            case file_open:
+            case file_close:
+            case vec_clear:
+            case vec_new:
+            case vec_allocator:
+            case vec_pop:
+                return 1;
+            case vec_push:
+            case vec_reserve:
+            case vec_push_reserved:
+            case vec_clone:
+            case vec_remove:
+            case vec_extend:
+            case get:
+            case expect_equal:
+            case expect_error:
+                return 2;
+            case vec_insert:
+                return 3;
+        }
+        std::unreachable();
+    }
+
+    // Whether it is a View of elements of the type, which a copy of them needs to have no cleanup.
+    [[nodiscard]] bool copyable_view(TypeId type, std::optional<TypeId> element) const {
+        return kind(type) == TypeKind::view && data(type).element == element &&
+               !cleanup_->needs(data(type).element);
+    }
+
     [[nodiscard]] bool arguments_suit(Builtin builtin, const std::vector<TypeId>& of) const {
         using enum Builtin;
-        const std::size_t count =
-            builtin == file_open || builtin == file_close || builtin == buffer_clear ? 1 : 2;
-        if (of.size() != count) {
+        if (of.size() != argument_count(builtin)) {
             return false;
         }
         switch (builtin) {
@@ -755,12 +827,12 @@ private:
                 return kind(of[0]) == TypeKind::str;
             case file_close:
                 return kind(of[0]) == TypeKind::file;
-            case buffer_clear:
+            case vec_clear:
                 return borrowed_element(of[0]).has_value();
-            case buffer_try_push:
-            case buffer_push_reserved:
+            case vec_push:
+            case vec_push_reserved:
                 return borrowed_element(of[0]) == of[1];
-            case buffer_try_reserve:
+            case vec_reserve:
                 return borrowed_element(of[0]) && kind(of[1]) == TypeKind::usize;
             // get copies the element, which one with cleanup does not allow.
             case get:
@@ -776,6 +848,25 @@ private:
                 const Enum* result = two_cases(data(of[0]).element);
                 return result != nullptr &&
                        result->cases[kResultErr].payloads == std::vector{data(of[1]).element};
+            }
+            case allocator_heap:
+                return true;
+            case vec_new:
+                return kind(of[0]) == TypeKind::allocator;
+            case vec_allocator:
+            case vec_pop:
+                return borrowed_element(of[0]).has_value();
+            case vec_clone: {
+                const std::optional<TypeId> element = borrowed_element(of[0]);
+                return element && !cleanup_->needs(*element) && kind(of[1]) == TypeKind::allocator;
+            }
+            case vec_insert:
+                return borrowed_element(of[0]) == of[2] && kind(of[1]) == TypeKind::usize;
+            case vec_remove:
+                return borrowed_element(of[0]) && kind(of[1]) == TypeKind::usize;
+            case vec_extend: {
+                const std::optional<TypeId> element = borrowed_element(of[0]);
+                return element && copyable_view(of[1], element);
             }
         }
         std::unreachable();
@@ -793,17 +884,26 @@ private:
                        result->cases[kResultErr].payloads.size() == 1;
             }
             case file_close:
-            case buffer_try_push:
-            case buffer_try_reserve:
+            case vec_push:
+            case vec_reserve:
+            case vec_insert:
+            case vec_extend:
                 return is_result(dst, {});
-            case get: {
-                const Enum* option = two_cases(dst);
-                return option != nullptr &&
-                       option->cases[kOptionSome].payloads == std::vector{data(of[0]).element} &&
-                       option->cases[kOptionNone].payloads.empty();
-            }
-            case buffer_clear:
-            case buffer_push_reserved:
+            case allocator_heap:
+            case vec_allocator:
+                return dst && kind(*dst) == TypeKind::allocator;
+            case vec_new:
+                return dst && kind(*dst) == TypeKind::vec;
+            case vec_clone:
+                return is_result(dst, {data(of[0]).element});
+            case vec_remove:
+                return dst == borrowed_element(of[0]);
+            case vec_pop:
+                return is_option(dst, data(data(of[0]).element).element);
+            case get:
+                return is_option(dst, data(of[0]).element);
+            case vec_clear:
+            case vec_push_reserved:
             case expect_equal:
             case expect_error:
                 return !dst;
@@ -900,6 +1000,7 @@ std::vector<Problem> verify(const Module& module) {
     }
     if (problems.empty()) {
         check_entry(module, problems);
+        check_exports(module, problems);
     }
     if (!problems.empty()) {
         return problems;

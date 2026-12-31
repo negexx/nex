@@ -2,9 +2,9 @@
 //! covers: rule.match-whole-binding
 // Reference: Implicit transfer sites (a binding of the whole of a temporary moves it; a wildcard moves nothing).
 
-fn consume(take value: Option<Buffer<u8>>) { }
+fn consume(take value: Option<Vec<u8>>) { }
 
-fn make() -> Option<Buffer<u8>> {
+fn make() -> Option<Vec<u8>> {
     return .none
 }
 
@@ -14,7 +14,7 @@ fn bind() {
     }
 }
 
-fn ignore(take r: Option<Buffer<u8>>) {
+fn ignore(take r: Option<Vec<u8>>) {
     match r {
         _ => { }
     }

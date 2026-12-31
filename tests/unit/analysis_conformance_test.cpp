@@ -32,6 +32,7 @@ using nex::analysis::TargetKind;
 using nex::analysis::TypeData;
 using nex::analysis::TypeKind;
 using nex::analysis::TypeRef;
+using nex::analysis::detail::check_conformances;
 using nex::analysis::detail::conforms;
 using nex::analysis::detail::Context;
 using nex::analysis::detail::declare_types;
@@ -351,6 +352,41 @@ TEST(AnalysisConformance, NoOriginConformsAndAnAddedOriginDoesNot) {
               std::vector<Reported>{in_main("NX0603", 4)});
 }
 
+// `from static` stands for any origin. Where the interface says it, the method says it too, also
+// one that would borrow nothing without it (ADR 0038).
+TEST(AnalysisConformance, FromStaticConformsAndIsRequired) {
+    constexpr std::string_view kNamed{"interface L { fn label(c: View<u8>) -> str from c }\n"
+                                      "struct P: L {\n"};
+    EXPECT_EQ(
+        type_errors(std::format(
+            "{}    fn label(c: View<u8>) -> str from static {{ return \"p\" }}\n}}\n", kNamed)),
+        std::vector<Reported>{});
+    constexpr std::string_view kStatic{"interface L { static fn label() -> str from static }\n"
+                                       "struct P: L {\n"};
+    EXPECT_EQ(type_errors(std::format(
+                  "{}    static fn label() -> str from static {{ return \"p\" }}\n}}\n", kStatic)),
+              std::vector<Reported>{});
+    EXPECT_EQ(type_errors(
+                  std::format("{}    static fn label() -> str {{ return \"p\" }}\n}}\n", kStatic)),
+              std::vector<Reported>{in_main("NX0603", 2)});
+    EXPECT_EQ(
+        type_errors("interface L { fn label() -> str from static }\n"
+                    "struct P: L {\n    s: [u8; 1],\n    fn label() -> str { return \"p\" }\n}\n"),
+        std::vector<Reported>{in_main("NX0603", 2)});
+}
+
+// To a caller, `from static` and no origin are the same, so two constraints agree.
+TEST(AnalysisConformance, FromStaticAgreesWithNoOrigin) {
+    constexpr std::string_view kTwo{"interface A { static fn label() -> str from static }\n"
+                                    "interface B { static fn label() -> str }\n"};
+    for (const std::string_view order : {"A + B", "B + A"}) {
+        EXPECT_EQ(type_errors(std::format("{}fn f<T: {}>() -> usize {{ return T.label().len }}\n",
+                                          kTwo, order)),
+                  std::vector<Reported>{})
+            << order;
+    }
+}
+
 // A built-in method that gives a view borrows its receiver.
 TEST(AnalysisConformance, ABuiltInMethodBorrowsItsReceiver) {
     EXPECT_EQ(type_errors("interface Bytes { fn bytes() -> View<u8> }\n"
@@ -519,7 +555,58 @@ TEST_F(ConformanceQueries, ABuiltInMemberImplementsAMethod) {
     EXPECT_FALSE(close->symbol.has_value());
 }
 
-// `get` of a Buffer gives a copy of an element. No type is Copy in a context that no walker has
+// What is wrong with a part of the target is said where it is written, and not again as a method
+// that the type lacks. A check of a package with such a name stops before the conformances, so the
+// check is asked for here.
+TEST(AnalysisConformance, ATargetWithAnErrorPartLacksNoMethod) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("interface I { fn a() }\n"
+                                 "impl I for Option<Option<Nope>> {}\n");
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    check_conformances(context);
+    EXPECT_TRUE(context.reports.empty());
+}
+
+// The parameters of a built-in method, their modes and its `throws` are compared as those of a
+// declared one are.
+TEST(AnalysisConformance, TheSignatureOfABuiltInMethodIsCompared) {
+    const names_fixture::Checked checked =
+        names_fixture::check_one("interface Same {\n"
+                                 "    edit fn reserve(n: usize) throws(AllocError)\n"
+                                 "}\n"
+                                 "interface AnotherType {\n"
+                                 "    edit fn reserve(n: u8) throws(AllocError)\n"
+                                 "}\n"
+                                 "interface AnotherMode {\n"
+                                 "    edit fn reserve(take n: usize) throws(AllocError)\n"
+                                 "}\n"
+                                 "interface NoThrows {\n"
+                                 "    edit fn reserve(n: usize)\n"
+                                 "}\n");
+    ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
+    Context context = make_context(checked.map, checked.package, checked.resolution, {});
+    declare_types(context);
+    auto& types = context.result.types;
+    const TypeRef buffer =
+        types.intern(TypeData{.kind = TypeKind::vec,
+                              .arguments = types.list(std::array{types.of(TypeKind::u8)}),
+                              .length = {},
+                              .symbol = {}});
+    const auto implements = [&](std::uint32_t interface) {
+        const auto symbol = context.queries.declared(nex::names::ModuleId{}, SymbolKind::interface,
+                                                     nex::InterfaceId{.index = interface});
+        const std::vector<SymbolId> methods =
+            context.queries.interface_methods(symbol.value_or(SymbolId{}));
+        return methods.size() == 1 && implementation(context, buffer, methods.front()).has_value();
+    };
+    EXPECT_TRUE(implements(0));
+    EXPECT_FALSE(implements(1));
+    EXPECT_FALSE(implements(2));
+    EXPECT_FALSE(implements(3));
+}
+
+// `get` of a Vec gives a copy of an element. No type is Copy in a context that no walker has
 // registered with, so `get` implements nothing there. `clear` gives no element out and does.
 TEST(AnalysisConformance, WithoutAWalkerNoBuiltInMemberGivesAnElement) {
     const names_fixture::Checked checked =
@@ -534,7 +621,7 @@ TEST(AnalysisConformance, WithoutAWalkerNoBuiltInMemberGivesAnElement) {
     declare_types(context);
     auto& types = context.result.types;
     const TypeRef buffer =
-        types.intern(TypeData{.kind = TypeKind::buffer,
+        types.intern(TypeData{.kind = TypeKind::vec,
                               .arguments = types.list(std::array{types.of(TypeKind::u8)}),
                               .length = {},
                               .symbol = {}});

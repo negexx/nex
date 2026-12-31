@@ -188,13 +188,13 @@ fn empty_like(source: Map<u32, u32>) -> Map<u32, u32> {
 |---|---|---|
 | `HashMap::allocator()` (unstable) | `m.get_allocator()` | Nex returns a small `Copy` handle by value. |
 
-## try_clone {status=decided group="Construction"}
+## clone {status=decided group="Construction"}
 ```sig
-fn try_clone(mem: Allocator) -> Map<K, V> throws(AllocError)
+fn clone(mem: Allocator) -> Map<K, V> throws(AllocError)
 ```
 Builds an independent copy of the map when its elements can be cloned.
 
-[Ruling 37](../../decisions/0021-feature-audit-rulings.md) says that `try_clone` stays on `Map`. The map proposal does not list the method. The signature shown here follows the one proposed for `Vec` and is not specified for `Map`. What makes an element cloneable is open. A first rule proposed for `Vec` counts `Copy` types, `String` and vectors of cloneable elements.
+[Ruling 37](../../decisions/0021-feature-audit-rulings.md) says that `clone` stays on `Map`. The map proposal does not list the method. The signature shown here follows the one proposed for `Vec` and is not specified for `Map`. What makes an element cloneable is open. A first rule proposed for `Vec` counts `Copy` types, `String` and vectors of cloneable elements.
 
 ### Parameters
 - `mem`: the provider of the new map.
@@ -211,7 +211,7 @@ It allocates. Time and request count are not specified for `Map`.
 ### Example
 ```nex
 fn snapshot(live: Map<String, u32>) -> Map<String, u32> throws(AllocError) {
-    return live.try_clone(live.allocator())?
+    return live.clone(live.allocator())?
 }
 ```
 

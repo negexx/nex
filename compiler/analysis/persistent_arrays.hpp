@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <compare>
 #include <concepts>
 #include <cstddef>
@@ -23,6 +24,12 @@
 namespace nex::analysis {
 
 inline constexpr std::size_t kFanout = 16;
+
+// The nodes on a path from the node of an array down to a leaf, at most, one for each height: a
+// size fits in 32 bits, and each height takes as many of them as number an item.
+inline constexpr std::size_t kMaxPath =
+    (32 + static_cast<std::size_t>(std::bit_width(kFanout - 1)) - 1) /
+    static_cast<std::size_t>(std::bit_width(kFanout - 1));
 
 // An array of PersistentArrays. The default is the empty one.
 struct ArrayRef {
@@ -86,9 +93,10 @@ public:
     // The pairs of nodes that restrict has kept.
     [[nodiscard]] std::size_t restrictions() const noexcept { return restricted_.size(); }
 
-    // Merges arrays of one length, at least one, in one pass. Where one alone has an element that
-    // is not 0, the result takes it, and where several do, combine(earlier, later) of them in the
-    // order of the arrays. A part that all but one array hold as 0 is taken as it is.
+    // Merges arrays of one length, at least one and at most kFanout, in one pass. Where one alone
+    // has an element that is not 0, the result takes it, and where several do, combine(earlier,
+    // later) of them in the order of the arrays. A part that all but one array hold as 0 is taken
+    // as it is.
     template <class Combine>
         requires std::invocable<Combine&, std::uint32_t, std::uint32_t>
     [[nodiscard]] ArrayRef merge(std::span<const ArrayRef> arrays, Combine combine);
@@ -117,10 +125,16 @@ private:
 
     // The parts of a merge that is under way, at most one for each height.
     struct Merging {
-        std::vector<ArrayRef> arrays;  // those with an element that is not 0, two or more
+        // Those with an element that is not 0, two or more: the first held of them.
+        std::array<ArrayRef, kFanout> arrays{};
+        std::size_t held{};
         std::array<std::uint32_t, kFanout> items{};
         std::size_t next{};  // the items found
     };
+
+    [[nodiscard]] static std::span<const ArrayRef> parts_of(const Merging& frame) noexcept {
+        return std::span{frame.arrays}.first(frame.held);
+    }
 
     // restrict of the two nodes where one of them decides it, where the array holds few elements
     // or where the pair has been restricted; else nullopt.
@@ -133,8 +147,9 @@ private:
     [[nodiscard]] std::pair<std::size_t, std::uint32_t>
     element_after(ArrayRef array, std::size_t skipped) const noexcept;
 
-    // The result where no more than one of the arrays has anything, and else a frame for them.
-    [[nodiscard]] std::optional<ArrayRef> open_merge(std::vector<ArrayRef> arrays,
+    // The result where no more than one of the arrays has anything, and else the first frame, with
+    // room in the stack for one of each height.
+    [[nodiscard]] std::optional<ArrayRef> open_merge(std::span<const ArrayRef> arrays,
                                                      std::vector<Merging>& stack) const;
     // open_merge of the arrays under the item at this place of each of these.
     [[nodiscard]] std::optional<ArrayRef> open_children(std::span<const ArrayRef> arrays,
@@ -164,7 +179,7 @@ template <class Combine>
 void PersistentArrays::combine_elements(Merging& frame, std::size_t count, Combine& combine) const {
     for (std::size_t at = 0; at < count; ++at) {
         std::uint32_t merged = 0;
-        for (const ArrayRef part : frame.arrays) {
+        for (const ArrayRef part : parts_of(frame)) {
             const std::uint32_t element = std::span{node(part).items}[at];
             if (element != 0) {
                 merged = merged == 0 ? element : combine(merged, element);
@@ -178,7 +193,7 @@ template <class Combine>
     requires std::invocable<Combine&, std::uint32_t, std::uint32_t>
 ArrayRef PersistentArrays::merge(std::span<const ArrayRef> arrays, Combine combine) {
     std::vector<Merging> stack;
-    std::optional<ArrayRef> found = open_merge({arrays.begin(), arrays.end()}, stack);
+    std::optional<ArrayRef> found = open_merge(arrays, stack);
     while (!stack.empty()) {
         Merging& frame = stack.back();
         if (found) {
@@ -188,7 +203,7 @@ ArrayRef PersistentArrays::merge(std::span<const ArrayRef> arrays, Combine combi
         const std::uint8_t height = node(frame.arrays.front()).height;
         const std::size_t count = node(frame.arrays.front()).count;
         if (height > 0 && frame.next < count) {
-            found = open_children(frame.arrays, frame.next, stack);  // may move the frames
+            found = open_children(parts_of(frame), frame.next, stack);
             continue;
         }
         if (height == 0) {
@@ -212,10 +227,11 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
         bool fits{true};
     };
 
-    std::vector<Frame> stack;
-    stack.reserve(node(first).height + std::size_t{1});
+    std::array<Frame, kMaxPath> stack{};
+    std::size_t depth = 0;
     // The result where one side has nothing or the pair has been merged, and else a frame.
-    const auto open = [this, &stack, &memo](ArrayRef one, ArrayRef other) -> std::optional<Merged> {
+    const auto open = [this, &stack, &depth, &memo](ArrayRef one,
+                                                    ArrayRef other) -> std::optional<Merged> {
         if (node(other).nonzero == 0) {
             return Merged{.array = one};
         }
@@ -225,12 +241,12 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
         if (const std::optional<Merged> known = memo.find({one.index, other.index})) {
             return known;
         }
-        stack.push_back(Frame{.first = one, .second = other});
+        stack.at(depth++) = Frame{.first = one, .second = other};
         return std::nullopt;
     };
     std::optional<Merged> found = open(first, second);
-    while (!stack.empty()) {
-        Frame& frame = stack.back();
+    while (depth > 0) {
+        Frame& frame = stack.at(depth - 1);
         if (found) {
             std::span{frame.items}[frame.next++] = found->array.index;
             frame.fits = frame.fits && found->fits;
@@ -241,7 +257,7 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
         if (height > 0 && frame.next < count) {
             const ArrayRef one{.index = std::span{node(frame.first).items}[frame.next]};
             const ArrayRef other{.index = std::span{node(frame.second).items}[frame.next]};
-            found = open(one, other);  // may move the frames
+            found = open(one, other);
             continue;
         }
         if (height == 0) {
@@ -252,7 +268,7 @@ Merged PersistentArrays::merge(ArrayRef first, ArrayRef second, MergeMemo& memo,
         found = Merged{.array = stored(height, std::span{frame.items}.first(count)),
                        .fits = frame.fits};
         memo.insert({frame.first.index, frame.second.index}, *found);
-        stack.pop_back();
+        --depth;
     }
     return found.value_or(Merged{});
 }

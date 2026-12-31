@@ -3,11 +3,11 @@
 
 enum DecodeError { missing_length, truncated }
 
-fn reset(edit packet: Buffer<u8>) {
+fn reset(edit packet: Vec<u8>) {
     packet.clear()
 }
 
-fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
+fn select_field(input: View<u8>, edit scratch: Vec<u8>)
     -> View<u8> from input throws(DecodeError) {
     if input.len == 0 {
         throw .missing_length
@@ -15,7 +15,7 @@ fn select_field(input: View<u8>, edit scratch: Buffer<u8>)
     return input[1..]
 }
 
-fn run(input: View<u8>, edit scratch: Buffer<u8>) -> usize throws(DecodeError) {
+fn run(input: View<u8>, edit scratch: Vec<u8>) -> usize throws(DecodeError) {
     let field = select_field(input, scratch)?
     reset(scratch)
     return field.len

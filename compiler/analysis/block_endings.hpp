@@ -13,6 +13,10 @@ namespace nex::analysis::detail {
 
 struct Context;
 
+// Whether the body of an arm is blocks alone, through parentheses and matches. It has no value,
+// and whether it can complete is known only once those blocks are typed.
+[[nodiscard]] bool is_blocks_alone(const SyntaxTree& syntax, ExprId body);
+
 // It refers to the context, which must outlive it.
 class BlockEndings {
 public:
@@ -23,6 +27,9 @@ public:
     // passed. Found once for each statement. The patterns of the matches in the block are typed by
     // then, as an arm that no value reaches does not count (Context::unreached_arms).
     [[nodiscard]] bool completes(names::ModuleId module, StmtId block);
+    // The same for an expression: false for a block that cannot, and for a match whose reached arms
+    // all cannot.
+    [[nodiscard]] bool completes(names::ModuleId module, ExprId value);
 
 private:
     std::reference_wrapper<const Context> context_;

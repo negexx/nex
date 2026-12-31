@@ -1,11 +1,11 @@
 //! expect: ok
 //! covers: rule.temporary-owners
 
-fn pass(take buffer: Buffer<u8>) -> Buffer<u8> {
+fn pass(take buffer: Vec<u8>) -> Vec<u8> {
     return buffer
 }
 
-fn temp_len(take b: Buffer<u8>) -> usize {
+fn temp_len(take b: Vec<u8>) -> usize {
     let n = pass(b)[..1].len
     let s: View<u8> = [1, 2]
     return n + s.len

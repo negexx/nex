@@ -308,7 +308,7 @@ inline bool Parser::take_signature_token(Kind kind) {
     return true;
 }
 
-// "from" ( IDENT | "self" ), after the result type. At "from".
+// "from" ( IDENT | "self" | "static" ), after the result type. At "from".
 inline Parsed<FromClause> Parser::parse_from_clause() {
     cursor_.advance();
     const Token name = cursor_.peek();
@@ -316,8 +316,12 @@ inline Parsed<FromClause> Parser::parse_from_clause() {
         cursor_.advance();
         return FromClause{.name = token_range(name), .self = true};
     }
+    if (name.kind == Kind::kw_static) {
+        cursor_.advance();
+        return FromClause{.name = token_range(name), .static_data = true};
+    }
     if (name.kind != Kind::ident && name.kind != Kind::error) {
-        return report(Problem::unexpected_token, name, "a name or `self`");
+        return report(Problem::unexpected_token, name, "a name, `self` or `static`");
     }
     cursor_.advance();
     return FromClause{.name = token_range(name), .self = false};
@@ -379,23 +383,34 @@ inline Parsed<GenericParam> Parser::parse_generic_param() {
     if (!name) {
         return stop();
     }
-    Gathered<Path> constraints{scratch_constraints_};
+    ConstraintListId constraints;
     if (cursor_.peek().kind == Kind::colon) {
         cursor_.advance();
-        while (true) {
-            const Parsed<Path> constraint = parse_path(PathEnd::whole);
-            if (!constraint) {
-                return stop();
-            }
-            constraints.push(*constraint);
-            if (cursor_.peek().kind != Kind::plus) {
-                break;
-            }
-            cursor_.advance();
+        const Parsed<ConstraintListId> paths = parse_path_sum();
+        if (!paths) {
+            return stop();
         }
+        constraints = *paths;
     }
-    return GenericParam{.name = token_span(*name),
-                        .constraints = tree_.add_list<ConstraintKind>(constraints.elements())};
+    return GenericParam{.name = token_span(*name), .constraints = constraints};
+}
+
+// path { "+" path }: the constraints of a generic parameter and the conformances of a type. At the
+// first path.
+inline Parsed<ConstraintListId> Parser::parse_path_sum() {
+    Gathered<Path> paths{scratch_constraints_};
+    while (true) {
+        const Parsed<Path> path = parse_path(PathEnd::whole);
+        if (!path) {
+            return stop();
+        }
+        paths.push(*path);
+        if (cursor_.peek().kind != Kind::plus) {
+            break;
+        }
+        cursor_.advance();
+    }
+    return tree_.add_list<ConstraintKind>(paths.elements());
 }
 
 // params = "(" [ param { "," param } [ "," ] ] ")". At "(".

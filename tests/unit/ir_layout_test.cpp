@@ -123,18 +123,28 @@ TEST(IrLayout, ScalarsHaveTheirWidth) {
 }
 
 // What the element is does not matter, even where it is too large itself.
-TEST(IrLayout, ReferencesViewsAndBuffersHoldNoElement) {
+TEST(IrLayout, ReferencesViewsAndVecsHoldNoElement) {
     Builder b;
     const TypeId huge = b.array(b.type(TypeKind::u64), std::uint64_t{1} << 61U);
     const TypeId reference = b.reference(huge);
     const TypeId view = b.view(huge);
     const TypeId view_mut = b.view_mut(huge);
-    const TypeId buffer = b.buffer(huge);
+    const TypeId vec = b.vec(huge);
     const Layouts layouts = lay_out(b);
     EXPECT_EQ(show(layouts, reference), sized(8, 8));
     EXPECT_EQ(show(layouts, view), sized(16, 8));
     EXPECT_EQ(show(layouts, view_mut), sized(16, 8));
-    EXPECT_EQ(show(layouts, buffer), sized(24, 8));
+    // Data, length, capacity and provider (ADR 0050, row 12).
+    EXPECT_EQ(show(layouts, vec), sized(32, 8));
+}
+
+TEST(IrLayout, AnAllocatorIsOnePointerAndAStringThreeWords) {
+    Builder b;
+    const TypeId allocator = b.type(TypeKind::allocator);
+    const TypeId string = b.type(TypeKind::string);
+    const Layouts layouts = lay_out(b);
+    EXPECT_EQ(show(layouts, allocator), sized(8, 8));
+    EXPECT_EQ(show(layouts, string), sized(24, 8));
 }
 
 TEST(IrLayout, StructFieldsKeepTheirOrderWithPadding) {

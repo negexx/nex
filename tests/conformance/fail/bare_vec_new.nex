@@ -1,0 +1,8 @@
+//! expect: NX0405 line 6
+//! covers: rule.vec-element
+// Reference: nothing here says what the Vec holds.
+
+fn count() -> usize {
+    var values = Vec.new()
+    return values.len
+}

@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -35,7 +36,7 @@ struct Tiny {
     SlotId option = b.slot(f, option_type);
     SlotId two = b.slot(f, b.array(u8_type, 2));
     SlotId window = b.slot(f, b.view(u8_type));
-    SlotId buffer = b.slot(f, b.buffer(u8_type));
+    SlotId buffer = b.slot(f, b.vec(u8_type));
     BlockId entry = b.block(f);
 };
 
@@ -378,15 +379,123 @@ TEST(IrVerify, BuiltinCalls) {
     };
     fault(Builtin::file_open, takes(&Tiny::byte));
     fault(Builtin::file_close, takes(&Tiny::byte));
-    // The Buffer itself where a reference to it is wanted.
-    fault(Builtin::buffer_clear, takes(&Tiny::buffer));
-    fault(Builtin::buffer_try_push, takes(&Tiny::buffer));
-    fault(Builtin::buffer_try_reserve, takes(&Tiny::buffer));
-    fault(Builtin::buffer_push_reserved, takes(&Tiny::buffer));
+    // The Vec itself where a reference to it is wanted.
+    fault(Builtin::vec_clear, takes(&Tiny::buffer));
+    fault(Builtin::vec_push, takes(&Tiny::buffer));
+    fault(Builtin::vec_reserve, takes(&Tiny::buffer));
+    fault(Builtin::vec_push_reserved, takes(&Tiny::buffer));
     fault(Builtin::get, takes(&Tiny::window));
     fault(Builtin::expect_error, takes(&Tiny::option));
     fault(Builtin::expect_equal,
           [](Tiny& t) { return CallBuiltin{.arguments = {t.byte, t.wide}}; });
+}
+
+// The operations of a Vec and Allocator.heap (ADR 0050, rows 20 and 22).
+struct GrowingTypes {
+    Tiny t;
+    TypeId file = t.b.type(TypeKind::file);
+    TypeId usize = t.b.type(TypeKind::usize);
+    TypeId allocator = t.b.type(TypeKind::allocator);
+    TypeId bytes = t.b.vec(t.u8_type);
+    TypeId files = t.b.vec(file);
+    TypeId error = t.b.enumeration("E", {{.name = "e", .payloads = {}}});
+};
+
+struct Growing : GrowingTypes {
+    TypeId result(std::vector<TypeId> ok) {
+        return t.b.enumeration(
+            "R", {{.name = "ok", .payloads = std::move(ok)}, {.name = "err", .payloads = {error}}});
+    }
+
+    TypeId option(TypeId of) {
+        return t.b.enumeration(
+            "O", {{.name = "some", .payloads = {of}}, {.name = "none", .payloads = {}}});
+    }
+
+    SlotId slot(TypeId type) { return t.b.slot(t.f, type); }
+
+    // The problems of one call. A destination of a type is a new slot.
+    std::size_t problems(Builtin builtin, std::optional<TypeId> dst,
+                         const std::vector<TypeId>& arguments) {
+        std::vector<SlotId> slots;
+        slots.reserve(arguments.size());
+        for (const TypeId argument : arguments) {
+            slots.push_back(slot(argument));
+        }
+        const std::optional<Place> into =
+            dst ? std::optional{at(slot(*dst))} : std::optional<Place>{};
+        emit(t, CallBuiltin{.dst = into, .builtin = builtin, .arguments = slots});
+        const std::size_t found = check(t).size();
+        t.b.get(t.f).blocks[0].instructions.clear();
+        return found;
+    }
+};
+
+TEST(IrVerify, VecAndAllocatorBuiltinsThatFit) {
+    Growing g;
+    const TypeId held = g.t.b.reference(g.bytes);
+    const TypeId owning = g.t.b.reference(g.files);
+    using enum Builtin;
+    EXPECT_EQ(g.problems(allocator_heap, g.allocator, {}), 0U);
+    EXPECT_EQ(g.problems(vec_new, g.files, {g.allocator}), 0U);
+    EXPECT_EQ(g.problems(vec_allocator, g.allocator, {owning}), 0U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.bytes}), {held, g.allocator}), 0U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {owning, g.usize, g.file}), 0U);
+    EXPECT_EQ(g.problems(vec_remove, g.file, {owning, g.usize}), 0U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view(g.t.u8_type)}), 0U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.file), {owning}), 0U);
+}
+
+TEST(IrVerify, VecAndAllocatorBuiltinsThatDoNot) {
+    Growing g;
+    const TypeId held = g.t.b.reference(g.bytes);
+    const TypeId owning = g.t.b.reference(g.files);
+    const TypeId view = g.t.b.view(g.t.u8_type);
+    using enum Builtin;
+    // The count of the arguments.
+    EXPECT_EQ(g.problems(allocator_heap, g.allocator, {g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_new, g.bytes, {}), 1U);
+    EXPECT_EQ(g.problems(vec_allocator, g.allocator, {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.bytes}), {held}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_remove, g.t.u8_type, {held}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held}), 1U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.t.u8_type), {held, g.usize}), 1U);
+    // The types of the arguments.
+    EXPECT_EQ(g.problems(vec_new, g.bytes, {g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_allocator, g.allocator, {g.bytes}), 1U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.bytes}), {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {held, g.t.u8_type, g.t.u8_type}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, g.result({}), {held, g.usize, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_remove, g.t.u8_type, {held, g.t.u8_type}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.bytes}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view(g.usize)}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view_mut(g.t.u8_type)}), 1U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.t.u8_type), {g.bytes}), 1U);
+    // clone and extend copy the elements, which one with cleanup does not allow.
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.files}), {owning, g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {owning, g.t.b.view(g.file)}), 1U);
+    // The destination.
+    EXPECT_EQ(g.problems(allocator_heap, g.usize, {}), 1U);
+    EXPECT_EQ(g.problems(vec_new, g.allocator, {g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_new, std::nullopt, {g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_allocator, g.usize, {held}), 1U);
+    EXPECT_EQ(g.problems(vec_clone, g.result({g.files}), {held, g.allocator}), 1U);
+    EXPECT_EQ(g.problems(vec_insert, std::nullopt, {held, g.usize, g.t.u8_type}), 1U);
+    EXPECT_EQ(g.problems(vec_remove, g.usize, {held, g.usize}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({g.bytes}), {held, view}), 1U);
+    EXPECT_EQ(g.problems(vec_pop, g.option(g.usize), {held}), 1U);
+}
+
+// An allocator owns nothing.
+TEST(IrVerify, AnAllocatorIsNotDroppedAndIsCopied) {
+    expect_instruction_fault(
+        "drop", [](Tiny& t) { return Drop{at(t.b.slot(t.f, t.b.type(TypeKind::allocator)))}; });
+    Tiny t;
+    const TypeId allocator = t.b.type(TypeKind::allocator);
+    const SlotId from = t.b.slot(t.f, allocator);
+    emit(t, Copy{.dst = at(t.b.slot(t.f, allocator)), .source = at(from)});
+    EXPECT_TRUE(check(t).empty());
 }
 
 // It reads the Result and the error, so it takes a reference to each.
@@ -431,7 +540,7 @@ TEST(IrVerify, BuiltinCallsThatFit) {
     const SlotId done_result = t.b.slot(t.f, done);
     const SlotId actual = t.b.slot(t.f, t.b.reference(done));
     const SlotId expected = t.b.slot(t.f, t.b.reference(error));
-    const SlotId borrowed = t.b.slot(t.f, t.b.reference(t.b.buffer(t.u8_type)));
+    const SlotId borrowed = t.b.slot(t.f, t.b.reference(t.b.vec(t.u8_type)));
     const SlotId count = t.b.slot(t.f, size);
     const auto call = [&t](Builtin builtin, std::optional<SlotId> dst,
                            std::vector<SlotId> arguments) {
@@ -441,10 +550,10 @@ TEST(IrVerify, BuiltinCallsThatFit) {
     };
     call(Builtin::file_open, open_result, {path});
     call(Builtin::file_close, done_result, {t.file});
-    call(Builtin::buffer_clear, std::nullopt, {borrowed});
-    call(Builtin::buffer_try_push, done_result, {borrowed, t.byte});
-    call(Builtin::buffer_try_reserve, done_result, {borrowed, count});
-    call(Builtin::buffer_push_reserved, std::nullopt, {borrowed, t.byte});
+    call(Builtin::vec_clear, std::nullopt, {borrowed});
+    call(Builtin::vec_push, done_result, {borrowed, t.byte});
+    call(Builtin::vec_reserve, done_result, {borrowed, count});
+    call(Builtin::vec_push_reserved, std::nullopt, {borrowed, t.byte});
     call(Builtin::get, t.option, {t.window, count});
     call(Builtin::expect_equal, std::nullopt, {t.byte, t.byte});
     call(Builtin::expect_error, std::nullopt, {actual, expected});
@@ -772,10 +881,10 @@ TEST(IrVerify, ATypeDoesNotHoldItselfByValue) {
     }
 }
 
-TEST(IrVerify, AViewAReferenceOrABufferBreaksTheCycle) {
+TEST(IrVerify, AViewAReferenceOrAVecBreaksTheCycle) {
     Builder b;
     const TypeId node = b.structure("m.S", {});
-    b.module().structs[0].fields = {{.name = "a", .type = b.buffer(node)},
+    b.module().structs[0].fields = {{.name = "a", .type = b.vec(node)},
                                     {.name = "b", .type = b.view(node)},
                                     {.name = "c", .type = b.reference(node)}};
     const std::vector<Problem> found = verify(b.module());
@@ -822,7 +931,7 @@ TEST(IrVerify, WhatNeedsCleanup) {
     Builder b;
     const TypeId u8 = b.type(TypeKind::u8);
     const TypeId file = b.type(TypeKind::file);
-    const TypeId bytes = b.buffer(u8);
+    const TypeId bytes = b.vec(u8);
     const TypeId plain = b.structure("m.Plain", {{.name = "a", .type = u8}});
     const TypeId holds =
         b.structure("m.Holds", {{.name = "a", .type = u8}, {.name = "f", .type = file}});
@@ -871,11 +980,11 @@ TEST(IrVerify, AMemoRemembersItsAnswers) {
     EXPECT_FALSE(memo.needs(plain));
 }
 
-// struct Node { children: Buffer<Node> }: a Buffer answers without a look inside.
-TEST(IrVerify, ATypeThatHoldsItselfInABufferNeedsCleanup) {
+// struct Node { children: Vec<Node> }: a Vec answers without a look inside.
+TEST(IrVerify, ATypeThatHoldsItselfInAVecNeedsCleanup) {
     Builder b;
     const TypeId node = b.structure("m.Node", {});
-    b.module().structs[0].fields = {{.name = "children", .type = b.buffer(node)}};
+    b.module().structs[0].fields = {{.name = "children", .type = b.vec(node)}};
     EXPECT_TRUE(needs_cleanup(b.module(), node));
 }
 
@@ -890,6 +999,125 @@ TEST(IrVerify, ADeepTypeIsAnswered) {
     }
     EXPECT_TRUE(needs_cleanup(b.module(), inner));
     EXPECT_FALSE(needs_cleanup(b.module(), plain));
+}
+
+// ----- Exports -----
+
+// Adds m.f, which takes a byte and a View<u8>, and exports it.
+[[nodiscard]] FunctionId exported_function(Builder& b, TypeId byte, TypeId result) {
+    const FunctionId f = b.function("m.f", result);
+    const SlotId x = b.slot(f, byte, "x");
+    const SlotId input = b.slot(f, b.view(byte), "input");
+    b.get(f).parameters = {x, input};
+    b.module().exports = {{.function = f, .name = "size"}};
+    return f;
+}
+
+// A module that exports m.f, which takes a byte and a View<u8> and gives a Result<usize, E>.
+struct Exported {
+    Builder b;
+    TypeId byte = b.type(TypeKind::u8);
+    TypeId usize = b.type(TypeKind::usize);
+    TypeId error =
+        b.enumeration("m.E", {{.name = "bad", .payloads = {}}, {.name = "worse", .payloads = {}}});
+    TypeId result = b.enumeration("Result<usize, m.E>", {{.name = "ok", .payloads = {usize}},
+                                                         {.name = "err", .payloads = {error}}});
+    FunctionId f = exported_function(b, byte, result);
+};
+
+// The one problem of the module; "none" without one.
+[[nodiscard]] std::string problem_of(Exported& made) {
+    const std::vector<Problem> found = verify(made.b.module());
+    EXPECT_LE(found.size(), 1U) << all(found);
+    return found.empty() ? "none" : found.front().message;
+}
+
+TEST(IrVerify, AnExportWithACSignature) {
+    Exported throwing;
+    EXPECT_EQ(problem_of(throwing), "none");
+
+    Exported plain;
+    plain.b.get(plain.f).result_type = plain.usize;
+    plain.b.get(plain.f).parameters.pop_back();
+    EXPECT_EQ(problem_of(plain), "none");
+}
+
+TEST(IrVerify, WhatIsExported) {
+    Exported absent;
+    absent.b.module().exports[0].function = {7};
+    EXPECT_EQ(problem_of(absent), "the export size: the function is not there");
+
+    Exported test;
+    test.b.get(test.f).test = true;
+    EXPECT_EQ(problem_of(test), "the export size: the function is a test");
+
+    Exported beside;
+    beside.b.module().entry = beside.b.function("m.main", beside.b.type(TypeKind::void_type));
+    EXPECT_EQ(problem_of(beside), "a module with an entry has exports");
+}
+
+TEST(IrVerify, TheNamesOfExports) {
+    for (const std::string_view name : {"", "9a", "a.b", "a b", "int", "_a", "free"}) {
+        Exported made;
+        made.b.module().exports[0].name = name;
+        EXPECT_EQ(problem_of(made),
+                  std::format("the export {}: C cannot call a function by the name", name));
+    }
+    Exported twice;
+    twice.b.module().exports.push_back({.function = twice.f, .name = "size"});
+    EXPECT_EQ(problem_of(twice), "the export size: another export has the name");
+}
+
+TEST(IrVerify, AnExportOfWhatCDoesNotHave) {
+    for (const TypeKind kind : {TypeKind::boolean, TypeKind::str, TypeKind::file}) {
+        Exported parameter;
+        parameter.b.get(parameter.f).slots[0].type = parameter.b.type(kind);
+        EXPECT_EQ(problem_of(parameter), "the export size: parameter 0 has no C type");
+
+        Exported result;
+        result.b.get(result.f).result_type = result.b.type(kind);
+        EXPECT_EQ(problem_of(result), "the export size: the result has no C type");
+    }
+    Exported wide;
+    wide.b.get(wide.f).slots[1].type = wide.b.view(wide.usize);
+    EXPECT_EQ(problem_of(wide), "the export size: parameter 1 has no C type");
+
+    Exported exclusive;
+    exclusive.b.get(exclusive.f).slots[1].type = exclusive.b.view_mut(exclusive.byte);
+    EXPECT_EQ(problem_of(exclusive), "the export size: parameter 1 has no C type");
+
+    Exported silent;
+    silent.b.get(silent.f).result_type = silent.usize;
+    EXPECT_EQ(problem_of(silent), "the export size: a view needs a status");
+}
+
+// A Result is known by its shape: ok with an integer or nothing, and err with an enum of cases
+// without payloads.
+TEST(IrVerify, AnExportWithAnotherResult) {
+    const std::string none = "the export size: the result has no C type";
+    Exported payload;
+    payload.b.module().enums[0].cases[1].payloads = {payload.byte};
+    EXPECT_EQ(problem_of(payload), none);
+
+    Exported boolean;
+    boolean.b.module().enums[1].cases[0].payloads = {boolean.b.type(TypeKind::boolean)};
+    EXPECT_EQ(problem_of(boolean), none);
+
+    Exported number;
+    number.b.module().enums[1].cases[1].payloads = {number.byte};
+    EXPECT_EQ(problem_of(number), none);
+
+    Exported empty;
+    empty.b.module().enums[1].cases[1].payloads = {};
+    EXPECT_EQ(problem_of(empty), none);
+
+    Exported bare;
+    bare.b.get(bare.f).result_type = bare.error;
+    EXPECT_EQ(problem_of(bare), none);
+
+    Exported nothing;
+    nothing.b.module().enums[1].cases[0].payloads = {};
+    EXPECT_EQ(problem_of(nothing), "none");
 }
 
 }  // namespace

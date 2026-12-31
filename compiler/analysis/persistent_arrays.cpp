@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <bit>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -183,7 +184,8 @@ ArrayRef PersistentArrays::resized(ArrayRef array, std::size_t size) {
         const std::size_t held = node(from).height < height ? 1 : node(from).count;
         return std::min(held, ((target - 1) / span_of_item(height)) + 1) - 1;
     };
-    std::vector<std::pair<ArrayRef, std::size_t>> path;  // each with the size that it gets
+    std::array<std::pair<ArrayRef, std::size_t>, kMaxPath> path{};  // each with the size it gets
+    std::size_t length = 0;
     ArrayRef next = array;
     std::size_t target = size;
     while (true) {
@@ -195,7 +197,7 @@ ArrayRef PersistentArrays::resized(ArrayRef array, std::size_t size) {
         if (node(next).size == target || height == 0) {
             break;
         }
-        path.emplace_back(next, target);
+        path.at(length++) = {next, target};
         const std::size_t at = last_kept(next, height, target);
         if (node(next).height == height) {
             next = child_of(next, at);
@@ -211,7 +213,7 @@ ArrayRef PersistentArrays::resized(ArrayRef array, std::size_t size) {
             items.begin());
         made = stored(0, std::span{items}.first(target));
     }
-    for (const auto& [from, outer] : path | std::views::reverse) {
+    for (const auto& [from, outer] : std::span{path}.first(length) | std::views::reverse) {
         const std::size_t height = height_of(outer);
         const std::size_t below = span_of_item(height);
         const std::size_t count = (outer + below - 1) / below;
@@ -240,14 +242,14 @@ std::uint32_t PersistentArrays::at(ArrayRef array, std::size_t position) const n
 
 ArrayRef PersistentArrays::set(ArrayRef array, std::size_t position, std::uint32_t element) {
     // The nodes on the way down, each with the item that leads on.
-    std::vector<std::pair<Node, std::size_t>> path;
-    path.reserve(node(array).height + std::size_t{1});
+    std::array<std::pair<Node, std::size_t>, kMaxPath> path{};
+    std::size_t length = 0;
     ArrayRef next = array;
     std::size_t left = position;
     while (true) {
         const Node copy = node(next);
         const std::size_t below = span_of_item(copy.height);
-        path.emplace_back(copy, left / below);
+        path.at(length++) = {copy, left / below};
         if (copy.height == 0) {
             break;
         }
@@ -256,7 +258,7 @@ ArrayRef PersistentArrays::set(ArrayRef array, std::size_t position, std::uint32
     }
     ArrayRef made{};
     std::uint32_t item = element;
-    for (auto& [copy, child] : path | std::views::reverse) {
+    for (auto& [copy, child] : std::span{path}.first(length) | std::views::reverse) {
         copy.items.at(child) = item;
         made = stored(copy.height, std::span{copy.items}.first(copy.count));
         item = made.index;
@@ -264,14 +266,20 @@ ArrayRef PersistentArrays::set(ArrayRef array, std::size_t position, std::uint32
     return made;
 }
 
-std::optional<ArrayRef> PersistentArrays::open_merge(std::vector<ArrayRef> arrays,
+std::optional<ArrayRef> PersistentArrays::open_merge(std::span<const ArrayRef> arrays,
                                                      std::vector<Merging>& stack) const {
-    const ArrayRef first = arrays.front();
-    std::erase_if(arrays, [this](ArrayRef part) { return node(part).nonzero == 0; });
-    if (arrays.size() < 2) {
-        return arrays.empty() ? first : arrays.front();
+    assert(arrays.size() <= kFanout);
+    Merging frame{};
+    for (const ArrayRef part : arrays) {
+        if (node(part).nonzero != 0) {
+            frame.arrays.at(frame.held++) = part;
+        }
     }
-    stack.push_back(Merging{.arrays = std::move(arrays)});
+    if (frame.held < 2) {
+        return frame.held == 0 ? arrays.front() : frame.arrays.front();
+    }
+    stack.reserve(node(frame.arrays.front()).height + std::size_t{1});
+    stack.push_back(frame);
     return std::nullopt;
 }
 
@@ -292,15 +300,14 @@ std::optional<ArrayRef> PersistentArrays::open_children(std::span<const ArrayRef
     if (second == arrays.end()) {
         return child(*first);
     }
-    std::vector<ArrayRef> children;
-    children.reserve(arrays.size());
-    children.push_back(child(*first));
+    Merging frame{};
+    frame.arrays.at(frame.held++) = child(*first);
     for (auto part = second; part != arrays.end(); ++part) {
         if (has_elements(*part)) {
-            children.push_back(child(*part));
+            frame.arrays.at(frame.held++) = child(*part);
         }
     }
-    stack.push_back(Merging{.arrays = std::move(children)});
+    stack.push_back(frame);
     return std::nullopt;
 }
 
@@ -376,12 +383,12 @@ ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
     };
 
     // At most one frame for each height.
-    std::vector<Frame> stack;
-    stack.reserve(node(array).height + std::size_t{1});
-    stack.push_back(Frame{.array = array, .mask = mask});
+    std::array<Frame, kMaxPath> stack{};
+    stack.front() = Frame{.array = array, .mask = mask};
+    std::size_t depth = 1;
     std::optional<ArrayRef> found;
-    while (!stack.empty()) {
-        Frame& frame = stack.back();
+    while (depth > 0) {
+        Frame& frame = stack.at(depth - 1);
         if (found) {
             frame.items.at(frame.next++) = found->index;
             found.reset();
@@ -394,7 +401,7 @@ ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
             found = restrict_directly(of, by);
             if (!found) {
                 ++frame.walked;
-                stack.push_back(Frame{.array = of, .mask = by});  // may move the frames
+                stack.at(depth++) = Frame{.array = of, .mask = by};
             }
             continue;
         }
@@ -408,7 +415,7 @@ ArrayRef PersistentArrays::restrict(ArrayRef array, ArrayRef mask) {
         if (frame.walked > 1) {
             restricted_.insert({frame.array.index, frame.mask.index}, *found);
         }
-        stack.pop_back();
+        --depth;
     }
     return found.value_or(ArrayRef{});
 }

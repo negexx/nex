@@ -371,9 +371,9 @@ One lock and unlock.
 
 ### Example
 ```nex
-fn push_job(queue: Mutex<Buffer<u32>>, id: u32) {
+fn push_job(queue: Mutex<Vec<u32>>, id: u32) {
     queue.with_lock((edit jobs) => {
-        _ = jobs.try_push(id)
+        _ = jobs.push(id)
     })
 }
 ```
@@ -402,7 +402,7 @@ May block.
 
 ### Example
 ```nex
-fn take_one(queue: Mutex<Buffer<u32>>) {
+fn take_one(queue: Mutex<Vec<u32>>) {
     queue.with_lock_when((q) => q.len > 0, (edit q) => drain(edit q))
 }
 ```

@@ -32,3 +32,7 @@ Adding a group or changing the form needs a new ADR, because the registry patter
 ## Amendment 15 December 2026
 
 The registry starts at `NX0001`, not `NX0101`, as the Pinned code row above says. Group 00 (driver and source input) holds `NX0001` and `NX0002`, which slice 2 added for reading source files. Their rows are defined in the [source input errors](../contracts.md#source-input-errors) of the diagnostics contract. The text above is kept as it was written on 13 December 2026.
+
+## Note 29 December 2026
+
+Slice 9 added group 10, lowering and native code (NX1001 to NX1004). The [registry](../contracts.md#groups) is the current list of groups.

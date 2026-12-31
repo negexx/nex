@@ -56,9 +56,9 @@ constexpr std::string_view kAdd{"fn add(a: i32, b: i32) -> i32 {\n"
 constexpr std::string_view kTrap{"fn next(x: u8) -> u8 { return x + 1 }\n"
                                  "fn main() { _ = next(255) }\n"};
 
-// A program with a Buffer, which the native backend does not support yet.
-constexpr std::string_view kBuffer{"fn main() {\n"
-                                   "    let a: Option<Buffer<u8>> = .none\n"
+// A program with a String, which the native backend does not support yet.
+constexpr std::string_view kString{"fn main() {\n"
+                                   "    let a: Option<String> = .none\n"
                                    "}\n"};
 
 // A program with an error: the function gone is not declared.
@@ -160,10 +160,10 @@ TEST_F(NativeForms, TheIrOfAPackageIsTheIrOfCheck) {
     EXPECT_EQ(built.output, checked.output);
 }
 
-// A Buffer is a limit of the native backend, not of the IR, so the IR is printed as check prints
+// A String is a limit of the native backend, not of the IR, so the IR is printed as check prints
 // it.
-TEST_F(NativeForms, TheIrOfABufferIsTheIrOfCheck) {
-    write_text(work() / "t.nex", kBuffer);
+TEST_F(NativeForms, TheIrOfAStringIsTheIrOfCheck) {
+    write_text(work() / "t.nex", kString);
     const Ended built = build({L"--emit=ir", L"t.nex"});
     const Ended checked = check({L"--emit=ir", L"t.nex"});
     EXPECT_EQ(built.status, 0U) << built.output;
@@ -260,8 +260,8 @@ TEST_F(NativeForms, TheTextDoesNotDependOnTheNameOfThePackage) {
 }
 
 // The backend's limit stops the two native forms, which print nothing, and not the IR.
-TEST_F(NativeForms, ABufferStopsTheNativeFormsOnly) {
-    write_text(work() / "t.nex", kBuffer);
+TEST_F(NativeForms, AStringStopsTheNativeFormsOnly) {
+    write_text(work() / "t.nex", kString);
     for (const std::string_view form : {"--emit=asm", "--emit=llvm-ir"}) {
         const Ended ended = build({wide(form), L"t.nex"});
         EXPECT_EQ(ended.status, 1U) << form;

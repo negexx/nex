@@ -60,13 +60,14 @@ enum class TypeKind : std::uint8_t {
     string,
     view,
     view_mut,
-    buffer,
+    vec,
     array,
     option,
     result,
     alloc_error,
     file,
     io_error,
+    allocator,
     structure,
     enumeration,
     generic_param,
@@ -402,7 +403,7 @@ struct Origin {
 // NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::set allocates when moved
 struct StorageHolders {
     // The structs and enums that contain borrowable storage (reference, Borrowable storage): a
-    // view, a str, an array, a Buffer or a String in a field or payload, directly or through
+    // view, a str, an array, a Vec or a String in a field or payload, directly or through
     // Option, Result, a struct or enum, or a type argument that is held by value. A bare T holds
     // none.
     std::set<names::SymbolId> borrowable;
@@ -429,6 +430,10 @@ struct Analysis {
     // result is borrowed from, named by `from` or inferred. A signature with a view in its result
     // and no entry gives static data to every caller. One that is rejected has no entry either.
     std::map<names::SymbolId, Origin> origins;
+    // By SymbolId.index, whether the signature says `from static`; empty where none does, so that
+    // it costs no allocation then. Such a signature has no entry in origins, so to a caller and to
+    // the ownership checker its result is static data; conformance asks what was written.
+    std::vector<bool> static_results;
     StorageHolders storage;
     bool signatures_rejected{};
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
@@ -441,7 +446,18 @@ struct Analysis {
     // own parameters. A built-in case has no entry.
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;
     std::vector<Diagnostic> diagnostics;  // ordered and limited
+    // (from, to): the module from relies on an impl of the module to (ADR 0041). The imports do
+    // not say this, so --emit=deps adds these edges.
+    std::vector<std::pair<names::ModuleId, names::ModuleId>> impl_edges;  // sorted
+    // The checked interface of each module, in the order of Package::modules: every fact that a
+    // rule lets a caller depend on (ADR 0041). Empty without Options::keep_interface.
+    std::vector<std::string> checked_interface;
 };
+
+// Whether the signature of the function or method says `from static`.
+[[nodiscard]] inline bool says_static(const Analysis& analysis, names::SymbolId symbol) noexcept {
+    return symbol.index < analysis.static_results.size() && analysis.static_results[symbol.index];
+}
 
 inline constexpr std::uint64_t kMatchWorkLimit = 100'000;
 
@@ -449,6 +465,7 @@ struct Options {
     std::size_t max_diagnostics{kDefaultMaxDiagnostics};  // kNoDiagnosticLimit keeps all
     std::uint64_t match_work_limit{kMatchWorkLimit};
     bool keep_constants{};  // fills Analysis::constants, which only lowering reads
+    bool keep_interface{};  // fills Analysis::checked_interface
 };
 
 // Types the package. The resolution must be one of this package with no error diagnostic. When a

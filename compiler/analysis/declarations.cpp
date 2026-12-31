@@ -14,6 +14,7 @@
 #include "names/package.hpp"
 #include "names/queries.hpp"
 #include "names/resolution.hpp"
+#include "support/source_map.hpp"
 
 #include <algorithm>
 #include <array>
@@ -287,6 +288,11 @@ void declare_enum(Context& context, ModuleId module, EnumId id, Nominals& nomina
             context.declared.payloads.insert_or_assign(*own, std::move(payload));
         }
     }
+    for (const MemberId member : syntax.list(declaration.methods)) {
+        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
+            declare_function(context, module, method->fn, self, *symbol, method->receiver);
+        }
+    }
     nominals.declarations.push_back(
         Nominal{.module = module,
                 .symbol = *symbol,
@@ -312,6 +318,48 @@ void declare_interface(Context& context, ModuleId module, InterfaceId id) {
         if (own && next < methods.size() && methods[next] == *own) {
             ++next;
             context.declared.interface_methods.insert_or_assign(*own, std::move(types));
+        }
+    }
+}
+
+// A `from` case is the one that ? wraps an error of its type into (ADR 0044), so no other `from`
+// case of the enum has the type, and the type has no type parameter.
+void declare_from_cases(Context& context, ModuleId module, EnumId id) {
+    const auto symbol = context.queries.declared(module, SymbolKind::enum_type, id);
+    if (!symbol) {
+        return;
+    }
+    const SyntaxTree& syntax = tree(context, module);
+    const TypeTable& types = context.result.types;
+    std::uint32_t index = 0;
+    for (const EnumCase enum_case : syntax.list(syntax.enum_decl(id).cases)) {
+        const auto own = context.queries.declared(module, SymbolKind::enum_case, id, index++);
+        if (!enum_case.from || !own) {
+            continue;
+        }
+        const auto payload = context.declared.payloads.find(*own);
+        if (payload == context.declared.payloads.end() || payload->second.size() != 1 ||
+            types.has_error(payload->second.front())) {
+            continue;
+        }
+        const TypeRef type = payload->second.front();
+        const Span written = syntax.span(syntax.type(syntax.list(enum_case.payload).front()).span);
+        if (types.mentions_generic(type)) {
+            report(context, module, kBadFrom, written,
+                   std::format("a `from` case cannot hold `{}`, which has a type parameter",
+                               types.spell(type, context.resolution)),
+                   Placement::signature);
+            continue;
+        }
+        const std::array key{symbol->index, type.index};
+        if (const auto first = context.declared.from_cases.find(key)) {
+            report(context, module, kBadFrom, written,
+                   std::format("the case `{}` already takes `{}` with `from`",
+                               names::symbol(context.resolution, *first).name,
+                               types.spell(type, context.resolution)),
+                   Placement::signature);
+        } else {
+            context.declared.from_cases.insert(key, *own);
         }
     }
 }
@@ -429,6 +477,12 @@ void declare_types(Context& context) {
     }
     Nominals nominals;
     declare_all(nominals, true);
+    // Every alias and length is typed by now, so two types that are one are seen to be one.
+    for_each_declaration(context, [&context](ModuleId module, DeclId id) {
+        if (const auto* enumeration = std::get_if<EnumId>(&tree(context, module).decl(id).data)) {
+            declare_from_cases(context, module, *enumeration);
+        }
+    });
     check_containment(context, nominals);
     // What a written type needs is known now: the conformances are declared, and the types of the
     // declarations are typed. A signature that misses a constraint rejects the signatures.

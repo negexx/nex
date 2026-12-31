@@ -277,14 +277,14 @@ TEST(AnalysisAggregates, MembersOfAValueThatNamesDoNotKnow) {
 }
 
 TEST(AnalysisAggregates, BuiltinMembersHaveTheirTypes) {
-    EXPECT_EQ(type_errors("fn f(v: View<u16>, edit b: Buffer<u8>, edit w: ViewMut<u8>) {\n"
+    EXPECT_EQ(type_errors("fn f(v: View<u16>, edit b: Vec<u8>, edit w: ViewMut<u8>) {\n"
                           "    let n: usize = v.len + b.len + w.len\n"
                           "    let o: Option<u16> = v.get(0)\n"
                           "    let p: Option<u8> = b.get(n)\n"
                           "    b.clear()\n"
                           "    b.push_reserved(1)\n"
-                          "    let r: Result<void, AllocError> = b.try_reserve(4)\n"
-                          "    let t: Result<void, AllocError> = b.try_push(1)\n"
+                          "    let r: Result<void, AllocError> = b.reserve(4)\n"
+                          "    let t: Result<void, AllocError> = b.push(1)\n"
                           "    _ = r\n"
                           "    _ = t\n"
                           "}\n"),
@@ -430,8 +430,10 @@ TEST(AnalysisAggregates, EveryExpressionHasAType) {
 }
 
 TEST(AnalysisAggregates, APrivateCaseFromAnotherModuleIsNX0302) {
+    // The alias exports the type, so that the signature may name it (ADR 0041).
     const Typed typed = type_check(
-        {{.path = "lib", .text = "enum Hidden { a }\npub fn take_hidden(h: Hidden) {}\n"},
+        {{.path = "lib",
+          .text = "enum Hidden { a }\npub type Token = Hidden\npub fn take_hidden(h: Hidden) {}\n"},
          {.path = "main", .text = "import lib.{take_hidden}\nfn f() {\n    take_hidden(.a)\n}\n"}});
     EXPECT_EQ(names_fixture::reported_of(typed.checked, typed.analysis.diagnostics),
               (std::vector<Reported>{{.code = "NX0302", .module = "main", .line = 3}}));
@@ -514,7 +516,7 @@ TEST(AnalysisAggregates, TheArgumentsOfAStaticCallThroughAnInterfaceAreChecked) 
 // R13 for a built-in type that takes type arguments, which its bare name does not give: the name
 // stands for it, as a value, as a callee and as a pattern.
 TEST(AnalysisAggregates, AMissingMemberOfABareTypeName) {
-    for (const std::string_view name : {"View", "ViewMut", "Buffer", "Option", "Result"}) {
+    for (const std::string_view name : {"View", "ViewMut", "Vec", "Option", "Result"}) {
         SCOPED_TRACE(name);
         for (const std::string_view use :
              {"_ = {0}.missing", "_ = {0}.missing()", "_ = {0}.missing(1)",

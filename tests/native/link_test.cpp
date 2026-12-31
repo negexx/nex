@@ -1,6 +1,7 @@
 // The linker step of nex build and the child process it runs, with the real lld-link, the real
 // nex_rt and an object of the backend. A test changes the environment and the current directory of
 // its own process, and the fixture puts them back.
+#include "ir/c_header.hpp"
 #include "ir/ir.hpp"
 #include "llvm/native.hpp"
 #include "lower_fixture.hpp"
@@ -470,6 +471,187 @@ TEST_F(NativeLink, AProgramLinksWithoutLib) {
     const LinkJob made = job(true);
     EXPECT_EQ(error_of(link(made)), "");
     expect_runs(made.output);
+}
+
+// ----- A library and its header -----
+
+// The text of a header that nex build wrote.
+[[nodiscard]] std::string header_text(std::string_view rest) {
+    return std::string{ir::kCHeaderMarker} + "\n" + std::string{rest};
+}
+
+// Links the library with its header, and the two are what is there.
+void expect_library_with_header(const LinkJob& made, std::string_view text) {
+    const fs::path header = fs::path{made.output}.replace_extension(".h");
+    std::string warning;
+    EXPECT_EQ(error_of(link(made, &warning)), "");
+    EXPECT_EQ(warning, "");
+    EXPECT_EQ(names_in(made.output.parent_path()),
+              (std::set<fs::path>{"program.h", "program.lib"}));
+    EXPECT_EQ(read_text(header), text);
+    EXPECT_TRUE(read_text(made.output).starts_with("!<arch>\n"));
+}
+
+TEST_F(NativeLink, ALibraryComesWithItsHeader) {
+    LinkJob made = job(false);
+    for (const std::string_view rest : {"first\n", "second\n"}) {
+        made.header = header_text(rest);
+        expect_library_with_header(made, header_text(rest));
+    }
+}
+
+// The file of this text at the path of the header stays, and so does the output.
+void expect_header_kept(const LinkJob& made, const std::string& text) {
+    const fs::path header = fs::path{made.output}.replace_extension(".h");
+    write_text(header, text);
+    const std::string error = error_of(link(made));
+    EXPECT_TRUE(error.contains("program.h")) << error;
+    EXPECT_TRUE(error.contains("is not replaced")) << error;
+    EXPECT_EQ(read_text(header), text);
+    EXPECT_EQ(read_text(made.output), "before");
+}
+
+// Neither a file that someone wrote, nor one that is cut off in the marker, nor a folder.
+TEST_F(NativeLink, AFileThatIsNoHeaderOfABuildIsNotReplaced) {
+    LinkJob made = job(false);
+    made.header = header_text("new\n");
+    const fs::path header = fs::path{made.output}.replace_extension(".h");
+    const std::string_view marker{ir::kCHeaderMarker};
+    write_text(made.output, "before");
+    for (const std::string& text :
+         {std::string{"int size(void);\n"}, std::string{}, "\n" + std::string{marker},
+          std::string{marker.substr(0, marker.size() - 1)}}) {
+        expect_header_kept(made, text);
+    }
+    fs::remove(header);
+    fs::create_directory(header);
+    EXPECT_TRUE(error_of(link(made)).contains("is not replaced"));
+    EXPECT_TRUE(fs::is_directory(header));
+    EXPECT_EQ(read_text(made.output), "before");
+    EXPECT_EQ(names_in(made.output.parent_path()),
+              (std::set<fs::path>{"program.h", "program.lib"}));
+}
+
+TEST_F(NativeLink, AFailedLibraryKeepsItsHeader) {
+    LinkJob made = job(false);
+    made.header = header_text("new\n");
+    const fs::path out = made.output.parent_path();
+    const fs::path header = fs::path{made.output}.replace_extension(".h");
+    // The library cannot be put in its place, which is known only after its header was.
+    fs::create_directory(made.output);
+    EXPECT_TRUE(error_of(link(made)).contains("program.lib cannot be written"));
+    EXPECT_EQ(names_in(out), std::set<fs::path>{"program.lib"});
+    write_text(header, header_text("old\n"));
+    EXPECT_TRUE(error_of(link(made)).contains("program.lib cannot be written"));
+    EXPECT_EQ(names_in(out), (std::set<fs::path>{"program.h", "program.lib"}));
+    EXPECT_EQ(read_text(header), header_text("old\n"));
+    // The linker fails, before anything is replaced.
+    write_text(made.object, "no object");
+    EXPECT_NE(error_of(link(made)), "");
+    EXPECT_EQ(names_in(out), (std::set<fs::path>{"program.h", "program.lib"}));
+    EXPECT_EQ(read_text(header), header_text("old\n"));
+}
+
+// The files of a replacement, with the earlier ones in their places.
+void stage(const Replacement& files, bool had_header) {
+    write_text(files.staged_output, "new library");
+    write_text(files.output, "old library");
+    write_text(files.staged_companion, "new header");
+    fs::remove(files.companion);
+    if (had_header) {
+        write_text(files.companion, "old header");
+    }
+}
+
+void expect_earlier_files(const Replacement& files, bool had_header) {
+    EXPECT_EQ(read_text(files.output), "old library");
+    EXPECT_EQ(fs::exists(files.companion), had_header);
+    if (had_header) {
+        EXPECT_EQ(read_text(files.companion), "old header");
+    }
+    EXPECT_FALSE(fs::exists(files.aside));
+}
+
+// The rename of the failing file is refused, and neither file changes.
+void expect_failed_rename(const Replacement& files, const fs::path& failing, bool had_header) {
+    stage(files, had_header);
+    FileActions actions = file_actions();
+    actions.rename = [&failing, real = actions.rename](const fs::path& from, const fs::path& to) {
+        return from == failing ? std::make_error_code(std::errc::permission_denied)
+                               : real(from, to);
+    };
+    const auto done = replace_together(files, actions);
+    ASSERT_FALSE(done.has_value());
+    EXPECT_TRUE(done.error().contains("cannot be written")) << done.error();
+    expect_earlier_files(files, had_header);
+}
+
+// The earlier header moves aside, the new one takes its place, and then the library does.
+TEST_F(NativeLink, EachRenameThatFailsChangesNeitherFile) {
+    const fs::path in = folder("in");
+    const Replacement files{.staged_output = in / "new.lib",
+                            .output = in / "a.lib",
+                            .staged_companion = in / "new.h",
+                            .companion = in / "a.h",
+                            .aside = in / "a.old",
+                            .kind = "header"};
+    for (const bool had_header : {true, false}) {
+        for (const fs::path& failing :
+             {files.companion, files.staged_companion, files.staged_output}) {
+            if (!had_header && failing == files.companion) {
+                continue;  // there is nothing to move aside
+            }
+            expect_failed_rename(files, failing, had_header);
+        }
+    }
+}
+
+// What cannot be put back is named as what it is.
+TEST_F(NativeLink, AnEarlierHeaderThatStaysAsideIsNamed) {
+    const fs::path in = folder("in");
+    const Replacement files{.staged_output = in / "new.lib",
+                            .output = in / "a.lib",
+                            .staged_companion = in / "new.h",
+                            .companion = in / "a.h",
+                            .aside = in / "a.old",
+                            .kind = "header"};
+    write_text(files.staged_output, "new library");
+    write_text(files.staged_companion, "new header");
+    write_text(files.companion, "old header");
+    FileActions actions = file_actions();
+    actions.remove = [](const fs::path&) {
+        return std::make_error_code(std::errc::permission_denied);
+    };
+    const auto done = replace_together(files, actions);
+    ASSERT_TRUE(done.has_value()) << done.error();
+    EXPECT_TRUE(done->contains("a.old holds the earlier header")) << *done;
+}
+
+TEST_F(NativeLink, AHeaderOfAnEarlierBuildIsWarnedOfAndKept) {
+    const LinkJob made = job(false);
+    const fs::path header = fs::path{made.output}.replace_extension(".h");
+    write_text(header, header_text("old\n"));
+    std::string warning;
+    EXPECT_EQ(error_of(link(made, &warning)), "");
+    EXPECT_TRUE(warning.contains("program.h")) << warning;
+    EXPECT_TRUE(warning.contains("no exports")) << warning;
+    EXPECT_EQ(read_text(header), header_text("old\n"));
+
+    // Any other file is no concern of the build.
+    write_text(header, "int size(void);\n");
+    warning.clear();
+    EXPECT_EQ(error_of(link(made, &warning)), "");
+    EXPECT_EQ(warning, "");
+    EXPECT_EQ(read_text(header), "int size(void);\n");
+}
+
+// A program has no exports, so the header beside it is of something else.
+TEST_F(NativeLink, AProgramDoesNotLookForAHeader) {
+    const LinkJob made = job(true);
+    write_text(fs::path{made.output}.replace_extension(".h"), header_text("old\n"));
+    std::string warning;
+    EXPECT_EQ(error_of(link(made, &warning)), "");
+    EXPECT_EQ(warning, "");
 }
 
 // ----- Failures -----

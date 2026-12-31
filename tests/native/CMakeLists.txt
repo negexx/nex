@@ -40,6 +40,7 @@ target_link_libraries(nex_scripted_rt PRIVATE nex_ir_eval nex_options)
 
 add_executable(native_runner runner.cpp)
 target_compile_definitions(native_runner PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+target_include_directories(native_runner PRIVATE "${PROJECT_SOURCE_DIR}")
 target_link_libraries(native_runner PRIVATE nex_native_image nex_options)
 
 unset(NEX_LLD_LINK_PROGRAM CACHE)
@@ -68,6 +69,19 @@ target_link_libraries(native_agree_test PRIVATE nex_native_image nex_llvm nex_lo
 add_dependencies(native_agree_test native_runner)
 # A run that does not end is ended after 30 seconds, so a test that passes stays far below this.
 gtest_discover_tests(native_agree_test PROPERTIES TIMEOUT 300)
+
+# The exports for C, linked as a DLL that the test loads and calls.
+add_executable(native_exports_test exports_test.cpp)
+target_include_directories(native_exports_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+# As for nex_rt, the headers of Windows need windows.h.
+target_compile_options(native_exports_test PRIVATE /FIwindows.h)
+target_compile_definitions(native_exports_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN
+    "NEX_NATIVE_LINKER=\"${NEX_LLD_LINK_PROGRAM}\""
+    "NEX_NATIVE_LINK_OPTIONS=\"${nex_link_options_file}\"")
+target_link_libraries(native_exports_test PRIVATE nex_cli nex_llvm nex_lower nex_ir_eval
+    nex_options GTest::gtest_main)
+add_dependencies(native_exports_test nex_scripted_rt)
+gtest_discover_tests(native_exports_test PROPERTIES TIMEOUT 300)
 
 # Every program of the conformance corpus that the checker accepts, as native code or as what the
 # backend does not build. nex_cli reads the packages.
@@ -283,3 +297,72 @@ target_compile_definitions(native_lines_test PRIVATE NOMINMAX WIN32_LEAN_AND_MEA
 target_link_libraries(native_lines_test PRIVATE nex_cli nex_options GTest::gtest_main)
 add_dependencies(native_lines_test nex nex_rt)
 gtest_discover_tests(native_lines_test PROPERTIES TIMEOUT 300)
+
+# The demonstration of the exports for C: the libraries that nex build makes of a program of the
+# corpus and of export_shapes.nex, in each profile, and hosts that include the headers beside them.
+# The folder is not below one of the name tests, so that clang-tidy does not take the headers for
+# the project's own.
+set(nex_exports_folder "${PROJECT_BINARY_DIR}/native_exports")
+
+# Builds <folder>/<name>.lib and <name>.h with the options of nex build.
+function(nex_export_library source folder)
+    cmake_path(GET source STEM name)
+    add_custom_command(OUTPUT "${folder}/${name}.lib" "${folder}/${name}.h"
+        COMMAND ${CMAKE_COMMAND} -E make_directory "${folder}"
+        # So that no header of an earlier build stands in for one that nex no longer writes.
+        COMMAND ${CMAKE_COMMAND} -E rm -f "${folder}/${name}.lib" "${folder}/${name}.h"
+        COMMAND ${CMAKE_COMMAND} -E env "NEX_LINKER=${NEX_LLD_LINK_PROGRAM}"
+            $<TARGET_FILE:nex> build ${ARGN} -o "${folder}/${name}.lib" "${source}"
+        DEPENDS nex "${source}"
+        VERBATIM)
+endfunction()
+
+set(nex_export_hosts)
+foreach(profile IN ITEMS debug release)
+    set(folder "${nex_exports_folder}/${profile}")
+    set(options)
+    if(profile STREQUAL "release")
+        set(options --release)
+    endif()
+    nex_export_library("${PROJECT_SOURCE_DIR}/tests/conformance/pass/payload_export.nex"
+        "${folder}" ${options})
+    nex_export_library("${CMAKE_CURRENT_SOURCE_DIR}/export_shapes.nex" "${folder}" ${options})
+    add_custom_target(nex_exports_${profile} DEPENDS
+        "${folder}/payload_export.lib" "${folder}/payload_export.h"
+        "${folder}/export_shapes.lib" "${folder}/export_shapes.h")
+    foreach(host IN ITEMS export_host.c export_trap_host.c zero_copy_host.c alloc_host.c
+            export_header.cpp)
+        cmake_path(GET host STEM name)
+        set(target nex_${name}_${profile})
+        add_executable(${target} ${host})
+        add_dependencies(${target} nex_exports_${profile})
+        set_target_properties(${target} PROPERTIES
+            OUTPUT_NAME ${name} RUNTIME_OUTPUT_DIRECTORY "${folder}"
+            LINK_DEPENDS "${folder}/payload_export.lib;${folder}/export_shapes.lib")
+        target_include_directories(${target} PRIVATE "${folder}")
+        if(host MATCHES "\\.cpp$")
+            target_link_libraries(${target} PRIVATE nex_options)
+        else()
+            target_compile_options(${target} PRIVATE /W4 /WX)
+        endif()
+        target_link_libraries(${target} PRIVATE "${folder}/payload_export.lib"
+            "${folder}/export_shapes.lib" nex_rt)
+        list(APPEND nex_export_hosts ${target})
+    endforeach()
+    # The status, nothing on standard output and the line on standard error.
+    add_test(NAME NativeExportDemo.TheTrapIsOnStandardError_${profile} COMMAND ${CMAKE_COMMAND}
+        "-DPROGRAM=$<TARGET_FILE:nex_export_trap_host_${profile}>" -DARGUMENTS=255
+        "-DSTATUS=${nex_trap_status}"
+        "-DLINE=nex: trap: overflow at export_shapes.nex:30:12-30:17"
+        -P "${CMAKE_CURRENT_BINARY_DIR}/expect_end.cmake")
+endforeach()
+
+add_executable(native_export_demo_test export_test.cpp)
+target_include_directories(native_export_demo_test PRIVATE "${PROJECT_SOURCE_DIR}/tests/unit")
+target_compile_definitions(native_export_demo_test PRIVATE
+    "NEX_NATIVE_EXPORTS=\"${nex_exports_folder}\""
+    "NEX_NATIVE_NEX=\"$<TARGET_FILE:nex>\""
+    "NEX_NATIVE_READOBJ=\"${NEX_READOBJ_PROGRAM}\"")
+target_link_libraries(native_export_demo_test PRIVATE nex_cli nex_options GTest::gtest_main)
+add_dependencies(native_export_demo_test nex ${nex_export_hosts})
+gtest_discover_tests(native_export_demo_test PROPERTIES TIMEOUT 300)

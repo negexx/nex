@@ -48,7 +48,7 @@ struct DeclarationPositions {
 struct PendingWritten {
     names::ModuleId module;
     TypeId type;
-    GenericUse use;
+    TypeRef typed;
     Placement placement{};
 };
 
@@ -59,6 +59,14 @@ struct UseChecks {
     // Whether a type or a list holds a view, by TypeRef and by ListRef: 0 not found, 1 no, 2 yes.
     std::vector<std::uint8_t> view_types;
     std::vector<std::uint8_t> view_lists;
+    // For copies_allocator, likewise: whether an Option or a Result holds an Allocator, whether it
+    // is Copy where its type parameters are, and whether a list has an element that is refused. The
+    // stacks are kept, so that a walk allocates once.
+    std::vector<std::uint8_t> allocator_types;
+    std::vector<std::uint8_t> copy_types;
+    std::vector<std::uint8_t> allocator_lists;
+    std::vector<TypeRef> allocator_type_stack;
+    std::vector<ListRef> allocator_list_stack;
     // The written types of the declarations, which wait for the conformance table, and those
     // checked, by module and TypeId.
     std::vector<PendingWritten> pending;
@@ -75,8 +83,8 @@ struct UseChecks {
 // use that binds it is NX0601 already.
 [[nodiscard]] bool meets_constraints(Context& context, TypeRef type, names::SymbolId generic_param);
 
-// Whether the own arguments of the use hold no view and meet the constraints of their parameters:
-// where they do not, the use is NX0602 or NX0601 already.
+// Whether the own arguments of the use hold no view and no allocator, and meet the constraints of
+// their parameters: where they do not, the use is NX0602 or NX0601 already.
 [[nodiscard]] bool takes_own_arguments(Context& context, const GenericUse& use);
 
 // View, ViewMut, str, an enum with a view payload, a struct or enum given a view as a type
@@ -85,6 +93,12 @@ struct UseChecks {
 [[nodiscard]] bool view_bearing(Context& context, TypeRef type);
 [[nodiscard]] bool view_bearing(Context& context, ListRef list);
 
+// Whether the type is `Allocator`, or is `Copy` and holds one through `Option` and `Result`, a type
+// parameter in them counted as `Copy`, or an element of the list does (ADR 0050, row 10): no type
+// argument but of those two. Found once per type and per list node, iteratively.
+[[nodiscard]] bool copies_allocator(Context& context, TypeRef type);
+[[nodiscard]] bool copies_allocator(Context& context, ListRef list);
+
 // S7: NX0602, else NX0601, at `at` for the positions of the use that it binds itself: all of them,
 // or the own ones where the owner comes from a receiver or a type that is written elsewhere. False
 // when one is reported. A position that holds error, or what is not solved, is skipped. A report
@@ -92,8 +106,9 @@ struct UseChecks {
 bool check_use(Context& context, names::ModuleId module, Span at, const GenericUse& use,
                bool owner_from_receiver, Placement placement);
 
-// A written type that names a struct or enum with type arguments: checked where it is written, and
-// once, at its own place. Before the declarations are typed it waits for check_pending_written.
+// A written type with type arguments, of a struct, an enum, `Vec`, `View` or `ViewMut`: checked
+// where it is written, and once, at its own place. Before the declarations are typed it waits for
+// check_pending_written.
 void note_written(Context& context, names::ModuleId module, TypeId type, TypeRef typed,
                   Placement placement);
 

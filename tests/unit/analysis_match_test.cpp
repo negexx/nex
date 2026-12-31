@@ -5,6 +5,7 @@
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 #include "names_fixture.hpp"
+#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <gtest/gtest.h>
@@ -748,6 +749,196 @@ TEST(AnalysisMatch, TheUnreachedArmsAreInTheAnalysis) {
     EXPECT_EQ(module, 0U);
     // The body of `.a => 2` is the literal 2, on line 5.
     EXPECT_EQ(line_of(typed, body), 5U);
+}
+
+// ----- Arms that leave (ADR 0039) -----
+
+constexpr std::string_view kLeaving{"enum C { a, b, c(u8) }\n"
+                                    "enum E { bad }\n"
+                                    "fn id<T>(take v: T) -> T => id(v)\n"
+                                    "fn g() -> u8 throws(E) { return 0 }\n"
+                                    "fn pick<T>(take a: T, take b: T) -> T => pick(a, b)\n"
+                                    "fn opt<T>(take a: Option<T>, take b: T) -> T => opt(a, b)\n"
+                                    "fn two<T>(take a: Option<T>, take b: Option<T>) -> u8 => 0\n"};
+
+TEST(AnalysisMatch, AnArmThatLeavesAddsNoType) {
+    expect_rows(
+        {
+            {.statements = "let r: u8 = match x { .a => { return }, _ => 1 }\n_ = r", .code = ""},
+            {.statements = "let r = match x { .a => { return }, _ => n }\nlet s: u8 = r",
+             .code = ""},
+            {.statements = "let r = match x { .a => n, _ => { return } }\nlet s: u8 = r",
+             .code = ""},
+            {.statements = "let r = match x { .a => { return }, _ => 1 }", .code = "NX0405"},
+            {.statements = "let r = match x { .a => { if n == 0 { return } else { return } }, "
+                           "_ => n }\nlet s: u8 = r",
+             .code = ""},
+            {.statements = "let r = match x { .a => { match x { _ => { return }, .a => {} } }, "
+                           "_ => n }\nlet s: u8 = r",
+             .code = ""},
+            {.statements = "let r: u8 = id(match x { .a => { return }, _ => n })\n_ = r",
+             .code = ""},
+            {.statements = "let r = id(match x { .a => { return }, _ => n })\nlet s: u8 = r",
+             .code = ""},
+            {.statements = "let r = id(match x { .a => { return }, _ => 1 })", .code = "NX0405"},
+            {.statements = "let r: i32 = id(match x { .a => { return }, _ => 1 })\n_ = r",
+             .code = ""},
+            {.statements = "let r = 1", .code = "NX0405"},
+            {.statements = "_ = opt(match x { .a => { return }, _ => .none }, n)", .code = ""},
+            {.statements = "_ = two(match x { .a => { return }, _ => .none }, .some(n))",
+             .code = ""},
+            {.statements = "let r: u8 = g() catch { return }\n_ = r", .code = ""},
+            {.statements = "_ = match x { .a => { return }, _ => { return } }", .code = ""},
+            {.statements = "_ = id(match x { .a => { return }, _ => { return } })", .code = ""},
+        },
+        kLeaving);
+    EXPECT_EQ(type_errors(std::format("{}fn f(x: C) -> u8 throws(E) {{\n"
+                                      "    let r: u8 = match x {{ .a => {{ throw E.bad }}, "
+                                      "_ => 1 }}\n    return r\n}}\n",
+                                      kLeaving)),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisMatch, AMatchWhoseArmsAllLeaveTakesTheExpectedType) {
+    expect_rows(
+        {
+            {.statements = "let r: u8 = match x { .a => { return }, _ => { return } }\n_ = r",
+             .code = ""},
+        },
+        kLeaving);
+    EXPECT_EQ(type_errors(std::format("{}fn f(x: C) -> u8 {{\n"
+                                      "    return match x {{ .a => {{ return 1 }}, "
+                                      "_ => {{ return 2 }} }}\n}}\n",
+                                      kLeaving)),
+              std::vector<Reported>{});
+}
+
+TEST(AnalysisMatch, AnArmThatIsAMatchWhoseArmsAllLeaveAddsNoType) {
+    expect_rows(
+        {
+            {.statements = "let r = match x { .a => match x { _ => { return } }, _ => n }\n"
+                           "let s: u8 = r",
+             .code = ""},
+            {.statements = "let r = match x { _ => n, .a => (match x { .a => { return }, "
+                           "_ => match x { _ => { return } } }) }\nlet s: u8 = r",
+             .code = ""},
+            {.statements = "let r: u8 = match x { .a => match x { _ => { return } }, _ => 1 }\n"
+                           "_ = r",
+             .code = ""},
+            {.statements = "let r = id(match x { .a => match x { _ => { return } }, _ => n })\n"
+                           "let s: u8 = r",
+             .code = ""},
+            {.statements = "_ = match x { .a => match x { .a => {}, _ => { return } }, _ => n }",
+             .code = "NX0401"},
+        },
+        kLeaving);
+}
+
+TEST(AnalysisMatch, ABlockThatMayCompleteStillHasNoValue) {
+    expect_rows(
+        {
+            {.statements = "_ = match x { .a => { if n == 0 { return } }, _ => n }",
+             .code = "NX0401"},
+            {.statements = "_ = match x { .a => { }, _ => n }", .code = "NX0401"},
+            {.statements = "let r: u8 = match x { .a => { }, .b => { return }, _ => 1 }\n_ = r",
+             .code = "NX0401"},
+            {.statements = "_ = id(match x { .a => { }, _ => n })", .code = "NX0401"},
+        },
+        kLeaving);
+}
+
+TEST(AnalysisMatch, TwoErrorsOfOneMatchKeepTheirOrder) {
+    EXPECT_EQ(
+        type_errors(std::format("{}fn f(x: C) {{\n"
+                                "    let r: u8 = match x {{\n"
+                                "        .a => true,\n"
+                                "        .b => 1,\n"
+                                "        .c(_) => {{ let y: u8 = true\n            return }},\n"
+                                "    }}\n}}\n",
+                                kLeaving)),
+        (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 10},
+                               {.code = "NX0401", .module = "main", .line = 12}}));
+}
+
+TEST(AnalysisMatch, ALeavingArmLetsAViewBeReturned) {
+    for (const std::string_view function : {
+             "fn f(v: View<u8>, x: C) -> View<u8> {\n"
+             "    return match x { .a => { return v }, _ => v }\n}",
+             "fn f(v: str, x: C) -> str {\n"
+             "    let s = match x { .a => { return v }, _ => v }\n    return s\n}",
+             "fn head(v: View<u8>) -> View<u8> => v\n"
+             "fn f(x: C) {\n    _ = head(match x { .a => { return }, _ => [1, 2] })\n}",
+         }) {
+        SCOPED_TRACE(function);
+        EXPECT_EQ(type_errors(std::format("{}{}\n", kLeaving, function)), std::vector<Reported>{});
+    }
+}
+
+// ----- What NX0402 names -----
+
+[[nodiscard]] std::vector<std::string> messages_of(std::string_view program) {
+    const Typed typed = checked_main(std::string{program});
+    std::vector<std::string> found;
+    found.reserve(typed.analysis.diagnostics.size());
+    for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
+        found.push_back(diagnostic.message);
+    }
+    return found;
+}
+
+TEST(AnalysisMatch, NX0402NamesAMissingPattern) {
+    constexpr std::string_view kMissing{"enum C { a, b, c(u8) }\n"
+                                        "enum P { pair(C, C), one }\n"
+                                        "enum Z { }\n"};
+
+    struct Missing {
+        std::string_view type;
+        std::string_view arms;
+        std::string_view witness;
+    };
+
+    for (const Missing& row : {
+             Missing{.type = "C", .arms = ".a => {}, .b => {}", .witness = ".c(_)"},
+             Missing{.type = "Option<C>",
+                     .arms = ".some(.a) => {}, .some(.b) => {}, .none => {}",
+                     .witness = ".some(.c(_))"},
+             Missing{.type = "Option<Result<u8, C>>",
+                     .arms = ".some(.ok(_)) => {}, .none => {}",
+                     .witness = ".some(.err(_))"},
+             Missing{.type = "P",
+                     .arms = ".pair(.a, _) => {}, .pair(.b, _) => {}, .pair(_, .a) => {}, "
+                             ".pair(_, .b) => {}, .one => {}",
+                     .witness = ".pair(.c(_), .c(_))"},
+             Missing{.type = "P", .arms = ".pair(_, _) => {}", .witness = ".one"},
+             Missing{.type = "C", .arms = "", .witness = ".a"},
+             Missing{.type = "Option<u8>", .arms = "", .witness = ".some(_)"},
+             Missing{.type = "AllocError", .arms = "", .witness = "_"},
+         }) {
+        SCOPED_TRACE(row.witness);
+        EXPECT_EQ(messages_of(std::format("{}fn f(v: {}) {{ match v {{ {} }} }}\n", kMissing,
+                                          row.type, row.arms)),
+                  std::vector<std::string>{std::format("the `match` on `{}` does not cover `{}`",
+                                                       row.type, row.witness)});
+    }
+    EXPECT_EQ(messages_of("fn f(n: u8) { match n { _ => {} } }\n"),
+              std::vector<std::string>{"`match` takes an enum, `Option` or `Result`, not `u8`"});
+    EXPECT_EQ(messages_of("fn f(n: bool) { match n { } }\n"),
+              std::vector<std::string>{"`match` takes an enum, `Option` or `Result`, not `bool`"});
+}
+
+// A very wide payload is cut off, and the text stays short.
+TEST(AnalysisMatch, TheMissingPatternOfAWidePayloadIsCutShort) {
+    std::string types = "u8";
+    for (int at = 1; at < 10'000; ++at) {
+        types += ", u8";
+    }
+    const std::vector<std::string> messages = messages_of(std::format(
+        "enum W {{ wide({}), other }}\nfn f(v: W) {{ match v {{ .other => {{}} }} }}\n", types));
+    ASSERT_EQ(messages.size(), 1U);
+    EXPECT_TRUE(messages.front().starts_with("the `match` on `W` does not cover `.wide(_, _, "))
+        << messages.front();
+    EXPECT_TRUE(messages.front().ends_with("...`")) << messages.front();
+    EXPECT_LT(messages.front().size(), 200U);
 }
 
 }  // namespace

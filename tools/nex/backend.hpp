@@ -22,7 +22,8 @@ struct NativeJob {
     bool release{};                // optimized
 };
 
-// Builds a program of a module that has an entry, and a library of any other. The module is one
+// Builds a program of a module that has an entry, and a library of any other. A library with
+// exports gets its C header beside it, under its name with .h (link.hpp). The module is one
 // that was lowered for nex build without a diagnostic. The run writes nothing where it succeeds.
 // Its status is 1 for what the backend does not support and for a system that lacks something,
 // such as the linker, and kInternalStatus for a fault of the backend.

@@ -30,10 +30,6 @@ using flow::TempId;
     return is_shared_view(kind) || kind == TypeKind::view_mut;
 }
 
-[[nodiscard]] bool through_element(const Place& place) noexcept {
-    return !place.projections.empty() && place.projections.front().kind == ProjectionKind::element;
-}
-
 }  // namespace
 
 // ----- The field paths -----
@@ -180,7 +176,7 @@ std::optional<TempId> Roots::viewed_by(const Place& place) const {
                : std::nullopt;
 }
 
-// An error, an array, a Buffer, a user struct or enum and a type argument hold none (NX0208,
+// An error, an array, a Vec, a user struct or enum and a type argument hold none (NX0208,
 // NX0602).
 bool Roots::has_view(TypeRef type) const { return is_view(unwrapped_kind_of(type)); }
 

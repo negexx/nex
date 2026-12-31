@@ -1,9 +1,9 @@
 // The state of one lowering, internal to nex_lower. lower.cpp has the function table and the frame
-// of a body, entry.cpp finds the entry of a program, scope.cpp says what has no IR yet, types.cpp
-// gives the types, values.cpp lowers the instructions, aggregates.cpp those that make or test a
-// value of parts, builtins.cpp the calls of built-ins, and cleanup.cpp the drops and stores. A body
-// is lowered only when scope.cpp finds nothing in it, so what the others do not know is a fault of
-// the compiler.
+// of a body, entry.cpp finds the entry of a program, exports.cpp what C may call, scope.cpp says
+// what has no IR yet, types.cpp gives the types, values.cpp lowers the instructions, aggregates.cpp
+// those that make or test a value of parts, builtins.cpp the calls of built-ins, and cleanup.cpp
+// the drops and stores. A body is lowered only when scope.cpp finds nothing in it, so what the
+// others do not know is a fault of the compiler.
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -42,6 +42,9 @@ struct Unlowered {
     std::string what;  // as a message begins, such as "a match"
 };
 
+// The kNotLowered of it.
+[[nodiscard]] Diagnostic not_lowered(const Unlowered& found);
+
 // One function, method, test block or field default of the package.
 struct Declared {
     bool generic{};  // it, or the struct that it is in, has type parameters
@@ -74,6 +77,9 @@ public:
     // Every function in module and then source order, before any body, so that a call finds its
     // callee.
     void declare_functions();
+    // Records each @export, or reports what is wrong with it or not built yet. After
+    // declare_functions.
+    void find_exports();
     // Makes the main of the package the entry, or reports what is wrong with it. After
     // declare_functions.
     void find_entry();
@@ -92,8 +98,6 @@ private:
         bool lowerable{true};  // whether each parameter has a type of the IR
     };
 
-    // Reports each @export of the item and of its members, for a build.
-    void report_exports(names::ModuleId module, DeclId item);
     void declare_item(names::ModuleId module, DeclId id);
     void declare_members(names::ModuleId module, const std::vector<MemberId>& members,
                          bool generic_owner);
@@ -120,6 +124,28 @@ private:
     [[nodiscard]] std::vector<MainFunction> mains() const;
     // Whether its signature is one that a program starts with.
     [[nodiscard]] bool starts_program(const MainFunction& main) const;
+
+    // ----- The exports (exports.cpp) -----
+
+    // The @export attributes of a list.
+    [[nodiscard]] std::vector<Attribute> export_marks(AttributeList attributes) const;
+    // Checks a function with these, one at least. program: the package has a main. names: where
+    // each C name was first exported.
+    void export_function(names::ModuleId module, FnId fn, const std::vector<Attribute>& marks,
+                         bool program, std::map<std::string, Span>& names);
+    // Whether its one argument is C.
+    [[nodiscard]] bool takes_c(names::ModuleId module, const Attribute& attribute) const;
+    void check_marks(names::ModuleId module, const std::vector<Attribute>& marks);
+    void check_export_types(names::ModuleId module, FnId fn);
+    // An enum of the package that has no parameters and whose cases have no payload.
+    [[nodiscard]] bool is_plain_enum(analysis::TypeRef type) const;
+    // Whether it is a struct or an enum with @repr(C).
+    [[nodiscard]] bool has_c_layout(analysis::TypeRef type) const;
+    // Reports the type of a parameter or the result. later: C has a form for it.
+    void unfit_export(Span at, std::string_view role, analysis::TypeRef type, bool later);
+    // A kNotLowered of what is legal.
+    void limit_export(Span at, std::string what);
+    void invalid_export(Span at, std::string message, std::vector<RelatedLocation> related = {});
 
     // ----- Reports (lower.cpp) -----
 
@@ -152,7 +178,7 @@ private:
     void declare_types();
     // None for a type that has no IR yet, and for one that holds such a type.
     [[nodiscard]] std::optional<ir::TypeId> type_of(analysis::TypeRef type);
-    // Finds these types and all that they lead to. A type may lead to itself, through a Buffer.
+    // Finds these types and all that they lead to. A type may lead to itself, through a Vec.
     void find_types(const std::vector<analysis::TypeRef>& roots);
     // Whether the type has IR where all of its parts have.
     [[nodiscard]] bool may_have_ir(analysis::TypeRef type) const;
@@ -232,7 +258,7 @@ private:
                                               flow::TempId value);
     // A reference to the value, which the temporary may be already. A Copy value is not lent.
     [[nodiscard]] ir::SlotId referred(flow::TempId value);
-    // A View of the array or Buffer, or the View that the temporary is.
+    // A View of the array or Vec, or the View that the temporary is.
     [[nodiscard]] ir::SlotId viewed(flow::TempId value);
 
     // ----- Drops and stores (cleanup.cpp) -----

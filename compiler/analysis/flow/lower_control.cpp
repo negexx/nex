@@ -526,17 +526,40 @@ void Lowerer::finish_propagate(const ExprFrame& frame, ExprId operand) {
         access_at(Site::transfer, modes_.copyness(failure), modes_.holds_view(failure));
     state_.builder.emit(Read{.result = error, .access = taken, .place = payload_of(result, "err")},
                         span);
+    // Through a `from` case the function's error is the case that holds this one (ADR 0044). It is
+    // of this edge alone, as the error is.
+    const std::optional<Target>& wrapping = tables().targets[frame.expr.index];
+    std::optional<TempId> wrapped;
+    bool wrapped_owned = false;
+    if (wrapping && state_.graph.result) {
+        const TypeRef whole = result_part(state_.graph.locals[state_.graph.result->index].type, 1);
+        wrapped_owned = modes_.copyness(whole) != Copyness::yes;
+        wrapped = state_.builder.temp(whole, span, TempKind::value, wrapped_owned);
+        if (wrapped_owned) {
+            state_.builder.begin(*wrapped, span);
+        }
+        state_.builder.emit(Aggregate{.result = *wrapped,
+                                      .kind = AggregateKind::enum_case,
+                                      .symbol = wrapping->symbol,
+                                      .parts = {Part{.value = error, .name = {}}}},
+                            span);
+    }
     if (state_.graph.kind == GraphKind::test) {
         state_.builder.emit(FailTest{.error = error}, span);
     } else if (state_.graph.result) {
-        state_.builder.emit(Init{.local = *state_.graph.result, .value = error, .wrap = Wrap::err},
+        state_.builder.emit(Init{.local = *state_.graph.result,
+                                 .value = wrapped.value_or(error),
+                                 .wrap = Wrap::err},
                             span);
     }
     // A function with no $ret cannot take the error. The checker lets ? stand in one only where the
     // operand is open, so the edge just leaves.
     state_.builder.exit(span);
+    if (wrapped_owned) {
+        state_.builder.end(*wrapped, span);  // pops it, and emits nothing
+    }
     if (owned) {
-        state_.builder.end(error, span);  // pops it, and emits nothing
+        state_.builder.end(error, span);  // likewise
     }
 
     state_.builder.switch_to(on_ok);

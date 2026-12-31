@@ -1,0 +1,19 @@
+//! expect: ok
+//! covers: rule.origin-from-static
+// Reference: the result of a from static function borrows nothing.
+
+struct Frame {
+    bytes: Vec<u8>,
+
+    fn kind() -> str from static {
+        return "frame"
+    }
+}
+
+fn discard(take frame: Frame) {}
+
+fn kind_len(take frame: Frame) -> usize {
+    let kind = frame.kind()
+    discard(frame)
+    return kind.len
+}

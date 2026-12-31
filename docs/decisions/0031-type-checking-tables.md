@@ -1,6 +1,6 @@
 # 0031. The tables of the type checker
 
-- Status: proposed
+- Status: accepted by the owner on 29 December 2026
 - Date: 2026-12-27
 
 ## Context

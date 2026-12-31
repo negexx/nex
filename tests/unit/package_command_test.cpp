@@ -567,44 +567,68 @@ TEST(PackageCommand, EmitInterfacePrintsTheOriginOfEverySignature) {
                           "  pub fn pass(v: View<a.Frame>) -> View<a.Frame> from v\n");
 }
 
+// `from` on a result that holds an owner says nothing to a caller, so the checked interface has
+// none; a result that holds a view says `from static`, which an implementer has to say too
+// (ADR 0050, row 7).
+TEST(PackageCommand, EmitInterfacePrintsFromStaticOfAViewAlone) {
+    const Package package;
+    package.put("src/a.nex", "pub fn heap() -> Allocator from static { return Allocator.heap() }\n"
+                             "pub fn bytes() -> Vec<u8> from static { return Vec.new() }\n"
+                             "pub fn name() -> str from static { return \"a\" }\n"
+                             "pub interface Named {\n"
+                             "    fn make() -> Vec<u8> from static\n"
+                             "    fn name() -> str from static\n"
+                             "}\n");
+
+    const nex::CheckRun result = check_with({"--emit=interface"}, package.root());
+
+    EXPECT_EQ(result.err, "");
+    EXPECT_EQ(result.out, "module a\n"
+                          "  pub fn heap() -> Allocator\n"
+                          "  pub fn bytes() -> Vec<u8>\n"
+                          "  pub fn name() -> str from static\n"
+                          "  pub interface Named\n"
+                          "    fn make() -> Vec<u8>\n"
+                          "    fn name() -> str from static\n");
+}
+
 // A caller in another module has the loans of the signatures, whatever the bodies do.
 TEST(PackageCommand, ViewsFromAnotherModuleAreLoansOfItsSignatures) {
     const Package package;
-    package.put(
-        "src/main.nex",
-        "import views\n"
-        "fn result(edit p: Buffer<u8>) -> usize {\n"
-        "    let v = views.head(p)\n"
-        "    p.clear()\n"
-        "    return v.len\n"
-        "}\n"
-        "fn named(edit scratch: Buffer<u8>, edit p: Buffer<u8>) -> usize {\n"
-        "    let v = views.pick(scratch, p)\n"
-        "    scratch.clear()\n"
-        "    p.clear()\n"
-        "    return v.len\n"
-        "}\n"
-        "fn stored(edit w: ViewMut<View<u8>>, edit p: Buffer<u8>) {\n"
-        "    let local: [u8; 1] = [1]\n"
-        "    views.keep(w, local)\n"
-        "    views.keep(w, p)\n"
-        "    p.clear()\n"
-        "}\n"
-        "fn edited<T>(edit t: T) { }\n"
-        "fn constrained<T: views.Bytes>(edit t: T, edit n: views.Num) -> usize {\n"
-        "    let v = t.all()\n"
-        "    let u = n.all()\n"
-        "    edited(n)\n"
-        "    edited(t)\n"
-        "    return v.len + u.len\n"
-        "}\n"
-        "fn returned(edit scratch: Buffer<u8>, input: View<u8>) -> View<u8> from scratch {\n"
-        "    return views.pick(scratch, input)\n"
-        "}\n");
+    package.put("src/main.nex",
+                "import views\n"
+                "fn result(edit p: Vec<u8>) -> usize {\n"
+                "    let v = views.head(p)\n"
+                "    p.clear()\n"
+                "    return v.len\n"
+                "}\n"
+                "fn named(edit scratch: Vec<u8>, edit p: Vec<u8>) -> usize {\n"
+                "    let v = views.pick(scratch, p)\n"
+                "    scratch.clear()\n"
+                "    p.clear()\n"
+                "    return v.len\n"
+                "}\n"
+                "fn stored(edit w: ViewMut<View<u8>>, edit p: Vec<u8>) {\n"
+                "    let local: [u8; 1] = [1]\n"
+                "    views.keep(w, local)\n"
+                "    views.keep(w, p)\n"
+                "    p.clear()\n"
+                "}\n"
+                "fn edited<T>(edit t: T) { }\n"
+                "fn constrained<T: views.Bytes>(edit t: T, edit n: views.Num) -> usize {\n"
+                "    let v = t.all()\n"
+                "    let u = n.all()\n"
+                "    edited(n)\n"
+                "    edited(t)\n"
+                "    return v.len + u.len\n"
+                "}\n"
+                "fn returned(edit scratch: Vec<u8>, input: View<u8>) -> View<u8> from scratch {\n"
+                "    return views.pick(scratch, input)\n"
+                "}\n");
     const auto put_views = [&package](std::string_view head, std::string_view keep) {
         package.put("src/views.nex",
                     std::format("pub fn head(v: View<u8>) -> View<u8> {{ {} }}\n"
-                                "pub fn pick(edit scratch: Buffer<u8>, input: View<u8>)"
+                                "pub fn pick(edit scratch: Vec<u8>, input: View<u8>)"
                                 " -> View<u8> from input {{ return input }}\n"
                                 "pub fn keep(edit w: ViewMut<View<u8>>, v: View<u8>) {{ {} }}\n"
                                 "pub interface Bytes {{ fn all() -> View<u8> }}\n"

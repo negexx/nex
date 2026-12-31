@@ -263,6 +263,7 @@ private:
     [[nodiscard]] Parsed<FromClause> parse_from_clause();
     [[nodiscard]] Parsed<FnBody> parse_fn_body(std::string_view expected);
     [[nodiscard]] Parsed<GenericListId> parse_generics();
+    [[nodiscard]] Parsed<ConstraintListId> parse_path_sum();
     [[nodiscard]] Parsed<GenericParam> parse_generic_param();
     [[nodiscard]] Parsed<ParamListId> parse_params();
     [[nodiscard]] Parsed<Param> parse_param();
@@ -302,6 +303,10 @@ private:
     [[nodiscard]] Parsed<SigId> parse_method_sig();
     [[nodiscard]] Parsed<DeclId> parse_impl(std::uint32_t begin);
     [[nodiscard]] Parsed<MemberId> parse_impl_method();
+    [[nodiscard]] bool starts_enum_method() noexcept;
+    [[nodiscard]] Parsed<MemberId> parse_enum_method();
+    [[nodiscard]] Parsed<MemberId> parse_method_decl(std::uint32_t begin,
+                                                     AttributeListId attributes);
 
     // Defined in detail/parser_types.hpp.
     [[nodiscard]] Parsed<Path> parse_path(PathEnd end);

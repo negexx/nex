@@ -76,7 +76,8 @@ inline constexpr std::uint32_t kOptionNone = 1;
 inline constexpr std::uint32_t kResultOk = 0;
 inline constexpr std::uint32_t kResultErr = 1;
 
-// reference: what an edit or read parameter and a `ref` hold. It owns nothing.
+// reference: what an edit or read parameter and a `ref` hold. It owns nothing. allocator: the
+// provider of the memory of a Vec; a copy of it names the same one, and it owns nothing.
 enum class TypeKind : std::uint8_t {
     void_type,
     boolean,
@@ -97,9 +98,10 @@ enum class TypeKind : std::uint8_t {
     reference,
     structure,
     enumeration,
-    buffer,
+    vec,
     string,
     file,
+    allocator,
 };
 
 [[nodiscard]] constexpr bool is_signed(TypeKind kind) noexcept {
@@ -137,7 +139,7 @@ enum class TypeKind : std::uint8_t {
 // Each kind uses the members named for it and leaves the others empty.
 struct Type {
     TypeKind kind{};
-    TypeId element{};        // array, view, view_mut, reference, buffer
+    TypeId element{};        // array, view, view_mut, reference, vec
     std::uint64_t length{};  // array
     StructId structure{};    // structure
     EnumId enumeration{};    // enumeration
@@ -331,7 +333,7 @@ struct Ref {
     Place source;
 };
 
-// A view of a whole array, Buffer, String or view.
+// A view of a whole array, Vec, String or view.
 struct View {
     SlotId dst{};
     Place source;
@@ -406,20 +408,30 @@ struct Call {
     std::vector<SlotId> arguments;  // one for each parameter, the receiver first
 };
 
-// A receiver is the first argument. buffer_* take a reference to the Buffer and file_close takes
-// the File itself. get takes a view. expect_error takes a reference to the Result and one to the
-// expected error: it reads both, and takes and cleans up neither. buffer_push_reserved traps
-// no_capacity by itself.
+// A receiver is the first argument. vec_* take a reference to the Vec, except vec_new, which makes
+// one from its allocator, and file_close takes the File itself. get takes a view, and vec_extend a
+// View after the reference. expect_error takes a reference to the Result and one to the expected
+// error: it reads both, and takes and cleans up neither. vec_push_reserved traps no_capacity by
+// itself; vec_insert traps index past the length, before it allocates, and vec_remove where there
+// is no such element. A vec_push or vec_insert that fails cleans up the value that it took.
 enum class Builtin : std::uint8_t {
     file_open,
     file_close,
-    buffer_clear,
-    buffer_try_push,
-    buffer_try_reserve,
-    buffer_push_reserved,
+    vec_clear,
+    vec_push,
+    vec_reserve,
+    vec_push_reserved,
     get,
     expect_equal,
     expect_error,
+    allocator_heap,
+    vec_new,
+    vec_allocator,
+    vec_clone,
+    vec_insert,
+    vec_remove,
+    vec_extend,
+    vec_pop,
 };
 
 [[nodiscard]] constexpr std::string_view to_string(Builtin builtin) noexcept {
@@ -429,20 +441,36 @@ enum class Builtin : std::uint8_t {
             return "file_open";
         case file_close:
             return "file_close";
-        case buffer_clear:
-            return "buffer_clear";
-        case buffer_try_push:
-            return "buffer_try_push";
-        case buffer_try_reserve:
-            return "buffer_try_reserve";
-        case buffer_push_reserved:
-            return "buffer_push_reserved";
+        case vec_clear:
+            return "vec_clear";
+        case vec_push:
+            return "vec_push";
+        case vec_reserve:
+            return "vec_reserve";
+        case vec_push_reserved:
+            return "vec_push_reserved";
         case get:
             return "get";
         case expect_equal:
             return "expect_equal";
         case expect_error:
             return "expect_error";
+        case allocator_heap:
+            return "allocator_heap";
+        case vec_new:
+            return "vec_new";
+        case vec_allocator:
+            return "vec_allocator";
+        case vec_clone:
+            return "vec_clone";
+        case vec_insert:
+            return "vec_insert";
+        case vec_remove:
+            return "vec_remove";
+        case vec_extend:
+            return "vec_extend";
+        case vec_pop:
+            return "vec_pop";
     }
     std::unreachable();
 }
@@ -527,6 +555,12 @@ struct Function {
     Span span{};
 };
 
+// A function that C calls by the name. What C sees of it is in ir/c_signature.hpp.
+struct Export {
+    FunctionId function{};
+    std::string name;
+};
+
 // Structs, enums and functions are in module and then source order, with the built-in enums, such
 // as an Option, after those of the package and in the order in which they were found. Constants and
 // globals are in the order of their first use.
@@ -540,9 +574,12 @@ struct Module {
     std::vector<Function> functions;
     // The main of a program that is built; none in a library, and in a module made only to be read.
     std::optional<FunctionId> entry = std::nullopt;
+    // The exports of a library that is built, in the order of their functions. A module has an
+    // entry or exports, never both.
+    std::vector<Export> exports;
 };
 
-// Whether a value of a type has something to clean up: a Buffer, String or File, or a type that
+// Whether a value of a type has something to clean up: a Vec, String or File, or a type that
 // holds one by field, payload or element. It remembers its answers, so the types of the module
 // must not change while it lives.
 class CleanupMemo {

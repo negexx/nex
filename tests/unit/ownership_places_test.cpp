@@ -4,6 +4,7 @@
 // expected code, place and text is written from them by hand.
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/ownership.hpp"
 #include "analysis_fixture.hpp"
@@ -37,21 +38,21 @@ using flow_fixture::Draft;
 // On lines of their own before each program.
 constexpr std::string_view kHelpers{
     "import std.fs.{File, IoError}\n"
-    "struct Pair { first: Buffer<u8>, second: Buffer<u8> }\n"
+    "struct Pair { first: Vec<u8>, second: Vec<u8> }\n"
     "struct Holder { result: Result<File, IoError> }\n"
-    "enum Failure { because(Buffer<u8>), unknown }\n"
-    "struct Outcome { result: Result<Buffer<u8>, Failure> }\n"
-    "enum Search { found(Buffer<u8>), at(usize), none }\n"
-    "enum Two { both(Buffer<u8>, Buffer<u8>), none }\n"
+    "enum Failure { because(Vec<u8>), unknown }\n"
+    "struct Outcome { result: Result<Vec<u8>, Failure> }\n"
+    "enum Search { found(Vec<u8>), at(usize), none }\n"
+    "enum Two { both(Vec<u8>, Vec<u8>), none }\n"
     "fn keep<T>(take value: T) { }\n"
-    "fn peek(packet: Buffer<u8>) { }\n"
+    "fn peek(packet: Vec<u8>) { }\n"
     "fn make_pair() -> Pair => make_pair()\n"
     "fn search() -> Search => search()\n"
     "fn two() -> Two => two()\n"
-    "fn attempt() -> Buffer<u8> throws(Failure) { return attempt()? }\n"
+    "fn attempt() -> Vec<u8> throws(Failure) { return attempt()? }\n"
     "fn see(views: View<View<u8>>) { }\n"};
 
-constexpr std::string_view kElement{"an element cannot be moved out of its array or buffer"};
+constexpr std::string_view kElement{"an element cannot be moved out of its array or Vec"};
 constexpr std::string_view kField{"a field cannot be moved out of its value"};
 constexpr std::string_view kPattern{"a pattern cannot move out a payload that is not `Copy`"};
 constexpr std::string_view kPayload{
@@ -154,20 +155,20 @@ void expect_clean(const std::vector<std::string_view>& programs) {
 
 TEST(OwnershipPlaces, AnElementIsNotMovedOutWhateverOwnsTheRoot) {
     expect_rejected({
-        {.text = "fn f(take files: Buffer<File>) {\n    let g = files[0]\n}\n",
+        {.text = "fn f(take files: Vec<File>) {\n    let g = files[0]\n}\n",
          .found = borrowed(2, "files[0]", kElement)},
-        {.text = "fn f(files: Buffer<File>) {\n    let g = files[0]\n}\n",
+        {.text = "fn f(files: Vec<File>) {\n    let g = files[0]\n}\n",
          .found = borrowed(2, "files[0]", kElement)},
-        {.text = "fn f(edit files: Buffer<File>) {\n    keep(files[0])\n}\n",
+        {.text = "fn f(edit files: Vec<File>) {\n    keep(files[0])\n}\n",
          .found = borrowed(2, "files[0]", kElement)},
-        {.text = "fn f(take pairs: [Buffer<u8>; 2]) -> Buffer<u8> {\n    return pairs[1]\n}\n",
+        {.text = "fn f(take pairs: [Vec<u8>; 2]) -> Vec<u8> {\n    return pairs[1]\n}\n",
          .found = borrowed(2, "pairs[1]", kElement)},
     });
 }
 
 TEST(OwnershipPlaces, AFieldIsNotMovedOutWhateverOwnsTheRoot) {
     expect_rejected({
-        {.text = "fn f(take pair: Pair) -> Buffer<u8> {\n    return pair.first\n}\n",
+        {.text = "fn f(take pair: Pair) -> Vec<u8> {\n    return pair.first\n}\n",
          .found = partial(2, "pair.first", kField)},
         {.text = "fn f(pair: Pair) {\n    let first = pair.first\n}\n",
          .found = partial(2, "pair.first", kField)},
@@ -179,9 +180,9 @@ TEST(OwnershipPlaces, AFieldIsNotMovedOutWhateverOwnsTheRoot) {
 // Of a mixed path, the last step decides (ADR 0017, clarification 3).
 TEST(OwnershipPlaces, TheLastStepOfAPathDecidesTheCode) {
     expect_rejected({
-        {.text = "fn f(take pairs: Buffer<Pair>) {\n    let first = pairs[0].first\n}\n",
+        {.text = "fn f(take pairs: Vec<Pair>) {\n    let first = pairs[0].first\n}\n",
          .found = partial(2, "pairs[0].first", kField)},
-        {.text = "struct Files { list: Buffer<File> }\n"
+        {.text = "struct Files { list: Vec<File> }\n"
                  "fn f(take files: Files) {\n    let first = files.list[0]\n}\n",
          .found = borrowed(3, "files.list[0]", kElement)},
     });
@@ -227,7 +228,7 @@ TEST(OwnershipPlaces, AQuestionOrACatchDoesNotTakeAPayloadThroughALoan) {
         {.text = "fn f(take holder: Holder) throws(IoError) {\n"
                  "    let file = holder.result?\n    file.close()?\n}\n",
          .found = partial(2, "holder.result?", kPayload)},
-        {.text = "fn f(take list: Buffer<Result<File, IoError>>) throws(IoError) {\n"
+        {.text = "fn f(take list: Vec<Result<File, IoError>>) throws(IoError) {\n"
                  "    let file = list[0]?\n    file.close()?\n}\n",
          .found = partial(2, "list[0]?", kPayload)},
         {.text = "fn f(holder: Holder, take spare: File) {\n"
@@ -244,11 +245,11 @@ TEST(OwnershipPlaces, AQuestionOrACatchDoesNotTakeAPayloadThroughALoan) {
 
 TEST(OwnershipPlaces, AParameterThatIsNotTakeIsNotMoved) {
     expect_rejected({
-        {.text = "fn f(edit packet: Buffer<u8>) {\n    keep(packet)\n}\n",
+        {.text = "fn f(edit packet: Vec<u8>) {\n    keep(packet)\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
-        {.text = "fn f(packet: Buffer<u8>) -> Buffer<u8> {\n    return packet\n}\n",
+        {.text = "fn f(packet: Vec<u8>) -> Vec<u8> {\n    return packet\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
-        {.text = "fn f(read packet: Buffer<u8>) {\n    let p = packet\n}\n",
+        {.text = "fn f(read packet: Vec<u8>) {\n    let p = packet\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
         {.text = "fn f(edit w: ViewMut<u8>) -> ViewMut<u8> {\n    return w\n}\n",
          .found = borrowed(2, "w", lent("w"))},
@@ -256,9 +257,8 @@ TEST(OwnershipPlaces, AParameterThatIsNotTakeIsNotMoved) {
          .found = borrowed(2, "w", lent("w"))},
         {.text = "fn f<T>(value: T) {\n    keep(value)\n}\n",
          .found = borrowed(2, "value", lent("value"))},
-        {.text =
-             "struct Box { item: Buffer<u8>\n    fn copy() -> Box {\n        return self\n    }\n"
-             "}\n",
+        {.text = "struct Box { item: Vec<u8>\n    fn copy() -> Box {\n        return self\n    }\n"
+                 "}\n",
          .found = borrowed(3, "self", lent("self"))},
     });
 }
@@ -287,7 +287,7 @@ TEST(OwnershipPlaces, APatternDoesNotBindAWholeBorrowedValue) {
          .found = borrowed(3, "s", kBorrowed)},
         {.text = "fn f() {\n    let r = search()\n    match r {\n        s => keep(s)\n    }\n}\n",
          .found = partial(4, "s", kBorrowed)},
-        {.text = "fn f(take list: Buffer<Search>) {\n    match list[0] {\n        g => keep(g)\n"
+        {.text = "fn f(take list: Vec<Search>) {\n    match list[0] {\n        g => keep(g)\n"
                  "    }\n}\n",
          .found = borrowed(3, "g", kBorrowed)},
         {.text = "struct Held { search: Search }\n"
@@ -358,22 +358,22 @@ TEST(OwnershipPlaces, WhatTheFunctionOwnsIsMoved) {
     file.close()?
 }
 )",
-        "fn f() -> Buffer<u8> throws(Failure) {\n    return attempt()?\n}\n",
+        "fn f() -> Vec<u8> throws(Failure) {\n    return attempt()?\n}\n",
         "fn f(take r: Result<File, IoError>, take x: File) {\n    let file = r catch x\n}\n",
-        R"(fn f(take r: Result<Buffer<u8>, Failure>, take x: Buffer<u8>) {
+        R"(fn f(take r: Result<Vec<u8>, Failure>, take x: Vec<u8>) {
     let b = r catch |e| {
         keep(e)
         return
     }
 }
 )",
-        R"(struct Box { item: Buffer<u8>
+        R"(struct Box { item: Vec<u8>
     take fn same() -> Box {
         return self
     }
 }
 )",
-        R"(fn f(edit packet: Buffer<u8>) -> ViewMut<u8> {
+        R"(fn f(edit packet: Vec<u8>) -> ViewMut<u8> {
     let w: ViewMut<u8> = packet
     return w
 }
@@ -405,12 +405,12 @@ TEST(OwnershipPlaces, WhatIsCopiedOrOnlyReadIsNoMove) {
 }
 )",
         "fn f(take r: Search) {\n    match r {\n        _ => { }\n    }\n    keep(r)\n}\n",
-        R"(fn f(pair: Pair, list: Buffer<Pair>) {
+        R"(fn f(pair: Pair, list: Vec<Pair>) {
     peek(pair.first)
     peek(list[0].second)
 }
 )",
-        "fn f(list: Buffer<u8>, n: usize) -> u8 {\n    let m = n\n    return list[m]\n}\n",
+        "fn f(list: Vec<u8>, n: usize) -> u8 {\n    let m = n\n    return list[m]\n}\n",
     });
 }
 
@@ -480,7 +480,7 @@ TEST(OwnershipPlaces, AViewIsBoundStoredAndChosenFreely) {
 // ----- With what is used after it was moved -----
 
 TEST(OwnershipPlaces, ARejectedMoveMovesNothing) {
-    EXPECT_EQ(found_in(R"(fn f(edit packet: Buffer<u8>) {
+    EXPECT_EQ(found_in(R"(fn f(edit packet: Vec<u8>) {
     keep(packet)
     peek(packet)
 })"),
@@ -503,12 +503,12 @@ TEST(OwnershipPlaces, ARejectedMoveIsAUse) {
 }
 
 TEST(OwnershipPlaces, CodeThatIsNotReachedIsSilent) {
-    expect_clean({"fn f(packet: Buffer<u8>, pair: Pair) {\n    return\n    keep(packet)\n"
+    expect_clean({"fn f(packet: Vec<u8>, pair: Pair) {\n    return\n    keep(packet)\n"
                   "    keep(pair.first)\n}\n"});
 }
 
 TEST(OwnershipPlaces, TheLimitCountsBothKindsInSourceOrder) {
-    constexpr std::string_view kProgram{R"(fn f(take a: Buffer<u8>, pair: Pair) {
+    constexpr std::string_view kProgram{R"(fn f(take a: Vec<u8>, pair: Pair) {
     keep(pair.first)
     keep(a)
     keep(a)
@@ -530,6 +530,28 @@ TEST(OwnershipPlaces, TheLimitCountsBothKindsInSourceOrder) {
         (Founds{all[0], all[1], note(5, "pair.second", "2 further errors were not reported")}));
 }
 
+// The use and the refused `?` begin at one byte, and the `?` ends one later. The use comes first,
+// and the note has the whole span of the first that is left out.
+TEST(OwnershipPlaces, TheNoteHasTheWholeSpanOfAMoveThatBeginsWithAUse) {
+    constexpr std::string_view kProgram{R"(fn f(take holder: Holder, pair: Pair) throws(IoError) {
+    keep(pair.first)
+    keep(holder)
+    let file = holder.result?
+})"};
+    const Found first = partial(2, "pair.first", kField);
+    const Found use = used(4, "holder.result", "holder");
+    const Found refused = partial(4, "holder.result?", kPayload);
+    const auto note = [](std::string_view at, std::string_view message) {
+        return Found{
+            .line = 4, .at = std::string{at}, .code = "NX0105", .message = std::string{message}};
+    };
+    EXPECT_EQ(found_in(kProgram), (Founds{first, use, refused}));
+    EXPECT_EQ(found_in(kProgram, 1),
+              (Founds{first, note("holder.result", "2 further errors were not reported")}));
+    EXPECT_EQ(found_in(kProgram, 2),
+              (Founds{first, use, note("holder.result?", "1 further error was not reported")}));
+}
+
 // ----- With what is not mutable -----
 
 [[nodiscard]] Found immutable(std::int64_t line, std::string_view at, std::string_view name) {
@@ -547,7 +569,7 @@ TEST(OwnershipPlaces, TheLimitCountsBothKindsInSourceOrder) {
 }
 
 TEST(OwnershipPlaces, TheLimitCountsMovesAndMutationsTogetherInSourceOrder) {
-    constexpr std::string_view kMoveFirst{R"(fn f(take a: Buffer<u8>) {
+    constexpr std::string_view kMoveFirst{R"(fn f(take a: Vec<u8>) {
     let n: usize = 0
     keep(a)
     keep(a)
@@ -557,7 +579,7 @@ TEST(OwnershipPlaces, TheLimitCountsMovesAndMutationsTogetherInSourceOrder) {
     EXPECT_EQ(found_in(kMoveFirst), move_first);
     EXPECT_EQ(found_in(kMoveFirst, 1), (Founds{move_first[0], left_out(5, "n = 1")}));
 
-    constexpr std::string_view kMoveLast{R"(fn f(take a: Buffer<u8>) {
+    constexpr std::string_view kMoveLast{R"(fn f(take a: Vec<u8>) {
     let n: usize = 0
     n = 1
     keep(a)
@@ -568,16 +590,16 @@ TEST(OwnershipPlaces, TheLimitCountsMovesAndMutationsTogetherInSourceOrder) {
 
 // One access has one diagnostic: what is not mutable comes before a use of what was moved.
 TEST(OwnershipPlaces, AnAccessThatBothRefuseIsReportedAsNotMutable) {
-    constexpr std::string_view kOne{R"(fn reset(edit b: Buffer<u8>) { }
-fn f(take b: Buffer<u8>) {
+    constexpr std::string_view kOne{R"(fn reset(edit b: Vec<u8>) { }
+fn f(take b: Vec<u8>) {
     let a = b
     keep(a)
     reset(a)
 })"};
     EXPECT_EQ(found_in(kOne), (Founds{immutable(5, "a", "a")}));
     // The dropped one is not counted, whether or not the limit has room for it.
-    constexpr std::string_view kPast{R"(fn reset(edit b: Buffer<u8>) { }
-fn f(take b: Buffer<u8>) {
+    constexpr std::string_view kPast{R"(fn reset(edit b: Vec<u8>) { }
+fn f(take b: Vec<u8>) {
     let n: usize = 0
     n = 1
     let a = b
@@ -592,7 +614,7 @@ fn f(take b: Buffer<u8>) {
 // not worked out.
 TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
     constexpr std::string_view kProgram{
-        R"(fn f(take a: Buffer<u8>, take b: Buffer<u8>, take c: Buffer<u8>, take d: Buffer<u8>) {
+        R"(fn f(take a: Vec<u8>, take b: Vec<u8>, take c: Vec<u8>, take d: Vec<u8>) {
     let n: usize = 0
     keep(a)
     keep(a)

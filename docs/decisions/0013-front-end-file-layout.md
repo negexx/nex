@@ -1,6 +1,6 @@
 # 0013. File layout of the front end
 
-- Status: proposed
+- Status: accepted by the owner on 29 December 2026
 - Date: 2026-12-19
 
 ## Context
@@ -11,7 +11,7 @@ Slice 3 left the parser in one `parser.cpp` of 3,132 lines and the tree in one `
 
 - **Tree.** The IDs, the nodes and the declaration payloads are in `detail/syntax_ids.hpp`, `detail/syntax_nodes.hpp` and `detail/syntax_declarations.hpp`. `syntax.hpp` stays the tree and the one header that users include. The twelve ID types are aliases of one aggregate `Id<Tag>`.
 - **Lexer.** The table of words is in `detail/lexer_words.hpp`. The rest stays in `lexer.cpp`.
-- **Parser.** One translation unit. `detail/parser.hpp` declares the class, `detail/parser_state.hpp` holds what it works with, and six `detail/parser_<area>.hpp` headers define the grammar; `parser.cpp` includes them and holds the driver, the diagnostics and the recovery of regions. The class and its state are in an anonymous namespace.
+- **Parser.** One translation unit. `detail/parser.hpp` declares the class, `detail/parser_state.hpp` holds what it works with, and six `detail/parser_<area>.hpp` headers define the grammar; `parser.cpp` includes them and holds the driver, the diagnostics and the recovery of regions. The class and its state are in an anonymous namespace. A second source file of the library, `parser_recovery.cpp`, holds the token sets and the scan that find where a skipped region ends.
 
 ## Alternatives that were measured and rejected
 

@@ -1,0 +1,8 @@
+//! expect: NX0206 line 6
+//! covers: rule.two-allocators
+// Reference: a result that holds an owner needs `from` where two parameters could be its
+// allocator.
+
+fn pick(first: Allocator, second: Allocator) -> Allocator {
+    return first
+}

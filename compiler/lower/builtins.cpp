@@ -24,12 +24,21 @@ struct Member {
 constexpr std::array kMembers{
     Member{.owner = "File", .name = "open", .builtin = ir::Builtin::file_open},
     Member{.owner = "File", .name = "close", .builtin = ir::Builtin::file_close},
-    Member{.owner = "Buffer", .name = "clear", .builtin = ir::Builtin::buffer_clear},
-    Member{.owner = "Buffer", .name = "try_push", .builtin = ir::Builtin::buffer_try_push},
-    Member{.owner = "Buffer", .name = "try_reserve", .builtin = ir::Builtin::buffer_try_reserve},
-    Member{
-        .owner = "Buffer", .name = "push_reserved", .builtin = ir::Builtin::buffer_push_reserved},
-    Member{.owner = "Buffer", .name = "get", .builtin = ir::Builtin::get},
+    Member{.owner = "Vec", .name = "clear", .builtin = ir::Builtin::vec_clear},
+    Member{.owner = "Vec", .name = "push", .builtin = ir::Builtin::vec_push},
+    Member{.owner = "Vec", .name = "reserve", .builtin = ir::Builtin::vec_reserve},
+    Member{.owner = "Vec", .name = "push_reserved", .builtin = ir::Builtin::vec_push_reserved},
+    Member{.owner = "Allocator", .name = "heap", .builtin = ir::Builtin::allocator_heap},
+    // Vec.new takes no allocator: the heap one is made for it.
+    Member{.owner = "Vec", .name = "new", .builtin = ir::Builtin::vec_new},
+    Member{.owner = "Vec", .name = "new_in", .builtin = ir::Builtin::vec_new},
+    Member{.owner = "Vec", .name = "allocator", .builtin = ir::Builtin::vec_allocator},
+    Member{.owner = "Vec", .name = "clone", .builtin = ir::Builtin::vec_clone},
+    Member{.owner = "Vec", .name = "insert", .builtin = ir::Builtin::vec_insert},
+    Member{.owner = "Vec", .name = "remove", .builtin = ir::Builtin::vec_remove},
+    Member{.owner = "Vec", .name = "extend", .builtin = ir::Builtin::vec_extend},
+    Member{.owner = "Vec", .name = "pop", .builtin = ir::Builtin::vec_pop},
+    Member{.owner = "Vec", .name = "get", .builtin = ir::Builtin::get},
     Member{.owner = "View", .name = "get", .builtin = ir::Builtin::get},
     Member{.owner = "[T; n]", .name = "get", .builtin = ir::Builtin::get},
     Member{.owner = "expect", .name = "equal", .builtin = ir::Builtin::expect_equal},
@@ -64,12 +73,21 @@ void Lowerer::builtin(const flow::CallInstr& call, Point point) {
     for (const flow::Argument& argument : call.arguments) {
         made.arguments.push_back(builtin_argument(*known, made.arguments.size(), argument.value));
     }
+    // Vec.new() is the heap allocator and then a Vec made with it.
+    if (*known == ir::Builtin::vec_new && made.arguments.empty()) {
+        const ir::SlotId heap = new_slot(module_.types.of(ir::TypeKind::allocator));
+        emit(ir::CallBuiltin{.dst = ir::Place{.root = heap, .steps = {}},
+                             .builtin = ir::Builtin::allocator_heap,
+                             .arguments = {}});
+        made.arguments.push_back(heap);
+    }
     if (call.result && !is_void(*call.result)) {
         made.dst = destination(*call.result, point);
     }
     emit(std::move(made));
 }
 
+// An Allocator is a Copy value that a read parameter lends, so a built-in loads it.
 ir::SlotId Lowerer::builtin_argument(ir::Builtin builtin, std::size_t at, flow::TempId value) {
     using enum ir::Builtin;
     switch (builtin) {
@@ -77,14 +95,25 @@ ir::SlotId Lowerer::builtin_argument(ir::Builtin builtin, std::size_t at, flow::
             return at == 0 ? viewed(value) : operand(value);
         case expect_error:
             return referred(value);
-        case buffer_clear:
-        case buffer_try_push:
-        case buffer_try_reserve:
-        case buffer_push_reserved:
+        case vec_clear:
+        case vec_push:
+        case vec_reserve:
+        case vec_push_reserved:
+        case vec_allocator:
+        case vec_insert:
+        case vec_remove:
+        case vec_pop:
             return at == 0 ? referred(value) : operand(value);
+        case vec_clone:
+            return at == 0 ? referred(value) : loaded(value);
+        case vec_extend:
+            return at == 0 ? referred(value) : viewed(value);
+        case vec_new:
+            return loaded(value);
         case file_open:
         case file_close:
         case expect_equal:
+        case allocator_heap:
             return operand(value);
     }
     std::unreachable();
@@ -107,10 +136,10 @@ ir::SlotId Lowerer::viewed(flow::TempId value) {
     if (owner.kind == ir::TypeKind::reference) {
         owner = module_.types.get(owner.element);
     }
-    const ir::SlotId view =
+    const ir::SlotId made =
         new_slot(module_.types.intern({.kind = ir::TypeKind::view, .element = owner.element}));
-    emit(ir::View{.dst = view, .source = whole(value)});
-    return view;
+    emit(ir::View{.dst = made, .source = whole(value)});
+    return made;
 }
 
 }  // namespace nex::lower::detail

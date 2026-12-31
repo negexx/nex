@@ -2,6 +2,7 @@
 // is typed first, then the patterns, which give the bindings their types, and then the arms, which
 // have one type. Exhaustiveness is in exhaustiveness.cpp.
 #include "analysis/analysis.hpp"
+#include "analysis/block_endings.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
@@ -17,9 +18,11 @@
 #include <cstdint>
 #include <expected>
 #include <format>
+#include <iterator>
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -33,6 +36,9 @@ using names::SymbolKind;
 
 // The cases of Option and of Result, each pair in the order of its declaration.
 constexpr std::array<std::string_view, 4> kBuiltinCases{"some", "none", "ok", "err"};
+
+// The most of a missing pattern that a diagnostic shows.
+constexpr std::size_t kMaxPattern = 120;
 
 // The bodies of the arms, as the elements of an array literal are: both take one type.
 [[nodiscard]] std::vector<ArrayElement> bodies_of(const SyntaxTree& syntax, const Match& match) {
@@ -53,11 +59,23 @@ void Walker::expression(const ExprWork& work, const BlockExpr& block) {
     push(block.block);
 }
 
-// A block arm leads, since its type is known to be void. Else the arms lead as the elements of an
-// array literal do; nullopt where literals and untyped constants alone give the type.
+bool Walker::leaves(ExprId body) { return !endings_.completes(body_.module, body); }
+
+std::vector<ArrayElement> Walker::staying_arms(std::span<const ArrayElement> bodies) {
+    const auto left = [this](ArrayElement body) { return leaves(body.value); };
+    std::vector<ArrayElement> staying;
+    if (std::ranges::any_of(bodies, left)) {
+        std::ranges::remove_copy_if(bodies, std::back_inserter(staying), left);
+    }
+    return staying;
+}
+
+// A block arm, or a match of them, leads, since its type is known to be void. Else the arms lead as
+// the elements of an array literal do; nullopt where literals and untyped constants alone give the
+// type.
 std::optional<ExprId> Walker::lead_arm(std::span<const ArrayElement> bodies) {
     for (const ArrayElement body : bodies) {
-        if (std::holds_alternative<BlockExpr>(syntax().expr(body.value).data)) {
+        if (is_blocks_alone(syntax(), body.value)) {
             return body.value;
         }
     }
@@ -73,7 +91,7 @@ TypeRef Walker::arm_type(const ExprWork& work, std::span<const ArrayElement> bod
     const TypeRef type = lead ? type_of(*lead) : literal_element(bodies);
     const bool read = work.site == ViewSite::read_parameter;
     const TypeData& data = data_of(type);
-    const bool holds = data.kind == TypeKind::array || data.kind == TypeKind::buffer ||
+    const bool holds = data.kind == TypeKind::array || data.kind == TypeKind::vec ||
                        data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
                        data.kind == TypeKind::str;
     if (!holds || (!read && work.site != ViewSite::edit_parameter)) {
@@ -122,17 +140,23 @@ std::optional<TypeRef> Walker::wrong_arm_type(std::span<const ArrayElement> bodi
     return common;
 }
 
-// The steps: 1 types the patterns, 2 follows the arm that leads, and 3 checks every arm. An array
-// of any length is not the type of a match: the arms give it, and it is asked of the one that
+namespace {
+
+[[nodiscard]] ExprWork at_step(const ExprWork& work, std::uint32_t step) {
+    return ExprWork{.expr = work.expr,
+                    .step = step,
+                    .expected = work.expected,
+                    .site = work.site,
+                    .returned = work.returned};
+}
+
+}  // namespace
+
+// The steps: 1 types the patterns, 4 follows the block arms where nothing is expected, since only
+// a typed block says whether it leaves, 2 follows the arm that leads, and 3 checks every arm. An
+// array of any length is not the type of a match: the arms give it, and it is asked of the one that
 // leads.
 void Walker::expression(const ExprWork& work, const Match& match) {
-    const auto at_step = [&work](std::uint32_t step) {
-        return ExprWork{.expr = work.expr,
-                        .step = step,
-                        .expected = work.expected,
-                        .site = work.site,
-                        .returned = work.returned};
-    };
     if (work.step == 0) {
         resume(work);
         push(match.scrutinee);
@@ -140,50 +164,83 @@ void Walker::expression(const ExprWork& work, const Match& match) {
     }
     const bool given = work.expected && !is_open(*work.expected);
     const std::vector<ArrayElement> bodies = bodies_of(syntax(), match);
-    if (work.step == 1) {
-        bind_patterns(work.expr);
-        if (bodies.empty()) {
-            set_type(work.expr, given ? *work.expected : of(TypeKind::void_type));
-            return;
-        }
-        if (given) {
-            work_.emplace_back(at_step(3));
-            push_arms(bodies, *work.expected, work.site, work.returned);
-            return;
-        }
-        std::vector<ExprId> values;
-        values.reserve(bodies.size());
-        for (const ArrayElement body : bodies) {
-            values.push_back(body.value);
-        }
-        if (awaits_sources(Work{work}, values)) {
-            return;
-        }
-        if (const std::optional<ExprId> lead = lead_arm(bodies)) {
-            work_.emplace_back(at_step(2));
+    if (work.step == 1 && starts_arms(work, bodies)) {
+        return;
+    }
+    // Every block arm is typed by now. Where each one leaves, nothing asks for the expected type.
+    if (given && std::ranges::all_of(bodies, [this](ArrayElement b) { return leaves(b.value); })) {
+        set_type(work.expr, *work.expected);
+        return;
+    }
+    const std::vector<ArrayElement> staying = staying_arms(bodies);
+    const std::span<const ArrayElement> arms = staying.empty() ? bodies : staying;
+    if (work.step == 1 || work.step == 4) {
+        if (const std::optional<ExprId> lead = lead_arm(arms)) {
+            work_.emplace_back(at_step(work, 2));
             push(*lead, work.expected, work.site, work.returned);
             return;
         }
-        work_.emplace_back(at_step(3));
-        push_arms(bodies, literal_element(bodies), work.site, work.returned);
+        work_.emplace_back(at_step(work, 3));
+        push_arms(bodies, literal_element(arms), work.site, work.returned);
         return;
     }
-    const TypeRef type = given ? *work.expected : arm_type(work, bodies);
+    const TypeRef type = given ? *work.expected : arm_type(work, arms);
     if (work.step == 2) {
-        work_.emplace_back(at_step(3));
+        work_.emplace_back(at_step(work, 3));
         push_arms(bodies, type, work.site, work.returned);  // the one that leads is typed already
         return;
     }
     if (work.returned && given) {
-        if (const std::optional<TypeRef> wrong = wrong_arm_type(bodies, type, work.site)) {
+        if (const std::optional<TypeRef> wrong = wrong_arm_type(arms, type, work.site)) {
             set_type(work.expr, *wrong);
             return;
         }
     }
+    join_arms(work, arms, type);
+}
+
+// Step 1. True where there is nothing more to do now: no arm, or the arms or their blocks are
+// waited for. False where the arm that leads can be chosen at once.
+bool Walker::starts_arms(const ExprWork& work, std::span<const ArrayElement> bodies) {
+    const bool given = work.expected && !is_open(*work.expected);
+    bind_patterns(work.expr);
+    if (bodies.empty()) {
+        set_type(work.expr, given ? *work.expected : of(TypeKind::void_type));
+        return true;
+    }
+    if (given) {
+        work_.emplace_back(at_step(work, 3));
+        push_arms(bodies, *work.expected, work.site, work.returned);
+        return true;
+    }
+    std::vector<ExprId> values;
+    values.reserve(bodies.size());
+    for (const ArrayElement body : bodies) {
+        values.push_back(body.value);
+    }
+    if (awaits_sources(Work{work}, values)) {
+        return true;
+    }
+    const auto is_block = [this](ArrayElement body) {
+        return is_blocks_alone(syntax(), body.value);
+    };
+    if (std::ranges::none_of(bodies, is_block)) {
+        return false;
+    }
+    work_.emplace_back(at_step(work, 4));
+    for (const ArrayElement body : bodies | std::views::reverse) {
+        if (is_block(body)) {
+            push(body.value, std::nullopt, ViewSite::none);
+        }
+    }
+    return true;
+}
+
+void Walker::join_arms(const ExprWork& work, std::span<const ArrayElement> arms, TypeRef type) {
     TypeRef joined = type;
     std::optional<Agreement> agreed = agreement_of(type);
     const bool later = may_view_later(type, work.site);
-    for (const ArrayElement body : bodies) {
+    for (const ArrayElement body : arms) {
         require_at(body.value, joined, work.site, span_of(body.value), kTypeMismatch);
         join_value(joined, agreed, body.value, type_of(body.value), false, later);
     }
@@ -234,12 +291,14 @@ void Walker::bind_patterns(ExprId expr) {
         return;
     }
     Context& context = context_;
-    switch (coverage(typing.shapes, arms, context.options.match_work_limit)) {
+    Covered covered = coverage(typing.shapes, arms, context.options.match_work_limit);
+    switch (covered.coverage) {
         case Coverage::complete:
             break;
         case Coverage::missing:
             report(kNonExhaustive, span_of(expr),
-                   std::format("the `match` does not cover every case of `{}`", spell(type)));
+                   std::format("the `match` on `{}` does not cover `{}`", spell(type),
+                               missing_pattern(std::move(covered.missing), type)));
             break;
         case Coverage::over_limit:
             report(kMatchTooLarge, span_of(expr),
@@ -257,6 +316,94 @@ void Walker::bind_patterns(ExprId expr) {
             context.unreached_arms.emplace(body_.module.index, all[at].body.index);
         }
     }
+}
+
+NamedCase Walker::case_at(TypeRef type, std::uint32_t position) {
+    const Context& context = context_;
+    const TypeKind kind = kind_of(type);
+    if (kind == TypeKind::option || kind == TypeKind::result) {
+        const std::string_view name =
+            kBuiltinCases.at((kind == TypeKind::result ? 2U : 0U) + position);
+        const std::size_t arity = type_table().arity(type);
+        if (arity == 0 || name == "none") {
+            return {.name = name, .payload = {}};
+        }
+        const auto [at, added] = case_arguments_.try_emplace({type, name == "err"});
+        if (added) {
+            at->second = type_table().argument(type, name == "err" ? arity - 1 : 0);
+        }
+        const bool none = kind_of(at->second) == TypeKind::void_type;
+        return {.name = name,
+                .payload = none ? std::span<const TypeRef>{} : std::span{&at->second, 1}};
+    }
+    const std::optional<names::SymbolId> owner = owner_of(type);
+    if (!owner) {
+        return {.name = "_", .payload = {}};
+    }
+    const names::Symbol& enumeration = names::symbol(context.resolution, *owner);
+    const SyntaxTree& declaring = tree(context, enumeration.module.value_or(body_.module));
+    const auto cases =
+        declaring.list(declaring.enum_decl(std::get<EnumId>(enumeration.site)).cases);
+    const std::string_view name =
+        spelling(context, cases[static_cast<std::ptrdiff_t>(position)].name);
+    const std::optional<names::SymbolId> symbol = context.queries.member_of(*owner, name);
+    if (!symbol) {
+        return {.name = name, .payload = {}};
+    }
+    return {.name = name,
+            .payload = case_of(type, *symbol, payload_types(context, *symbol).size()).payload};
+}
+
+std::string Walker::missing_pattern(std::vector<Witness> missing, TypeRef type) {
+    // With no arm at all the whole value is missing: the first case stands for it.
+    const TypeKind kind = kind_of(type);
+    if (!missing.back().constructor && kind != TypeKind::alloc_error &&
+        kind != TypeKind::io_error) {
+        missing.back().constructor = 0;
+    }
+
+    struct Open {
+        std::uint32_t node{};
+        std::span<const TypeRef> payload;
+        std::size_t next{};
+    };
+
+    std::string text;
+    std::vector<Open> open;
+    const auto write = [&](std::optional<std::uint32_t> node, TypeRef of_node) {
+        if (!node || !missing[*node].constructor) {
+            text += '_';
+            return;
+        }
+        const NamedCase named = case_at(of_node, *missing[*node].constructor);
+        text += '.';
+        text += named.name;
+        if (!named.payload.empty()) {
+            text += '(';
+            open.push_back(Open{.node = *node, .payload = named.payload, .next = 0});
+        }
+    };
+    write(static_cast<std::uint32_t>(missing.size() - 1), type);
+    while (!open.empty() && text.size() <= kMaxPattern) {
+        const Open at = open.back();
+        if (at.next == at.payload.size()) {
+            text += ')';
+            open.pop_back();
+            continue;
+        }
+        ++open.back().next;
+        if (at.next != 0) {
+            text += ", ";
+        }
+        const std::vector<std::uint32_t>& parts = missing[at.node].payload;
+        write(at.next < parts.size() ? std::optional{parts[at.next]} : std::nullopt,
+              at.payload[at.next]);
+    }
+    if (text.size() > kMaxPattern) {
+        text.resize(kMaxPattern);
+        text += "...";
+    }
+    return text;
 }
 
 // The patterns of one arm, outermost first and in source order. It gives the shape of the whole.

@@ -38,18 +38,20 @@ struct Options {
 // A limit of this compiler: a construct that has IR but no native code.
 inline constexpr DiagnosticCode kNotSupported = DiagnosticCode::code<1002>();
 
-// What of a module that ir::verify accepts cannot be built natively: Buffer and String, expect and
-// the failure of a test, a value of more than 2^31-1 bytes, a constant of more than 64 MiB and a
-// function with more than 512 MiB of slots. One kNotSupported for each function that has any of
-// these, at the first one, in the order of the functions. A type counts also where it is only led
-// to by a reference or a view, and what no function uses is not looked at. A function without a
-// body has its report from the lowering. No constant is expanded.
+// What of a module that ir::verify accepts cannot be built natively: String, expect and the
+// failure of a test, a value of more than 2^31-1 bytes, a constant of more than 64 MiB and a
+// function with more than 512 MiB of slots. One
+// kNotSupported for each function that has any of these, at the first one, in the order of the
+// functions. A type counts also where it is only led to by a reference or a view, and what no
+// function uses is not looked at. A function without a body has its report from the lowering. No
+// constant is expanded.
 [[nodiscard]] std::vector<Diagnostic> unsupported(const ir::Module& module);
 
-// The code of a module that ir::verify accepts, whose spans are of the source map. The error is a
-// fault of the compiler, not of the program: a construct that is not lowered yet, an entry that is
-// asked for and not there, or LLVM IR that LLVM's verifier refuses. A fatal error inside LLVM ends
-// the process with status 70.
+// The code of a module that ir::verify accepts, whose spans are of the source map. Each of its
+// exports is a C function of that name, as ir::c_signature has it. The error is a fault of the
+// compiler, not of the program: a construct that is not lowered yet, an entry that is asked for and
+// not there, or LLVM IR that LLVM's verifier refuses. A fatal error inside LLVM ends the process
+// with status 70.
 [[nodiscard]] std::expected<std::vector<std::byte>, std::string>
 emit(const ir::Module& module, const SourceMap& sources, const Options& options);
 

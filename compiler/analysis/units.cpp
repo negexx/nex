@@ -13,6 +13,7 @@
 #include <iterator>
 #include <optional>
 #include <set>
+#include <span>
 #include <variant>
 #include <vector>
 
@@ -82,6 +83,7 @@ private:
 
     void function(FnId fn);
     void members(const StructDecl& declaration);
+    void methods(std::span<const MemberId> listed);
     void payloads(EnumId enumeration);
     void signatures(const InterfaceDecl& interface);
 
@@ -128,6 +130,15 @@ void UnitCollector::members(const StructDecl& declaration) {
     }
 }
 
+void UnitCollector::methods(std::span<const MemberId> listed) {
+    const SyntaxTree& syntax = syntax_;
+    for (const MemberId member : listed) {
+        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
+            function(method->fn);
+        }
+    }
+}
+
 void UnitCollector::payloads(EnumId enumeration) {
     const Context& context = context_;
     const SyntaxTree& syntax = syntax_;
@@ -168,15 +179,12 @@ void UnitCollector::declaration(DeclId id, const std::set<SymbolId>& late_aliase
         members(syntax.struct_decl(*structure));
     } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
         payloads(*enumeration);
+        methods(syntax.list(syntax.enum_decl(*enumeration).methods));
     } else if (const auto* interface = std::get_if<InterfaceId>(&data)) {
         signatures(syntax.interface_decl(*interface));
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
         add(syntax.impl_decl(*impl).type, LengthUnit::Slot::other);
-        for (const MemberId member : syntax.list(syntax.impl_decl(*impl).methods)) {
-            if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-                function(method->fn);
-            }
-        }
+        methods(syntax.list(syntax.impl_decl(*impl).methods));
     } else if (const auto* alias = std::get_if<TypeAlias>(&data)) {
         const auto symbol = context.queries.declared(module_, SymbolKind::type_alias, id);
         if (symbol && late_aliases.contains(*symbol)) {

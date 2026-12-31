@@ -215,6 +215,16 @@ TEST(AnalysisExpressions, PrintTakesTheErrorEnumsOfTheLibrary) {
 }
 
 // No constraint gives a type parameter a printed form.
+// An allocator is opaque: it is copied, and neither printed nor compared (ADR 0050, row 5).
+TEST(AnalysisExpressions, AnAllocatorIsCopiedAndNeitherPrintedNorCompared) {
+    EXPECT_EQ(type_errors("fn f(a: Allocator) {\n    print(a)\n}\n"), one_in_main("NX0401", 2));
+    EXPECT_EQ(type_errors("fn f(a: Allocator) -> bool {\n    return a == a\n}\n"),
+              one_in_main("NX0404", 2));
+    EXPECT_EQ(type_errors("fn g(take a: Allocator) {}\n"
+                          "fn f(a: Allocator) {\n    g(a)\n    g(a)\n}\n"),
+              std::vector<names_fixture::Reported>{});
+}
+
 TEST(AnalysisExpressions, APrintOfAGenericParameterIsNX0404) {
     EXPECT_EQ(type_errors("fn f<T>(x: T) {\n    print(x)\n}\n"), one_in_main("NX0404", 2));
 }
@@ -340,7 +350,7 @@ TEST(AnalysisExpressions, WhatIsValidIsNotReported) {
 TEST(AnalysisExpressions, AnArrayPassedForAViewIsNotAMismatch) {
     EXPECT_EQ(type_errors("fn read_it(v: View<u8>) {}\n"
                           "fn edit_it(edit v: ViewMut<u8>) {}\n"
-                          "fn f(a: [u8; 3], edit b: Buffer<u8>) {\n"
+                          "fn f(a: [u8; 3], edit b: Vec<u8>) {\n"
                           "    read_it(a)\n"
                           "    read_it(b)\n"
                           "    edit_it(b)\n"

@@ -6,8 +6,11 @@ add_library(nex_analysis STATIC
     aggregates.cpp
     analyze.cpp
     arrays.cpp
+    bindings.cpp
     block_endings.cpp
+    boundary.cpp
     calls.cpp
+    checked_interface.cpp
     components.cpp
     conditions.cpp
     conformance.cpp
@@ -45,18 +48,27 @@ add_library(nex_analysis STATIC
     operators.cpp
     ownership/cleanup.cpp
     ownership/events.cpp
+    ownership/handovers.cpp
     ownership/holders.cpp
+    ownership/liveness.cpp
+    ownership/loan_cover.cpp
+    ownership/loan_reports.cpp
+    ownership/loan_scan.cpp
     ownership/loans.cpp
+    ownership/matching.cpp
     ownership/moves.cpp
     ownership/mutability.cpp
+    ownership/next_uses.cpp
     ownership/ownership.cpp
     ownership/places.cpp
     ownership/roots.cpp
+    ownership/versions.cpp
     ownership/walk.cpp
     patterns.cpp
     persistent_arrays.cpp
     requirements.cpp
     results.cpp
+    signatures.cpp
     sources.cpp
     statements.cpp
     storage.cpp
