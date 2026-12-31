@@ -37,11 +37,12 @@
         "tests"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "startedAt": "2026-12-30T23:22:30.732Z"
     },
     {
       "id": "allocator-args",
@@ -443,6 +444,11 @@
       "at": "2026-12-30T21:46:28.795Z",
       "action": "approve",
       "note": "Owner, in the session, on 30 December 2026: 'Accept ADR 0050', answering whether to accept it so step 2 can start. Design review by branch-reviewer: PASS, its notes added to the ADR and plan as clarifications."
+    },
+    {
+      "at": "2026-12-30T23:22:30.740Z",
+      "action": "start",
+      "key": "allocator-type"
     }
   ],
   "challengeRequired": true,
