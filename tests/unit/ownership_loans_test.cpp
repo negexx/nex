@@ -283,6 +283,13 @@ TEST(OwnershipLoans, TwoArgumentsOfOneRootConflictWhereOneEdits) {
         // A take argument after one that lends.
         {.text = "fn f(take p: Vec<u8>) {\n    give(p, p)\n}\n",
          .found = {{.line = 2, .at = "p", .code = "NX0204"}}},
+        // A later argument removes from the Vec that an edit method has lent, or from the Vec that
+        // holds the element it has lent.
+        {.text = "fn f(edit v: Vec<u8>) throws(AllocError) {\n    v.insert(0, v.remove(1))?\n}\n",
+         .found = {{.line = 2, .at = "v.remove(1)", .code = "NX0204"}}},
+        {.text = "fn f(edit rows: Vec<Vec<usize>>) throws(AllocError) {\n"
+                 "    rows[0].push(rows.remove(1).len)?\n}\n",
+         .found = {{.line = 2, .at = "rows.remove(1).len", .code = "NX0204"}}},
     });
     expect_clean({
         "fn f(edit p: Vec<u8>, edit q: Vec<u8>) {\n    exchange(p, q)\n    append(p, q)\n"

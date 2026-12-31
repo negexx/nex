@@ -1159,7 +1159,24 @@ inline constexpr std::string_view kRows{
          .runs = {on("main.f",
                      [] { return std::vector{ir::eval::vec(2, {file(0, "f0"), file(1, "f1")})}; },
                      "nothing",
-                     {"cleaned 1 f1", "cleaned 0 f0", "released 0 provider 0 size 16 align 8"})}}};
+                     {"cleaned 1 f1", "cleaned 0 f0", "released 0 provider 0 size 16 align 8"})}},
+        {.test = "LowerCleanup.WhatAVecGivesOrHoldsIsCleanedOnce",
+         .source = "import std.fs.{File}\n"
+                   "fn made(take a: File, take b: File, take c: File) throws(AllocError) {\n"
+                   "    var files: Vec<File> = Vec.new()\n"
+                   "    files.push(a)?\n"
+                   "    files.push(b)?\n"
+                   "    files.push(c)?\n"
+                   "    _ = files.remove(0)\n"
+                   "    _ = files.pop()\n"
+                   "}\n",
+         .runs = {
+             on("main.made", [] { return std::vector{file(1, "a"), file(2, "b"), file(3, "c")}; },
+                "case 0",
+                {"allocated 0 provider 0 size 8 align 8", "allocated 1 provider 0 size 16 align 8",
+                 "released 0 provider 0 size 8 align 8", "allocated 2 provider 0 size 32 align 8",
+                 "released 1 provider 0 size 16 align 8", "cleaned 1 a", "cleaned 3 c",
+                 "cleaned 2 b", "released 2 provider 0 size 32 align 8"})}}};
 }
 
 // ----- Of lower_builtins_test.cpp, the operations that change a Vec -----
@@ -1556,8 +1573,6 @@ struct Listed {
     std::string_view why_not;
 };
 
-inline constexpr std::string_view kVec{"Vec or String, which are not lowered before slice 12 "
-                                       "(NX1002)"};
 inline constexpr std::string_view kTooLarge{"a value that has no room in the native layout"};
 inline constexpr std::string_view kTestBlock{"a test block, which nex build leaves out"};
 inline constexpr std::string_view kNoIr{"a function that has no IR yet (NX1001)"};
@@ -1822,7 +1837,7 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         cleanup("ADefaultMakesAValueThatIsCleaned", "error_programs", {"the default of a field"}),
         cleanup("AConstantWithCleanupIsNotLowered", "error_programs", {"a File that is not there"},
                 kNoIr)};
-    all.append_range(left_out("LowerCleanup", kVec, {"WhatAVecGivesOrHoldsIsCleanedOnce"}));
+    all.push_back(copied("LowerCleanup.WhatAVecGivesOrHoldsIsCleanedOnce", "vec_programs"));
     all.push_back(copied("LowerCleanup.AVecIsCleanedAfterItsElements", "vec_programs"));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
     return all;

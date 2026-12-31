@@ -601,10 +601,10 @@ private:
     void begin_member_call(const ExprWork& work, const Call& call, const Member& access);
     void begin_method_call(const ExprWork& work, const Call& call, TypeRef receiver,
                            const FoundMember& method);
-    // A method without a receiver, named through its type.
     // A static of a built-in type, `owner`, that `before` names.
     void begin_builtin_static_call(const ExprWork& work, const Call& call, names::SymbolId method,
                                    names::SymbolId owner, names::SymbolId before);
+    // A method without a receiver, named through its type.
     void begin_static_call(const ExprWork& work, const Call& call, const SegmentList& segments,
                            names::SymbolId method);
     void begin_case_call(const ExprWork& work, const Call& call,

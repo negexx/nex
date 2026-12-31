@@ -1950,7 +1950,8 @@ inline constexpr std::string_view kChanges{
     "    v.insert(i, g)?\n"
     "}\n"
     "fn ungap(edit v: Vec<[u8; 0]>, i: usize) -> [u8; 0] { return v.remove(i) }\n"
-    "fn last_gap(edit v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"};
+    "fn last_gap(edit v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"
+    "fn drop_last(edit rows: Vec<Vec<u8>>) { _ = rows.pop() }\n"};
 
 [[nodiscard]] inline std::vector<Case> vec_change_cases() {
     const auto of = [](std::string_view name, std::string_view function, Arguments arguments,
@@ -2005,6 +2006,14 @@ inline constexpr std::string_view kChanges{
     const auto at_gap = [two_gaps, gap](std::uint64_t index) -> Arguments {
         return
             [two_gaps, gap, index] { return std::vector{lent(two_gaps()), number(index), gap()}; };
+    };
+    // Each row has a block of its own provider.
+    const auto two_rows = [] {
+        Value first = ir::eval::vec(1, {number(1)});
+        std::get<ir::eval::FakeVec>(first.data).provider = 1;
+        Value second = ir::eval::vec(2, {number(2), number(3)});
+        std::get<ir::eval::FakeVec>(second.data).provider = 2;
+        return std::vector{lent(ir::eval::vec(0, {first, second}))};
     };
     const std::string three{"vec [10, 20, 30] capacity 4 provider 0"};
     const std::string two{"vec [10, 20] capacity 2 provider 0"};
@@ -2086,7 +2095,13 @@ inline constexpr std::string_view kChanges{
             "trap index at main.nex:25:62-25:73"),
         of("pop of size zero", "main.last_gap",
            [two_gaps] { return std::vector{lent(two_gaps())}; }, "case 0([])",
-           {"vec [[]] capacity 2 provider 0"})};
+           {"vec [[]] capacity 2 provider 0"}),
+        of("a popped owner that is not kept", "main.drop_last", two_rows, "nothing",
+           {"vec [vec [1] capacity 1 provider 1] capacity 2 provider 0"},
+           {"released 2 provider 2 size 2 align 1"}),
+        of("a pop of no owner", "main.drop_last",
+           [] { return std::vector{lent(ir::eval::vec(0))}; }, "nothing",
+           {"vec [] capacity 0 provider 0"})};
 }
 
 // ----- Each request for memory of a Vec fails in turn, with two providers -----

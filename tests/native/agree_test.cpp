@@ -555,7 +555,7 @@ constexpr std::array kGroups{
     Group{.name = "enum_cases", .count = 14, .cases = cases::enum_cases},
     Group{.name = "result_cases", .count = 11, .cases = cases::result_cases},
     Group{.name = "vec_access_cases", .count = 16, .cases = cases::vec_access_cases},
-    Group{.name = "vec_change_cases", .count = 31, .cases = cases::vec_change_cases},
+    Group{.name = "vec_change_cases", .count = 33, .cases = cases::vec_change_cases},
     Group{.name = "change_programs",
           .count = 8,
           .cases = [] { return slice9::cases_of(slice9::change_programs()); }},
@@ -570,7 +570,7 @@ constexpr std::array kGroups{
           .count = 9,
           .cases = [] { return slice9::cases_of(slice9::push_corpus_programs()); }},
     Group{.name = "vec_programs",
-          .count = 1,
+          .count = 2,
           .cases = [] { return slice9::cases_of(slice9::vec_programs()); }},
     Group{.name = "get_cases", .count = 7, .cases = cases::get_cases},
     Group{.name = "cut_cases",
@@ -882,7 +882,7 @@ TEST_F(NativeAgree, FindsATestThatIsNotListedOrTwice) {
 
 TEST_F(NativeAgree, FindsAnEntryOfNoTest) {
     std::vector<slice9::Listed> stale = two_listed();
-    stale.push_back({.test = "Lower.Gone", .native = {}, .why_not = slice9::kVec});
+    stale.push_back({.test = "Lower.Gone", .native = {}, .why_not = slice9::kNoRun});
     EXPECT_EQ(faults_with(stale, kTwoTests), Strings{"Lower.Gone is no test"});
 }
 
