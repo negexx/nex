@@ -1,6 +1,6 @@
 # 0054. `edit` at a call argument, the interim form
 
-- Status: proposed
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Not implemented
 - Date: 2026-12-31
 - Amends: nothing in [ADR 0018](0018-move-checking.md), [0024](0024-cleanup-plan.md), [0025](0025-ir-form-and-interpreter.md) or [0028](0028-native-code.md)
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (ruling 1 and its clarification), [ADR 0036](0036-replace-through-exclusive-access.md), the [slice 12 spec](../specs/2026-12-30-slice-12-resources.md)
@@ -59,6 +59,8 @@ Messages: "`x` is not lent for change here: parameter `src` of `append` is `read
 - Contracts: the NX0212 row, the counts of group 02 codes, and the runner and stage lists. Reference: call sites, the argument grammar, contextual words.
 
 ## Open questions
+
+The owner accepted every recommendation on 31 December 2026.
 
 1. **Which code?** Recommended: a new NX0212. NX0401 is about types, and NX0207 is about places that cannot change. Neither describes a wrong word at the call. *Accept NX0212?*
 2. **Is `edit` accepted before an `edit` argument that is a temporary?** Recommended: the marker is accepted and the argument stays NX0207, as today. *Accept?*

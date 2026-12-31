@@ -1,6 +1,6 @@
 # 0057. The `drop` block in the compiler
 
-- Status: proposed
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Not implemented
 - Date: 2026-12-31
 - Amends: [ADR 0024](0024-cleanup-plan.md) (which types have cleanup), [ADR 0025](0025-ir-form-and-interpreter.md) ("held" judged by the value), [ADR 0028](0028-native-code.md) (drop functions)
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (rulings 17 and 40), [ADR 0042](0042-must-finish-types-and-the-drop-block.md), [ADR 0055](0055-field-moves-and-replace.md), [ADR 0056](0056-match-payload-modes.md)
@@ -91,6 +91,8 @@ Rows 12 and 13 hold for `self` only. Another value of the same type is an ordina
 - The contracts list of what the checked interface does not hold loses "`drop` blocks".
 
 ## Open questions
+
+The owner accepted every recommendation on 31 December 2026.
 
 1. **Are NX0207 and NX0211 right for `self` as a whole?** The spec rejects these forms and names no code. Recommended: yes. They are the codes for a place that cannot change and for a value that is not owned. *Accept?*
 2. **Is a second block NX0303?** Recommended: yes, as for two members of one name. *Accept?*

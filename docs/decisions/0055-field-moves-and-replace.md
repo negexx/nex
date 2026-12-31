@@ -1,6 +1,6 @@
 # 0055. Moving a field out, and `replace`
 
-- Status: proposed
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Not implemented
 - Date: 2026-12-31
 - Amends: [ADR 0018](0018-move-checking.md) (one bit for each local), [ADR 0024](0024-cleanup-plan.md) ("a store to a part is always held"), [ADR 0036](0036-replace-through-exclusive-access.md) (the code for a nested move, question 1)
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (ruling 13), [ADR 0042](0042-must-finish-types-and-the-drop-block.md), [ADR 0054](0054-call-site-edit.md)
@@ -91,6 +91,8 @@ NX0210 and NX0211 for a field, a borrowed value or an element now suggest `repla
 - Memory and time of the new state are measured against the slice 8 bounds. Nothing is claimed.
 
 ## Open questions
+
+The owner accepted every recommendation on 31 December 2026.
 
 1. **Which code for a move of the place nested in the second argument of `replace`?** Recommended: follow the reference, so `replace(edit x, wrap(x))` is NX0203, and a direct `replace(edit x, x)` or an edit is NX0204. This corrects one clause of ADR 0036 and needs no special case. *Accept?*
 2. **Do `x.f?`, `x.f catch` and `_ = x.f` move the field?** Recommended: no. They stay as they are, since those operands move only a bare name. Write `let r = x.f` first. *Accept?*
