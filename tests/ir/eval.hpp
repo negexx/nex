@@ -124,7 +124,6 @@ struct VecBlock {
     std::uint32_t align{};
 };
 
-// Two are equal whatever their blocks are, which the events tell.
 // An Allocator: the number of its provider, 0 for the heap.
 struct FakeAllocator {
     std::uint32_t provider{};
@@ -143,6 +142,7 @@ struct FakeVec {
     // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::optional<VecBlock> block = std::nullopt;
 
+    // Two are equal whatever their blocks are, which the events tell.
     friend bool operator==(const FakeVec& a, const FakeVec& b);
 };
 

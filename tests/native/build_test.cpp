@@ -235,6 +235,67 @@ TEST_F(NativeBuild, AnExportForCHasItsPlainNameInTheLibrary) {
     }
 }
 
+// The programs of Nex.md, as the corpus has them, each with a main that gives a status of its own
+// for each thing that is wrong. print has no lowering, so the status is all that a program says.
+constexpr std::string_view kPayloadMain{
+    "fn score(input: View<u8>) -> i32 {\n"
+    "    let bytes = payload(input) catch |err| {\n"
+    "        return match err { .missing_length => 101, .truncated => 102 }\n"
+    "    }\n"
+    "    var sum: i32 = 0\n"
+    "    for i in 0..bytes.len { sum += i32(bytes[i]) }\n"
+    "    return sum\n"
+    "}\n"
+    // The rows of the table in Nex.md. 78, 101 and 120 are "Nex".
+    "fn main() -> i32 {\n"
+    "    if score([]) != 101 { return 1 }\n"
+    "    if score([0]) != 0 { return 2 }\n"
+    "    if score([3, 78, 101, 120, 255]) != 299 { return 3 }\n"
+    "    if score([3, 78, 101]) != 102 { return 4 }\n"
+    "    return 42\n"
+    "}\n"};
+
+// The Vec is emptied only where its payload is there, and the caller keeps it either way.
+constexpr std::string_view kInspectMain{
+    "fn packet_of(bytes: View<u8>) -> Vec<u8> throws(AllocError) {\n"
+    "    var packet: Vec<u8> = Vec.new()\n"
+    "    packet.extend(bytes)?\n"
+    "    return packet\n"
+    "}\n"
+    "fn size_of(edit packet: Vec<u8>) -> usize {\n"
+    "    return inspect(packet) catch 99\n"
+    "}\n"
+    "fn check() -> i32 throws(AllocError) {\n"
+    "    var whole = packet_of([3, 78, 101, 120, 255])?\n"
+    "    if size_of(whole) != 3 { return 1 }\n"
+    "    if whole.len != 0 { return 2 }\n"
+    "    var cut = packet_of([3, 78, 101])?\n"
+    "    if size_of(cut) != 99 { return 3 }\n"
+    "    if cut.len != 3 { return 4 }\n"
+    "    return 42\n"
+    "}\n"
+    "fn main() -> i32 {\n"
+    "    return check() catch 5\n"
+    "}\n"};
+
+TEST_F(NativeBuild, ThePayloadAndInspectProgramsRunInBothProfiles) {
+    struct Row {
+        std::string_view file;
+        std::string_view main;
+    };
+
+    for (const auto& [file, main] :
+         {Row{.file = "payload_decoder.nex", .main = kPayloadMain},
+          Row{.file = "inspect_save_length.nex", .main = kInspectMain}}) {
+        SCOPED_TRACE(file);
+        write_text(work() / "program.nex", read_text(corpus_file(file)) + std::string{main});
+        expect_built({L"-o", L"debug.exe", L"program.nex"});
+        expect_end(work() / "debug.exe", {}, 42, "");
+        expect_built({L"--release", L"-o", L"release.exe", L"program.nex"});
+        expect_end(work() / "release.exe", {}, 42, "");
+    }
+}
+
 // The file has test blocks, whose built-ins have no native code.
 TEST_F(NativeBuild, ACProgramCallsThePayloadDecoder) {
     fs::copy_file(corpus_file("payload_decoder.nex"), work() / "payload_decoder.nex");
