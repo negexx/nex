@@ -1005,42 +1005,15 @@ TEST(ExpressionRejected, AMalformedTokenWhereAnOperandIsWantedIsOneOperandAndNx0
 
 // ----- The edit marker of a call argument (ADR 0054) -----
 
-// Until the marker is checked, each one is NX0102 at the name it marks.
-TEST(ExpressionEdit, AMarkerBeforeANameOrSelfIsKeptOnItsArgumentAndReported) {
-    struct Marked {
-        std::string_view expression;
-        std::string_view text;
-        std::string_view needle;
+// The parse says nothing about a marker: the type checker does (NX0212).
+TEST(ExpressionEdit, AMarkerBeforeANameOrSelfIsKeptOnItsArgument) {
+    const std::array shapes{
+        Shape{.expression = "f(edit x)", .text = "(call f (edit x))"},
+        Shape{.expression = "f(y, edit a.b[0])", .text = "(call f y (edit (index a.b [0])))"},
+        Shape{.expression = "f(edit self)", .text = "(call f (edit self))"},
+        Shape{.expression = "f(edit edit)", .text = "(call f (edit edit))"},
     };
-
-    const std::array rows{
-        Marked{.expression = "f(edit x)", .text = "(call f (edit x))", .needle = "x"},
-        Marked{.expression = "f(y, edit a.b[0])",
-               .text = "(call f y (edit (index a.b [0])))",
-               .needle = "a"},
-        Marked{.expression = "f(edit self)", .text = "(call f (edit self))", .needle = "self"},
-        Marked{.expression = "f(edit edit)", .text = "(call f (edit edit))", .needle = "edit)"},
-    };
-    for (const Marked& row : rows) {
-        SCOPED_TRACE(std::string{row.expression});
-        const ParsedExpression parsed = nex_test::parse_expression_text(row.expression);
-        ASSERT_EQ(parsed.parsed.result.diagnostics.size(), 1U);
-        const nex::Diagnostic& diagnostic = parsed.parsed.result.diagnostics.front();
-        EXPECT_EQ(diagnostic.code, nex::kUnexpectedToken);
-        EXPECT_EQ(span_of(diagnostic).begin,
-                  nex_test::kConstPrefix.size() + row.expression.rfind(row.needle));
-        EXPECT_EQ(
-            (nex_test::ExpressionText{tree_of(parsed.parsed), text_of(parsed.parsed), true}.write(
-                parsed.root)),
-            row.text);
-    }
-}
-
-// The statement is rolled back with its call, so the marker adds no second diagnostic to it.
-TEST(ExpressionEdit, AMarkerInASkippedStatementIsNotReportedAgain) {
-    const Parsed parsed = parse_checked("fn f() {\n    g(edit x) y\n}");
-    ASSERT_EQ(parsed.result.diagnostics.size(), 1U);
-    EXPECT_EQ(span_of(parsed.result.diagnostics.front()).begin, 23U);
+    expect_shapes(shapes);
 }
 
 TEST(ExpressionEdit, TheSpanOfAMarkedArgumentExcludesTheMarker) {

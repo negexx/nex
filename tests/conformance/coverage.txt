@@ -60,6 +60,7 @@ rule.error-from-case ? wraps an error through a from case of the error type, and
 rule.leaving-arms A value match takes no type from an arm whose block returns or throws
 rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
 rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations
+rule.edit-marker An edit marker is accepted on an argument for an edit parameter, and may be left out, and is rejected on any other argument
 rule.edit-method-on-view An edit method of an impl on a view type holds a view and is rejected
 rule.edit-param-holds-view An edit parameter cannot hold a view
 rule.error-type-across-modules records.DecodeError and an imported DecodeError are the same error type

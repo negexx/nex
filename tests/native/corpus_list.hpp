@@ -393,6 +393,23 @@ using ir::eval::vec;
                     "released 0 provider 0 size 1 align 1"})};
 }
 
+// The marked and the unmarked call do the same.
+[[nodiscard]] inline std::vector<Case> edit_markers() {
+    constexpr std::string_view kRun{"edit_markers.run"};
+    constexpr std::string_view kStore{"edit_markers.store"};
+    constexpr std::string_view kSame{"edit_markers.same"};
+    const auto counter = [] { return std::vector{lent(parts({number(7), number(9)}))}; };
+    const auto and_value = [] {
+        return std::vector{lent(parts({number(7), number(9)})), number(5)};
+    };
+    return {run_of("a store twice, then a clear", and_value, "nothing",
+                   {kRun, kStore, kStore, "edit_markers.Counter.clear", "edit_markers.reset"},
+                   {"[0, 9]"}),
+            run_of("a function and a field named edit", counter, "9",
+                   {"edit_markers.field_and_function", "edit_markers.edit", kSame}, {"[7, 9]"}),
+            run_of("a local named edit", counter, "7", {"edit_markers.local", kSame}, {"[7, 9]"})};
+}
+
 [[nodiscard]] inline std::vector<Case> inspect_save_length() {
     constexpr std::string_view kPayload{"inspect_save_length.payload"};
     constexpr std::string_view kInspect{"inspect_save_length.inspect"};
@@ -749,6 +766,7 @@ inline constexpr std::array kPrograms{
     built("pass/copy_take_argument.nex", copy_take_argument),
     built("pass/counter_main.nex", counter_main),
     built("pass/discard_with_underscore.nex", discard_with_underscore),
+    built("pass/edit_markers.nex", corpus::edit_markers),
     built("pass/error_type_across_modules", error_type_across_modules),
     built_only(
         "pass/file_closable.nex",

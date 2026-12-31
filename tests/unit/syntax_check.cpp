@@ -2402,24 +2402,6 @@ void check_silent_regions(std::span<const nex::Span> regions, std::span<const ne
            });
 }
 
-// Where the arguments with an `edit` marker start. Until task 3.2 the parse reports each one there
-// although it skipped nothing, so that diagnostic belongs to no skipped region.
-[[nodiscard]] std::vector<std::uint32_t> marked_argument_starts(const SyntaxTree& tree) {
-    std::vector<std::uint32_t> starts;
-    for (std::uint32_t index = 0; index < tree.expr_count(); ++index) {
-        const auto* call = std::get_if<nex::Call>(&tree.expr(ExprId{.index = index}).data);
-        if (call == nullptr || !tree.contains(call->args)) {
-            continue;
-        }
-        for (const nex::CallArg argument : tree.list(call->args)) {
-            if (argument.edit && tree.contains(argument.value)) {
-                starts.push_back(tree.expr(argument.value).span.begin);
-            }
-        }
-    }
-    return starts;
-}
-
 }  // namespace
 
 std::vector<std::string> validate_recovery(const SyntaxTree& tree,
@@ -2434,7 +2416,6 @@ std::vector<std::string> validate_recovery(const SyntaxTree& tree,
         problems.emplace_back("the tree has an error node and the parse has no diagnostic");
     }
     std::uint64_t syntax_diagnostics = 0;
-    const std::vector<std::uint32_t> marked = marked_argument_starts(tree);
     std::uint32_t previous = 0;
     for (const nex::Diagnostic& diagnostic : diagnostics) {
         const auto* span = std::get_if<nex::Span>(&diagnostic.primary);
@@ -2446,7 +2427,7 @@ std::vector<std::string> validate_recovery(const SyntaxTree& tree,
                 std::format("the diagnostic at offset {} is not in ascending order", span->begin));
         }
         previous = span->begin;
-        if (is_syntax_code(diagnostic.code) && !std::ranges::contains(marked, span->begin)) {
+        if (is_syntax_code(diagnostic.code)) {
             ++syntax_diagnostics;
             check_syntax_diagnostic(*span, regions, tokens, problems);
         }

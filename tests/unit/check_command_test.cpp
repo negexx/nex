@@ -827,6 +827,134 @@ TEST(CheckCommand, ResultThroughATypeParameterIsNx0501WithTheDropAsARelatedLocat
     EXPECT_NE(text.err.find("--> t.nex:3:1"), std::string::npos) << text.err;
 }
 
+// ----- The edit marker of a call argument (ADR 0054) -----
+
+// The codes of a JSON document, each with the text of its source from where it starts.
+[[nodiscard]] std::vector<std::string> marked_findings(std::string_view source) {
+    std::vector<std::string> findings;
+    for (const Found& found : found_in(check_source(source, true).out)) {
+        const std::string_view rest = source.substr(found.offset);
+        findings.push_back(
+            std::format("{} {}", found.code, rest.substr(0, rest.find_first_of(",)\n"))));
+    }
+    return findings;
+}
+
+// Each source has one marked argument whose parameter is not `edit`, and it is named `marked`.
+TEST(CheckCommand, AMarkerOnAnArgumentThatIsNotLentForChangeIsNx0212) {
+    for (const std::string_view source : {
+             // A declared function, a method and a signature of an interface.
+             "fn g(read a: u32) { }\nfn f(marked: u32) { g(edit marked) }\n",
+             "struct S { fn m(a: u32) { } }\nfn f(s: S, marked: u32) { s.m(edit marked) }\n",
+             "struct S { static fn m(a: u32) { } }\nfn f(marked: u32) { S.m(edit marked) }\n",
+             "interface I { fn m(a: u32) }\n"
+             "fn f<T: I>(t: T, marked: u32) { t.m(edit marked) }\n",
+             // Generic: a function, a method of a generic struct and one of a built-in type.
+             "fn g<T>(a: T) { }\nfn f(marked: u32) { g(edit marked) }\n",
+             "struct B<T> { v: T\n    fn m(a: T) { } }\n"
+             "fn f(b: B<u32>, marked: u32) { b.m(edit marked) }\n",
+             "fn f(edit v: Vec<u32>, marked: u32) throws(AllocError) "
+             "{ v.push(edit marked)? }\n",
+             // Cases, of a built-in type, of an enum and written with a dot.
+             "fn f(marked: u32) { let a: Result<u32, u8> = .ok(edit marked)\n    _ = a }\n",
+             "fn f(marked: u32) { let a: Option<u32> = Option.some(edit marked)\n    _ = a }\n",
+             "enum E { one(u32) }\nfn f(marked: u32) { _ = E.one(edit marked) }\n",
+             "enum E<T> { one(T) }\nfn f(marked: u32) { _ = E.one(edit marked) }\n",
+             "enum E { one(u32) }\n"
+             "fn f(marked: u32) throws(E) { throw .one(edit marked) }\n",
+             // The callers that are no function.
+             "fn f(marked: str) { print(edit marked) }\n",
+             "test \"t\" { let marked: u32 = 1\n    expect.equal(1, edit marked) }\n",
+             "test \"t\" { let marked: Result<u8, u8> = .err(1)\n"
+             "    expect.error(edit marked, 1) }\n",
+             "test \"t\" { let marked: u8 = 1\n    let r: Result<u8, u8> = .err(1)\n"
+             "    expect.error(r, edit marked) }\n",
+             // Calls that are not statements of a function: constants, a length, a field default.
+             "const marked: u8 = 1\nconst wide = u32(edit marked)\n",
+             "const marked: u8 = 1\nfn f(a: [u8; usize(edit marked)]) { }\n",
+             "const marked: u8 = 1\nstruct S { a: u32 = u32(edit marked) }\n",
+             // Calls inside a struct literal and inside an argument.
+             "struct S { a: u32 }\n"
+             "fn f(marked: u8) { let s = S { a: u32(edit marked) }\n    _ = s.a }\n",
+             "fn g(a: u32) { }\nfn f(marked: u8) { g(u32(edit marked)) }\n",
+         }) {
+        EXPECT_EQ(marked_findings(source), std::vector<std::string>{"NX0212 marked"}) << source;
+    }
+}
+
+TEST(CheckCommand, AnEditParameterTakesAnArgumentMarkedOrNot) {
+    for (const std::string_view source : {
+             "fn fill(edit dst: Vec<u8>, src: View<u8>) { }\n"
+             "fn run(edit out: Vec<u8>, src: View<u8>) {\n"
+             "    fill(edit out, src)\n    fill(out, src)\n}\n",
+             // A ViewMut is formed from the argument.
+             "fn zero(edit dst: ViewMut<u8>) { }\n"
+             "fn f(edit v: Vec<u8>) { zero(edit v)\n    zero(edit v[1..]) }\n",
+             "fn g<T>(edit a: T) { }\nfn f(edit a: u32) { g(edit a)\n    g(a) }\n",
+             "struct S { fn m(edit a: u32) { } }\n"
+             "fn f(s: S, edit a: u32) { s.m(edit a) }\n",
+             "interface I { fn m(edit a: u32) }\n"
+             "fn f<T: I>(t: T, edit a: u32) { t.m(edit a) }\n",
+             "struct S { n: u32\n    edit fn m() { g(edit self) } }\nfn g(edit s: S) { }\n",
+         }) {
+        EXPECT_EQ(marked_findings(source), std::vector<std::string>{}) << source;
+    }
+}
+
+// Nothing is said about a marker where no parameter is known for it.
+TEST(CheckCommand, AMarkerIsNotReportedForAnUnknownCalleeOrAWrongCount) {
+    struct Row {
+        std::string_view source;
+        std::string_view code;
+    };
+
+    for (const Row& row : {
+             Row{.source = "fn f(a: u32) { missing(edit a) }\n", .code = "NX0301"},
+             Row{.source = "fn g() { }\nfn f(a: u32) { g(edit a) }\n", .code = "NX0401"},
+             Row{.source = "fn f(a: u8) { _ = u32(edit a, edit a) }\n", .code = "NX0403"},
+             Row{.source = "fn f(a: u32) { a(edit a) }\n", .code = "NX0401"},
+             Row{.source = "test \"t\" { let a: u8 = 1\n    expect.equal(edit a) }\n",
+                 .code = "NX0401"},
+         }) {
+        const std::vector<Found> found = found_in(check_source(row.source, true).out);
+        ASSERT_EQ(found.size(), 1U) << row.source;
+        EXPECT_EQ(found.front().code, row.code) << row.source;
+    }
+}
+
+TEST(CheckCommand, TheNx0212MessageNamesTheArgumentAndWhatIsCalled) {
+    const nex::CheckRun declared =
+        check_source("fn append(edit dst: Vec<u8>, src: View<u8>) { }\n"
+                     "fn f(edit out: Vec<u8>, x: View<u8>) { append(edit out, edit x) }\n",
+                     false);
+    const nex::CheckRun built_in = check_source("fn f(a: u32) { print(edit a) }\n", false);
+
+    EXPECT_TRUE(declared.err.starts_with(
+        "error[NX0212]: `x` is not lent for change here: parameter `src` of `append` is `read`\n"))
+        << declared.err;
+    EXPECT_TRUE(built_in.err.starts_with(
+        "error[NX0212]: `a` is not lent for change here: `print` takes no `edit` argument\n"))
+        << built_in.err;
+}
+
+// Spaces stand where the unmarked program has no word, so the positions are equal too.
+TEST(CheckCommand, TheMarkerChangesNothingThatIsEmitted) {
+    constexpr std::string_view kHead{"fn set(edit dst: u32, src: u32) { dst = src }\n"
+                                     "fn run(edit out: u32, src: u32) {\n    set("};
+    const TempDirectory dir;
+    for (const std::string_view form : {"--emit=cfg", "--emit=ir"}) {
+        write_bytes(dir.file("t.nex"), std::format("{}edit out, src)\n}}\n", kHead));
+        const nex::CheckRun marked = run({"check", form, dir.file("t.nex")});
+        write_bytes(dir.file("t.nex"), std::format("{}     out, src)\n}}\n", kHead));
+        const nex::CheckRun unmarked = run({"check", form, dir.file("t.nex")});
+
+        EXPECT_EQ(marked.status, 0) << form << marked.err;
+        EXPECT_EQ(unmarked.status, 0) << form << unmarked.err;
+        EXPECT_NE(marked.out, "") << form;
+        EXPECT_EQ(marked.out, unmarked.out) << form;
+    }
+}
+
 // The graphs are text for people: the functions in order, with spans, work counts and dependencies.
 TEST(CheckCommand, EmitsTheGraphs) {
     const TempDirectory dir;

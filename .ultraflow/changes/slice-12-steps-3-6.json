@@ -85,11 +85,15 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3d990349-9902-40e2-b83a-24800cea08a1",
+      "evidence": "Check passed; corpus, lexer recovery, native corpus and format-check passed after the review's two blockers were fixed."
     },
     {
       "id": "t4-1",
@@ -861,6 +865,23 @@
       "action": "done",
       "key": "t3-1",
       "note": "Check 100% passed; corpus 197/197 and format-check clean (implementer run); reviewer: no code change required."
+    },
+    {
+      "at": "2026-12-31T19:09:39.408Z",
+      "action": "start",
+      "key": "t3-2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T19:46:38.397Z",
+      "key": "t3-2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T19:52:12.969Z",
+      "action": "done",
+      "key": "t3-2",
+      "note": "Check passed; corpus, lexer recovery, native corpus and format-check passed after the review's two blockers were fixed."
     }
   ],
   "challengeRequired": true,

@@ -22,6 +22,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -452,6 +453,7 @@ void Walker::begin_expect_call(const ExprWork& work, const Call& call, names::Sy
         set_type(work.expr, callee.result);
         return;
     }
+    check_markers(work, call, {}, equal ? "expect.equal" : "expect.error");
     set_type(work.expr, callee.result);
     calls_.push_back(callee);
     resume(work);
@@ -551,6 +553,9 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
                std::format("`{}` takes {} argument{}, not {}", name, arity_of(callee),
                            arity_of(callee) == 1 ? "" : "s", arguments.size()));
     }
+    if (counted) {
+        check_markers(work, call, callee.modes, name);
+    }
     if (counted && callee.generic) {
         begin_generic_call(work, arguments, callee, callee.generic->get());
         return;
@@ -585,6 +590,56 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
         }
         push(arguments[at].value, expected, site);
     }
+}
+
+void Walker::check_markers(const ExprWork& work, const Call& call,
+                           std::span<const AccessMode> modes, std::string_view name) {
+    const auto arguments = syntax().list(call.args);
+    for (std::size_t at = 0; at < arguments.size(); ++at) {
+        const bool has_mode = at < modes.size();
+        if (!arguments[at].edit || (has_mode && modes[at] == AccessMode::edit)) {
+            continue;
+        }
+        const Context& context = context_;
+        const Span written = span_of(arguments[at].value);
+        std::string why;
+        if (!has_mode) {
+            why = std::format("{} takes no `edit` argument",
+                              name.empty() ? "a conversion" : std::format("`{}`", name));
+        } else {
+            const std::optional<Span> declared = parameter_name(work.expr, at);
+            why = std::format("parameter {} of `{}` is `{}`",
+                              declared ? std::format("`{}`", spelling(context, *declared))
+                                       : std::format("{}", at + 1),
+                              name, modes[at] == AccessMode::take ? "take" : "read");
+        }
+        report(
+            kBadMarker, written,
+            std::format("`{}` is not lent for change here: {}", spelling(context, written), why));
+    }
+}
+
+std::optional<Span> Walker::parameter_name(ExprId call, std::size_t at) {
+    const std::optional<Target>& target = tables().targets[call.index];
+    if (!target || !target->symbol) {
+        return std::nullopt;
+    }
+    const Context& context = context_;
+    const names::Symbol& callee = names::symbol(context.resolution, *target->symbol);
+    if (!callee.module) {
+        return std::nullopt;
+    }
+    const SyntaxTree& declaring = tree(context, *callee.module);
+    if (const auto* fn = std::get_if<FnId>(&callee.site)) {
+        return declaring.list(declaring.fn(*fn).signature.params)[static_cast<std::ptrdiff_t>(at)]
+            .name;
+    }
+    if (const auto* signature = std::get_if<SigId>(&callee.site)) {
+        return declaring
+            .list(declaring.sig(*signature).data.signature.params)[static_cast<std::ptrdiff_t>(at)]
+            .name;
+    }
+    return std::nullopt;
 }
 
 void Walker::skip_call(const ExprWork& work, const Call& call, TypeRef type) {
@@ -708,6 +763,8 @@ void Walker::begin_conversion(const ExprWork& work, const Call& call, TypeRef ta
     if (!counted) {
         report(kBadConversion, span_of(work.expr),
                std::format("a conversion takes 1 argument, not {}", arguments.size()));
+    } else {
+        check_markers(work, call, {}, {});
     }
     resume(work);
     for (const CallArg argument : arguments | std::views::reverse) {

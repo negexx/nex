@@ -619,6 +619,13 @@ private:
     void begin_expect_call(const ExprWork& work, const Call& call, names::SymbolId method);
     void begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
                             std::string_view name);
+    // Reports each marked argument whose parameter is not `edit`. The modes are those of the
+    // parameters, none for a callee that has no parameter with a mode, and the name is that of the
+    // callee, empty for a conversion. Only for a call with the right number of arguments.
+    void check_markers(const ExprWork& work, const Call& call, std::span<const AccessMode> modes,
+                       std::string_view name);
+    // The name of a parameter of the function that the call names, where one is declared.
+    [[nodiscard]] std::optional<Span> parameter_name(ExprId call, std::size_t at);
     // A call with nothing to check the arguments against: each is typed with that type, which
     // is error or handed_off and is also the type of the call.
     void skip_call(const ExprWork& work, const Call& call, TypeRef type);
