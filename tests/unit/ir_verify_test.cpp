@@ -439,7 +439,6 @@ TEST(IrVerify, VecAndAllocatorBuiltinsThatFit) {
     EXPECT_EQ(g.problems(vec_insert, g.result({}), {owning, g.usize, g.file}), 0U);
     EXPECT_EQ(g.problems(vec_remove, g.file, {owning, g.usize}), 0U);
     EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view(g.t.u8_type)}), 0U);
-    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view_mut(g.t.u8_type)}), 0U);
     EXPECT_EQ(g.problems(vec_pop, g.option(g.file), {owning}), 0U);
 }
 
@@ -467,6 +466,7 @@ TEST(IrVerify, VecAndAllocatorBuiltinsThatDoNot) {
     EXPECT_EQ(g.problems(vec_remove, g.t.u8_type, {held, g.t.u8_type}), 1U);
     EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.bytes}), 1U);
     EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view(g.usize)}), 1U);
+    EXPECT_EQ(g.problems(vec_extend, g.result({}), {held, g.t.b.view_mut(g.t.u8_type)}), 1U);
     EXPECT_EQ(g.problems(vec_pop, g.option(g.t.u8_type), {g.bytes}), 1U);
     // clone and extend copy the elements, which one with cleanup does not allow.
     EXPECT_EQ(g.problems(vec_clone, g.result({g.files}), {owning, g.allocator}), 1U);

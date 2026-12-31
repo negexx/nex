@@ -811,10 +811,10 @@ private:
         std::unreachable();
     }
 
-    // Whether it is a view of elements of the type, which a copy of them needs to have no cleanup.
+    // Whether it is a View of elements of the type, which a copy of them needs to have no cleanup.
     [[nodiscard]] bool copyable_view(TypeId type, std::optional<TypeId> element) const {
-        return (kind(type) == TypeKind::view || kind(type) == TypeKind::view_mut) &&
-               data(type).element == element && !cleanup_->needs(data(type).element);
+        return kind(type) == TypeKind::view && data(type).element == element &&
+               !cleanup_->needs(data(type).element);
     }
 
     [[nodiscard]] bool arguments_suit(Builtin builtin, const std::vector<TypeId>& of) const {

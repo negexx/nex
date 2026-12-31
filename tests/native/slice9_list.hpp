@@ -1292,7 +1292,9 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
          "AReserveMakesRoomForPushesThatCannotFail", "APushReservedWithoutCapacityTraps",
          "AClearCleansTheElementsFromTheLastAndKeepsTheRoom", "AVecThatIsAPartIsClearedWhereItIs",
          "AVecIsCleanedAfterItsElementsFromTheLast", "AReserveBeyondAddressableCapacityFails",
-         "APushBeyondAddressableCapacityFails"}));
+         "APushBeyondAddressableCapacityFails", "AVecIsMadeWithItsAllocator",
+         "ACloneCopiesThroughTheAllocatorThatItIsGiven", "InsertRemoveAndPopMoveTheElements",
+         "AnInsertTakesItsValueAlsoWhereItFails", "AnExtendCopiesAVecAnArrayASliceOrAView"}));
     all.append_range(
         left_out("LowerBuiltins", kTestBlock,
                  {"TheTestsOfThePayloadDecoderPass", "AFailedExpectationIsRecordedAndTheTestGoesOn",
@@ -1385,7 +1387,9 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         cleanup("ADefaultMakesAValueThatIsCleaned", "error_programs", {"the default of a field"}),
         cleanup("AConstantWithCleanupIsNotLowered", "error_programs", {"a File that is not there"},
                 kNoIr)};
-    all.append_range(left_out("LowerCleanup", kVec, {"AVecIsCleanedAfterItsElements"}));
+    all.append_range(
+        left_out("LowerCleanup", kVec,
+                 {"AVecIsCleanedAfterItsElements", "WhatAVecGivesOrHoldsIsCleanedOnce"}));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
     return all;
 }

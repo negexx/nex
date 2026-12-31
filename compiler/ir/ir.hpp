@@ -410,11 +410,10 @@ struct Call {
 
 // A receiver is the first argument. vec_* take a reference to the Vec, except vec_new, which makes
 // one from its allocator, and file_close takes the File itself. get takes a view, and vec_extend a
-// View or ViewMut after the reference. expect_error takes a reference to the Result and one to the
-// expected error: it reads both, and takes and cleans up neither. vec_push_reserved traps
-// no_capacity by itself; vec_insert traps index past the length, before it allocates, and
-// vec_remove where there is no such element. A vec_push or vec_insert that fails cleans up the
-// value that it took.
+// View after the reference. expect_error takes a reference to the Result and one to the expected
+// error: it reads both, and takes and cleans up neither. vec_push_reserved traps no_capacity by
+// itself; vec_insert traps index past the length, before it allocates, and vec_remove where there
+// is no such element. A vec_push or vec_insert that fails cleans up the value that it took.
 enum class Builtin : std::uint8_t {
     file_open,
     file_close,

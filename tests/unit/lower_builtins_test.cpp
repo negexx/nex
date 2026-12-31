@@ -31,6 +31,7 @@ using nex::ir::kOptionNone;
 using nex::ir::kOptionSome;
 using nex::ir::kResultErr;
 using nex::ir::kResultOk;
+using nex::ir::eval::allocator;
 using nex::ir::eval::chosen;
 using nex::ir::eval::file;
 using nex::ir::eval::number;
@@ -313,6 +314,112 @@ TEST(LowerBuiltins, AVecIsCleanedAfterItsElementsFromTheLast) {
               (Strings{"cleaned 5 c", "cleaned 4 b", "released 2 provider 0 size 8 align 8",
                        "cleaned 3 Vec", "cleaned 2 a", "released 1 provider 0 size 8 align 8",
                        "cleaned 1 Vec", "released 0 provider 0 size 64 align 8", "cleaned 0 Vec"}));
+}
+
+// ----- Allocator and the operations of a Vec (ADR 0050, rows 19 to 21) -----
+
+// A Vec of bytes of that provider.
+[[nodiscard]] Value byte_vec(std::uint32_t resource, const std::vector<std::uint64_t>& of,
+                             std::uint64_t spare = 0, std::uint32_t provider = 0) {
+    std::vector<Value> elements;
+    for (const std::uint64_t byte : of) {
+        elements.push_back(number(byte));
+    }
+    Value made = vec(resource, std::move(elements), spare);
+    std::get<nex::ir::eval::FakeVec>(made.data).provider = provider;
+    return made;
+}
+
+TEST(LowerBuiltins, AVecIsMadeWithItsAllocator) {
+    const Made made = lowered("fn heap() -> Vec<u8> { return Vec.new() }\n"
+                              "fn given(mem: Allocator) -> Vec<u8> => Vec.new_in(mem)\n"
+                              "fn another(v: Vec<u8>) -> Vec<u8> => Vec.new_in(v.allocator())\n"
+                              "fn asked() -> Allocator => Allocator.heap()\n");
+    const auto ran = [&made](std::string_view function, std::vector<Value> arguments) {
+        return value_of(made, lower_fixture::run(made, function, std::move(arguments)));
+    };
+    EXPECT_EQ(ran("main.heap", {}), byte_vec(0, {}));
+    EXPECT_EQ(ran("main.given", {reference_to(store(allocator(2)))}), byte_vec(0, {}, 0, 2));
+    EXPECT_EQ(ran("main.another", {reference_to(store(byte_vec(4, {}, 0, 3)))}),
+              byte_vec(5, {}, 0, 3));
+    EXPECT_EQ(ran("main.asked", {}), allocator(0));
+    // Vec.new() is the heap allocator and then a Vec made with it.
+    const std::string heap = printed(made, "main.heap");
+    EXPECT_TRUE(heap.contains("call_builtin allocator_heap()")) << heap;
+    EXPECT_TRUE(heap.contains("call_builtin vec_new(")) << heap;
+}
+
+TEST(LowerBuiltins, ACloneCopiesThroughTheAllocatorThatItIsGiven) {
+    const Made made = lowered("fn f(v: Vec<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {\n"
+                              "    return v.clone(mem)?\n"
+                              "}\n");
+    const std::shared_ptr<Storage> source = store(byte_vec(0, {7, 8}, 3));
+    const Outcome outcome = run(made, {reference_to(source), reference_to(store(allocator(2)))});
+    EXPECT_EQ(value_of(made, outcome), chosen(kResultOk, {byte_vec(1, {7, 8}, 0, 2)}));
+    EXPECT_EQ(source->value, byte_vec(0, {7, 8}, 3));
+    EXPECT_EQ(events_of(outcome), Strings{"allocated 1 provider 2 size 2 align 1"});
+}
+
+TEST(LowerBuiltins, InsertRemoveAndPopMoveTheElements) {
+    const Made made = lowered("fn f(edit v: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+                              "    v.insert(v.len, x)?\n"
+                              "    v.insert(0, 1)?\n"
+                              "    return v.remove(1)\n"
+                              "}\n"
+                              "fn last(edit v: Vec<u8>) -> Option<u8> => v.pop()\n");
+    const std::shared_ptr<Storage> bytes_held = store(byte_vec(0, {10, 20}));
+    EXPECT_EQ(value_of(made, run(made, {reference_to(bytes_held), number(30)})),
+              chosen(kResultOk, {number(10)}));
+    EXPECT_EQ(bytes_held->value, byte_vec(0, {1, 20, 30}, 1));
+    const auto pop = [&made](const std::shared_ptr<Storage>& of) {
+        return value_of(made, lower_fixture::run(made, "main.last", {reference_to(of)}));
+    };
+    EXPECT_EQ(pop(bytes_held), some(30));
+    EXPECT_EQ(bytes_held->value, byte_vec(0, {1, 20}, 2));
+    EXPECT_EQ(pop(store(byte_vec(0, {}))), none());
+}
+
+// The value that an insert takes is cleaned up once where it fails, and an index that is past the
+// elements traps.
+TEST(LowerBuiltins, AnInsertTakesItsValueAlsoWhereItFails) {
+    const Made made = lowered("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
+                              " throws(AllocError) {\n"
+                              "    files.insert(i, a)?\n"
+                              "    touch(b)\n"
+                              "}\n"
+                              "fn g(edit files: Vec<File>, i: usize) -> File {\n"
+                              "    return files.remove(i)\n"
+                              "}\n");
+    const std::shared_ptr<Storage> files = store(vec(0));
+    const auto inserted = [&](std::uint64_t index, const Script& script) {
+        return run(made, {reference_to(files), number(index), file(1, "a"), file(2, "b")}, script);
+    };
+    const Outcome failed_one = inserted(0, failing_allocation(0));
+    EXPECT_EQ(value_of(made, failed_one), failed());
+    EXPECT_EQ(events_of(failed_one), (Strings{"cleaned 1 a", "cleaned 2 b"}));
+    EXPECT_EQ(files->value, vec(0));
+    EXPECT_EQ(lower_fixture::end_of(made, inserted(1, {})), "trap index at 'files.insert(i, a)'");
+    EXPECT_EQ(events_of(inserted(1, {})), Strings{});
+    EXPECT_EQ(lower_fixture::end_of(
+                  made, lower_fixture::run(made, "main.g", {reference_to(files), number(0)})),
+              "trap index at 'files.remove(i)'");
+}
+
+TEST(LowerBuiltins, AnExtendCopiesAVecAnArrayASliceOrAView) {
+    const Made made =
+        lowered("fn f(edit out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {\n"
+                "    let fixed: [u8; 2] = [3, 4]\n"
+                "    out.extend(more)?\n"
+                "    out.extend(fixed)?\n"
+                "    out.extend(fixed[1..])?\n"
+                "    out.extend(part)?\n"
+                "}\n");
+    const std::shared_ptr<Storage> out = store(byte_vec(0, {}));
+    const Outcome outcome = run(made, {reference_to(out), reference_to(store(byte_vec(1, {1, 2}))),
+                                       view_of(store(bytes({5})))});
+    EXPECT_EQ(value_of(made, outcome), done());
+    // 2 slots, then 4, then 8, of which 6 are held.
+    EXPECT_EQ(out->value, byte_vec(0, {1, 2, 3, 4, 4, 5}, 2));
 }
 
 // ----- get -----

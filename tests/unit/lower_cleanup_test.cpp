@@ -729,6 +729,25 @@ TEST(LowerCleanup, AVecIsCleanedAfterItsElements) {
     EXPECT_EQ(cleaned("String", nex::ir::eval::string(0, "text")), Events{"~String"});
 }
 
+// A Vec that is made here is released at the end, and a value that is removed or popped and not
+// kept is cleaned up.
+TEST(LowerCleanup, WhatAVecGivesOrHoldsIsCleanedOnce) {
+    const Made made = lowered("fn made(take a: File, take b: File, take c: File)"
+                              " throws(AllocError) {\n"
+                              "    var files: Vec<File> = Vec.new()\n"
+                              "    files.push(a)?\n"
+                              "    files.push(b)?\n"
+                              "    files.push(c)?\n"
+                              "    _ = files.remove(0)\n"
+                              "    _ = files.pop()\n"
+                              "}\n");
+    const Outcome outcome =
+        lower_fixture::run(made, "main.made", {file(1, "a"), file(2, "b"), file(3, "c")});
+    EXPECT_EQ(events_of(made, outcome),
+              (Events{"made", "allocated", "allocated", "released", "allocated", "released", "~a",
+                      "~c", "~b", "released", "~Vec", "= case 0"}));
+}
+
 // ----- Results (IR-RESULT) -----
 
 TEST(LowerCleanup, AFreshResultIsBuiltInPlaceAndANamedOneIsMoved) {
