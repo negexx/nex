@@ -260,11 +260,15 @@
         "tests/unit/ownership_scaling_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4f6b646b-df67-4c79-8c08-057362a7d40b",
+      "evidence": "Recorded check passed, 45/45 scaling tests; reviewer: no behaviour change."
     },
     {
       "id": "t5-1",
@@ -1005,6 +1009,23 @@
       "action": "done",
       "key": "t4-5",
       "note": "971/971 release, 87/87 native corpus and agree, format-check; reviewer: pass, its void-value crash fixed with a test."
+    },
+    {
+      "at": "2026-12-31T22:20:28.049Z",
+      "action": "start",
+      "key": "t4-6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T22:37:29.069Z",
+      "key": "t4-6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T22:37:35.190Z",
+      "action": "done",
+      "key": "t4-6",
+      "note": "Recorded check passed, 45/45 scaling tests; reviewer: no behaviour change."
     }
   ],
   "challengeRequired": true,

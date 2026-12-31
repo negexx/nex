@@ -115,19 +115,36 @@ public:
             return;
         }
         of_local_.resize(graph_.get().locals.size());
+        // The fields with cleanup of each type, by name. A local may have many fields moved.
+        std::map<TypeRef, std::map<std::string_view, names::SymbolId>> named_in;
         for (const detail::MovedField& field : moved) {
             const std::uint32_t local = field.local.index;
-            Flagged named{.item = field.local};
-            for (const CleanupField& found : types.fields_of(graph_.get().locals[local].type)) {
-                if (found.name == field.field) {
-                    named.field = found.symbol;
+            const TypeRef type = graph_.get().locals[local].type;
+            const auto [declared, added] = named_in.try_emplace(type);
+            if (added) {
+                for (const CleanupField& found : types.fields_of(type)) {
+                    declared->second.emplace(found.name, found.symbol);
                 }
             }
+            Flagged named{.item = field.local};
+            const auto slot = static_cast<std::uint32_t>(roles_.size());
+            if (const auto found = declared->second.find(field.field);
+                found != declared->second.end()) {
+                named.field = found->second;
+                slot_of_.emplace(std::pair{local, found->second.index}, slot);
+            }
             const Role role = roles_[local];
-            of_local_[local].push_back(static_cast<std::uint32_t>(roles_.size()));
+            of_local_[local].push_back(slot);
             roles_.push_back(role);
             fields_.push_back(named);
         }
+    }
+
+    // The slot of the field of the local, where it has events.
+    [[nodiscard]] std::optional<std::uint32_t> field_slot(std::uint32_t local,
+                                                          names::SymbolId field) const {
+        const auto found = slot_of_.find({local, field.index});
+        return found == slot_of_.end() ? std::nullopt : std::optional{found->second};
     }
 
     [[nodiscard]] std::size_t count() const noexcept { return roles_.size(); }
@@ -169,6 +186,8 @@ private:
     std::vector<Flagged> fields_;  // by slot, after the values
     // By LocalId: the slots of its fields. Empty where the body moves no field.
     std::vector<std::vector<std::uint32_t>> of_local_;
+    // By local and field symbol: the slot of each field that has a symbol here.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> slot_of_;
 };
 
 // ----- The order of the drops -----
@@ -904,11 +923,18 @@ CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types, detail::FieldM
     const std::vector<Held> answers = answers_to(questions, items, edges, drops.size());
 
     // The answers for the fields and the stores, by where each is asked and of which slot.
-    std::map<std::pair<Point, std::uint32_t>, Held> others;
+    // There may be one for each field and each store, so they are sorted once and searched.
+    using Asked = std::pair<std::pair<Point, std::uint32_t>, Held>;
+    std::vector<Asked> others;
+    others.reserve(questions.others.size());
     for (std::size_t at = 0; at < questions.others.size(); ++at) {
         const Candidate& asked = questions.others[at];
-        others.emplace(std::pair{asked.point, asked.slot}, answers[drops.size() + at]);
+        others.push_back({{asked.point, asked.slot}, answers[drops.size() + at]});
     }
+    std::ranges::sort(others, {}, &Asked::first);
+    const auto answer_of = [&others](Point point, std::uint32_t slot) {
+        return std::ranges::lower_bound(others, std::pair{point, slot}, {}, &Asked::first)->second;
+    };
 
     std::vector<bool> flagged(items.count());
     const auto note = [&flagged](std::size_t slot, Held held) {
@@ -917,7 +943,7 @@ CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types, detail::FieldM
     // Whether a field of the value may be empty at the point, so that it is not dropped as one.
     const auto in_parts = [&](Point point, std::uint32_t slot) {
         return std::ranges::any_of(items.fields_in(slot), [&](std::uint32_t field) {
-            return items.role(field) != Role::ignored && others.at({point, field}) != Held::held;
+            return items.role(field) != Role::ignored && answer_of(point, field) != Held::held;
         });
     };
     // The fields that are still held, the last declared first.
@@ -925,11 +951,9 @@ CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types, detail::FieldM
         const TypeRef type = graph.locals[slot].type;
         for (const CleanupField& field : types.fields_of(type) | std::views::reverse) {
             Held held = Held::held;
-            for (const std::uint32_t tracked : items.fields_in(slot)) {
-                if (items.flagged(tracked).field == field.symbol) {
-                    held = others.at({point, tracked});
-                    note(tracked, held);
-                }
+            if (const std::optional<std::uint32_t> tracked = items.field_slot(slot, field.symbol)) {
+                held = answer_of(point, *tracked);
+                note(*tracked, held);
             }
             if (held != Held::empty) {
                 plan.drops_.push_back(

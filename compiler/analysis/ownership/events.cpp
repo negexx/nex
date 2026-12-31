@@ -13,7 +13,6 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
-#include <set>
 #include <string_view>
 #include <tuple>
 #include <utility>
@@ -132,7 +131,6 @@ void ValueEvents::read(const Instruction& instruction, Point point) {
 }
 
 void ValueEvents::find_fields(const std::vector<bool>& reached) {
-    std::set<std::pair<std::uint32_t, std::string_view>> found;
     for (std::uint32_t block = 0; block < graph_.get().blocks.size(); ++block) {
         if (!reached[block]) {
             continue;
@@ -143,7 +141,10 @@ void ValueEvents::find_fields(const std::vector<bool>& reached) {
                 continue;
             }
             const std::optional<MovedField> moved = rules_.field_move(*read);
-            if (moved && found.emplace(moved->local.index, moved->field).second) {
+            if (moved &&
+                field_named_
+                    .try_emplace(std::pair{moved->local.index, moved->field}, fields_.size())
+                    .second) {
                 fields_of_.resize(graph_.get().locals.size());
                 fields_of_[moved->local.index].push_back(fields_.size());
                 fields_.push_back(*moved);
@@ -167,10 +168,9 @@ void ValueEvents::mark_fields(const flow::Place& place, Point point, bool ValueE
         mark_fields(*local, point, what);
         return;
     }
-    for (const std::size_t field : fields_of_[local->index]) {
-        if (fields_[field].field == place.projections.front().name) {
-            event_in(field_slot(field), point).*what = true;
-        }
+    const auto named = field_named_.find({local->index, place.projections.front().name});
+    if (named != field_named_.end()) {
+        event_in(field_slot(named->second), point).*what = true;
     }
 }
 

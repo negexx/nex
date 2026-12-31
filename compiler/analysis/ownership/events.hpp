@@ -13,8 +13,10 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <map>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -114,6 +116,8 @@ private:
     std::vector<std::pair<std::uint32_t, ValueEvent>> found_;
     std::vector<std::size_t> last_;
     std::vector<MovedField> fields_;
+    // The place in fields_ of each, by its local and name.
+    std::map<std::pair<std::uint32_t, std::string_view>, std::size_t> field_named_;
     // By LocalId: the places in fields_ of its fields. Empty where the body moves no field.
     std::vector<std::vector<std::size_t>> fields_of_;
     Rows<ValueEvent> events_;
