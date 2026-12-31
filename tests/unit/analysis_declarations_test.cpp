@@ -216,6 +216,35 @@ TEST(AnalysisDeclarations, EveryDeclaredTypeIsChecked) {
     });
 }
 
+// ADR 0044: the type of a `from` case names one case of its enum, and has no type parameter.
+TEST(AnalysisDeclarations, ABadFromCaseIsNX0505) {
+    const std::vector<Row> rows{
+        {.source = "enum F { x }\nenum E {\n    a(from F),\n    b(from F),\n}", .line = 4},
+        {.source = "enum F { x }\ntype G = F\nenum E {\n    a(from F),\n    b(from G),\n}",
+         .line = 5},
+        {.source = "const kN: usize = 1 + 1\ntype A = [u8; kN]\nenum E {\n    a(from [u8; 2]),\n"
+                   "    b(from A),\n}",
+         .line = 5},
+        {.source = "enum E<T> {\n    a(from T),\n    b,\n}", .line = 2},
+        {.source = "enum E<T> {\n    a(from Vec<T>),\n}", .line = 2},
+    };
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.source);
+        EXPECT_EQ(type_errors(std::string{row.source}),
+                  (std::vector<Reported>{{.code = "NX0505", .module = "main", .line = row.line}}));
+    }
+    expect_clean({
+        "enum F { x }\nenum E { a(F), b(from F), c(F) }",
+        "enum F { x }\nenum G { x }\nenum E { a(from F), b(from G) }",
+        "enum F { x }\nenum E { a(from F) }\nenum H { a(from F) }",
+        "enum E<T> { a(from u8), b(T) }",
+    });
+    // A type that is wrong already says nothing more.
+    EXPECT_EQ(type_errors("enum E {\n    a(from Vec),\n    b(from Vec),\n}\n"),
+              (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2},
+                                     {.code = "NX0401", .module = "main", .line = 3}}));
+}
+
 TEST(AnalysisDeclarations, AnInterfaceIsNoValueType) {
     EXPECT_EQ(type_errors("interface I { fn a() }\nfn f(x: I) {}\n"),
               (std::vector<Reported>{{.code = "NX0401", .module = "main", .line = 2}}));

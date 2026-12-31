@@ -38,7 +38,7 @@
     <span class="kw">return</span> <span class="kw">match</span> o {
         .<span class="fun">some</span>(x) =&gt; x,
     }
-}</code></pre><pre class="diag"><code><b>error[NX0402]</b>: the `match` does not cover every case of `Option&lt;u8&gt;`
+}</code></pre><pre class="diag"><code><b>error[NX0402]</b>: the `match` on `Option&lt;u8&gt;` does not cover `.none`
  --&gt; main.nex:2:12
   |
 2 |     return match o {

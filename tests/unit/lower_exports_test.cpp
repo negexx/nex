@@ -415,6 +415,14 @@ TEST(LowerExports, AnErrorThatIsNotBuiltYet) {
                     {limit("u8", "an export that throws u8")});
 }
 
+// ADR 0044: a `from` case has a payload, so an export cannot throw its enum. A function that it
+// calls can, and the export throws a case without one.
+TEST(LowerExports, AnExportThrowsNoEnumWithAFromCase) {
+    expect_rejected("pub enum F { x }\npub enum E { a(from F) }\n@export(C)\n"
+                    "pub fn f() throws(E) {}\n",
+                    {limit("E", "an export that throws E")});
+}
+
 TEST(LowerExports, AViewNeedsThrows) {
     expect_rejected("@export(C)\npub fn f(x: u8, a: View<u8>, b: View<u8>) {}\n",
                     {limit("View<u8>", "an export with a view and no `throws`")});

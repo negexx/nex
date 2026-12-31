@@ -104,6 +104,8 @@ void Walker::check_item(ModuleId module, DeclId id) {
         check_function(module, *fn);
     } else if (const auto* structure = std::get_if<StructId>(&data)) {
         check_methods(syntax_tree.list(syntax_tree.struct_decl(*structure).members));
+    } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
+        check_methods(syntax_tree.list(syntax_tree.enum_decl(*enumeration).methods));
     } else if (const auto* impl = std::get_if<ImplId>(&data)) {
         check_methods(syntax_tree.list(syntax_tree.impl_decl(*impl).methods));
     } else if (const auto* test = std::get_if<TestDecl>(&data)) {

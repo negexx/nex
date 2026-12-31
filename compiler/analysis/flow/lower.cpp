@@ -13,6 +13,7 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <optional>
@@ -365,6 +366,21 @@ void Lowerer::statement(const StmtFrame& frame, const BlockStmt& /*block*/) {
 
 }  // namespace detail
 
+namespace {
+
+// The methods of a struct, an enum or an impl, and the fields of a struct.
+void each_member(const SyntaxTree& tree, const DeclNode& node, const auto& visit) {
+    if (const auto* structure = std::get_if<StructId>(&node.data)) {
+        std::ranges::for_each(tree.list(tree.struct_decl(*structure).members), visit);
+    } else if (const auto* enumeration = std::get_if<EnumId>(&node.data)) {
+        std::ranges::for_each(tree.list(tree.enum_decl(*enumeration).methods), visit);
+    } else if (const auto* implementation = std::get_if<ImplId>(&node.data)) {
+        std::ranges::for_each(tree.list(tree.impl_decl(*implementation).methods), visit);
+    }
+}
+
+}  // namespace
+
 void visit_graphs(const SourceMap& map, const names::Package& package,
                   const names::Resolution& resolution, const Analysis& analysis,
                   const std::function<void(Graph)>& visit) {
@@ -387,16 +403,9 @@ void visit_graphs(const SourceMap& map, const names::Package& package,
         for (const DeclId item : tree.items()) {
             const DeclId id = tree.declaration_of(item);
             const DeclNode& node = tree.decl(id);
+            each_member(tree, node, add_method);
             if (const auto* fn = std::get_if<FnId>(&node.data)) {
                 add(lowerer.function(module, *fn, std::nullopt), node.span);
-            } else if (const auto* structure = std::get_if<StructId>(&node.data)) {
-                for (const MemberId member : tree.list(tree.struct_decl(*structure).members)) {
-                    add_method(member);
-                }
-            } else if (const auto* implementation = std::get_if<ImplId>(&node.data)) {
-                for (const MemberId member : tree.list(tree.impl_decl(*implementation).methods)) {
-                    add_method(member);
-                }
             } else if (std::holds_alternative<TestDecl>(node.data)) {
                 add(lowerer.test(module, id), node.span);
             }

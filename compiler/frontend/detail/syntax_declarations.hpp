@@ -336,14 +336,13 @@ struct ImplMethodTag;
 using ImplMethodKind = ListKind<ImplMethodTag, MemberIdCodec>;
 using ImplMethodListId = ListId<ImplMethodKind>;
 
-// [ "pub" ] "struct" IDENT [ generics ] [ ":" path ] "{" ... "}". The conformance is the one
-// interface that the struct declares (reference: conformance = ":" path), or nothing. The span
-// is the declaration node's.
+// [ "pub" ] "struct" IDENT [ generics ] [ ":" path { "+" path } ] "{" ... "}". The conformances
+// are the interfaces that the struct declares, in order. The span is the declaration node's.
 struct StructDecl {
     bool pub{};
     LocalSpan name;
     GenericListId generics;
-    std::optional<Path> conformance;
+    ConstraintListId conformances;
     StructMemberListId members;
 };
 
@@ -353,13 +352,16 @@ struct PayloadTypeTag;
 using PayloadTypeKind = ListKind<PayloadTypeTag, TypeIdCodec>;
 using PayloadTypeListId = ListId<PayloadTypeKind>;
 
-// enum_case = IDENT [ "(" type { "," type } [ "," ] ")" ]
+// enum_case = IDENT [ "(" ( "from" type | type { "," type } ) [ "," ] ")" ]
 struct EnumCase {
     Span name;
     PayloadTypeListId payload;
+    bool from{};  // ? wraps an error of the one payload type into this case (ADR 0044)
 };
 
-// An enum case without its file, which is the tree's.
+// An enum case without its file, which is the tree's. So that `from` costs no byte, it is the top
+// bit of the stored payload count: a source is under 4 GiB and each payload type takes two bytes of
+// it with its separator, so no count reaches that bit.
 struct LocalEnumCase {
     LocalSpan name;
     PayloadTypeListId payload;
@@ -369,12 +371,21 @@ struct EnumCaseCodec {
     using Local = LocalEnumCase;
     using Value = EnumCase;
 
+    static constexpr std::uint32_t kFromBit = std::uint32_t{1} << 31U;
+
     [[nodiscard]] static constexpr Local encode(const EnumCase& enum_case) noexcept {
-        return Local{.name = SpanCodec::encode(enum_case.name), .payload = enum_case.payload};
+        PayloadTypeListId payload = enum_case.payload;
+        if (enum_case.from) {
+            payload.count |= kFromBit;
+        }
+        return Local{.name = SpanCodec::encode(enum_case.name), .payload = payload};
     }
 
     [[nodiscard]] static constexpr Value decode(const Local& local, FileId file) noexcept {
-        return Value{.name = SpanCodec::decode(local.name, file), .payload = local.payload};
+        return Value{
+            .name = SpanCodec::decode(local.name, file),
+            .payload = {.first = local.payload.first, .count = local.payload.count & ~kFromBit},
+            .from = (local.payload.count & kFromBit) != 0};
     }
 };
 
@@ -384,13 +395,19 @@ using EnumCaseKind = ListKind<EnumCaseTag, EnumCaseCodec>;
 using EnumCaseListId = ListId<EnumCaseKind>;
 using EnumCaseList = LocalList<EnumCaseCodec>;
 
-// [ "pub" ] "enum" IDENT [ generics ] [ ":" path ] "{" ... "}"
+// The methods of an enum, in order. A kind of list of its own, as the members of a struct are.
+struct EnumMethodTag;
+using EnumMethodKind = ListKind<EnumMethodTag, MemberIdCodec>;
+using EnumMethodListId = ListId<EnumMethodKind>;
+
+// [ "pub" ] "enum" IDENT [ generics ] [ ":" path { "+" path } ] "{" cases, then methods "}"
 struct EnumDecl {
     bool pub{};
     LocalSpan name;
     GenericListId generics;
-    std::optional<Path> conformance;
+    ConstraintListId conformances;
     EnumCaseListId cases;
+    EnumMethodListId methods;
 };
 
 // [ receiver_mode ] "fn" fn_sig: a method of an interface, which has no body. It has no FnDecl,

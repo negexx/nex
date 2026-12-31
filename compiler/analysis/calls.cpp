@@ -327,7 +327,7 @@ void Walker::begin_static_call(const ExprWork& work, const Call& call, const Seg
     if (callee->generic && callee->generic->get().owner &&
         names::symbol(context.resolution, *before).kind == SymbolKind::type_alias) {
         const TypeRef aliased = declared_type(context, *before).value_or(of(TypeKind::error));
-        if (kind_of(aliased) != TypeKind::structure) {
+        if (kind_of(aliased) != TypeKind::structure && kind_of(aliased) != TypeKind::enumeration) {
             // What the alias stands for is reported where it is declared.
             skip_call(work, call,
                       of(kind_of(aliased) == TypeKind::handed_off ? TypeKind::handed_off

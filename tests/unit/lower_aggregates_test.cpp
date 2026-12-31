@@ -925,4 +925,33 @@ TEST(LowerAggregates, AGenericStructIsNotLowered) {
                                       left_out("b", "a value of type Box<bool>")}));
 }
 
+// ADR 0044: `?` through a `from` case is lowered as the catch that throws the case is.
+TEST(LowerAggregates, AWrappedErrorIsLoweredAsACatchThatThrowsTheCase) {
+    constexpr std::string_view kDecls{"enum Io { failed, code(u8) }\n"
+                                      "enum E { io(from Io), other }\n"
+                                      "fn open(n: u8) -> u8 throws(Io) {\n"
+                                      "    if n == 0 { return 7 }\n"
+                                      "    throw .code(n)\n"
+                                      "}\n"
+                                      "fn seen(n: u8) -> u8 {\n"
+                                      "    return run(n) catch |e| match e {\n"
+                                      "        .io(.code(c)) => c + 100,\n"
+                                      "        _ => 0,\n"
+                                      "    }\n"
+                                      "}\n"};
+    const std::string wrapped =
+        std::format("{}fn run(n: u8) -> u8 throws(E) {{ return open(n)? }}\n", kDecls);
+    EXPECT_EQ(lower_fixture::result_of(wrapped, "main.seen", {number(0)}), "7");
+    EXPECT_EQ(lower_fixture::result_of(wrapped, "main.seen", {number(3)}), "103");
+    // The case is built in the payload of the result, as `throw .io(e)` in a catch builds it.
+    const std::string caught = std::format(
+        "{}fn run(n: u8) -> u8 throws(E) {{ return open(n) catch |e| {{ throw .io(e) }} }}\n",
+        kDecls);
+    EXPECT_EQ(body_of(made_one(wrapped), "fn main.run"),
+              (Strings{"%2 = copy %0", "%3 = call main.open(%2)", "%4 = copy %3.ok.0",
+                       "%1 = aggregate Result<u8, main.E>.ok(%4)", "%5 = move %3.err.0",
+                       "%1.err.0 = aggregate main.E.io(%5)", "set_case %1 .err"}));
+    EXPECT_EQ(lower_fixture::result_of(caught, "main.seen", {number(3)}), "103");
+}
+
 }  // namespace

@@ -279,7 +279,7 @@ fn display_code(take result: Lookup) -> u8 {
 
 `UserId` and `OrderId` have the same fields but distinct identities. Adding a variant to `Lookup` makes incomplete matches fail to compile. A pattern can expose the relevant payload only in the matching branch.
 
-Prefer structs, enums, functions and composition. Defer class inheritance, implicit user-defined conversions, open-ended operator overloading and implicit dynamic dispatch. Add constrained interfaces when generic code needs them.
+Prefer structs, enums, functions and composition. Defer class inheritance, implicit user-defined conversions other than a declared `from` case, open-ended operator overloading and implicit dynamic dispatch. Add constrained interfaces when generic code needs them.
 
 ### Data representation and arithmetic
 
@@ -298,7 +298,7 @@ Prefer structs, enums, functions and composition. Defer class inheritance, impli
 
 - `Option<T>` represents a value that may be absent. Safe references are non-null. A non-null pointer may use its unused null representation for `.none` where the target and layout contract permit it.
 - A failing function is declared only with `throws(E)`; `-> Result<T, E>` in a signature is an error. `Result` stays a type for bindings, fields and generics. Omitting `-> void` in `fn save() throws(IoError)` gives `Result<void, IoError>`. Success returns the payload or falls through for void. `throw .failed` returns the error variant. A raw call yields the result. No exception unwinding is required.
-- Use `?` per fallible step, handle the raw result with `match` or `catch`, or write `_ = save()` to explicitly ignore it. `catch` next to an operator needs parentheses, as in `base + (load() catch 0)`. A bare unhandled result is an error. Conversion between error domains must be explicit.
+- Use `?` per fallible step, handle the raw result with `match` or `catch`, or write `_ = save()` to explicitly ignore it. `catch` next to an operator needs parentheses, as in `base + (load() catch 0)`. A bare unhandled result is an error. Conversion between error domains must be declared: `?` wraps an error only through a case that the error enum marks `from`.
 - A trap represents a violated program invariant. It terminates the first runtime with a diagnostic when possible. Malformed files, I/O failures and allocation exhaustion should have recoverable APIs.
 
 Use a single recoverable-error mechanism initially. An error enum containing an offset and a reason can be allocation-free. A large error payload can enlarge every returned result. Format human-readable messages at the outer boundary, where the application can choose an output buffer and a language.
@@ -624,7 +624,7 @@ Use generated inputs to test the parser, type checker and decoder. Compare the d
 
 [Feature decisions](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) tracks the C# 12–14 and C++11–26 options, their costs, alternatives and validation. These are Nex language and library influences. The compiler stays on C++23.
 
-- **Core.** Specify evaluation order, direct construction, checked arithmetic, borrowed UTF-8, contextual literals and precise cleanup before optimizing. Prefer declared interfaces and static calls. Keep implicit conversions limited to safe built-in borrows and literal typing.
+- **Core.** Specify evaluation order, direct construction, checked arithmetic, borrowed UTF-8, contextual literals and precise cleanup before optimizing. Prefer declared interfaces and static calls. Keep implicit conversions limited to safe built-in borrows, literal typing and a declared `from` case at `?`.
 - **Prototype.** Test bounded constant evaluation, fixed-capacity collections, allocation-free parsing and formatting, allocator failure, caller locations and a single-file workflow. Prioritize actual users of each API.
 - **Later.** Compare lazy iteration with hand-written loops, borrowed callbacks with specialization, and portable SIMD with automatic vectorization. Require explicit evidence before adding reflection, async execution, richer sharing or parallel scheduling.
 

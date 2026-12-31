@@ -4,6 +4,7 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/flat_map.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 
@@ -91,6 +92,8 @@ struct DeclaredTypes {
     std::vector<std::optional<TypeRef>> symbols;
     FnTable functions;
     std::map<names::SymbolId, std::vector<TypeRef>> payloads;  // by enum case
+    // The case that ? wraps an error into, by the numbers of its enum and of the error type.
+    FlatMap<2, names::SymbolId> from_cases;
     // The signatures of the methods of interfaces, by the method symbol. They have no body, so they
     // are not in functions: a call of one is not a call of an implementation.
     std::map<names::SymbolId, FnTypes> interface_methods;

@@ -268,10 +268,10 @@ private:
         if (declaration.pub) {
             check_generics(module, declaration.generics);
         }
-        if (declaration.conformance) {
-            check_interface_path(module, *declaration.conformance);
-        }
         const SyntaxTree& syntax = tree(context_, module);
+        for (const Path& conformance : syntax.list(declaration.conformances)) {
+            check_interface_path(module, conformance);
+        }
         for (const MemberId member : syntax.list(declaration.members)) {
             const MemberData& data = syntax.member(member).data;
             if (const auto* field = std::get_if<Field>(&data)) {
@@ -295,13 +295,18 @@ private:
         if (declaration.pub) {
             check_generics(module, declaration.generics);
         }
-        if (declaration.conformance) {
-            check_interface_path(module, *declaration.conformance);
+        const SyntaxTree& syntax = tree(context_, module);
+        for (const Path& conformance : syntax.list(declaration.conformances)) {
+            check_interface_path(module, conformance);
+        }
+        for (const MemberId member : syntax.list(declaration.methods)) {
+            if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
+                function(module, method->fn, own);
+            }
         }
         if (!declaration.pub) {
             return;
         }
-        const SyntaxTree& syntax = tree(context_, module);
         std::uint32_t index = 0;
         for (const EnumCase enum_case : syntax.list(declaration.cases)) {
             const std::optional<SymbolId> symbol =
@@ -572,22 +577,24 @@ private:
     void clause(ModuleId module, DeclId id) {
         const SyntaxTree& syntax = tree(context_, module);
         const DeclData& data = syntax.decl(id).data;
-        std::optional<Path> conformance;
+        ConstraintListId conformances;
         std::optional<SymbolId> type;
         if (const auto* structure = std::get_if<StructId>(&data)) {
-            conformance = syntax.struct_decl(*structure).conformance;
+            conformances = syntax.struct_decl(*structure).conformances;
             type = context_.get().queries.declared(module, SymbolKind::struct_type, *structure);
         } else if (const auto* enumeration = std::get_if<EnumId>(&data)) {
-            conformance = syntax.enum_decl(*enumeration).conformance;
+            conformances = syntax.enum_decl(*enumeration).conformances;
             type = context_.get().queries.declared(module, SymbolKind::enum_type, *enumeration);
         }
-        if (!conformance || !type) {
+        if (!type) {
             return;
         }
-        const auto contract = path_symbol(context_, module, *conformance);
         const std::optional<TypeRef> self = context_.get().declared.symbols[type->index];
-        if (contract && self && symbol(*contract).kind == SymbolKind::interface) {
-            met(module, *self, *contract);
+        for (const Path& conformance : syntax.list(conformances)) {
+            const auto contract = path_symbol(context_, module, conformance);
+            if (contract && self && symbol(*contract).kind == SymbolKind::interface) {
+                met(module, *self, *contract);
+            }
         }
     }
 

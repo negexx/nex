@@ -849,7 +849,44 @@ inline constexpr std::string_view kReturns{
          .runs = {on("main.fresh", seven, "[7]"), on("main.called", seven, "[7]", {"fresh"}),
                   on("main.named", seven, "[7]", {"fresh"}),
                   on("main.wrapped", seven, "case 0([7])", {"fresh"}),
-                  on("main.built", seven, "case 0([7])")}}};
+                  on("main.built", seven, "case 0([7])")}},
+        {.test = "LowerAggregates.AWrappedErrorIsLoweredAsACatchThatThrowsTheCase",
+         .source = "enum Io { failed, code(u8) }\n"
+                   "enum E { io(from Io), other }\n"
+                   "fn open(n: u8) -> u8 throws(Io) {\n"
+                   "    if n == 0 { return 7 }\n"
+                   "    throw .code(n)\n"
+                   "}\n"
+                   "fn seen(n: u8) -> u8 {\n"
+                   "    return run(n) catch |e| match e {\n"
+                   "        .io(.code(c)) => c + 100,\n"
+                   "        _ => 0,\n"
+                   "    }\n"
+                   "}\n"
+                   "fn run(n: u8) -> u8 throws(E) { return open(n)? }\n",
+         .runs = {on("main.seen", given({number(0)}), "7", {"run", "open"}),
+                  on("main.seen", given({number(3)}), "103", {"run", "open"})}},
+        {.test = "LowerCleanup.AnErrorThatOwnsAFileIsWrappedByQuestionAndCleanedOnce",
+         .source = "import std.fs.{File, IoError}\n"
+                   "enum Fault { lost(File), other }\n"
+                   "enum Outer { wrapped(from Fault), io(from IoError) }\n"
+                   "fn open(name: str) -> File throws(IoError) { return File.open(name)? }\n"
+                   "fn lose(take file: File) -> File throws(Fault) { throw .lost(file) }\n"
+                   "fn look(x: File, y: File) { }\n"
+                   "fn wrap(take p: File, take q: File) throws(Outer) {\n"
+                   "    let x = open(\"x\")?\n"
+                   "    look(open(\"a\")?, lose(p)?)\n"
+                   "}\n"
+                   "fn f(take p: File, take q: File) {\n"
+                   "    wrap(p, q) catch |e| { return }\n"
+                   "}\n",
+         .runs = {on("main.f", given({file(0, "p"), file(1, "q")}), "nothing",
+                     {"wrap", "open", "opened 2 x", "open", "opened 3 a", "lose", "cleaned 3 a",
+                      "cleaned 2 x", "cleaned 1 q", "cleaned 0 p"}),
+                  on("main.wrap", given({file(0, "p"), file(1, "q")}),
+                     "case 1(case 0(case 0(file 0 p)))",
+                     {"open", "opened 2 x", "open", "opened 3 a", "lose", "cleaned 3 a",
+                      "cleaned 2 x", "cleaned 1 q"})}}};
 }
 
 // ----- Constants of structs and cases -----
@@ -1693,6 +1730,8 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         copied("LowerAggregates.CatchGivesTheFallbackOnlyOnAnError", "result_programs"),
         copied("LowerAggregates.AnErrorOfTheLibrary", "result_programs"),
         copied("LowerAggregates.AResultIsTheSameWhereverItIsBuilt", "result_programs"),
+        copied("LowerAggregates.AWrappedErrorIsLoweredAsACatchThatThrowsTheCase",
+               "result_programs"),
         copied("LowerAggregates.StructAndCaseConstantsAreGlobals", "struct_constant_programs"),
         copied("LowerAggregates.AConstantTakesOmittedFieldsFromTheirDefaults", "default_programs"),
         copied("LowerAggregates.APartOfAConstantIsCopied", "struct_constant_programs"),
@@ -1839,6 +1878,8 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
                 kNoIr)};
     all.push_back(copied("LowerCleanup.WhatAVecGivesOrHoldsIsCleanedOnce", "vec_programs"));
     all.push_back(copied("LowerCleanup.AVecIsCleanedAfterItsElements", "vec_programs"));
+    all.push_back(copied("LowerCleanup.AnErrorThatOwnsAFileIsWrappedByQuestionAndCleanedOnce",
+                         "result_programs"));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
     return all;
 }
@@ -1854,15 +1895,27 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
     all.append_range(left_out("LowerCorpus", kNoRun,
                               {"TheCasesThatRunAreThoseTestedHere", "EveryBodyIsLoweredOrReported",
                                "TheTextIsTheSameEveryTime", "ModuleOrderDoesNotChangeTheText"}));
-    all.append_range(left_out(
-        "LowerExports", kNoRun,
-        {"APlainFunctionHasThePlainSignature", "AFunctionThatThrowsGivesAStatus",
-         "AnErrorOfAnotherModule", "AViewWithAWrittenMode",
-         "AParameterNameThatCannotBeUsedIsReplaced", "EachExportIsRecordedInOrder",
-         "OnlyABuildLooksForExports", "OnlyATopLevelFunctionIsExported", "TheArgumentIsC",
-         "ARepeatIsRejected", "TheFunctionIsPubAndNotGeneric", "ATypeThatCDoesNotHave",
-         "AReservedName", "TwoExportsOfOneName", "ATypeThatIsNotBuiltYet", "ATypeWithTheLayoutOfC",
-         "AnErrorThatIsNotBuiltYet", "AViewNeedsThrows", "AnExportBesideMain"}));
+    all.append_range(left_out("LowerExports", kNoRun,
+                              {"APlainFunctionHasThePlainSignature",
+                               "AFunctionThatThrowsGivesAStatus",
+                               "AnErrorOfAnotherModule",
+                               "AViewWithAWrittenMode",
+                               "AParameterNameThatCannotBeUsedIsReplaced",
+                               "EachExportIsRecordedInOrder",
+                               "OnlyABuildLooksForExports",
+                               "OnlyATopLevelFunctionIsExported",
+                               "TheArgumentIsC",
+                               "ARepeatIsRejected",
+                               "TheFunctionIsPubAndNotGeneric",
+                               "ATypeThatCDoesNotHave",
+                               "AReservedName",
+                               "TwoExportsOfOneName",
+                               "ATypeThatIsNotBuiltYet",
+                               "ATypeWithTheLayoutOfC",
+                               "AnErrorThatIsNotBuiltYet",
+                               "AViewNeedsThrows",
+                               "AnExportBesideMain",
+                               "AnExportThrowsNoEnumWithAFromCase"}));
     all.append_range(
         left_out("LowerEntry", kNoRun,
                  {"ExportsAreReportedBeforeMain", "TheThreeSignatures", "AnAliasOfI32IsAStatus",

@@ -345,7 +345,7 @@ private:
         const SyntaxTree& syntax = tree(context_, module_);
         std::format_to(std::back_inserter(out_), "{}struct {}{}{}{}\n",
                        declaration.pub ? "pub " : "", text_of(declaration.name),
-                       generics(declaration.generics, id), conformance(declaration.conformance),
+                       generics(declaration.generics, id), conformances(declaration.conformances),
                        storage(*own));
         bool hidden_required = false;
         for (const MemberId member : syntax.list(declaration.members)) {
@@ -396,17 +396,22 @@ private:
         return out;
     }
 
-    // The interface by what the path resolved to, as an import can change what a name means.
-    [[nodiscard]] std::string conformance(const std::optional<Path>& path) const {
-        if (!path) {
-            return {};
+    [[nodiscard]] std::string conformances(ConstraintListId list) const {
+        std::string out;
+        for (const Path& path : tree(context_, module_).list(list)) {
+            std::format_to(std::back_inserter(out), "{}{}", out.empty() ? ": " : " + ",
+                           interface_name(path));
         }
-        const Span last = tree(context_, module_).list(path->segments).back();
+        return out;
+    }
+
+    // The interface by what the path resolved to, as an import can change what a name means.
+    [[nodiscard]] std::string interface_name(const Path& path) const {
+        const Span last = tree(context_, module_).list(path.segments).back();
         const auto use =
             names::use_at(context_.get().resolution.get().modules[module_.index], last.begin);
         const auto* resolved = use ? std::get_if<names::Resolved>(&use->outcome) : nullptr;
-        return resolved != nullptr ? std::format(": {}", qualified(resolved->symbol))
-                                   : std::string{": ?"};
+        return resolved != nullptr ? qualified(resolved->symbol) : std::string{"?"};
     }
 
     void enumeration(EnumId id, const EnumDecl& declaration) {
@@ -416,10 +421,11 @@ private:
         }
         std::format_to(std::back_inserter(out_), "{}enum {}{}{}{}\n", declaration.pub ? "pub " : "",
                        text_of(declaration.name), generics(declaration.generics, id),
-                       conformance(declaration.conformance), storage(*own));
+                       conformances(declaration.conformances), storage(*own));
         std::uint32_t index = 0;
         for (const EnumCase enum_case : tree(context_, module_).list(declaration.cases)) {
-            std::string line = std::format("case {}", text_of(enum_case.name));
+            std::string line =
+                std::format("case {}{}", text_of(enum_case.name), enum_case.from ? " from" : "");
             const auto symbol = declared(SymbolKind::enum_case, id, index++);
             const auto& payloads = context_.get().declared.payloads;
             if (const auto found = symbol ? payloads.find(*symbol) : payloads.end();
@@ -430,6 +436,9 @@ private:
             }
             out_ += line;
             out_ += '\n';
+        }
+        for (const MemberId member : tree(context_, module_).list(declaration.methods)) {
+            method(member);
         }
     }
 
@@ -456,8 +465,8 @@ private:
         const std::string target =
             type(declaration.type.index < written.size() ? written[declaration.type.index]
                                                          : std::nullopt);
-        std::format_to(std::back_inserter(out_), "impl{} for {}\n", conformance(declaration.path),
-                       target);
+        std::format_to(std::back_inserter(out_), "impl{} for {}\n",
+                       std::format(": {}", interface_name(declaration.path)), target);
         for (const MemberId member : tree(context_, module_).list(declaration.methods)) {
             method(member);
         }

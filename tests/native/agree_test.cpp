@@ -650,7 +650,7 @@ constexpr std::array kGroups{
           .cases = [] { return slice9::cases_of(slice9::temporary_write_program()); },
           .lowering = unchecked},
     Group{.name = "result_programs",
-          .count = 18,
+          .count = 22,
           .cases = [] { return slice9::cases_of(slice9::result_programs()); }},
     Group{.name = "struct_constant_programs",
           .count = 9,

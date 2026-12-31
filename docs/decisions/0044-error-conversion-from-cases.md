@@ -1,6 +1,6 @@
 # 0044. `?` wraps an error through a `from` case
 
-- Status: accepted by the owner on 29 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-new-decisions.md). Numbered 0035 until then; [0035](0035-c-exports.md) is C exports
+- Status: accepted by the owner on 29 December 2026. Implemented 30 December 2026. Revised the same day after [review](../reviews/evaluations/adr-review-new-decisions.md). Numbered 0035 until then; [0035](0035-c-exports.md) is C exports
 - Date: 2026-12-29
 
 ## Context

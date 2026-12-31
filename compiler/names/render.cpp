@@ -265,15 +265,26 @@ void append_method(std::string& out, const ModuleView& view, const MethodDecl& m
     out += '\n';
 }
 
-// "pub <kind> <name>[<generics>][: <conformance>]", the header of a struct or an enum.
+// The public methods of an impl or an enum.
+void append_methods(std::string& out, const ModuleView& view, std::span<const MemberId> methods) {
+    for (const MemberId member : methods) {
+        if (const auto* method = std::get_if<MethodDecl>(&tree_of(view).member(member).data)) {
+            append_method(out, view, *method);
+        }
+    }
+}
+
+// "pub <kind> <name>[<generics>][: <path> + <path>]", the header of a struct or an enum.
 void append_type_header(std::string& out, const ModuleView& view, std::string_view kind,
                         LocalSpan name, GenericListId generics,
-                        const std::optional<Path>& conformance) {
+                        std::span<const Path> conformances) {
     std::format_to(std::back_inserter(out), "{}pub {} {}", kItemIndent, kind, text_of(view, name));
     append_generics(out, view, generics);
-    if (conformance) {
-        out += ": ";
-        append_path(out, view, *conformance);
+    std::string_view separator{": "};
+    for (const Path& conformance : conformances) {
+        out += separator;
+        separator = " + ";
+        append_path(out, view, conformance);
     }
     out += '\n';
 }
@@ -284,7 +295,7 @@ void append_struct(std::string& out, const ModuleView& view, const StructDecl& d
     }
     const SyntaxTree& syntax = tree_of(view);
     append_type_header(out, view, "struct", declaration.name, declaration.generics,
-                       declaration.conformance);
+                       syntax.list(declaration.conformances));
     for (const MemberId member : syntax.list(declaration.members)) {
         const MemberData& data = syntax.member(member).data;
         if (const auto* field = std::get_if<Field>(&data)) {
@@ -306,12 +317,12 @@ void append_enum(std::string& out, const ModuleView& view, const EnumDecl& decla
     }
     const SyntaxTree& syntax = tree_of(view);
     append_type_header(out, view, "enum", declaration.name, declaration.generics,
-                       declaration.conformance);
+                       syntax.list(declaration.conformances));
     for (const EnumCase enum_case : syntax.list(declaration.cases)) {
         out += kMemberIndent;
         out += text_of(view, enum_case.name);
         const auto payload = syntax.list(enum_case.payload);
-        std::string_view separator{"("};
+        std::string_view separator{enum_case.from ? "(from " : "("};
         for (const TypeId type : payload) {
             out += separator;
             separator = ", ";
@@ -322,6 +333,7 @@ void append_enum(std::string& out, const ModuleView& view, const EnumDecl& decla
         }
         out += '\n';
     }
+    append_methods(out, view, syntax.list(declaration.methods));
 }
 
 void append_interface(std::string& out, const ModuleView& view, const InterfaceDecl& declaration) {
@@ -440,11 +452,7 @@ void append_impl(std::string& out, const ModuleView& view, const ImplDecl& decla
     out += " for ";
     append_type(out, view, declaration.type);
     out += '\n';
-    for (const MemberId member : syntax.list(declaration.methods)) {
-        if (const auto* method = std::get_if<MethodDecl>(&syntax.member(member).data)) {
-            append_method(out, view, *method);
-        }
-    }
+    append_methods(out, view, syntax.list(declaration.methods));
 }
 
 void append_alias(std::string& out, const ModuleView& view, const TypeAlias& alias) {

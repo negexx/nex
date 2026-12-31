@@ -1,0 +1,46 @@
+//! expect: ok
+//! covers: rule.enum-methods
+// ADR 0039 (an enum body declares methods after its cases and states its interfaces).
+
+interface Code {
+    fn code() -> u8
+}
+
+interface Failed {
+    fn failed() -> bool
+}
+
+enum Outcome: Code + Failed {
+    done,
+    failure(u8),
+
+    fn code() -> u8 {
+        return match self {
+            .done => 0,
+            .failure(value) => value,
+        }
+    }
+
+    fn failed() -> bool {
+        return match self {
+            .done => false,
+            .failure(_) => true,
+        }
+    }
+
+    static fn start() -> Outcome {
+        return .done
+    }
+}
+
+fn report<T: Code + Failed>(outcome: T) -> u8 {
+    if outcome.failed() {
+        return outcome.code()
+    }
+    return 0
+}
+
+fn run() -> u8 {
+    let outcome = Outcome.start()
+    return report(outcome)
+}

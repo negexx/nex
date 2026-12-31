@@ -462,6 +462,27 @@ using ir::eval::vec;
                    {"from_owner_result.pass_on"})};
 }
 
+// A File never comes into it: parse fails only for no length, and the size that it gives is never
+// over the limit.
+[[nodiscard]] inline std::vector<Case> error_from_case() {
+    constexpr std::string_view kLoad{"error_from_case.load"};
+    constexpr std::string_view kParse{"error_from_case.parse"};
+    return {
+        run_of("a length", given({number(3)}), "case 0(1)",
+               {kLoad, kParse, "error_from_case.check_size"}),
+        run_of("a wrapped error", given({number(0)}), "case 1(case 0(case 0))", {kLoad, kParse})};
+}
+
+[[nodiscard]] inline std::vector<Case> leaving_match_arms() {
+    constexpr std::string_view kRead{"leaving_match_arms.read"};
+    const auto sample = [](std::uint32_t of, const std::vector<ir::eval::Value>& payload = {}) {
+        return Arguments{[of, held = payload] { return std::vector{lent(chosen(of, held))}; }};
+    };
+    return {run_of("a value", sample(0, {number(7)}), "case 0(7)", {kRead}, {"case 0(7)"}),
+            run_of("an arm that returns", sample(1), "case 0(0)", {kRead}, {"case 1"}),
+            run_of("an arm that throws", sample(2), "case 1(case 0)", {kRead}, {"case 2"})};
+}
+
 [[nodiscard]] inline std::vector<Case> from_self_method() {
     constexpr std::string_view kBody{"from_self_method.Frame.body"};
     const auto frame = [] { return std::vector{lent(parts({byte_vec({1, 2, 3})}))}; };
@@ -732,6 +753,8 @@ inline constexpr std::array kPrograms{
     built_only(
         "pass/file_closable.nex",
         "its functions are the signature of an interface and close of File, which is built in"),
+    out_of_scope("pass/enum_methods.nex", kNotLowered),
+    built("pass/error_from_case.nex", corpus::error_from_case),
     out_of_scope("pass/float_literals_with_context.nex", kNotLowered),
     built("pass/for_ranges.nex", for_ranges),
     built("pass/from_owner_result.nex", corpus::from_owner_result),
@@ -742,6 +765,7 @@ inline constexpr std::array kPrograms{
     built("pass/inspect_save_length.nex", corpus::inspect_save_length),
     built("pass/integer_literals_with_context.nex", integer_literals_with_context),
     out_of_scope("pass/interface_constraint.nex", kNotLowered),
+    built("pass/leaving_match_arms.nex", corpus::leaving_match_arms),
     built("pass/lexical_forms.nex", lexical_forms),
     built("pass/lookup_display_code.nex", lookup_display_code),
     built("pass/match_arm_returns_binding.nex", match_arm_returns_binding),

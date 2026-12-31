@@ -677,6 +677,25 @@ TEST(LowerCleanup, AnErrorThatOwnsAFileIsWrappedInAnother) {
     EXPECT_EQ(*value, chosen(kResultErr, {chosen(1, {chosen(0, {file(0, "p")})})}));
 }
 
+// ? wraps an error that owns a file in a from case (ADR 0044). The bindings, the temporary and the
+// parameter that are live are cleaned at the ?, and the file in the error once, by its handler.
+TEST(LowerCleanup, AnErrorThatOwnsAFileIsWrappedByQuestionAndCleanedOnce) {
+    const Made made = lowered("enum Outer { wrapped(from Fault), io(from IoError) }\n"
+                              "fn wrap(take p: File, take q: File) throws(Outer) {\n"
+                              "    let x = open(\"x\")?\n"
+                              "    look(open(\"a\")?, lose(p)?)\n"
+                              "}\n"
+                              "fn f(take p: File, take q: File) {\n"
+                              "    wrap(p, q) catch |e| { return }\n"
+                              "}\n");
+    EXPECT_EQ(run(made, {file(0, "p"), file(1, "q")}),
+              (Events{"wrap", "+x", "+a", "lose", "~a", "~x", "~q", "~p"}));
+    const Outcome outcome = lower_fixture::run(made, "main.wrap", {file(0, "p"), file(1, "q")});
+    const auto* value = std::get_if<Value>(&outcome.end);
+    ASSERT_NE(value, nullptr);
+    EXPECT_EQ(*value, chosen(kResultErr, {chosen(0, {chosen(0, {file(0, "p")})})}));
+}
+
 // The failure of a test takes the error, and what it owns is cleaned once.
 TEST(LowerCleanup, AFailedTestCleansItsErrorOnce) {
     const Made made = lowered("fn risky() -> File throws(Fault) {\n"

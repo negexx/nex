@@ -102,9 +102,24 @@ TEST(DeclarationAccepted, StructsEnumsInterfacesAndImpls) {
         Accepted{.program = "struct S<T: Ord + Copy, U,> { x: T, y: [u8; 4], z: View<U> }\n",
                  .items = 1},
         Accepted{.program = "enum E<T>: Tag { some(T), none, pair(T, T,) }\n", .items = 1},
+        // Several conformances, and methods after the cases (ADR 0039).
+        Accepted{.program = "struct S: A + b.C { }\n", .items = 1},
+        Accepted{.program = "enum E: A + B { a }\n", .items = 1},
+        Accepted{.program = "enum E { a, fn f() { } }\n", .items = 1},
+        Accepted{
+            .program =
+                "enum E {\n    a\n    fn f() { }\n    pub static fn g() -> u8 { return 1 }\n}\n",
+            .items = 1},
+        Accepted{.program = "enum E { a, take fn f() { }, edit fn g() { }, read fn h() => 1, }\n",
+                 .items = 1},
+        Accepted{.program =
+                     "enum E { take, read, @m\n    take fn f() { }, @m @n pub fn g() { } }\n",
+                 .items = 1},
         // A field with a default, a payload with a trailing comma.
         Accepted{.program = "struct S { x: u8 = 1 + 2, y: u8 = f(1, 2) }\n", .items = 1},
         Accepted{.program = "enum E { a(u8,) , b }\n", .items = 1},
+        // A case that `?` wraps an error into (ADR 0044).
+        Accepted{.program = "enum E { a(from F), b(from a.G<u8>,) , c(u8) }\n", .items = 1},
         // Several items in one file.
         Accepted{.program = "struct A { }\nenum B { }\ninterface C { }\nimpl C for A { }\n",
                  .items = 4},
@@ -320,12 +335,30 @@ TEST(DeclarationRejected, StructHeadsAndMembers) {
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected a name, found `{`"},
-        Rejected{.program = "struct S: A + B { }\n",
-                 .needle = "+",
+        Rejected{.program = "struct S: A + { }\n",
+                 .needle = "{",
                  .occurrence = 0,
                  .items = 1,
                  .code = kNx0102,
-                 .message = "expected `{`, found `+`"},
+                 .message = "expected a name, found `{`"},
+        Rejected{.program = "enum E { fn f() { } }\n",
+                 .needle = "fn",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a name, found `fn`"},
+        Rejected{.program = "enum E { a fn f() { } }\n",
+                 .needle = "fn",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `,`, a line break or `}`, found `fn`"},
+        Rejected{.program = "enum E { a, fn f() { }, b }\n",
+                 .needle = "b",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a method, found a name"},
         Rejected{.program = "struct S { a: u8,, b: u8 }\n",
                  .needle = ",",
                  .occurrence = 1,
@@ -425,6 +458,25 @@ TEST(DeclarationRejected, EnumCases) {
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected a name, found a literal"},
+        // `from` takes one type, and no second payload (ADR 0044).
+        Rejected{.program = "enum E { a(from) }\n",
+                 .needle = ")",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a type, found `)`"},
+        Rejected{.program = "enum E { a(from u8, u16) }\n",
+                 .needle = "u16",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected `)`, found a name"},
+        Rejected{.program = "enum E { a(u8, from u16) }\n",
+                 .needle = "from",
+                 .occurrence = 0,
+                 .items = 1,
+                 .code = kNx0102,
+                 .message = "expected a type, found `from`"},
     };
     for (const Rejected& row : rows) {
         expect_rejected(row);
@@ -879,6 +931,18 @@ decl #6 ImplDecl 603..697 path=[a@608..609,Closable@610..618] methods=2
 
 // A struct literal is allowed as the default of a field: the head restriction is of if, for and
 // match only, and a field default is none of those.
+TEST(DeclarationTree, ACaseThatIsMarkedFromSaysSo) {
+    const nex_test::Parsed parsed = nex_test::parse_checked("enum E { io(from u8,), b(u8) }\n");
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(
+        nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value()),
+        R"golden(tree file=0:1 items=1 decls=1 stmts=0 exprs=0 types=2 patterns=0
+decl #0 EnumDecl 0..30 pub=false name=E@5..6 generics=[] conformance=none cases=[io@9..11(from 1),b@23..24(1)]
+  type #0 NamedType 17..19 path=[u8@17..19] args=0
+  type #1 NamedType 25..27 path=[u8@25..27] args=0
+)golden");
+}
+
 TEST(DeclarationTree, AStructLiteralIsAFieldDefault) {
     const nex_test::Parsed parsed = nex_test::parse_checked("struct S { p: P = P { x: 1 } }\n");
     EXPECT_TRUE(parsed.result.diagnostics.empty());
