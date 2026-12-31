@@ -7,22 +7,24 @@ order: 10
 ---
 `Allocator` is a small `Copy` handle that names where storage comes from. A function that takes one lets its caller choose the storage of a new owner. The owner keeps the handle and uses it to grow and to release.
 
-`AllocError` is the error of an operation that could not get storage. `nex check` knows `AllocError`. It does not know `Allocator`: a program that names it is rejected with NX0301.
+`AllocError` is the error of an operation that could not get storage. `nex check` knows both, and `nex build` compiles them ([ADR 0050](../../decisions/0050-vec-and-allocator-lowering.md)). The only provider that a Nex program can get is the process heap, from `Allocator.heap()`.
 
-ADR 0034 accepts that every growable container in `alloc` stores its provider in the value. The rest of the `Allocator` design is proposed. [Vec](vec.html), [Box](box.html) and [Pool](pool.html) use it.
+ADR 0034 accepts that every growable container in `alloc` stores its provider in the value. The type, `heap()` and the provider of a `Vec` are built. Scoped allocators and providers written in Nex are not. [Vec](vec.html), [Box](box.html) and [Pool](pool.html) use it.
 
 ## Guarantees
 
 - A provider is stored in the value, not in the type. `Vec<u8>` is one type for every provider.
-- In slice 12 every provider lasts for the whole process, so every handle outlives every container. It is created by the runtime or the test harness.
+- Every provider today lasts for the whole process, so every handle outlives every container. It is made by the runtime or by the test harness of the compiler.
 - Nex code can copy and pass an `Allocator`. It cannot make one.
-- Moving an owner moves its handle with its block. Only an explicit clone selects a new provider. There is no fallback to another heap.
+- Moving an owner moves its handle with its block. Only `new_in` and `clone` name a provider. There is no fallback to another heap.
 - The descriptor and context must outlive every usable handle and block.
-- The layout is private. The prototype stores a plain pointer to a provider descriptor with a context, a constant `max_bytes` and the operations.
+- The layout is private. An `Allocator` is a plain pointer to a provider of two functions, `allocate` and `release`.
+- An `Allocator` is not a type argument of `Vec`, `View`, `ViewMut` or a user generic (NX0602). It is one of `Option` and `Result`.
+- A signature whose result holds an owner and that has two or more `Allocator` parameters says with `from` which one it is from (NX0206). The clause changes nothing for callers.
 
 ## Where allocators come from
 
-`Allocator.heap()` comes from the runtime. Counting and failure-injection providers come from the test harness, which passes them as `Allocator` arguments to the function under test. How a native test host creates and passes one is open.
+`Allocator.heap()` comes from the runtime. The tests of the compiler also have counting and failure-injection providers, written in C++, which they pass as `Allocator` arguments to the function under test. A Nex program or a C host has no way to make or pass one.
 
 User-defined providers, stack contexts and arenas wait for a lifetime rule. `Allocator` is `Copy` and carries no origin, so no signature could stop such a handle from outliving its state. See [arenas](arenas.html).
 
@@ -44,13 +46,13 @@ fn f(edit b: Vec<u8>) {
 }
 ```
 
-## heap {status=proposed group="Construction"}
+## heap {status=checks group="Construction"}
 ```sig
 static fn heap() -> Allocator
 ```
 Returns the process heap provider.
 
-It is the only constructor of `Allocator` in Nex. `Vec.new()` and `Pool.new()` use it. It is for hosted programs. A freestanding mode waits for a later ruling.
+It is the only constructor of `Allocator` in Nex. `Vec.new()` uses it, and so is `Pool.new()` designed to. It is for hosted programs. A freestanding mode waits for a later ruling.
 
 ### Returns
 A handle to the heap provider supplied by the runtime.
@@ -59,7 +61,7 @@ A handle to the heap provider supplied by the runtime.
 The design does not specify a cost. The provider lasts for the whole process, so the handle can be kept anywhere.
 
 ### Example
-```nex
+```nex check
 fn fresh() -> Vec<u8> {
     return Vec.new_in(Allocator.heap())
 }
@@ -76,7 +78,7 @@ enum AllocError
 ```
 Reports that storage could not be provided.
 
-`AllocError` is a payload-free enum, so it is `Copy`. It needs no import and belongs to the `alloc` layer of a hosted program. No case name is given in the reference: the corpus matches it with `_`. `reserve` and `push` on [Vec](vec.html) return it, for failed allocation and for a reserve beyond addressable capacity.
+`AllocError` is a payload-free enum, so it is `Copy`. It needs no import and belongs to the `alloc` layer of a hosted program. No case name is given in the reference: the corpus matches it with `_`. `reserve`, `push`, `insert`, `extend` and `clone` on [Vec](vec.html) return it, for failed allocation and for a reserve beyond addressable capacity.
 
 ### Cost
 The reference does not specify its size. It carries no payload.
@@ -127,12 +129,12 @@ It is private. Nex code cannot call it or implement it. The parameter and result
 It can fail. The container reports that as `AllocError`.
 
 ### Cost
-The design does not specify one. A provider may round a block up, but it must accept the requested size at release and when growing.
+The design does not specify one. A request is never of 0 bytes and its alignment is at most 16. A provider may round a block up, but it must accept the requested size at release.
 
 ### Example
 ```nex
 # fn f(edit v: Vec<u8>) throws(AllocError) {
-v.reserve_exact(64)?     // the container calls the provider
+v.reserve(64)?     // the container calls the provider
 # }
 ```
 
@@ -147,7 +149,7 @@ grow(block, live, old, new, align)
 ```
 The provider operation that enlarges a block, in place or by moving it.
 
-It keeps the live bytes. On failure the old block is untouched. It is private and not callable from Nex.
+It is not part of the provider today: a `Vec` allocates a new block, copies and releases the old one ([ADR 0050](../../decisions/0050-vec-and-allocator-lowering.md)). It may be added later. As designed, it keeps the live bytes and leaves the old block untouched on failure.
 
 ### Parameters
 - `block`: the current storage.
@@ -164,7 +166,7 @@ Moving copies the live bytes. No element cleanup runs.
 ### Example
 ```nex
 # fn f(edit v: Vec<u8>) throws(AllocError) {
-v.reserve(v.len)?        // a full vector asks the provider to grow
+v.reserve(v.len)?        // a full vector asks the provider for a larger block
 # }
 ```
 

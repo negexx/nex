@@ -11,7 +11,7 @@ Nex aims to make three questions easy to answer when reading a function. **Who o
 The performance ambition is to compete with well-written C, C++ and Rust on native workloads. The usability ambition is to let people write ordinary code without routinely naming lifetimes, selecting a runtime or inspecting generated assembly to discover an allocation.
 
 > **Project status**  
-> This is a design proposal. All syntax, commands, diagnostics and measurements below describe intended behavior or experiments. A partial checker, `nex check`, exists; it generates and runs no code, and of the ownership rules checks only moves. No benchmark result is claimed. “Core” identifies a proposed commitment, “prototype” identifies a hypothesis to test, and “later” identifies work outside the first implementation.
+> This is a design proposal. All syntax, commands, diagnostics and measurements below describe intended behavior or experiments. A partial compiler exists: `nex check` checks names, types, results and ownership, and `nex build` compiles a subset for Windows x86-64, which includes `Vec` on the process heap and not `String`, floating point or generics. No benchmark result is claimed. “Core” identifies a proposed commitment, “prototype” identifies a hypothesis to test, and “later” identifies work outside the first implementation.
 
 ### Nex at a glance
 
@@ -320,7 +320,7 @@ fn append_marker(edit bytes: Vec<u8>) throws(AllocError) {
 
 Here `reserve(1)` requests space for one **additional** byte. It may grow the allocation and must leave the original buffer intact on failure. `push_reserved` uses existing capacity and traps if the caller violated its precondition. A normal convenience operation such as `push` can combine both steps.
 
-A growable container needs access to a compatible allocator when it reallocates and when it is destroyed. For the prototype, store a stable allocator handle in the owning container and restrict these handles to implementations that outlive the container. Measure the extra space and indirect calls. Caller-owned fixed storage suits contexts that cannot pay those costs. Scoped arena handles need an explicit lifetime rule before they can safely escape.
+A growable container needs access to a compatible allocator when it reallocates and when it is destroyed. For the prototype, store a stable allocator handle in the owning container and restrict these handles to implementations that outlive the container. Measure the extra space and indirect calls. Caller-owned fixed storage suits contexts that cannot pay those costs. Scoped arena handles need an explicit lifetime rule before they can safely escape. The first `Vec` of the compiler stores such a handle, and the only one that a program can get is the process heap; nothing about the extra space or the indirect calls is measured yet.
 
 ### Allocation strategies
 

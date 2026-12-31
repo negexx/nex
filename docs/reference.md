@@ -426,6 +426,8 @@ A fixed array owns inline elements. A `Vec<T>` owns growable storage and carries
 
 A live borrowed range blocks invalidating actions on its owner. Use a checked split operation to obtain disjoint exclusive ranges. A scoped allocator must outlive all owners relying on it. The first implementation restricts allocator handles to stable providers. No tracing collector or automatic reference counting is required.
 
+**Implemented (slice 12, step 2, [ADR 0050](decisions/0050-vec-and-allocator-lowering.md)).** `nex check` checks the `Allocator` type, `Vec.new`, `Vec.new_in` and the operations of `Vec` in the [described signatures](#described-signatures), and `nex build` compiles them for Windows x86-64, except where an element holds a `String`. The only provider that a Nex program can get is `Allocator.heap()`, the heap of the process: nothing in Nex makes another. Scoped allocators ([ADR 0049](decisions/0049-scoped-allocators-tied-owners.md)) are not built. No speed is measured.
+
 ### Multithreading
 
 **Later.** Begin with single-threaded safe code. A worker transfer must prove exclusive ownership, no outstanding conflicting borrows and transferability of reachable resources. A handle tied to its creating thread stays there even if it has exactly one owner.
@@ -961,10 +963,11 @@ scratch.clear()                       // a receiver takes no marker
 | A struct, or an enum with a payload | No, unless it is declared with `@derive(Copy)` and every field or payload type is `Copy` | Prototype |
 | `Option<T>` and `Result<T, E>` | Yes when every type argument is `Copy`, and `void` is `Copy`. This is an explicit exception to the row above, because these two enums are built in | Draft |
 | `ViewMut<T>` | No. It cannot be copied into a second active mutable view | Core |
+| `Allocator` | Yes. It owns nothing and has no cleanup | Draft |
 | `[T; n]`, `Vec<T>`, `String`, `File` | No | Draft |
 | A struct or enum that contains a type marked No | No | Draft |
 
-The constraint `T: Copy` is satisfied exactly by the types marked Yes. A deep copy of an owning binding is never implicit. `clone(alloc)` is an explicit library call that no corpus program uses. A view is `Copy`, but copying it does not end the borrow: both views keep their owner borrowed until each has been used for the last time (see [borrow lifetime and last use](#borrow-lifetime-and-last-use)).
+The constraint `T: Copy` is satisfied exactly by the types marked Yes. A deep copy of an owning binding is never implicit. `v.clone(mem)` is an explicit call that allocates through `mem`. A view is `Copy`, but copying it does not end the borrow: both views keep their owner borrowed until each has been used for the last time (see [borrow lifetime and last use](#borrow-lifetime-and-last-use)).
 
 ```nex
 fn total(input: View<u8>, n: usize) -> usize {
@@ -989,7 +992,7 @@ fn dup(take packet: Vec<u8>) {
 struct UserId { value: u64 }
 ```
 
-**Decided, not implemented (ADR 0021).** `clone` stays on `Vec`, `String` and `Map` when their elements can be cloned. It is not in the compiler. `@derive(Key)` makes a type a map key, in place of separate `Eq` and `Hash`.
+**Decided, not implemented (ADR 0021).** `clone` stays on `Vec`, `String` and `Map` when their elements can be cloned. The compiler has `clone` on a `Vec` whose elements are `Copy`, and rejects it on any other element (NX0401). `clone` of a `String`, of a `Map` and of a `Vec` of owners is not in the compiler. `@derive(Key)` makes a type a map key, in place of separate `Eq` and `Hash`.
 
 ### Implicit transfer sites
 
@@ -1336,7 +1339,7 @@ fn run() throws(IoError) {
 
 ### Take arguments of failing calls
 
-**Draft.** A `take` parameter is consumed even when the call fails, as `close` shows. `push(take value: T)` and `push_reserved(take value: T)` follow the same rule. After `files.push(file)?` a non-`Copy` `file` is moved, whether the call succeeded or failed. On success the vector owns the element. On failure the callee cleans the value up exactly once, and the caller does not clean it up again. A `Copy` value is copied, and the original stays usable. A trap in `push_reserved` promises no cleanup. A `take` argument in the scrutinee of a `match` moves when the scrutinee is evaluated, before any arm runs. So in `match files.push(file) { ... }` the binding `file` is already moved in every arm, the `.err` arm included, and a use of it there is NX0203, reported at that use.
+**Draft.** A `take` parameter is consumed even when the call fails, as `close` shows. `push(take value: T)`, `push_reserved(take value: T)` and `insert(i: usize, take value: T)` follow the same rule. After `files.push(file)?` a non-`Copy` `file` is moved, whether the call succeeded or failed. On success the vector owns the element. On failure the callee cleans the value up exactly once, and the caller does not clean it up again. A `Copy` value is copied, and the original stays usable. A trap in `push_reserved` promises no cleanup. A `take` argument in the scrutinee of a `match` moves when the scrutinee is evaluated, before any arm runs. So in `match files.push(file) { ... }` the binding `file` is already moved in every arm, the `.err` arm included, and a use of it there is NX0203, reported at that use.
 
 ```nex
 fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
@@ -1627,7 +1630,7 @@ fn loop_clear(edit packet: Vec<u8>, n: usize) throws(DecodeError) {
 | Use of the owner while a view of it is live | Outcome |
 |---|---|
 | A `read` use: passing it to a `read` parameter, `owner.len`, reading `owner[i]`, forming another view of it | Allowed. If the live view is a `ViewMut`, it is NX0209 (see [edit exclusivity](#edit-exclusivity)) |
-| An `edit` use: passing it to an `edit` parameter, calling an `edit fn` such as `clear`, `reserve`, `push_reserved` or `push`, assigning to `owner` or to `owner[i]`, forming a `ViewMut` of it | `NX0201` |
+| An `edit` use: passing it to an `edit` parameter, calling an `edit fn` such as `clear`, `reserve`, `push_reserved`, `push`, `insert`, `remove`, `extend` or `pop`, assigning to `owner` or to `owner[i]`, forming a `ViewMut` of it | `NX0201` |
 | A `take` use: passing it to a `take` parameter, `let b = owner`, `return owner`, calling a `take fn` such as `close` | `NX0201` |
 
 A view whose origin is static data, or another owner, does not block this owner. The cleanup of the owner at the end of its scope is not a conflicting use, because every view of it must already have had its last use (see [a view must not outlive its owner](#a-view-must-not-outlive-its-owner)). NX0201 takes precedence over NX0203 and NX0204 when a view binding is one of the arguments of the call (see [edit exclusivity](#edit-exclusivity)).
@@ -1866,7 +1869,7 @@ fn pick(a: View<u8>, b: View<u8>) -> View<u8> {   // rejected (NX0206): two elig
 
 #### The from clause names one eligible parameter
 
-**Prototype.** Rule 3. `from` names exactly one eligible parameter, or `self`. Each of these is rejected (NX0206) and reported at the line that holds the `->`: a `take` parameter, a parameter that neither contains borrowable storage nor holds a type parameter by value, a name that is not a parameter, `from self` in a free function or in a `static fn` or `take fn`, and `from` on a result that holds no view. `from a, b` is a syntax error (NX0102). `from static` names no parameter and follows [its own rules](#from-static).
+**Prototype.** Rule 3. `from` names exactly one eligible parameter, or `self`. Each of these is rejected (NX0206) and reported at the line that holds the `->`: a `take` parameter, a parameter that neither contains borrowable storage nor holds a type parameter by value, a name that is not a parameter, `from self` in a free function or in a `static fn` or `take fn`, and `from` on a result that holds no view and [no owner](#results-that-hold-an-owner). `from a, b` is a syntax error (NX0102). `from static` names no parameter and follows [its own rules](#from-static).
 
 ```nex
 struct Frame {
@@ -1922,6 +1925,28 @@ fn whole_mut(packet: Vec<u8>) -> ViewMut<u8> {        // rejected (NX0206): pack
 fn make() -> ViewMut<u8> {                               // rejected (NX0206): no eligible parameter, so no edit origin. Rule 4 comes before rule 7
     var bytes: [u8; 1] = [0]
     return bytes
+}
+```
+
+#### Results that hold an owner
+
+**Draft.** A result *holds an owner* when its type is a `Vec`, a `String` or an `Allocator`, or a struct, an enum, an array, an `Option` or a `Result` that holds one of these. A `File` is not one. Such a result may have a `from` clause, which says where its allocator comes from. It names `static`, `self` in a method that is not a `static fn`, or a parameter, a `take` parameter included, whose type is or holds an `Allocator`, an owner or a type parameter. Anything else is rejected (NX0206). Where there are two or more parameters of type `Allocator` and no `from` clause, the signature is rejected (NX0206). With one such parameter it is implied.
+
+The clause is checked in the signature only. It changes nothing for a caller: it makes no loan and conformance does not compare it. A result that also holds a view follows the view rules above. The rules that would make a caller act on the clause belong to scoped allocators, which are not built.
+
+```nex
+fn pass_on(take bytes: Vec<u8>) -> Vec<u8> from bytes {
+    return bytes
+}
+
+fn second_of(first: Allocator, second: Allocator) -> Allocator from second {
+    return second
+}
+```
+
+```text
+fn pick(first: Allocator, second: Allocator) -> Allocator {   // rejected (NX0206): say which with from
+    return first
 }
 ```
 
@@ -2414,7 +2439,7 @@ struct Config { id: u64 = next_id() }   // rejected
 - **Fields, payloads and patterns.** A field of `Box<u8>` has the declared type with `T` replaced by `u8`. So have the payloads of a case of `Pick<u8>`, in expressions, calls, `throw` and patterns, and `match` exhaustiveness looks into them. A case that holds another type is rejected (NX0401), and a thrown case of a generic error type is checked against it (NX0503).
 - **Methods.** A method of a generic struct takes the receiver's arguments for the struct's parameters, and infers its own as a generic function does. A static method called through an alias takes them from the alias (`type Bytes = Box<u8>`, `Bytes.of(true)` is NX0401).
 - **Inference.** A struct literal, a case and a static call of a generic type infer the type's arguments as a generic call does, from the expected type or from the values, together with the method's own. `Box { v: 1 }` where `Box<u8>` is expected is a `Box<u8>`. The fields of a literal are inferred in the order written, not the order declared.
-- **A parameter that nothing fixes** is rejected (NX0405), once for each use, at the call, the literal or the case: `Pick.none` with no expected type, `Box { v: [] }`, and `first([])`. This holds even where the signature never mentions the parameter, as in a `static fn count() -> usize` of `Box<T>` called as `Box.count()`. The rest of the use is checked with that argument taken as an error, so nothing more is said of it. In this version the arguments are taken in the order written, so a later argument does not always fix what an earlier one leaves open: `boxes(Box { v: .some(x) }, Box { v: none_of() })` is rejected (NX0405), and the reverse order is accepted. This is a [known gap](decisions/0014-generics.md#consequences).
+- **A parameter that nothing fixes** is rejected (NX0405), once for each use, at the call, the literal or the case: `Vec.new()` or `Vec.new_in(mem)` with neither an expected type nor an alias that gives the element, `Pick.none` with no expected type, `Box { v: [] }`, and `first([])`. This holds even where the signature never mentions the parameter, as in a `static fn count() -> usize` of `Box<T>` called as `Box.count()`. The rest of the use is checked with that argument taken as an error, so nothing more is said of it. In this version the arguments are taken in the order written, so a later argument does not always fix what an earlier one leaves open: `boxes(Box { v: .some(x) }, Box { v: none_of() })` is rejected (NX0405), and the reverse order is accepted. This is a [known gap](decisions/0014-generics.md#consequences).
 - **No `impl` for a type with arguments** ([ADR 0022](decisions/0022-view-cuts.md)). An `impl` whose target has type arguments, such as `Box<u8>`, `View<u8>` or `Option<u8>`, or is an array such as `[u8; 3]`, is rejected (NX0606, reported at the target), also through an alias. `impl I for File`, `str`, `String` and a plain struct or enum stay. A generic type declares an interface for all its instances with `struct Box<T>: I`. A rejected `impl` still counts when a constraint is checked, so one mistake is reported once.
 - **Lengths.** An array length or a `comptime assert` that reads a field of a generic struct is evaluated with the arguments in place, and a wrong length is NX0701 to NX0703 as anywhere else.
 
@@ -2909,6 +2934,8 @@ fn view_id() -> usize {
 fn boxed(b: Box<View<u8>>) { }          // rejected (NX0602): Box is a user-declared generic struct
 ```
 
+**Draft.** An `Allocator` is not a type argument of `Vec`, `View`, `ViewMut` or a user-declared generic, written or inferred, a view formed by slicing included (NX0602). Neither is an `Option` or a `Result` that holds one and is or may be `Copy`. `Option<Allocator>` and `Result<Allocator, E>` themselves are accepted, and so is an element that is not `Copy` and holds an allocator, such as `Vec<Vec<u8>>`. `Allocator` is not printable or comparable and cannot cross a C export.
+
 ### Self and ordered user types
 
 **Decided, not implemented (ADR 0021).** An interface may name `Self`. A user type can be `Ordered`, by `@derive(Ordered)`, which compares fields in order, or by a written `compare(other)` that returns `Order`. `<`, `<=`, `>` and `>=` then work on it, also in generic code. `f32` and `f64` stay unordered.
@@ -2941,7 +2968,7 @@ Parameter names and attributes do not matter. A missing or different method is r
 
 **Privacy.** The method must be visible from the module that declares the conformance: it is `pub`, built in, or declared in that module. A private method of another module is rejected (NX0302) at the interface name. So a module can conform its own private methods, which are then callable through the interface, and no other module can expose them.
 
-**Built-in types.** The built-in table records the receiver and the parameter modes of each method, as the [described signatures](#described-signatures) give them: `close` is `take`, `clear`, `reserve`, `push_reserved` and `push` are `edit`, the value that the last two store is a `take` parameter, `File.open` is `static`, and the rest are `read`. A field such as `len` never satisfies a method. Conformance compares these modes. The ownership checker enforces them where NX0207 applies, so `clear` on a temporary is rejected. A built-in method that returns a view, such as `bytes` of a `str`, has its receiver as the origin.
+**Built-in types.** The built-in table records the receiver and the parameter modes of each method, as the [described signatures](#described-signatures) give them: `close` is `take`; `clear`, `reserve`, `push_reserved`, `push`, `insert`, `remove`, `extend` and `pop` are `edit`; the value that `push_reserved`, `push` and `insert` store is a `take` parameter; `File.open`, `Allocator.heap`, `Vec.new` and `Vec.new_in` are `static`, and the rest are `read`. A `Vec` has `get`, `clone` and `extend` only where its elements are `Copy`. A field such as `len` never satisfies a method. Conformance compares these modes. The ownership checker enforces them where NX0207 applies, so `clear` on a temporary is rejected. A built-in method that returns a view, such as `bytes` of a `str`, has its receiver as the origin.
 
 ```nex
 import std.fs.{File, IoError}
@@ -3124,8 +3151,9 @@ unsafe fn first(p: Ptr<u8>) -> u8 {
 | A range of a `str` with a bound inside a UTF-8 character | Trap, as a range outside the length does |
 | `assert(condition)` with a false condition | Trap |
 | `push_reserved` with no spare capacity, a violated precondition | Trap |
+| `insert(i, value)` with `i` past the length, before any allocation, or `remove(i)` with `i` not less than the length | Trap, as an index outside the length |
 | `get(i)` with `i` past the length | Not a failure. The result is `.none` |
-| `reserve` or `push` cannot allocate, or a reserve beyond addressable capacity | Recoverable. `.err(AllocError)` is returned before arithmetic wraps and with the vector unchanged |
+| `reserve`, `push`, `insert`, `extend` or `clone` cannot allocate, or a reserve beyond addressable capacity | Recoverable. `.err(AllocError)` is returned before arithmetic wraps and with the vector unchanged |
 | `File.open` or `close` fails | Recoverable. `.err(IoError)` |
 | Malformed input to a decoder such as `payload` | Recoverable. A typed error such as `DecodeError` |
 | A `const` initializer that is not compile-time, or that overflows, or an array length that overflows | Rejected at compile time (NX0701, NX0702) |
@@ -4029,7 +4057,7 @@ No production is left-recursive. The binary levels are loops, `lower { op lower 
 
 **Draft.** A program may use these names with no `import`.
 
-- **Types.** `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, `usize`, `f32`, `f64`, `void`, `str`, `String`, `View`, `ViewMut`, `Vec`, `Option`, `Result` and `AllocError`.
+- **Types.** `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, `usize`, `f32`, `f64`, `void`, `str`, `String`, `View`, `ViewMut`, `Vec`, `Allocator`, `Option`, `Result` and `AllocError`.
 - **Constraints.** `Copy` and `Ordered`.
 - **Functions.** `print` and `assert`.
 - **Cases.** `.some`, `.none`, `.ok` and `.err`, where the expected type is known.
@@ -4094,6 +4122,9 @@ str                      Copy. Borrowed UTF-8 text. A string literal is static d
                          get of View<T>, and len is the constant n
 
 Vec<T>                Not Copy. Owns growable storage and has cleanup
+    static fn new() -> Vec<T>                                 new_in(Allocator.heap()). No request
+    static fn new_in(mem: Allocator) -> Vec<T>                No request. Keeps mem
+    fn allocator() -> Allocator                               The provider of the Vec. Leaves no loan
     len: usize
     b[i], b[a..b], b[a..], b[..b], b[..]                      As for View<T>. A range form gives a View<T> with origin b
     fn get(i: usize) -> Option<T>                             As for View<T>. T is Copy. .none when i >= len
@@ -4101,10 +4132,18 @@ Vec<T>                Not Copy. Owns growable storage and has cleanup
     edit fn reserve(additional: usize) throws(AllocError) Space for additional more elements. b is intact on failure
     edit fn push_reserved(take value: T)                      Uses spare capacity. Traps when there is none
     edit fn push(take value: T) throws(AllocError)        reserve(1) then push_reserved(value). Consumes value even on failure
+    edit fn insert(i: usize, take value: T) throws(AllocError)   Before the element at i; i == len appends. Traps when i > len. Consumes value even on failure
+    edit fn remove(i: usize) -> T                             Takes out the element at i and keeps the order. Traps when i >= len
+    edit fn extend(values: View<T>) throws(AllocError)        T is Copy. Appends a copy of each element. A Vec or an array is accepted. b is intact on failure
+    edit fn pop() -> Option<T>                                Takes out the last element, or .none
+    fn clone(mem: Allocator) -> Vec<T> throws(AllocError)     T is Copy. A new Vec through mem with the same elements
     Conversion: a Vec<T> is accepted for a View<T> parameter, as a read use.
     It is accepted for a ViewMut<T> parameter when it is a mutable place, as an edit use
 
 String                   Not Copy. Owns UTF-8 text. It has no members in the corpus
+
+Allocator                Copy. Names where the storage of an owner comes from. Owns nothing
+    static fn heap() -> Allocator              The heap of the process
 
 File                     Not Copy. Owns an open file and has cleanup
     static fn open(path: str) -> File throws(IoError)
@@ -4124,4 +4163,4 @@ print(value)             Reads one value of any integer type, bool, str or a pay
 assert(condition: bool)  Traps when the condition is false
 ```
 
-Every view a stub returns has the origin its note gives. `get` returns a plain element, and `fn bytes() -> View<u8> from self` returns a view of the receiver. The rules for `Copy` and `Ordered` are in [copy types](#copy-types) and [Ordered and Copy constraints](#ordered-and-copy-constraints). `push` and `push_reserved` take their value with `take`. The value is consumed even when `push` fails, and a non-`Copy` element is cleaned up exactly once (see [take arguments of failing calls](#take-arguments-of-failing-calls)). A call that none of these stubs describes is outside the corpus.
+Every view a stub returns has the origin its note gives. `get` returns a plain element (in an `Option`), and `fn bytes() -> View<u8> from self` returns a view of the receiver. The rules for `Copy` and `Ordered` are in [copy types](#copy-types) and [Ordered and Copy constraints](#ordered-and-copy-constraints). `push`, `push_reserved` and `insert` take their value with `take`. The value is consumed even when `push` fails, and a non-`Copy` element is cleaned up exactly once (see [take arguments of failing calls](#take-arguments-of-failing-calls)). A call that none of these stubs describes is outside the corpus.

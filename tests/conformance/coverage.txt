@@ -22,8 +22,8 @@ row.1 Return a view into a local array is rejected
 row.2 Save the length, clear the owning packet and return the saved integer is accepted
 row.3 Clear the packet before the last use of the view is rejected
 row.4 Move an owner on one branch and read it after the merge is rejected
-row.5 Failing halfway through constructing into a buffer with push cleans up once (runs in a later slice)
-row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps (runs in a later slice)
+row.5 Failing halfway through constructing into a buffer with push cleans up once
+row.6 Reserving beyond addressable capacity returns an error before arithmetic wraps
 row.7 Changing a generic body in another module, two revisions that both pass and print different output (runs in a later slice)
 
 # Further rules of docs/reference.md

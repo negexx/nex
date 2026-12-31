@@ -2,6 +2,7 @@
 
 - Status: accepted
 - Date: 2026-12-27
+- Amended by [ADR 0050](0050-vec-and-allocator-lowering.md): `nex_rt` also has the heap provider and the growth and release of a `Vec`.
 
 ## Context
 
