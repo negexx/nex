@@ -295,3 +295,5 @@ Missed or not shown:
 - Peak live bytes of a phase are higher by 4, 64 and 640 bytes on three shapes.
 
 Not measured: `constants` and the five `err_*` shapes that stop before a graph is built.
+
+After merging `main` at a6906c5 (31 December 2026), against that `main`: 0 of 34,291 runs differ. On mixed code lowering is 10.7% faster, verification 7.7%, both 9.6% and `nex check` 3.1%; functions, short-lived locals, results and views in a loop gain 7% to 11% in both phases together. Lowering of `big_struct` was 1.7% slower in one run (at least 2.4% by the runner's strictest statistic) and unchanged in a second (+0.2%, interval -0.6 to +1.5%). The `else if` chain could not be judged in either. The other shapes were not timed again.
