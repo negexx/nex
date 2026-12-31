@@ -1037,6 +1037,165 @@ TEST(FlowVerify, ProblemsComeInBlockThenInstructionOrder) {
               (Found{"spans b0", "spans b1", "definitions b1", "scopes b1"}));
 }
 
+// The rule, the place and the message of each problem, such as "scopes b1: the ...".
+[[nodiscard]] Found reports(const Graph& graph, const TypeTable& types, VerifyMode mode) {
+    Found found;
+    for (const Problem& problem : verify(graph, types, mode)) {
+        found.push_back(std::format("{} {}: {}", rule_word(problem.rule),
+                                    problem.block ? std::format("b{}", problem.block->index)
+                                                  : std::string{"graph"},
+                                    problem.message));
+    }
+    return found;
+}
+
+// Every kind of fault of rule 1, several in one instruction. The graph has empty spans, a temporary
+// that nothing defines and a loop with an item that never ends too, which are not judged.
+TEST(FlowVerify, FaultsOfTheStructureComeAloneAndInOrder) {
+    const TypeTable types = one_type();
+    Draft draft;
+    const LocalId x = draft.add_local(LocalKind::binding, "x", {.index = 98});
+    const TempId value = draft.add_temp({.index = 99}, true);
+    draft.graph().locals[x.index].span = kEmpty;
+    draft.graph().parameters = {x, {.index = 5}};
+    draft.graph().result = LocalId{.index = 6};
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    draft.emit(b0, Begin{.item = LocalId{.index = 7}});
+    draft.emit(b0, EndScope{.item = TempId{.index = 7}});
+    draft.emit(b0, CallInstr{.result = TempId{.index = 8},
+                             .callee = {.index = 9},
+                             .arguments = {{.value = {.index = 9}, .mode = ArgumentMode::take},
+                                           {.value = value, .mode = ArgumentMode::take}},
+                             .origin = 2});
+    draft.emit(b0, Read{.result = value,
+                        .access = Access::transfer_open,
+                        .place = inside(LocalId{.index = 7},
+                                        {{.kind = ProjectionKind::element, .name = {}}})});
+    draft.emit(b0, Store{.place = inside(x, {{.kind = ProjectionKind::element, .name = {}}}),
+                         .value = {.index = 10}});
+    draft.emit(b0, Aggregate{.result = {.index = 11},
+                             .kind = AggregateKind::open_case,
+                             .open_name = 4,
+                             .parts = {}});
+    draft.emit(b1, Begin{.item = value});
+    draft.end(b1, CaseTest{.subject = 5, .on_match = {.index = 9}, .on_other = b1});
+    const Graph graph = draft.take();
+    const Found expected{"structure graph: type 98 is not in the table",
+                         "structure graph: type 99 is not in the table",
+                         "structure graph: local 5 is not a local",
+                         "structure graph: local 6 is not a local",
+                         "structure b0: local 7 is not a local",
+                         "structure b0: %8 is not a temporary",
+                         "structure b0: the origin is not an argument",
+                         "structure b0: there is no callee 9",
+                         "structure b0: %9 is not a temporary",
+                         "structure b0: %10 is not a temporary",
+                         "structure b0: an element has no index",
+                         "structure b0: local 7 is not a local",
+                         "structure b0: an element has no index",
+                         "structure b0: %11 is not a temporary",
+                         "structure b0: there is no open name 4",
+                         "structure b0: %12 is not a temporary",
+                         "structure b0: the block has no terminator",
+                         "structure b1: there is no case subject 5",
+                         "structure b1: there is no block 9"};
+    EXPECT_EQ(reports(graph, types, VerifyMode::built), expected);
+    EXPECT_EQ(reports(graph, types, VerifyMode::resolved), expected);
+}
+
+// A graph that breaks each of rules 2 to 6 in the graph itself, in one instruction and in one
+// terminator. held is begun and defined in b0 and consumed there. late is defined in b2 alone, one
+// way out of b1, and x begins there.
+[[nodiscard]] Graph with_faults_of_every_other_rule(TypeTable& types) {
+    const TypeRef file = types.of(TypeKind::file);
+    const TypeRef boolean = types.of(TypeKind::boolean);
+    const TypeRef open = types.of(TypeKind::handed_off);
+    Draft draft;
+    const LocalId x = marked_local(draft, "x", file);
+    const LocalId y = draft.add_local(LocalKind::binding, "y", open);
+    const TempId held = draft.add_temp(file, true);
+    const TempId flag = draft.add_temp(boolean, false);
+    const TempId unused = draft.add_temp(open, false);
+    const TempId late = draft.add_temp(file, true);
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    const BlockId b3 = draft.add_block();
+    const auto call = [&draft](std::vector<nex::analysis::flow::Argument> arguments) {
+        return CallInstr{.callee =
+                             draft.callee({.kind = CalleeKind::open, .owner = {}, .name = "go"}),
+                         .arguments = std::move(arguments)};
+    };
+    draft.emit(b0, Begin{.item = held});
+    draft.emit(b0, define(held));
+    draft.emit(b0, Const{.result = flag, .value = true});
+    draft.emit(b0, Init{.local = y, .value = held});
+    draft.end(b0, Jump{.target = b1});
+    // Defined again, of a place that is not open, moved with no test, and an open access.
+    draft.emit(
+        b1,
+        Read{.result = flag, .access = Access::transfer_open, .place = inside(x, {step("some")})});
+    // Consumed again, and used beside that; and what is not yet defined.
+    draft.emit(b1, call({{.value = held, .mode = ArgumentMode::take},
+                         {.value = held, .mode = ArgumentMode::read},
+                         {.value = late, .mode = ArgumentMode::take}}));
+    draft.emit(b1, EndScope{.item = held});
+    draft.end(b1, is_case(draft, inside(late, {{.kind = ProjectionKind::open_field, .name = "v"}}),
+                          "ok", b2, b3));
+    draft.emit(b2, define(late));
+    draft.emit(b2, Begin{.item = x});
+    draft.end(b2, Jump{.target = b3});
+    draft.end(b3, ReturnTerminator{});
+    Graph graph = draft.take();
+    graph.locals[y.index].span = kEmpty;
+    graph.temps[unused.index].span = kEmpty;
+    graph.blocks[b1.index].instructions[0].span = kEmpty;
+    graph.blocks[b1.index].instructions[1].span = kEmpty;
+    graph.blocks[b1.index].terminator_span = kEmpty;
+    graph.blocks[b3.index].span = kEmpty;
+    return graph;
+}
+
+// By block and place in it, and in one place by rule. Within a rule, as the rule finds them.
+TEST(FlowVerify, FaultsOfEveryOtherRuleInOnePlaceComeInTheOrderOfTheRules) {
+    TypeTable types;
+    const Graph graph = with_faults_of_every_other_rule(types);
+    const Found expected{
+        "definitions graph: no instruction defines %3",
+        "spans graph: local 1 has an empty span",
+        "spans graph: %3 has an empty span",
+        "resolved graph: the type of local 1 is open",
+        "resolved graph: the type of %3 is open",
+        // The read.
+        "definitions b1: %2 is defined again",
+        "scopes b1: local 0 is used while it is not open",
+        "consumption b1: the payload of .some is moved where no test has found it",
+        "spans b1: the instruction has an empty span",
+        "resolved b1: an access is open",
+        // The call.
+        "definitions b1: %4 is used where it may not be defined",
+        "scopes b1: %4 is used while it is not open",
+        "consumption b1: %1 is consumed again",
+        "consumption b1: %1 is consumed and used by one instruction",
+        "spans b1: the instruction has an empty span",
+        "resolved b1: a call is open",
+        // The case test.
+        "definitions b1: %4 is used where it may not be defined",
+        "scopes b1: %4 is used while it is not open",
+        "consumption b1: %4 is used where it may be consumed already",
+        "spans b1: the terminator has an empty span",
+        "resolved b1: a field is open",
+        "scopes b2: %4 is used while it is not open",
+        "scopes b3: the predecessors arrive with different items open",
+        "spans b3: the block has an empty span",
+    };
+    EXPECT_EQ(reports(graph, types, VerifyMode::resolved), expected);
+    Found built = expected;
+    std::erase_if(built, [](const std::string& line) { return line.starts_with("resolved"); });
+    EXPECT_EQ(reports(graph, types, VerifyMode::built), built);
+}
+
 // 100,000 blocks in a chain, each beginning a local inside all before it, and an exit chain that
 // ends them. A walk that recurses would leave the stack, and a quadratic one the time limit.
 TEST(FlowVerify, LongChainsAreLinear) {

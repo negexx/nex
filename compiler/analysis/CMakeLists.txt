@@ -35,6 +35,9 @@ add_library(nex_analysis STATIC
     flow/modes.cpp
     flow/print.cpp
     flow/verify.cpp
+    flow/verify_scopes.cpp
+    flow/verify_structure.cpp
+    flow/verify_values.cpp
     generics.cpp
     handling.cpp
     instances.cpp

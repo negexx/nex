@@ -31,7 +31,22 @@ constexpr std::size_t kFirstLocals = 8;
 
 }  // namespace
 
-GraphBuilder::GraphBuilder(Graph& graph) : graph_{graph} {}
+GraphBuilder::GraphBuilder(Graph& graph) : graph_{graph} { reset(graph); }
+
+void GraphBuilder::reset(Graph& graph) {
+    graph_ = graph;
+    current_.reset();
+    // The root is made new, as it holds the block that returns.
+    nodes_.clear();
+    nodes_.push_back({.top = {}, .settled = kRoot});
+    settled_.clear();
+    top_ = kRoot;
+    statements_.clear();
+    held_.clear();
+    regions_.clear();
+    open_regions_ = 0;
+    exits_.clear();
+}
 
 BlockId GraphBuilder::new_block(Span span) {
     std::vector<Block>& blocks = graph_.get().blocks;
@@ -215,16 +230,16 @@ GraphBuilder::NodeId GraphBuilder::settled_push(NodeId below, const Item& item) 
 }
 
 GraphBuilder::NodeId GraphBuilder::settle(NodeId node) {
-    std::vector<NodeId> unsettled;
+    walked_.clear();
     NodeId at = node;
     std::optional<NodeId> found = nodes_[at].settled;
     while (!found) {
-        unsettled.push_back(at);
+        walked_.push_back(at);
         at = nodes_[at].below;
         found = nodes_[at].settled;
     }
     NodeId settled = *found;
-    for (const NodeId waiting : unsettled | std::views::reverse) {
+    for (const NodeId waiting : walked_ | std::views::reverse) {
         // A copy: a push may move the nodes.
         const std::variant<Item, Hoisted> top = nodes_[waiting].top;
         if (const auto* item = std::get_if<Item>(&top)) {
@@ -241,11 +256,11 @@ GraphBuilder::NodeId GraphBuilder::settle(NodeId node) {
 
 BlockId GraphBuilder::chain(NodeId node, Span span) {
     // From the node down to the nearest that has a chain, or to the root.
-    std::vector<NodeId> missing;
+    walked_.clear();
     NodeId at = node;
     std::optional<BlockId> found = nodes_[at].chain;
     while (!found && at != kRoot) {
-        missing.push_back(at);
+        walked_.push_back(at);
         at = nodes_[at].below;
         found = nodes_[at].chain;
     }
@@ -255,7 +270,7 @@ BlockId GraphBuilder::chain(NodeId node, Span span) {
         nodes_[kRoot].chain = found;
     }
     BlockId target = *found;
-    for (const NodeId open : missing | std::views::reverse) {
+    for (const NodeId open : walked_ | std::views::reverse) {
         const BlockId made = new_chain_block(span);
         block(made).instructions.push_back(
             {.data = EndScope{.item = std::get<Item>(nodes_[open].top)}, .span = span});

@@ -40,9 +40,8 @@ namespace {
 // ----- Indexing and ranges -----
 
 std::optional<TypeRef> Lowerer::converted_of(ExprId expr) const {
-    const auto found = converted_.find(expr.index);
-    if (found != converted_.end()) {
-        return found->second;
+    if (const std::optional<TypeRef> found = state_.converted.find({expr.index})) {
+        return found;
     }
     return info(expr).converted;
 }
@@ -75,14 +74,14 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
             subscript.is_range &&
             analysis_.get().types.get(info(frame.expr).type).kind == TypeKind::view_mut;
         const Site base = exclusive ? Site::edit : use_of(frame);
-        work_.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
+        state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
         if (subscript.upper) {
-            work_.emplace_back(ExprFrame{.expr = *subscript.upper, .site = Site::read});
+            state_.work.emplace_back(ExprFrame{.expr = *subscript.upper, .site = Site::read});
         }
         if (subscript.lower) {
-            work_.emplace_back(ExprFrame{.expr = *subscript.lower, .site = Site::read});
+            state_.work.emplace_back(ExprFrame{.expr = *subscript.lower, .site = Site::read});
         }
-        work_.emplace_back(ExprFrame{.expr = index.base, .site = base});
+        state_.work.emplace_back(ExprFrame{.expr = index.base, .site = base});
         return;
     }
     // Popped last first. What is missing is then made in the order written.
@@ -97,14 +96,14 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
 
     const Span span = span_of(frame.expr);
     const TempId length = temporary(usize_, span);
-    builder_.emit(Len{.result = length, .base = base}, span);
+    state_.builder.emit(Len{.result = length, .base = base}, span);
     // A bound from the end is that far below the length.
     const auto bound = [this, length, span](TempId written, bool from_end) {
         if (!from_end) {
             return written;
         }
         const TempId result = temporary(usize_, span);
-        builder_.emit(
+        state_.builder.emit(
             BinaryInstr{.result = result, .op = BinaryOp::subtract, .lhs = length, .rhs = written},
             span);
         return result;
@@ -112,7 +111,7 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
 
     if (!subscript.is_range) {
         const TempId at = bound(given(lower), subscript.lower_from_end);
-        builder_.emit(CheckIndex{.index = at, .length = length}, span);
+        state_.builder.emit(CheckIndex{.index = at, .length = length}, span);
         leave(frame,
               Place{.root = base,
                     .projections = {{.kind = ProjectionKind::element, .name = {}, .index = at}}});
@@ -121,13 +120,13 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
     const TempId from =
         lower ? bound(*lower, subscript.lower_from_end) : constant(std::uint64_t{0}, usize_, span);
     const TempId to = upper ? bound(*upper, subscript.upper_from_end) : length;
-    builder_.emit(CheckRange{.lower = from, .upper = to, .length = length}, span);
+    state_.builder.emit(CheckRange{.lower = from, .upper = to, .length = length}, span);
     // A range of an owner that is converted to a ViewMut is one: no view is formed of the subview.
     const std::optional<TypeRef> formed = view_mut_of(frame);
     const TempId result = temporary(formed.value_or(info(frame.expr).type), span, TempKind::loan);
-    builder_.emit(Subview{.result = result, .base = base, .lower = from, .upper = to}, span);
+    state_.builder.emit(Subview{.result = result, .base = base, .lower = from, .upper = to}, span);
     if (formed) {
-        values_.emplace_back(result);
+        state_.values.emplace_back(result);
     } else {
         leave(frame, result);
     }
@@ -157,20 +156,21 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
     const ExprFrame place{.expr = assignment.place, .site = std::nullopt, .use = Site::edit};
     const ExprFrame value{.expr = assignment.value, .site = compound ? Site::read : Site::transfer};
     if (frame.step == 0) {
-        builder_.begin_statement();
-        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
-        work_.emplace_back(place_first ? place : value);
+        state_.builder.begin_statement();
+        state_.work.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 1});
+        state_.work.emplace_back(place_first ? place : value);
         return;
     }
     if (frame.step == 1) {
         if (compound) {
             // The old value, while the place stays below it for the write.
-            const std::optional<TempId> old = take(values_.back(), info(assignment.place).type,
-                                                   Site::read, value_span(assignment.place));
-            values_.emplace_back(needed(old, assignment.place));
+            const std::optional<TempId> old =
+                take(state_.values.back(), info(assignment.place).type, Site::read,
+                     value_span(assignment.place));
+            state_.values.emplace_back(needed(old, assignment.place));
         }
-        work_.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 2});
-        work_.emplace_back(place_first ? value : place);
+        state_.work.emplace_back(StmtFrame{.stmt = frame.stmt, .step = 2});
+        state_.work.emplace_back(place_first ? value : place);
         return;
     }
     const Span span = tree().span(tree().stmt(frame.stmt).span);
@@ -180,7 +180,7 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
         const TempId old = needed(pop_temp(), assignment.place);
         const TempId right = needed(stored, assignment.value);
         const TempId result = temporary(info(assignment.place).type, span);
-        builder_.emit(
+        state_.builder.emit(
             BinaryInstr{
                 .result = result, .op = compound_operator(assignment.op), .lhs = old, .rhs = right},
             span);
@@ -197,9 +197,9 @@ void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
         const auto* temp = std::get_if<TempId>(&target);
         Place written = temp != nullptr ? Place{.root = *temp, .projections = {}}
                                         : std::get<Place>(std::move(target));
-        builder_.emit(Store{.place = std::move(written), .value = *stored}, span);
+        state_.builder.emit(Store{.place = std::move(written), .value = *stored}, span);
     }
-    builder_.end_statement(span);
+    state_.builder.end_statement(span);
 }
 
 }  // namespace nex::analysis::flow::detail

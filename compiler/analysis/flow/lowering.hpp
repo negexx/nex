@@ -14,6 +14,7 @@
 #pragma once
 
 #include "analysis/analysis.hpp"
+#include "analysis/flat_map.hpp"
 #include "analysis/flow/builder.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/modes.hpp"
@@ -23,12 +24,13 @@
 #include "names/resolution.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <map>
 #include <optional>
-#include <set>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <variant>
@@ -47,6 +49,18 @@ template <class Optional> [[nodiscard]] constexpr decltype(auto) given(Optional&
         throw std::bad_optional_access{};
     }
     return *std::forward<Optional>(value);
+}
+
+// The temporary of what a child left; none for no value.
+[[nodiscard]] inline std::optional<TempId> temp_of(const Value& value) noexcept {
+    const auto* temp = std::get_if<TempId>(&value);
+    return temp != nullptr ? std::optional{*temp} : std::nullopt;
+}
+
+// How many of the values are temporaries: what a list of operands is reserved for.
+[[nodiscard]] inline std::size_t count_temps(std::span<const Value> values) noexcept {
+    return static_cast<std::size_t>(std::ranges::count_if(
+        values, [](const Value& value) { return std::holds_alternative<TempId>(value); }));
 }
 
 struct ExprFrame {
@@ -73,7 +87,8 @@ struct StmtFrame {
 
 struct BlockFrame {
     StmtId block;
-    std::uint32_t next{};  // the statement to lower next
+    std::uint32_t next{};    // the statement to lower next
+    std::size_t bindings{};  // where its own start in state_.bindings
 };
 
 // A pattern and the place that it matches.
@@ -139,6 +154,30 @@ struct CatchFrame {
 using Frame = std::variant<ExprFrame, CondFrame, StmtFrame, BlockFrame, PatternFrame, JoinFrame,
                            IfFrame, ForFrame, MatchFrame, CatchFrame>;
 
+// What belongs to the graph in hand. One serves every body of a package, and keeps its storage from
+// one to the next; clear (lower.cpp) starts it on the next. The builder refers to the graph beside
+// it, so a copy or a move of this would leave a builder on the old graph.
+struct BodyState {
+    names::ModuleId module{};
+    Graph graph{};
+    GraphBuilder builder{graph};
+    std::vector<Frame> work;  // run leaves it empty, so clear passes it by
+    std::vector<Value> values;
+    std::vector<PatternFrame> bound;  // the binding patterns of the arm in hand
+    FlatMap<1, LocalId> locals;       // by symbol, each declared once
+    // Of the blocks that are open, in the order they began. Only the innermost block takes one, so
+    // those of each lie together.
+    std::vector<LocalId> bindings;
+    std::optional<LocalId> self;
+    std::optional<StmtId> body;  // the block whose end is the end of the body
+    bool throws{};
+    bool succeeds_empty{};            // it throws, and its success is void
+    FlatMap<1, std::monostate> used;  // the symbols of graph.dependencies
+    // The view type of each expression that has parentheses around it: the checker records the
+    // conversion on the outermost, and the parentheses lower as what they hold, each once.
+    FlatMap<1, TypeRef> converted;
+};
+
 [[nodiscard]] constexpr bool is_short_circuit(BinaryOp op) noexcept {
     return op == BinaryOp::logical_and || op == BinaryOp::logical_or;
 }
@@ -182,7 +221,7 @@ class Lowerer {
 public:
     Lowerer(const SourceMap& map, const names::Package& package,
             const names::Resolution& resolution, const Analysis& analysis);
-    // The builder refers to the graph of this object.
+    // The builder of state_ refers to its graph.
     Lowerer(const Lowerer&) = delete;
     Lowerer& operator=(const Lowerer&) = delete;
     Lowerer(Lowerer&&) = delete;
@@ -238,15 +277,17 @@ private:
 
     // ----- match, ? and catch (lower_control.cpp) -----
     void step(const PatternFrame& frame);
-    void step(const MatchFrame& frame);
+    // Each step of a match but the last, close_match, moves its frame to the next and leaves it
+    // empty.
+    void step(MatchFrame& frame);
     void step(const CatchFrame& frame);
     void expression(const ExprFrame& frame, const Match& match);
     void expression(const ExprFrame& frame, const Propagate& propagate);
     void expression(const ExprFrame& frame, const CatchExpr& node);
     void expression(const ExprFrame& frame, const BlockExpr& block);
-    void start_arm(const MatchFrame& frame, const Arm& arm);
-    void lower_arm(const MatchFrame& frame, const Arm& arm);
-    void finish_arm(const MatchFrame& frame, const Arm& arm);
+    void start_arm(MatchFrame& frame, const Arm& arm);
+    void lower_arm(MatchFrame& frame, const Arm& arm);
+    void finish_arm(MatchFrame& frame, const Arm& arm);
     void close_match(const MatchFrame& frame);
     void finish_propagate(const ExprFrame& frame, ExprId operand);
     void start_handler(const ExprFrame& frame, const CatchExpr& node);
@@ -297,9 +338,12 @@ private:
     [[nodiscard]] std::optional<names::SymbolId> literal_struct(const StructLiteral& literal) const;
     // The fields of a struct that have a default, in declaration order.
     [[nodiscard]] const std::vector<names::SymbolId>& defaulted_fields(names::SymbolId structure);
-    // Adds a part for each default that the literal of the frame omits.
+    // How many defaults a literal omits that writes those fields, which are sorted.
+    [[nodiscard]] std::size_t count_omitted(names::SymbolId structure,
+                                            std::span<const names::SymbolId> written);
+    // Adds a part for each of them.
     void omitted_defaults(const ExprFrame& frame, names::SymbolId structure,
-                          const std::set<names::SymbolId>& written, std::vector<Part>& parts);
+                          std::span<const names::SymbolId> written, std::vector<Part>& parts);
     // Whether the site of the frame views static data there, which is then lowered.
     [[nodiscard]] bool static_view(const ExprFrame& frame);
     // Whether the path names a case.
@@ -318,8 +362,11 @@ private:
     [[nodiscard]] Value pop();
     // The temporary of a child that was lowered at a site; none for no value.
     [[nodiscard]] std::optional<TempId> pop_temp();
-    // The same for that many children, in their order.
-    [[nodiscard]] std::vector<std::optional<TempId>> pop_temps(std::size_t count);
+    // What the last that many children left, in their order: the top of state_.values, which it
+    // views. It ends where state_.values changes.
+    [[nodiscard]] std::span<const Value> operands(std::size_t count) const noexcept;
+    // Takes that many values off the stack.
+    void drop(std::size_t count);
     // A temporary for a value that the graph cannot give yet: see OpenValue.
     [[nodiscard]] TempId open_value(ExprId expr, TypeRef type);
     // The temporary of an operand that an instruction cannot do without. Where the operand gave no
@@ -359,6 +406,9 @@ private:
     // A new temporary, begun here where it is owned.
     [[nodiscard]] TempId temporary(TypeRef type, Span span, TempKind kind = TempKind::value);
     [[nodiscard]] TempId constant(decltype(Const::value) value, TypeRef type, Span span);
+    // The local of a parameter or of a binding.
+    void keep_local(names::SymbolId symbol, LocalId local);
+    [[nodiscard]] LocalId local_of(names::SymbolId symbol) const;
     void depend(DependencyKind kind, names::SymbolId symbol);
     // Records each module constant that the expression names, which is not lowered.
     void depend_on_constants(ExprId expr);
@@ -389,23 +439,7 @@ private:
     // By struct, found as literals need them.
     std::map<names::SymbolId, std::vector<names::SymbolId>> defaulted_;
 
-    // Of the graph in hand.
-    names::ModuleId module_{};
-    Graph graph_{};
-    GraphBuilder builder_{graph_};
-    std::vector<Frame> work_;
-    std::vector<Value> values_;
-    std::vector<PatternFrame> bound_;  // the binding patterns of the arm in hand
-    std::map<names::SymbolId, LocalId> locals_;
-    std::vector<std::vector<LocalId>> scopes_;  // the bindings of each open block, in order
-    std::optional<LocalId> self_;
-    std::optional<StmtId> body_;  // the block whose end is the end of the body
-    bool throws_{};
-    bool succeeds_empty_{};           // it throws, and its success is void
-    std::set<names::SymbolId> used_;  // the symbols of graph_.dependencies
-    // The view type of each expression that has parentheses around it: the checker records the
-    // conversion on the outermost, and the parentheses lower as what they hold.
-    std::map<std::uint32_t, TypeRef> converted_;
+    BodyState state_;
 };
 
 }  // namespace nex::analysis::flow::detail

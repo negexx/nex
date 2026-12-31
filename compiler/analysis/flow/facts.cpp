@@ -63,6 +63,65 @@ namespace {
     return analysis::detail::is_integer(kind) || kind == TypeKind::untyped_integer;
 }
 
+// Each take_in adds what its kind consumes. Every kind has one, so that a new kind does not compile
+// until it is answered for.
+void take_in(const Read& read, std::vector<TempId>& temps) {
+    const bool leaves = read.access == Access::move || read.access == Access::transfer_open;
+    const auto* temp = std::get_if<TempId>(&read.place.root);
+    if (leaves && temp != nullptr && read.place.projections.empty()) {
+        temps.push_back(*temp);
+    }
+}
+
+void take_in(const Const& /*made*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const Static& /*made*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const UnaryInstr& /*unary*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const BinaryInstr& /*binary*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const Convert& /*convert*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const Len& /*len*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const CheckIndex& /*check*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const CheckRange& /*check*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const Subview& /*view*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const CallInstr& call, std::vector<TempId>& temps) {
+    temps.append_range(call.arguments | std::views::filter([](const Argument& argument) {
+                           return argument.mode == ArgumentMode::take;
+                       }) |
+                       std::views::transform(&Argument::value));
+}
+
+void take_in(const Aggregate& made, std::vector<TempId>& temps) {
+    temps.append_range(made.parts |
+                       std::views::filter([](const Part& part) { return !part.spread; }) |
+                       std::views::transform(&Part::value));
+}
+
+void take_in(const DefaultValue& /*made*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const OpenValue& /*made*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const Init& init, std::vector<TempId>& temps) {
+    if (init.value) {
+        temps.push_back(*init.value);
+    }
+}
+
+void take_in(const Store& store, std::vector<TempId>& temps) { temps.push_back(store.value); }
+
+void take_in(const FailTest& test, std::vector<TempId>& temps) { temps.push_back(test.error); }
+
+void take_in(const Begin& /*begin*/, std::vector<TempId>& /*temps*/) {}
+
+void take_in(const EndScope& /*end*/, std::vector<TempId>& /*temps*/) {}
+
 }  // namespace
 
 std::optional<Fact> fact_of(const Graph& graph, const TypeTable& types, BlockId block, Edge edge) {
@@ -89,31 +148,7 @@ std::optional<Fact> fact_of(const Graph& graph, const TypeTable& types, BlockId 
 }
 
 void consumed_into(const Instruction& instruction, std::vector<TempId>& temps) {
-    const InstructionData& data = instruction.data;
-    if (const auto* init = std::get_if<Init>(&data)) {
-        if (init->value) {
-            temps.push_back(*init->value);
-        }
-    } else if (const auto* store = std::get_if<Store>(&data)) {
-        temps.push_back(store->value);
-    } else if (const auto* test = std::get_if<FailTest>(&data)) {
-        temps.push_back(test->error);
-    } else if (const auto* made = std::get_if<Aggregate>(&data)) {
-        temps.append_range(made->parts |
-                           std::views::filter([](const Part& part) { return !part.spread; }) |
-                           std::views::transform(&Part::value));
-    } else if (const auto* call = std::get_if<CallInstr>(&data)) {
-        temps.append_range(call->arguments | std::views::filter([](const Argument& argument) {
-                               return argument.mode == ArgumentMode::take;
-                           }) |
-                           std::views::transform(&Argument::value));
-    } else if (const auto* read = std::get_if<Read>(&data)) {
-        const bool leaves = read->access == Access::move || read->access == Access::transfer_open;
-        const auto* temp = std::get_if<TempId>(&read->place.root);
-        if (leaves && temp != nullptr && read->place.projections.empty()) {
-            temps.push_back(*temp);
-        }
-    }
+    std::visit([&temps](const auto& data) { take_in(data, temps); }, instruction.data);
 }
 
 std::vector<TempId> consumed(const Instruction& instruction) {
