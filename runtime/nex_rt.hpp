@@ -41,6 +41,7 @@ struct RtVec {
 };
 
 // The provider over the heap of the process, which Allocator.heap() gives.
+// NOLINTNEXTLINE(readability-identifier-naming): a symbol of the C interface, as its functions are
 extern const RtProvider nex_rt_heap;
 
 // 1 when there is room for that many more elements of the stride, after a new block where one is
@@ -50,7 +51,7 @@ std::uint32_t nex_rt_vec_reserve(RtVec* vec, std::uint64_t additional, std::uint
                                  std::uint64_t align) noexcept;
 
 // Gives the block back, where there is one. The elements are cleaned up before.
-void nex_rt_vec_release(RtVec* vec, std::uint64_t stride, std::uint64_t align) noexcept;
+void nex_rt_vec_release(const RtVec* vec, std::uint64_t stride, std::uint64_t align) noexcept;
 
 // Ends the process.
 [[noreturn]] void nex_rt_trap(RtTrap kind, const RtSite* site) noexcept;

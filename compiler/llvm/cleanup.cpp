@@ -2,6 +2,8 @@
 #include "llvm/function.hpp"
 #include "runtime/nex_rt.hpp"
 
+#include <llvm-c/Core.h>
+#include <llvm-c/Types.h>
 #include <llvm/ADT/ArrayRef.h>
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constants.h>
@@ -154,6 +156,15 @@ private:
     llvm::IRBuilder<> builder_;
 };
 
+// PHINode::addIncoming, through the C API: where clang-tidy's analyzer inlines the C++ call, it
+// reports the operands that LLVM keeps before a PHI as out of bounds, inside LLVM's own header.
+// NOLINTNEXTLINE(misc-const-correctness): LLVM changes all three through their C handles
+void add_incoming(llvm::PHINode* phi, llvm::Value* value, llvm::BasicBlock* from) {
+    LLVMValueRef incoming = llvm::wrap(value);
+    LLVMBasicBlockRef block = llvm::wrap(from);
+    LLVMAddIncoming(llvm::wrap(phi), &incoming, &block, 1);
+}
+
 }  // namespace
 
 Done drop_elements(Program& program, llvm::IRBuilder<>& builder, llvm::Value* first,
@@ -172,7 +183,7 @@ Done drop_elements(Program& program, llvm::IRBuilder<>& builder, llvm::Value* fi
 
     builder.SetInsertPoint(check);
     llvm::PHINode* const left = builder.CreatePHI(builder.getInt64Ty(), 2, "left");
-    left->addIncoming(count, before);
+    add_incoming(left, count, before);
     builder.CreateCondBr(builder.CreateICmpEQ(left, builder.getInt64(0)), done_block, next);
 
     builder.SetInsertPoint(next);
@@ -181,7 +192,7 @@ Done drop_elements(Program& program, llvm::IRBuilder<>& builder, llvm::Value* fi
     llvm::Value* const address = builder.CreateGEP(
         builder.getInt8Ty(), first, builder.CreateMul(index, builder.getInt64(stride)));
     Done done = drop_value(program, builder, address, element);
-    left->addIncoming(index, builder.GetInsertBlock());
+    add_incoming(left, index, builder.GetInsertBlock());
     builder.CreateBr(check);
 
     builder.SetInsertPoint(done_block);

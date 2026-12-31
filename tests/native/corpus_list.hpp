@@ -306,11 +306,11 @@ using ir::eval::vec;
 
 // The one argument of a function that takes a Vec of bytes, or that borrows one.
 [[nodiscard]] inline Arguments taken(const std::vector<std::uint64_t>& of) {
-    return [of] { return std::vector{byte_vec(of)}; };
+    return [of = of] { return std::vector{byte_vec(of)}; };
 }
 
 [[nodiscard]] inline Arguments borrowed(const std::vector<std::uint64_t>& of) {
-    return [of] { return std::vector{lent(byte_vec(of))}; };
+    return [of = of] { return std::vector{lent(byte_vec(of))}; };
 }
 
 [[nodiscard]] inline std::vector<Case> allocator_heap() {
@@ -422,7 +422,8 @@ using ir::eval::vec;
     constexpr std::string_view kTwo{"scratch_reused_under_select_field.two_fields"};
     constexpr std::string_view kSelect{"scratch_reused_under_select_field.select_field"};
     const auto of = [](const std::vector<std::uint64_t>& packet) -> Arguments {
-        return [packet] { return std::vector{lent(byte_vec(packet)), lent(byte_vec({1}))}; };
+        return
+            [packet = packet] { return std::vector{lent(byte_vec(packet)), lent(byte_vec({1}))}; };
     };
     return {run_of("two fields", of({9, 8, 7}), "case 0(3)", {kTwo, kSelect, kSelect},
                    {"vec [] capacity 3 provider 0", "vec [] capacity 1 provider 0"}),
@@ -432,7 +433,7 @@ using ir::eval::vec;
 
 [[nodiscard]] inline std::vector<Case> select_field_from_input() {
     const auto of = [](const std::vector<std::uint64_t>& input) -> Arguments {
-        return [input] { return std::vector{viewed(input), lent(byte_vec({1}))}; };
+        return [input = input] { return std::vector{viewed(input), lent(byte_vec({1}))}; };
     };
     return {run_of("a field", of({9, 8, 7}), "case 0(2)",
                    {"select_field_from_input.run", "select_field_from_input.select_field",

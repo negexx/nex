@@ -90,7 +90,9 @@ struct Image {
     std::vector<Relocation> relocations;
     std::vector<std::uint64_t> arguments;
     std::uint64_t result{};
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::vector<ProviderUse> providers{};
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::vector<BlockUse> blocks{};  // in the order of their numbers
 
     friend bool operator==(const Image&, const Image&) = default;
@@ -111,7 +113,9 @@ struct Dump {
     std::vector<std::byte> image;
     std::vector<std::byte> program;
     std::array<std::uint64_t, kProviders> providers{};  // the address of each
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::vector<std::uint64_t> adopted{};  // of each block of the image, as it was made
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::vector<LiveBlock> blocks{};
 
     friend bool operator==(const Dump&, const Dump&) = default;

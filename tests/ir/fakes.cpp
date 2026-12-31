@@ -1,6 +1,7 @@
 #include "ir/fakes.hpp"
 
 #include "ir/eval.hpp"
+#include "ir/layout.hpp"
 #include "runtime/vec_growth.hpp"
 
 #include <algorithm>

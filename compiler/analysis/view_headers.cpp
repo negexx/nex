@@ -143,6 +143,9 @@ private:
                                 const std::vector<Origin>& origins);
     void record_static(SymbolId symbol);
     void check_origin(ModuleId module, const Header& header, TypeId result);
+    // Where the result holds no view.
+    void check_unviewed_origin(ModuleId module, const Header& header, TypeId result,
+                               const ViewFacts& held);
     // The rules of a result that holds an owner and no view (ADR 0050, rows 6 to 8). They record
     // nothing: what `from` says there is not read by callers.
     void check_owner_origin(ModuleId module, const Header& header, TypeId result);
@@ -683,6 +686,20 @@ void ViewRules::record_static(SymbolId symbol) {
     said[symbol.index] = true;
 }
 
+void ViewRules::check_unviewed_origin(ModuleId module, const Header& header, TypeId result,
+                                      const ViewFacts& held) {
+    // The view of a struct or an enum is what is wrong, and is reported there.
+    if (held.reported) {
+        return;
+    }
+    if (held.owner) {
+        check_owner_origin(module, header, result);
+    } else if (header.signature->from) {
+        report_origin(module, header, result,
+                      "`from` names an origin, but the result holds no view and no owner");
+    }
+}
+
 void ViewRules::check_origin(ModuleId module, const Header& header, TypeId result) {
     const std::optional<TypeRef> type = known_type(module, result);
     const std::optional<FromClause>& from = header.signature->from;
@@ -691,16 +708,7 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
     }
     const ViewFacts held = facts(*type);
     if (!held.view) {
-        // The view of a struct or an enum is what is wrong, and is reported there.
-        if (held.reported) {
-            return;
-        }
-        if (held.owner) {
-            check_owner_origin(module, header, result);
-        } else if (from) {
-            report_origin(module, header, result,
-                          "`from` names an origin, but the result holds no view and no owner");
-        }
+        check_unviewed_origin(module, header, result, held);
         return;
     }
     std::optional<Origin> origin;

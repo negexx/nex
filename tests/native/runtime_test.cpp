@@ -16,6 +16,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <format>
@@ -249,15 +250,24 @@ struct Recorder {
     alignas(16) static inline std::array<std::array<std::byte, 64>, 2> blocks{};
     static inline std::size_t used{};
 
+    // The provider may not throw, so a failure to record ends the test.
+    static void note(const Asked& one) noexcept {
+        try {
+            asked.push_back(one);
+        } catch (...) {
+            std::abort();
+        }
+    }
+
     static void* allocate(std::uint64_t size, std::uint64_t align) noexcept {
-        void* const block = fails ? nullptr : blocks.at(used++).data();
-        asked.push_back({.what = "allocate", .block = block, .size = size, .align = align});
+        void* const block = fails ? nullptr : std::span{blocks}[used++].data();
+        note({.what = "allocate", .block = block, .size = size, .align = align});
         return block;
     }
 
     // What is read here shows that the old block is released after it was copied.
     static void release(void* block, std::uint64_t size, std::uint64_t align) noexcept {
-        asked.push_back({.what = "release", .block = block, .size = size, .align = align});
+        note({.what = "release", .block = block, .size = size, .align = align});
         std::ranges::fill(std::span{static_cast<std::byte*>(block), size}, std::byte{0xEE});
     }
 

@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <expected>
 #include <format>
+#include <functional>
 #include <initializer_list>
 #include <optional>
 #include <ranges>
@@ -367,11 +368,14 @@ void Walker::begin_builtin_static_call(const ExprWork& work, const Call& call,
                 skip_call(work, call, of(TypeKind::error));
                 return;
             }
-        } else if ((generic = generic_signatures_.of(method))) {
-            const ListRef element =
-                context.result.types.list(std::array{generic->get().own.front()});
-            receiver = context.result.types.intern(
-                TypeData{.kind = shape->kind, .arguments = element, .length = {}, .symbol = {}});
+        } else {
+            generic = generic_signatures_.of(method);
+            if (generic) {
+                const ListRef element =
+                    context.result.types.list(std::array{generic->get().own.front()});
+                receiver = context.result.types.intern(TypeData{
+                    .kind = shape->kind, .arguments = element, .length = {}, .symbol = {}});
+            }
         }
     }
     const BuiltinSignature& signature = members_.builtin_signature(receiver, *built_in);

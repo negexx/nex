@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
@@ -406,6 +407,13 @@ TEST(NativeImage, ReadsAVecFromItsBlock) {
               "a Vec leads to no block of its size");
 }
 
+// The image names each provider where its address is to be written.
+void expect_provider(const Marshalled& call, std::uint32_t number) {
+    ASSERT_EQ(call.image.providers.size(), 1U);
+    EXPECT_EQ(call.image.providers[0].at, call.image.arguments.front());
+    EXPECT_EQ(call.image.providers[0].number, number);
+}
+
 TEST(NativeImage, AnAllocatorIsAProvider) {
     Builder b;
     const TypeId allocator = b.type(TypeKind::allocator);
@@ -413,9 +421,7 @@ TEST(NativeImage, AnAllocatorIsAProvider) {
     const std::array arguments{ir::eval::allocator(2)};
     const auto call = marshal(b.module(), function, arguments);
     ASSERT_TRUE(call.has_value()) << call.error();
-    ASSERT_EQ(call->image.providers.size(), 1U);
-    EXPECT_EQ(call->image.providers[0].at, call->image.arguments.front());
-    EXPECT_EQ(call->image.providers[0].number, 2U);
+    ASSERT_NO_FATAL_FAILURE(expect_provider(*call, 2U));
     Dump dump = dump_after(*call, [&](Bytes& bytes) {
         put_address(bytes, call->image.arguments.front(), kProviderAt[2]);
         put_address(bytes, call->image.result, kProviderAt[1]);

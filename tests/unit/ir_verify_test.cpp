@@ -4,6 +4,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <optional>
@@ -390,7 +391,7 @@ TEST(IrVerify, BuiltinCalls) {
 }
 
 // The operations of a Vec and Allocator.heap (ADR 0050, rows 20 and 22).
-struct Growing {
+struct GrowingTypes {
     Tiny t;
     TypeId file = t.b.type(TypeKind::file);
     TypeId usize = t.b.type(TypeKind::usize);
@@ -398,7 +399,9 @@ struct Growing {
     TypeId bytes = t.b.vec(t.u8_type);
     TypeId files = t.b.vec(file);
     TypeId error = t.b.enumeration("E", {{.name = "e", .payloads = {}}});
+};
 
+struct Growing : GrowingTypes {
     TypeId result(std::vector<TypeId> ok) {
         return t.b.enumeration(
             "R", {{.name = "ok", .payloads = std::move(ok)}, {.name = "err", .payloads = {error}}});
@@ -415,6 +418,7 @@ struct Growing {
     std::size_t problems(Builtin builtin, std::optional<TypeId> dst,
                          const std::vector<TypeId>& arguments) {
         std::vector<SlotId> slots;
+        slots.reserve(arguments.size());
         for (const TypeId argument : arguments) {
             slots.push_back(slot(argument));
         }

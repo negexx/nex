@@ -23,6 +23,7 @@
 // architecture macros that they cannot do without.
 #include <errhandlingapi.h>
 #include <libloaderapi.h>
+#include <minwindef.h>
 #include <processthreadsapi.h>
 #include <psapi.h>
 #include <winbase.h>

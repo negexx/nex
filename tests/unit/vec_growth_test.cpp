@@ -51,17 +51,17 @@ TEST(VecGrowth, ItDoublesOrTakesWhatIsNeeded) {
 
 // Elements of 2^61 bytes: at most three of them.
 TEST(VecGrowth, TheLimitCapsTheDoublingAndRefusesWhatIsPastIt) {
-    constexpr std::uint64_t huge = std::uint64_t{1} << 61U;
+    constexpr std::uint64_t kHuge = std::uint64_t{1} << 61U;
     expect_growth({.length = 2,
                    .capacity = 2,
                    .additional = 1,
-                   .stride = huge,
+                   .stride = kHuge,
                    .possible = true,
                    .grown = 3});
     expect_growth({.length = 3,
                    .capacity = 3,
                    .additional = 1,
-                   .stride = huge,
+                   .stride = kHuge,
                    .possible = false,
                    .grown = 3});
     expect_growth({.length = 1,
@@ -86,9 +86,9 @@ TEST(VecGrowth, ElementsOfSizeZeroCountToTheLargestUsize) {
                    .possible = false,
                    .grown = 1});
     // Twice the capacity does not fit, so it is the limit.
-    constexpr std::uint64_t half = std::uint64_t{1} << 63U;
-    expect_growth({.length = half,
-                   .capacity = half,
+    constexpr std::uint64_t kHalf = std::uint64_t{1} << 63U;
+    expect_growth({.length = kHalf,
+                   .capacity = kHalf,
                    .additional = 1,
                    .stride = 0,
                    .possible = true,

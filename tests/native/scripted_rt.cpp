@@ -120,7 +120,7 @@ public:
         }
         void* const block = make(blocks_, provider, size, align);
         if (block != nullptr) {
-            record_block("allocated", header_of(block));
+            record_block("allocated", *header_of(block));
         }
         return block;
     }
@@ -135,13 +135,14 @@ public:
         if (found == live_.end()) {
             fault("a release that does not match its block");
         }
-        const Header header = header_of(block);
+        const Header header = *header_of(block);
         if (header.provider != provider || header.size != size || header.align != align) {
             fault("a release that does not match its block");
         }
         record_block("released", header);
         live_.erase(found);
-        std::free(static_cast<Header*>(block) - 1);
+        // NOLINTNEXTLINE(cppcoreguidelines-no-malloc): the heap of a C runtime, which this imitates
+        std::free(header_of(block));
     }
 
     [[nodiscard]] bool live(std::uint64_t at, const void** block, std::uint64_t* size) const {
@@ -149,13 +150,20 @@ public:
             return false;
         }
         *block = live_[static_cast<std::size_t>(at)];
-        *size = header_of(live_[static_cast<std::size_t>(at)]).size;
+        *size = header_of(live_[static_cast<std::size_t>(at)])->size;
         return true;
     }
 
 private:
-    [[nodiscard]] static const Header& header_of(const void* block) noexcept {
-        return *(static_cast<const Header*>(block) - 1);
+    // A block follows its header in one allocation.
+    [[nodiscard]] static Header* header_of(void* block) noexcept {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): back to the header
+        return static_cast<Header*>(block) - 1;
+    }
+
+    [[nodiscard]] static void* block_of(Header* header) noexcept {
+        // NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): past the header
+        return header + 1;
     }
 
     // The blocks that are asked for later have higher numbers.
@@ -164,15 +172,17 @@ private:
         if (size > std::numeric_limits<std::uint32_t>::max()) {
             return nullptr;
         }
+        // NOLINTNEXTLINE(cppcoreguidelines-no-malloc): the heap of a C runtime, which this imitates
         void* const memory = std::malloc(sizeof(Header) + size);
         if (memory == nullptr) {
             return nullptr;
         }
         auto* const header = static_cast<Header*>(memory);
         *header = {.number = number, .provider = provider, .size = size, .align = align};
-        live_.push_back(header + 1);
+        void* const block = block_of(header);
+        live_.push_back(block);
         blocks_ = std::max(blocks_, number + 1);
-        return header + 1;
+        return block;
     }
 
     void record_block(std::string_view what, const Header& header) {
@@ -273,7 +283,7 @@ std::uint32_t nex_rt_vec_reserve(RtVec* vec, std::uint64_t additional, std::uint
     return nex::rt::reserve(*vec, additional, stride, align) ? 1 : 0;
 }
 
-void nex_rt_vec_release(RtVec* vec, std::uint64_t stride, std::uint64_t align) noexcept {
+void nex_rt_vec_release(const RtVec* vec, std::uint64_t stride, std::uint64_t align) noexcept {
     nex::rt::release(*vec, stride, align);
 }
 

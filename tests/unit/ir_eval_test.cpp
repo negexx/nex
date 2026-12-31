@@ -1761,17 +1761,17 @@ TEST(IrEval, AVecOfSizeZeroRecordsNoBlock) {
 
 using MakeType = std::function<TypeId(Body&)>;
 
-TypeId byte_type(Body& body) { return body.u8; }
+TypeId byte_type(const Body& body) { return body.u8; }
 
-TypeId file_type(Body& body) { return body.file; }
+TypeId file_type(const Body& body) { return body.file; }
 
-TypeId size_type(Body& body) { return body.usize; }
+TypeId size_type(const Body& body) { return body.usize; }
 
 TypeId allocator_type(Body& body) { return body.b.type(TypeKind::allocator); }
 
 TypeId view_type(Body& body) { return body.b.view(body.u8); }
 
-TypeId done_type(Body& body) { return body.done; }
+TypeId done_type(const Body& body) { return body.done; }
 
 TypeId cloned_type(Body& body) {
     return body.b.enumeration("Result<Vec<u8>, IoError>",
@@ -1813,6 +1813,7 @@ OnVec operate(const MakeType& element, Value vec, Builtin builtin, std::vector<P
 Value byte_vec(std::uint32_t resource, const std::vector<std::uint64_t>& of,
                std::uint64_t spare = 0, std::uint32_t provider = 0) {
     std::vector<Value> elements;
+    elements.reserve(of.size());
     for (const std::uint64_t byte : of) {
         elements.push_back(plus(byte));
     }
@@ -1836,16 +1837,16 @@ TEST(IrEval, AGrowthTakesTwiceTheCapacity) {
 // the largest usize.
 TEST(IrEval, AVecOfSizeZeroAsksForNothing) {
     const auto empty = [](Body& body) { return body.b.array(body.u8, 0); };
-    constexpr std::uint64_t most = 18446744073709551615U;
+    constexpr std::uint64_t kMost = 18446744073709551615U;
     const OnVec grown = operate(empty, eval::vec(0), Builtin::vec_reserve,
-                                {{.type = size_type, .value = plus(most)}}, done_type,
+                                {{.type = size_type, .value = plus(kMost)}}, done_type,
                                 {.failing_allocations = {0}});
     EXPECT_EQ(result_of(grown), done_result()) << summary(grown.outcome);
-    EXPECT_EQ(grown.vec->value, eval::vec(0, {}, most));
+    EXPECT_EQ(grown.vec->value, eval::vec(0, {}, kMost));
     EXPECT_EQ(lines(grown.outcome), Lines{"called m.f"});
 
     const OnVec past = operate(empty, eval::vec(0, {eval::parts({})}), Builtin::vec_reserve,
-                               {{.type = size_type, .value = plus(most)}}, done_type);
+                               {{.type = size_type, .value = plus(kMost)}}, done_type);
     EXPECT_EQ(result_of(past), failed_result()) << summary(past.outcome);
     EXPECT_EQ(past.vec->value, eval::vec(0, {eval::parts({})}));
 }
@@ -1867,6 +1868,12 @@ TEST(IrEval, AllocatorsAreTheOnesGiven) {
     EXPECT_EQ(lines(outcome), Lines{"called m.f"});
 }
 
+// The result of one operation and the events of its run.
+void expect_ran(const OnVec& ran, const Value& result, const Lines& events) {
+    EXPECT_EQ(result_of(ran), result) << summary(ran.outcome);
+    EXPECT_EQ(lines(ran.outcome), events);
+}
+
 // Exactly the length, through the allocator that is given, and nothing for an empty one.
 TEST(IrEval, ACloneHasTheLengthAndTheGivenAllocator) {
     const auto clone = [](Value of, const Script& script = {}) {
@@ -1875,20 +1882,16 @@ TEST(IrEval, ACloneHasTheLengthAndTheGivenAllocator) {
                        script);
     };
     const OnVec copied = clone(byte_vec(0, {7, 8}, 3));
-    EXPECT_EQ(result_of(copied), eval::chosen(kResultOk, {byte_vec(1, {7, 8}, 0, 2)}))
-        << summary(copied.outcome);
+    expect_ran(copied, eval::chosen(kResultOk, {byte_vec(1, {7, 8}, 0, 2)}),
+               {"called m.f", "allocated 1 provider 2 size 2 align 1"});
     EXPECT_EQ(copied.vec->value, byte_vec(0, {7, 8}, 3));
-    EXPECT_EQ(lines(copied.outcome),
-              (Lines{"called m.f", "allocated 1 provider 2 size 2 align 1"}));
 
     const OnVec nothing = clone(byte_vec(0, {}, 3), {.failing_allocations = {0}});
-    EXPECT_EQ(result_of(nothing), eval::chosen(kResultOk, {byte_vec(1, {}, 0, 2)}));
-    EXPECT_EQ(lines(nothing.outcome), Lines{"called m.f"});
+    expect_ran(nothing, eval::chosen(kResultOk, {byte_vec(1, {}, 0, 2)}), {"called m.f"});
 
     const OnVec failed = clone(byte_vec(0, {7}), {.failing_allocations = {0}});
-    EXPECT_EQ(result_of(failed), failed_result()) << summary(failed.outcome);
+    expect_ran(failed, failed_result(), {"called m.f"});
     EXPECT_EQ(failed.vec->value, byte_vec(0, {7}));
-    EXPECT_EQ(lines(failed.outcome), Lines{"called m.f"});
 }
 
 TEST(IrEval, AnInsertPutsTheValueAtTheIndex) {
@@ -1909,8 +1912,7 @@ TEST(IrEval, AnInsertPutsTheValueAtTheIndex) {
         EXPECT_EQ(ran.vec->value, eval::vec(0, at[index], 1)) << index;
     }
     const OnVec failed = insert(1, {.failing_allocations = {0}});
-    EXPECT_EQ(result_of(failed), failed_result()) << summary(failed.outcome);
-    EXPECT_EQ(lines(failed.outcome), (Lines{"called m.f", "cleaned 3 c"}));
+    expect_ran(failed, failed_result(), {"called m.f", "cleaned 3 c"});
     EXPECT_EQ(failed.vec->value, eval::vec(0, {file(1, "a"), file(2, "b")}));
     // Past the length it traps before it asks for memory.
     const OnVec past = insert(3);

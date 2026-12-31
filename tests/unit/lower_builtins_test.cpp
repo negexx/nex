@@ -322,6 +322,7 @@ TEST(LowerBuiltins, AVecIsCleanedAfterItsElementsFromTheLast) {
 [[nodiscard]] Value byte_vec(std::uint32_t resource, const std::vector<std::uint64_t>& of,
                              std::uint64_t spare = 0, std::uint32_t provider = 0) {
     std::vector<Value> elements;
+    elements.reserve(of.size());
     for (const std::uint64_t byte : of) {
         elements.push_back(number(byte));
     }

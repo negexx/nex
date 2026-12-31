@@ -1,10 +1,10 @@
 #include "ir/ir.hpp"
+#include "ir/layout.hpp"
 #include "llvm/function.hpp"
 #include "runtime/nex_rt.hpp"
 
 #include <llvm/IR/BasicBlock.h>
 #include <llvm/IR/Constant.h>
-#include <llvm/IR/Constants.h>
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/Module.h>
@@ -12,6 +12,7 @@
 #include <llvm/Support/Alignment.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <string>
 #include <vector>

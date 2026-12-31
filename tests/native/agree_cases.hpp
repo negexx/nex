@@ -1984,12 +1984,14 @@ inline constexpr std::string_view kChanges{
     };
     const auto extended = [](const std::vector<std::uint64_t>& held, std::uint64_t spare,
                              const std::vector<std::uint64_t>& more) -> Arguments {
-        return
-            [held, spare, more] { return std::vector{lent(byte_vec(held, spare)), viewed(more)}; };
+        return [held = held, spare, more = more] {
+            return std::vector{lent(byte_vec(held, spare)), viewed(more)};
+        };
     };
     const auto cloned = [](const std::vector<std::uint64_t>& held) -> Arguments {
-        return
-            [held] { return std::vector{lent(byte_vec(held, 3)), lent(ir::eval::allocator(2))}; };
+        return [held = held] {
+            return std::vector{lent(byte_vec(held, 3)), lent(ir::eval::allocator(2))};
+        };
     };
     const auto pair = [](std::uint64_t a, std::uint64_t b) {
         return parts({number(a), number(b)});
@@ -2015,7 +2017,6 @@ inline constexpr std::string_view kChanges{
         std::get<ir::eval::FakeVec>(second.data).provider = 2;
         return std::vector{lent(ir::eval::vec(0, {first, second}))};
     };
-    const std::string three{"vec [10, 20, 30] capacity 4 provider 0"};
     const std::string two{"vec [10, 20] capacity 2 provider 0"};
     const Events grown{"allocated 1 provider 0 size 4 align 1",
                        "released 0 provider 0 size 2 align 1"};

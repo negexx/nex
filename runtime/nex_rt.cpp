@@ -131,7 +131,7 @@ std::uint32_t nex_rt_vec_reserve(RtVec* vec, std::uint64_t additional, std::uint
     return nex::rt::reserve(*vec, additional, stride, align) ? 1 : 0;
 }
 
-void nex_rt_vec_release(RtVec* vec, std::uint64_t stride, std::uint64_t align) noexcept {
+void nex_rt_vec_release(const RtVec* vec, std::uint64_t stride, std::uint64_t align) noexcept {
     nex::rt::release(*vec, stride, align);
 }
 

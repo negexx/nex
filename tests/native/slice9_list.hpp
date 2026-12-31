@@ -1208,7 +1208,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
     };
     const auto held = [] { return std::vector{lent(cases::byte_vec({10, 20})), number(30)}; };
     const auto last = [](const std::vector<std::uint64_t>& of) -> Arguments {
-        return [of] { return std::vector{lent(cases::byte_vec(of))}; };
+        return [of = of] { return std::vector{lent(cases::byte_vec(of))}; };
     };
     const auto insert_at = [](std::uint64_t index) -> Arguments {
         return [index] {
