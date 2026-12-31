@@ -3,7 +3,10 @@
 // dropped twice or overwritten, and what it opened, closed and cleaned is compared with an order
 // written by hand from docs/reference.md, Cleanup order. The interpreter judges by the
 // value, so each path that must drop has one that owns a File.
+#include "analysis/flow/flow.hpp"
+#include "analysis/ownership/moves.hpp"
 #include "analysis_fixture.hpp"
+#include "frontend/diagnostic_list.hpp"
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"
 #include "ir/ir.hpp"
@@ -815,6 +818,225 @@ TEST(LowerCleanup, ADefaultMakesAValueThatIsCleaned) {
                               "}\n");
     EXPECT_EQ(run(made, {file(0, "p")}),
               (Events{"+m", "file", "fallback", "+d", "touch", "~m", "~d", "~p", "= case 0"}));
+}
+
+// ----- Field moves, with the test-only switch on (ADR 0055) -----
+
+// Lowered with fields that have a state of their own. The move check accepts each body that way, so
+// what the interpreter runs is a program of the language once the switch is gone.
+[[nodiscard]] Made lowered_with_fields(std::string_view program) {
+    Made made{.typed = analysis_fixture::type_check(
+                  {{.path = "main",
+                    .text = std::format("{}struct Three {{ a: File, b: File, c: File }}\n{}",
+                                        kHelpers, program)}},
+                  {.keep_constants = true}),
+              .lowered = {}};
+    const auto& [checked, analysis] = made.typed;
+    EXPECT_EQ(names_fixture::reported_of(checked, analysis.diagnostics),
+              std::vector<names_fixture::Reported>{});
+    const auto graphs = nex::analysis::flow::build_graphs(checked.map, checked.package,
+                                                          checked.resolution, analysis);
+    for (const nex::analysis::flow::Graph& graph : graphs.graphs) {
+        const auto found = nex::analysis::ownership::detail::check_moves(
+            graph, checked.resolution, nex::kDefaultMaxDiagnostics,
+            {.tracked = true, .with_drop_block = {}});
+        for (const auto& violation : found.kept) {
+            ADD_FAILURE() << violation.message;
+        }
+    }
+    auto lowered = nex::lower::lower(checked.map, checked.package, checked.resolution, analysis,
+                                     {.track_field_moves = true});
+    if (!lowered) {
+        ADD_FAILURE() << "a fault of the compiler: " << lowered.error();
+        return made;
+    }
+    made.lowered = std::move(*lowered);
+    EXPECT_EQ(reports(made), Events{});
+    return made;
+}
+
+constexpr std::string_view kThree{
+    "    var t = Three { a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }\n"};
+
+[[nodiscard]] Events opened_three(Events then) {
+    Events events{"+a", "+b", "+c"};
+    events.append_range(std::move(then));
+    return events;
+}
+
+// f(how: u8), which makes t of three files and then does the rest.
+[[nodiscard]] Made with_three(std::string_view rest) {
+    return lowered_with_fields(std::format("enum E {{ bad }}\n"
+                                           "fn eat(take t: Three) {{ }}\n"
+                                           "fn f(how: u8) throws(IoError) {{\n{}{}}}\n",
+                                           kThree, rest));
+}
+
+TEST(LowerCleanup, AMovedFieldIsSkippedAndTheRestAreCleanedInReverse) {
+    const Made one = with_three("    keep(t.b)\n");
+    EXPECT_EQ(run(one, {number(0)}), opened_three({"keep", "~b", "~c", "~a", "= case 0"}));
+    const Made two = with_three("    keep(t.a)\n    keep(t.c)\n");
+    EXPECT_EQ(run(two, {number(0)}), opened_three({"keep", "~a", "keep", "~c", "~b", "= case 0"}));
+    const Made all = with_three("    keep(t.a)\n    keep(t.c)\n    keep(t.b)\n");
+    EXPECT_EQ(run(all, {number(0)}),
+              opened_three({"keep", "~a", "keep", "~c", "keep", "~b", "= case 0"}));
+}
+
+TEST(LowerCleanup, AStoreFillsAFieldAgain) {
+    const Made refilled =
+        with_three("    let d = open(\"d\")?\n    keep(t.b)\n    t.b = d\n    touch(t.a)\n");
+    EXPECT_EQ(run(refilled, {number(0)}),
+              opened_three({"+d", "keep", "~b", "touch", "~c", "~d", "~a", "= case 0"}));
+    // What is held again is one value again, so it is dropped with one instruction and no flag.
+    const std::string text = printed(refilled, "main.f");
+    EXPECT_TRUE(text.contains("drop %2\n")) << text;
+    // A store to a field that is held drops the old value of it, also where the body moves it.
+    const Made held = with_three("    t.b = open(\"d\")?\n    keep(t.b)\n");
+    EXPECT_EQ(run(held, {number(0)}),
+              opened_three({"+d", "~b", "keep", "~d", "~c", "~a", "= case 0"}));
+}
+
+TEST(LowerCleanup, AStoreToTheWholeDropsWhatIsStillHeld) {
+    const Made made =
+        with_three("    keep(t.b)\n"
+                   "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n");
+    EXPECT_EQ(run(made, {number(0)}), opened_three({"keep", "~b", "+x", "+y", "+z", "~c", "~a",
+                                                    "~z", "~y", "~x", "= case 0"}));
+}
+
+TEST(LowerCleanup, AFieldMovedOnOneBranchHasAFlag) {
+    const Made made = with_three("    if how == 1 { keep(t.b) }\n"
+                                 "    if how == 2 { keep(t.c) }\n"
+                                 "    if how == 3 { t.b = open(\"d\")? }\n");
+    EXPECT_EQ(run(made, {number(0)}), opened_three({"~c", "~b", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}), opened_three({"keep", "~b", "~c", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2)}), opened_three({"keep", "~c", "~b", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(3)}), opened_three({"+d", "~b", "~c", "~d", "~a", "= case 0"}));
+}
+
+TEST(LowerCleanup, AStoreAfterAMoveOnOneBranchDropsOnlyWhatIsHeld) {
+    const Made field = with_three("    if how == 1 { keep(t.b) }\n    t.b = open(\"d\")?\n");
+    EXPECT_EQ(run(field, {number(0)}), opened_three({"+d", "~b", "~c", "~d", "~a", "= case 0"}));
+    EXPECT_EQ(run(field, {number(1)}),
+              opened_three({"keep", "~b", "+d", "~c", "~d", "~a", "= case 0"}));
+    const Made whole =
+        with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n"
+                   "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n");
+    const Events after{"~z", "~y", "~x", "= case 0"};
+    const auto expected = [](Events before) {
+        before.append_range(Events{"+x", "+y", "+z"});
+        return before;
+    };
+    const auto ended = [&after](Events events, const Events& old) {
+        events.append_range(old);
+        events.append_range(after);
+        return events;
+    };
+    EXPECT_EQ(run(whole, {number(0)}), opened_three(ended(expected({}), {"~c", "~b", "~a"})));
+    EXPECT_EQ(run(whole, {number(1)}), opened_three(ended(expected({"keep", "~b"}), {"~c", "~a"})));
+    EXPECT_EQ(run(whole, {number(2)}),
+              opened_three(ended(expected({"eat", "~c", "~b", "~a"}), {})));
+}
+
+// The whole is moved on one way and a field on another: the flag of the whole is tested first.
+TEST(LowerCleanup, TheWholeIsTestedBeforeItsFields) {
+    const Made made = with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n");
+    EXPECT_EQ(run(made, {number(0)}), opened_three({"~c", "~b", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}), opened_three({"keep", "~b", "~c", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2)}), opened_three({"eat", "~c", "~b", "~a", "= case 0"}));
+}
+
+TEST(LowerCleanup, EveryExitBetweenAMoveAndItsRefillDropsWhatIsHeld) {
+    const Made made = lowered_with_fields(std::format(
+        "enum E {{ bad }}\n"
+        "fn f(how: u8, pick: Option<u8>) throws(E) {{\n"
+        "    var t = Three {{ a: open(\"a\") catch {{ throw .bad }}, b: open(\"b\") catch "
+        "{{ throw .bad }}, c: open(\"c\") catch {{ throw .bad }} }}\n"
+        "    keep(t.b)\n"
+        "    if how == 1 {{ return }}\n"
+        "    if how == 2 {{ throw .bad }}\n"
+        "    let w = open(\"w\") catch {{ return }}\n"
+        "    let n = match pick {{ .some(x) => x, .none => {{ return }} }}\n"
+        "    assert(how != 3)\n"
+        "    t.b = open(\"d\") catch {{ throw .bad }}\n"
+        "}}\n"));
+    const auto some = [] { return reference_to(store(chosen(kOptionSome, {number(1)}))); };
+    const auto none = [] { return reference_to(store(chosen(kOptionNone))); };
+    const Events moved{"keep", "~b"};
+    const auto after = [&moved](const Events& then) {
+        Events events = opened_three(moved);
+        events.append_range(then);
+        return events;
+    };
+    EXPECT_EQ(run(made, {number(0), some()}),
+              after({"+w", "+d", "~w", "~c", "~d", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1), some()}), after({"~c", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2), some()}), after({"~c", "~a", "= case 1"}));
+    EXPECT_EQ(run(made, {number(0), some()}, failing_open(3)), after({"~c", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(0), none()}), after({"+w", "~w", "~c", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(0), some()}, failing_open(4)),
+              after({"+w", "~w", "~c", "~a", "= case 1"}));
+    // A trap cleans nothing.
+    const Events trapped = run(made, {number(3), some()});
+    ASSERT_EQ(trapped.size(), 7U) << ::testing::PrintToString(trapped);
+    EXPECT_EQ(trapped[5], "+w");
+    EXPECT_TRUE(trapped.back().starts_with("trap assertion")) << trapped.back();
+}
+
+TEST(LowerCleanup, AQuestionMarkAfterAMoveDropsWhatIsHeld) {
+    const Made made = with_three("    keep(t.b)\n    t.b = open(\"d\")?\n");
+    EXPECT_EQ(run(made, {number(0)}, failing_open(3)),
+              opened_three({"keep", "~b", "~c", "~a", "= case 1"}));
+}
+
+TEST(LowerCleanup, ALoopCarriesTheStateOfItsFields) {
+    const Made outer = with_three("    for _ in 0..how {\n"
+                                  "        keep(t.b)\n"
+                                  "        t.b = open(\"d\")?\n"
+                                  "    }\n");
+    EXPECT_EQ(run(outer, {number(2)}),
+              opened_three({"keep", "~b", "+d", "keep", "~d", "+d", "~c", "~d", "~a", "= case 0"}));
+    const Made inner =
+        lowered_with_fields("fn f(n: u8) throws(IoError) {\n"
+                            "    for i in 0..n {\n"
+                            "        let t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                            "        if i == 1 { keep(t.x) }\n"
+                            "    }\n"
+                            "}\n");
+    EXPECT_EQ(run(inner, {number(3)}), (Events{"+x", "+y", "~y", "~x", "+x", "+y", "keep", "~x",
+                                               "~y", "+x", "+y", "~y", "~x", "= case 0"}));
+}
+
+TEST(LowerCleanup, ATakeParameterAndSelfAreCleanedFieldByField) {
+    const Made made = lowered_with_fields(
+        "struct S { x: File, y: File\n"
+        "    take fn first(take other: File) -> File => self.x\n"
+        "}\n"
+        "fn split(take t: Three) -> File => t.b\n"
+        "fn f() throws(IoError) {\n"
+        "    let t = Three { a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }\n"
+        "    let got = split(t)\n"
+        "    let s = S { x: open(\"x\")?, y: open(\"y\")? }\n"
+        "    let x = s.first(open(\"o\")?)\n"
+        "}\n");
+    EXPECT_EQ(run(made), (Events{"+a", "+b", "+c", "split", "~c", "~a", "+x", "+y", "+o", "first",
+                                 "~o", "~y", "~x", "~b", "= case 0"}));
+}
+
+// The field that is moved owns nothing, but it is empty all the same: the rest is dropped by
+// fields.
+TEST(LowerCleanup, AMovedFieldWithNothingToCleanIsNotDroppedWithItsValue) {
+    const Made made = lowered_with_fields("struct P { n: u8 }\n"
+                                          "struct S { p: P, file: File }\n"
+                                          "fn eat(take p: P) { }\n"
+                                          "fn f(how: u8) throws(IoError) {\n"
+                                          "    var s = S { p: P { n: 1 }, file: open(\"a\")? }\n"
+                                          "    if how == 1 { eat(s.p) }\n"
+                                          "    if how == 2 { s.p = P { n: 2 } }\n"
+                                          "}\n");
+    EXPECT_EQ(run(made, {number(0)}), (Events{"+a", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}), (Events{"+a", "eat", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2)}), (Events{"+a", "~a", "= case 0"}));
 }
 
 // ----- What is not lowered -----

@@ -22,6 +22,9 @@ struct Options {
     // Lowers what nex build makes code of: the test blocks are left out, and main is found and
     // checked, as are the exports for C.
     bool for_build{};
+    // Gives a field that is moved a state of its own (ADR 0055). Only tests set it, until the
+    // checker allows such a move.
+    bool track_field_moves{};
 };
 
 // NOLINTNEXTLINE(bugprone-exception-escape): an ir::Module holds a std::map

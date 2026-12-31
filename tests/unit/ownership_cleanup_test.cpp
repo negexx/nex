@@ -178,7 +178,8 @@ private:
         if (held == Held::held) {
             EXPECT_TRUE(label) << named(item) << " is dropped and holds nothing";
         } else if (held == Held::maybe) {
-            EXPECT_TRUE(std::ranges::contains(plan_.get().flagged(), item))
+            EXPECT_TRUE(
+                std::ranges::contains(plan_.get().flagged(), ownership::Flagged{.item = item}))
                 << named(item) << " has no flag";
         } else {
             EXPECT_FALSE(label) << named(item) << " is said to be empty and holds a value";
@@ -315,12 +316,13 @@ private:
 // The graph of f, or of another name, and its plan.
 class Planned {
 public:
-    explicit Planned(std::string_view program, std::string_view name = "f")
+    explicit Planned(std::string_view program, std::string_view name = "f",
+                     bool track_fields = false)
         : from_{lowered(program)}, graph_{flow_fixture::graph_of(from_, name)},
           types_{from_.typed.checked.resolution, from_.typed.analysis} {
         if (graph_ != nullptr) {
-            plan_ =
-                ownership::plan_cleanup(*graph_, types_, {.tracked = false, .with_drop_block = {}});
+            plan_ = ownership::plan_cleanup(*graph_, types_,
+                                            {.tracked = track_fields, .with_drop_block = {}});
         }
     }
 
@@ -336,9 +338,38 @@ public:
     }
 
     [[nodiscard]] Events flagged() const {
-        return plan_.flagged() |
-               std::views::transform([this](const flow::Item& item) { return name_of(item); }) |
+        return plan_.flagged() | std::views::transform([this](const ownership::Flagged& of) {
+                   return of.field ? std::format("{}.{}", name_of(of.item), field_name(*of.field))
+                                   : name_of(of.item);
+               }) |
                std::ranges::to<Events>();
+    }
+
+    // Each scope end that drops, as "end: ...", and each store that does, as "store: ...", in
+    // block order. A ? marks what a flag is tested for: after the value, that of the whole.
+    [[nodiscard]] Events drops() const {
+        Events found;
+        for (std::uint32_t block = 0; block < graph_->blocks.size(); ++block) {
+            const std::vector<flow::Instruction>& all = graph_->blocks[block].instructions;
+            for (std::uint32_t at = 0; at < all.size(); ++at) {
+                const Point point{.block = block, .at = at};
+                const auto* store = std::get_if<flow::Store>(&all[at].data);
+                if (const auto ended = plan_.before(point); !ended.empty()) {
+                    found.push_back(std::format("end:{}", listed(ended)));
+                }
+                if (store == nullptr) {
+                    continue;
+                }
+                if (const auto fields = plan_.replaced_fields(point)) {
+                    found.push_back(std::format("store:{}", listed(*fields)));
+                } else if (const Held held = plan_.old_value(point); held != Held::empty) {
+                    const auto local = std::get<flow::LocalId>(store->place.root);
+                    found.push_back(std::format("store: {}{}", graph_->locals[local.index].name,
+                                                held == Held::maybe ? "?" : ""));
+                }
+            }
+        }
+        return found;
     }
 
     [[nodiscard]] const flow::Graph* graph() const noexcept { return graph_; }
@@ -346,6 +377,23 @@ public:
     [[nodiscard]] const ownership::CleanupPlan& plan() const noexcept { return plan_; }
 
 private:
+    [[nodiscard]] std::string field_name(nex::names::SymbolId field) const {
+        return std::string{nex::names::symbol(from_.typed.checked.resolution, field).name};
+    }
+
+    [[nodiscard]] std::string listed(std::span<const ownership::PlannedDrop> drops) const {
+        std::string text;
+        for (const ownership::PlannedDrop& planned : drops) {
+            text +=
+                std::format(" {}{}", name_of(planned.item), planned.held == Held::maybe ? "?" : "");
+            if (planned.field) {
+                text += std::format(".{}{}", field_name(planned.field->symbol),
+                                    planned.field->held == Held::maybe ? "?" : "");
+            }
+        }
+        return text;
+    }
+
     [[nodiscard]] std::string name_of(const flow::Item& item) const {
         const auto* local = std::get_if<flow::LocalId>(&item);
         return local != nullptr ? std::string{graph_->locals[local->index].name}
@@ -896,7 +944,8 @@ TEST(OwnershipCleanup, ARunThatIsEnteredHalfwayIsDroppedInOrderOnBothWays) {
     EXPECT_EQ(std::ranges::to<std::vector>(plan.before({.block = end_first.index, .at = 0})),
               (std::vector<ownership::PlannedDrop>{{.item = j, .held = Held::maybe},
                                                    {.item = first, .held = Held::held}}));
-    EXPECT_EQ(std::ranges::to<std::vector>(plan.flagged()), (std::vector<flow::Item>{j}));
+    EXPECT_EQ(std::ranges::to<std::vector>(plan.flagged()),
+              (std::vector<ownership::Flagged>{{.item = j}}));
 }
 
 // No program jumps back to the entry, but a graph that does still enters it with nothing held.
@@ -925,6 +974,65 @@ TEST(OwnershipCleanup, TheEntryOfALoopIsEnteredEmpty) {
         ownership::plan_cleanup(draft.graph(), types, {.tracked = false, .with_drop_block = {}});
     EXPECT_EQ(std::ranges::to<std::vector>(plan.before({.block = done.index, .at = 0})),
               (std::vector<ownership::PlannedDrop>{{.item = made, .held = Held::maybe}}));
+}
+
+// ----- Field moves, with the test-only switch on (ADR 0055) -----
+
+// f makes t of three files and then does the rest.
+[[nodiscard]] Planned three(std::string_view rest, bool track_fields = true) {
+    return Planned{std::format("struct Three {{ a: File, b: File, c: File }}\n"
+                               "fn eat(take t: Three) {{ }}\n"
+                               "fn f(how: bool, take a: File, take b: File, take c: File) {{\n"
+                               "    var t = Three {{ a: a, b: b, c: c }}\n{}}}\n",
+                               rest),
+                   "f", track_fields};
+}
+
+TEST(OwnershipCleanup, AValueWithAMovedFieldIsDroppedByItsFieldsInReverse) {
+    const Planned moved = three("    keep(t.b)\n");
+    EXPECT_EQ(moved.drops(), Events{"end: t.c t.a"});
+    EXPECT_EQ(moved.flagged(), Events{});
+    const Planned on_one_way = three("    if how { keep(t.b) }\n");
+    EXPECT_EQ(on_one_way.drops(), Events{"end: t.c t.b? t.a"});
+    EXPECT_EQ(on_one_way.flagged(), Events{"t.b"});
+    const Planned all = three("    keep(t.a)\n    keep(t.b)\n    keep(t.c)\n");
+    EXPECT_EQ(all.drops(), Events{});
+}
+
+TEST(OwnershipCleanup, TheWholeHasAFlagBesideThoseOfItsFields) {
+    const Planned planned = three("    if how { keep(t.b) } else { eat(t) }\n");
+    EXPECT_EQ(planned.drops(), Events{"end: t?.c t?.b? t?.a"});
+    EXPECT_EQ(planned.flagged(), (Events{"t", "t.b"}));
+}
+
+TEST(OwnershipCleanup, AStoreDropsOnlyWhatIsStillHeld) {
+    // The field is empty, and after the store the value is one again.
+    const Planned empty = three("    keep(t.b)\n    t.b = one()\n");
+    EXPECT_EQ(empty.drops(), (Events{"store:", "end: t"}));
+    EXPECT_EQ(empty.flagged(), Events{});
+    const Planned maybe = three("    if how { keep(t.b) }\n    t.b = one()\n");
+    EXPECT_EQ(maybe.drops(), (Events{"store: t.b?", "end: t"}));
+    EXPECT_EQ(maybe.flagged(), Events{"t.b"});
+    // A held field is a part like any other.
+    const Planned held = three("    t.b = one()\n    keep(t.b)\n");
+    EXPECT_EQ(held.drops(), Events{"end: t.c t.a"});
+    const Planned whole =
+        three("    keep(t.b)\n    t = Three { a: one(), b: two(), c: three() }\n");
+    EXPECT_EQ(whole.drops(), (Events{"store: t.c t.a", "end: t"}));
+}
+
+// An instance of a generic struct has no IR, so each field that is left is listed.
+TEST(OwnershipCleanup, AFieldOfAGenericStructIsSkippedWhereItIsMoved) {
+    const Planned planned{"struct Shelf<T> { item: T, other: File }\n"
+                          "fn f(take s: Shelf<File>) { keep(s.other) }\n",
+                          "f", true};
+    EXPECT_EQ(planned.drops(), Events{"end: s.item"});
+}
+
+TEST(OwnershipCleanup, WithoutTheSwitchNoFieldHasAState) {
+    const Planned planned = three("    t.b = one()\n", false);
+    EXPECT_EQ(planned.drops(), Events{"end: t"});
+    EXPECT_EQ(planned.flagged(), Events{});
 }
 
 // ----- Every accepted program -----

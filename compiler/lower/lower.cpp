@@ -113,10 +113,10 @@ Diagnostic not_lowered(const Unlowered& found) {
 
 Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const names::Resolution& resolution, const analysis::Analysis& analysis,
-                 bool for_build)
+                 const Options& options)
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
       queries_{map, package, resolution}, cleanup_types_{resolution, analysis},
-      for_build_{for_build} {
+      for_build_{options.for_build}, track_field_moves_{options.track_field_moves} {
     for (std::uint32_t index = 0; index < resolution.symbols.size(); ++index) {
         const names::Symbol& symbol = resolution.symbols[index];
         if (symbol.parent && symbol.module &&
@@ -525,7 +525,7 @@ std::expected<Lowered, std::string> lower(const SourceMap& map, const names::Pac
                                           const names::Resolution& resolution,
                                           const analysis::Analysis& analysis,
                                           const Options& options) {
-    detail::Lowerer lowerer{map, package, resolution, analysis, options.for_build};
+    detail::Lowerer lowerer{map, package, resolution, analysis, options};
     lowerer.declare_functions();
     if (options.for_build) {
         lowerer.find_exports();

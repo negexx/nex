@@ -25,6 +25,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -72,7 +73,7 @@ class Lowerer {
 public:
     Lowerer(const SourceMap& map, const names::Package& package,
             const names::Resolution& resolution, const analysis::Analysis& analysis,
-            bool for_build);
+            const Options& options);
 
     // Every function in module and then source order, before any body, so that a call finds its
     // callee.
@@ -268,12 +269,20 @@ private:
     void plan_drops(const flow::Graph& graph);
     // The drops before the scope end at the point.
     void emit_drops(Point point);
-    // Drops the value in the place, after a test of its flag where it is held on some paths only.
-    void drop(const analysis::ownership::PlannedDrop& planned, ir::Place place);
+    // Each drop of the plan, in its order.
+    void drop_all(std::span<const analysis::ownership::PlannedDrop> drops);
+    // The drops of one value, whose place is given: of it as one, or of its fields. It is tested
+    // first by its flag where it is held on some paths only, and then each such field.
+    void drop(std::span<const analysis::ownership::PlannedDrop> drops, const ir::Place& whole);
+    // Where the value is held on some paths only, goes on in a block that its flag leads to. The
+    // block that join() then continues in is returned.
+    [[nodiscard]] std::optional<ir::BlockId> guard(analysis::ownership::Held held,
+                                                   const analysis::ownership::Flagged& of);
+    void join(std::optional<ir::BlockId> after);
     // Drops what the place holds and then moves the new value there.
     void store(const flow::Store& store, Point point);
-    // Nothing where the item has no flag.
-    void set_flag(flow::Item item, bool held);
+    // Nothing where the value or field has no flag.
+    void set_flag(const analysis::ownership::Flagged& of, bool held);
     // What the instruction at the point does to the values that have a flag, after its IR.
     void update_flags(Point point);
 
@@ -384,6 +393,7 @@ private:
     names::Queries queries_;
     analysis::ownership::CleanupTypes cleanup_types_;
     bool for_build_;
+    bool track_field_moves_;
 
     ir::Module module_;
     std::map<std::pair<names::ModuleId, flow::GraphSite>, Declared> declared_;
@@ -432,9 +442,10 @@ private:
     std::vector<std::optional<Span>> lengths_;      // by TempId: the span of a len
     std::optional<flow::TempId> returned_;          // the last one that was built in the result
     analysis::ownership::CleanupPlan plan_;
-    std::map<flow::Item, ir::SlotId> flags_;
-    // By block and place in it: the items that are held after the instruction, or no longer.
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::pair<flow::Item, bool>>>
+    std::map<analysis::ownership::Flagged, ir::SlotId> flags_;
+    // By block and place in it: what is held after the instruction, or no longer.
+    std::map<std::pair<std::uint32_t, std::uint32_t>,
+             std::vector<std::pair<analysis::ownership::Flagged, bool>>>
         flag_changes_;
 };
 

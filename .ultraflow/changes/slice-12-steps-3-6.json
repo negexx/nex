@@ -141,11 +141,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "51708123-aee3-44f8-accb-ab3045a4bbd6",
+      "evidence": "Check 137/137; corpus and format-check clean; reviewer: pass, minors carried to 4.3."
     },
     {
       "id": "t4-3",
@@ -909,6 +913,23 @@
       "action": "done",
       "key": "t4-1",
       "note": "Check passed (one timing test failed once under load, 2.0 ratio alone); corpus and format-check clean; reviewer: pass, three minors carried to 4.3 and 6.2."
+    },
+    {
+      "at": "2026-12-31T20:10:17.324Z",
+      "action": "start",
+      "key": "t4-2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T20:24:01.840Z",
+      "key": "t4-2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T20:26:29.837Z",
+      "action": "done",
+      "key": "t4-2",
+      "note": "Check 137/137; corpus and format-check clean; reviewer: pass, minors carried to 4.3."
     }
   ],
   "challengeRequired": true,
