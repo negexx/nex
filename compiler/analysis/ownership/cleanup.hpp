@@ -6,6 +6,7 @@
 
 #include "analysis/analysis.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 
@@ -70,7 +71,8 @@ public:
     [[nodiscard]] std::span<const flow::Item> flagged() const noexcept { return flagged_; }
 
 private:
-    friend CleanupPlan plan_cleanup(const flow::Graph& graph, CleanupTypes& types);
+    friend CleanupPlan plan_cleanup(const flow::Graph& graph, CleanupTypes& types,
+                                    detail::FieldMoves fields);
 
     // The drops before the scope end at a point, by their place in drops_.
     struct Ending {
@@ -88,6 +90,7 @@ private:
 // A drop order that differs from the order of the scope ends is found within the statement that
 // they end: linear in the graph up to a logarithm, and one bit for each value and each block that
 // it may be held in.
-[[nodiscard]] CleanupPlan plan_cleanup(const flow::Graph& graph, CleanupTypes& types);
+[[nodiscard]] CleanupPlan plan_cleanup(const flow::Graph& graph, CleanupTypes& types,
+                                       detail::FieldMoves fields);
 
 }  // namespace nex::analysis::ownership

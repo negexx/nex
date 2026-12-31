@@ -6,8 +6,14 @@
 // views of another origin than the signature gives (NX0205) (reference, Every return must match the
 // origin). Each expected place and text is written from them by hand.
 #include "analysis/analysis.hpp"
+#include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/loans.hpp"
 #include "analysis/ownership/ownership.hpp"
+#include "analysis/ownership/roots.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "analysis_fixture.hpp"
+#include "flow_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
@@ -3513,6 +3519,61 @@ TEST(OwnershipLoans, AViewThatACallGivesStartsAtTheCall) {
                 .message = "`v` is given a view of a temporary, which ends with its statement"},
                {.at = "pass(b)", .message = "the temporary is made here"},
                {.at = "whole(pass(b))", .message = "the view starts here"}}));
+}
+
+// ----- Field moves, with the test-only switch on (ADR 0055, row 17) -----
+
+// The code and the text of each conflict of f when fields have a state of their own.
+[[nodiscard]] std::vector<std::string> conflicts_with_fields(std::string_view program) {
+    const std::string text = std::format("{}{}", kHelpers, program);
+    const flow_fixture::Lowered made = flow_fixture::lowered({{.path = "main", .text = text}});
+    const nex::analysis::flow::Graph* graph = flow_fixture::graph_of(made, "f");
+    if (graph == nullptr) {
+        ADD_FAILURE() << "no graph of f\n" << program;
+        return {};
+    }
+    const ownership::detail::GraphFacts facts = ownership::detail::facts_of(*graph);
+    ownership::detail::Loans loans{*graph,
+                                   made.typed.analysis,
+                                   made.typed.checked.resolution,
+                                   facts,
+                                   ownership::detail::Classify::no,
+                                   {.tracked = true, .with_drop_block = {}}};
+    std::vector<std::string> found;
+    for (const ownership::detail::Violation& violation : loans.conflicts()) {
+        found.push_back(
+            std::format("{} {}", violation.code.text(),
+                        text.substr(violation.at.begin, violation.at.end - violation.at.begin)));
+    }
+    return found;
+}
+
+using Conflicts = std::vector<std::string>;
+
+TEST(OwnershipLoans, AFieldMoveMovesTheWholeOwnerUnderALiveView) {
+    // The view is of the other field.
+    EXPECT_EQ(conflicts_with_fields("fn f(take pair: Pair) {\n"
+                                    "    let v: View<u8> = pair.second\n"
+                                    "    let out = consume_len(pair.first)\n"
+                                    "    view_n(v, 1)\n"
+                                    "}\n"),
+              Conflicts{"NX0201 pair.first"});
+}
+
+TEST(OwnershipLoans, AFieldMoveWhileTheOwnerIsLentToAnArgument) {
+    EXPECT_EQ(
+        conflicts_with_fields("fn f(take pair: Pair) { give(edit pair.second, pair.first) }\n"),
+        Conflicts{"NX0204 pair.first"});
+    EXPECT_EQ(conflicts_with_fields("fn f(take pair: Pair) {\n"
+                                    "    resize(edit pair.second, consume_len(pair.first))\n"
+                                    "}\n"),
+              Conflicts{"NX0203 consume_len(pair.first)"});
+}
+
+TEST(OwnershipLoans, TwoFieldMovesDoNotConflict) {
+    EXPECT_EQ(conflicts_with_fields("fn f(take pair: Pair) { both(pair.first, pair.second) }\n"
+                                    "fn both(take a: Vec<u8>, take b: Vec<u8>) {}\n"),
+              Conflicts{});
 }
 
 }  // namespace

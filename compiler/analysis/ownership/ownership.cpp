@@ -10,6 +10,7 @@
 #include "analysis/ownership/loans.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/mutability.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "frontend/diagnostic_list.hpp"
@@ -79,13 +80,15 @@ constexpr std::size_t kMovesPastLimit = 256;
     const detail::GraphFacts facts = detail::facts_of(graph);
     std::vector<detail::Violation> mutations = detail::check_mutability(graph, analysis, facts);
     // All of them, so that one which is dropped below is not counted as left out.
-    detail::Loans checker{graph, analysis, resolution, facts, classify};
+    const detail::FieldMoves fields = detail::field_moves_of(analysis);
+    detail::Loans checker{graph, analysis, resolution, facts, classify, fields};
     std::vector<detail::Violation> loans = checker.conflicts();
     if (mutations.empty() && loans.empty()) {
-        return detail::check_moves(graph, facts, resolution, limit, views);
+        return detail::check_moves(graph, facts, resolution, limit, fields, views);
     }
-    detail::Findings found = detail::check_moves(
-        graph, facts, resolution, moves_to_find(limit, mutations.size() + loans.size()), views);
+    detail::Findings found =
+        detail::check_moves(graph, facts, resolution,
+                            moves_to_find(limit, mutations.size() + loans.size()), fields, views);
 
     // From the first in rank to the last. What is refused for itself is known past the limit too,
     // so none of it is counted beside another report of its access. The loans have one report for

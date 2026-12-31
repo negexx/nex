@@ -814,8 +814,8 @@ TEST(OwnershipMoves, TheLimitHoldsForTheErrorsOfOneValueToo) {
 // The messages of the graph, each with that of its related location.
 [[nodiscard]] std::vector<std::string> messages_of(const flow::Graph& graph) {
     const nex::names::Resolution resolution{};
-    const ownership::detail::Findings findings =
-        ownership::detail::check_moves(graph, resolution, nex::kDefaultMaxDiagnostics);
+    const ownership::detail::Findings findings = ownership::detail::check_moves(
+        graph, resolution, nex::kDefaultMaxDiagnostics, {.tracked = false, .with_drop_block = {}});
     EXPECT_EQ(findings.left_out, 0U);
     std::vector<std::string> messages;
     for (const ownership::detail::Violation& violation : findings.kept) {
@@ -962,6 +962,203 @@ TEST(OwnershipMoves, AReturnAndAThrowSayWhereTheyMoved) {
                   Messages{std::format("`x` is used after it was moved; moved here, by `{}`",
                                        wrap == flow::Wrap::err ? "throw" : "return")});
     }
+}
+
+// ----- Field moves, with the test-only switch on (ADR 0055) -----
+
+// What the move checker says of each graph of the program when fields have a state of their own.
+[[nodiscard]] Founds found_with_fields(std::string_view program) {
+    const flow_fixture::Lowered made =
+        flow_fixture::lowered({{.path = "main", .text = std::format("{}{}", kHelpers, program)}});
+    Founds founds;
+    for (const flow::Graph& graph : made.graphs.graphs) {
+        const ownership::detail::Findings findings = ownership::detail::check_moves(
+            graph, made.typed.checked.resolution, nex::kDefaultMaxDiagnostics,
+            {.tracked = true, .with_drop_block = {}});
+        for (const ownership::detail::Violation& violation : findings.kept) {
+            EXPECT_EQ(violation.code.text(), "NX0203") << violation.message;
+            EXPECT_EQ(violation.related.size(), 1U);
+            founds.push_back(
+                {.line = line_of(made.typed, violation.at),
+                 .message = violation.message,
+                 .moved_line = violation.related.empty()
+                                   ? 0
+                                   : line_of(made.typed, violation.related.front().span),
+                 .moved = violation.related.empty() ? std::string{}
+                                                    : violation.related.front().message});
+        }
+    }
+    return founds;
+}
+
+constexpr std::string_view kByConsume{"moved here: the parameter of `consume` is `take`"};
+
+// The field moves on line 2 by consume, and line 3 is refused.
+[[nodiscard]] Founds moved_then_used(std::string_view name) {
+    return {{.line = 3,
+             .message = std::format("`{}` is used after it was moved", name),
+             .moved_line = 2,
+             .moved = std::string{kByConsume}}};
+}
+
+TEST(OwnershipMoves, AMovedFieldCannotBeUsed) {
+    for (const std::string_view use :
+         {"peek(pair.first)", "consume(pair.first)", "let n = pair.first.len", "pair.first.clear()",
+          "let b = pair.first[0]"}) {
+        EXPECT_EQ(found_with_fields(std::format(
+                      "fn f(take pair: Pair) {{\n    consume(pair.first)\n    {}\n}}\n", use)),
+                  moved_then_used("pair.first"))
+            << use;
+    }
+}
+
+TEST(OwnershipMoves, AWholeUseNamesTheMovedField) {
+    for (const std::string_view use :
+         {"let other = pair", "let n = first_of(pair)", "look(pair)"}) {
+        EXPECT_EQ(found_with_fields(std::format("fn f(take pair: Pair) {{\n"
+                                                "    consume(pair.first)\n"
+                                                "    {}\n"
+                                                "}}\n"
+                                                "fn look(pair: Pair) {{}}\n",
+                                                use)),
+                  moved_then_used("pair.first"))
+            << use;
+    }
+}
+
+TEST(OwnershipMoves, AnotherFieldStaysUsableAndMayBeMoved) {
+    EXPECT_EQ(found_with_fields("fn f(take pair: Pair) {\n"
+                                "    consume(pair.first)\n"
+                                "    peek(pair.second)\n"
+                                "    consume(pair.second)\n"
+                                "}\n"),
+              Founds{});
+}
+
+TEST(OwnershipMoves, AStoreFillsAFieldOrTheWholeAgain) {
+    for (const std::string_view refill :
+         {"pair.first = fresh()", "pair = Pair { first: fresh(), second: fresh() }"}) {
+        EXPECT_EQ(found_with_fields(std::format("fn f(take pair: Pair) {{\n"
+                                                "    var own = pair\n"
+                                                "    consume(own.first)\n"
+                                                "    consume(own.second)\n"
+                                                "    own{}\n"
+                                                "    peek(own.first)\n"
+                                                "}}\n",
+                                                refill.substr(4))),
+                  Founds{})
+            << refill;
+    }
+}
+
+TEST(OwnershipMoves, AStoreFillsOnlyItsOwnField) {
+    EXPECT_EQ(found_with_fields("fn f() {\n"
+                                "    var pair = Pair { first: fresh(), second: fresh() }\n"
+                                "    consume(pair.first)\n"
+                                "    consume(pair.second)\n"
+                                "    pair.first = fresh()\n"
+                                "    let other = pair\n"
+                                "}\n"),
+              (Founds{{.line = 6,
+                       .message = "`pair.second` is used after it was moved",
+                       .moved_line = 4,
+                       .moved = std::string{kByConsume}}}));
+}
+
+TEST(OwnershipMoves, AStoreToAPartOfAMovedFieldDoesNotFillIt) {
+    EXPECT_EQ(found_with_fields("struct Inner { n: usize, bytes: Vec<u8> }\n"
+                                "struct Outer { inner: Inner }\n"
+                                "fn f(take outer: Outer) { var own = outer\n"
+                                "    eat(own.inner)\n"
+                                "    own.inner.n = 1\n"
+                                "}\n"
+                                "fn eat(take inner: Inner) {}\n"),
+              (Founds{{.line = 5,
+                       .message = "`own.inner` is used after it was moved",
+                       .moved_line = 4,
+                       .moved = "moved here: the parameter of `eat` is `take`"}}));
+}
+
+TEST(OwnershipMoves, AFieldOfAMovedValueStaysMoved) {
+    EXPECT_EQ(found_with_fields("fn f() {\n"
+                                "    var pair = Pair { first: fresh(), second: fresh() }\n"
+                                "    let other = pair\n"
+                                "    pair.first = fresh()\n"
+                                "}\n"),
+              (Founds{{.line = 4,
+                       .message = "`pair` is used after it was moved",
+                       .moved_line = 3,
+                       .moved = "moved here, into `other`"}}));
+}
+
+TEST(OwnershipMoves, AFieldMovedOnABranchIsMovedAfterTheJoin) {
+    EXPECT_EQ(found_with_fields("fn f(take pair: Pair, c: bool) {\n"
+                                "    if c {\n"
+                                "        consume(pair.first)\n"
+                                "    }\n"
+                                "    peek(pair.first)\n"
+                                "}\n"),
+              (Founds{{.line = 5,
+                       .message = "`pair.first` is used after it was moved",
+                       .moved_line = 3,
+                       .moved = std::string{kByConsume}}}));
+    // A branch that leaves takes no part in the merge.
+    EXPECT_EQ(found_with_fields("fn f(take pair: Pair, c: bool) {\n"
+                                "    if c {\n"
+                                "        consume(pair.first)\n"
+                                "        return\n"
+                                "    }\n"
+                                "    peek(pair.first)\n"
+                                "}\n"),
+              Founds{});
+}
+
+TEST(OwnershipMoves, AFieldMovedInALoopMustBeFilledAgain) {
+    EXPECT_EQ(found_with_fields("fn f(take pair: Pair, n: usize) {\n"
+                                "    for _ in 0..n {\n"
+                                "        consume(pair.first)\n"
+                                "    }\n"
+                                "}\n"),
+              (Founds{{.line = 3,
+                       .message = "`pair.first` is moved again on a later pass of the loop",
+                       .moved_line = 3,
+                       .moved = std::format("{}, in an earlier pass of the loop", kByConsume)}}));
+    EXPECT_EQ(found_with_fields("fn f(take pair: Pair, n: usize) {\n"
+                                "    var own = pair\n"
+                                "    for _ in 0..n {\n"
+                                "        consume(own.first)\n"
+                                "        own.first = fresh()\n"
+                                "    }\n"
+                                "    peek(own.first)\n"
+                                "}\n"),
+              Founds{});
+}
+
+TEST(OwnershipMoves, ATakeMethodMovesAFieldOfSelf) {
+    for (const std::string_view moved : {"self.items", "items"}) {
+        EXPECT_EQ(found_with_fields(std::format("struct Bag {{\n"
+                                                "    items: Vec<u8>,\n"
+                                                "    take fn empty() {{ consume({})\n"
+                                                "        peek(self.items) }}\n"
+                                                "}}\n",
+                                                moved)),
+                  (Founds{{.line = 4,
+                           .message = "`self.items` is used after it was moved",
+                           .moved_line = 3,
+                           .moved = std::string{kByConsume}}}))
+            << moved;
+    }
+}
+
+TEST(OwnershipMoves, AFieldOfAGenericStructIsFollowed) {
+    EXPECT_EQ(found_with_fields("struct Shelf<T> { items: Vec<T> }\n"
+                                "fn f<T>(take shelf: Shelf<T>) { keep(shelf.items)\n"
+                                "    keep(shelf.items) }\n"
+                                "fn keep<T>(take value: T) { }\n"),
+              (Founds{{.line = 3,
+                       .message = "`shelf.items` is used after it was moved",
+                       .moved_line = 2,
+                       .moved = "moved here: the parameter of `keep` is `take`"}}));
 }
 
 }  // namespace

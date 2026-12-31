@@ -6,6 +6,7 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/events.hpp"
+#include "analysis/ownership/places.hpp"
 #include "frontend/syntax.hpp"
 #include "ir/ir.hpp"
 #include "lower/lowerer.hpp"
@@ -35,13 +36,15 @@ using analysis::ownership::PlannedDrop;
 
 // The events are those that the plan was made from, so a flag says what the plan reckons with.
 void Lowerer::plan_drops(const flow::Graph& graph) {
-    plan_ = analysis::ownership::plan_cleanup(graph, cleanup_types_);
+    const analysis::ownership::detail::FieldMoves fields =
+        analysis::ownership::detail::field_moves_of(analysis_);
+    plan_ = analysis::ownership::plan_cleanup(graph, cleanup_types_, fields);
     flags_.clear();
     flag_changes_.clear();
     if (plan_.flagged().empty()) {
         return;
     }
-    const analysis::ownership::detail::ValueEvents events{graph, flow::reachable(graph),
+    const analysis::ownership::detail::ValueEvents events{graph, flow::reachable(graph), fields,
                                                           std::nullopt};
     for (const flow::Item& item : plan_.flagged()) {
         flags_.emplace(item, new_slot(module_.types.of(ir::TypeKind::boolean)));

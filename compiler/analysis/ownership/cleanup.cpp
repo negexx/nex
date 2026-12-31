@@ -807,7 +807,7 @@ Held CleanupPlan::old_value(Point point) const noexcept {
     return found == stores_.end() || found->first != point ? Held::empty : found->second;
 }
 
-CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types) {
+CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types, detail::FieldMoves fields) {
     CleanupPlan plan;
     const Items items{graph, types};
     const auto slots = std::views::iota(std::size_t{0}, items.count());
@@ -818,7 +818,7 @@ CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types) {
     const std::vector<bool> reached = flow::reachable(graph);
     const Edges edges = detail::edges_of(graph, reached);
     const std::vector<Candidate> drops = DropOrder{graph, reached, edges, items}.candidates();
-    const detail::ValueEvents events{graph, reached, std::nullopt};
+    const detail::ValueEvents events{graph, reached, fields, std::nullopt};
     const Questions questions = questions_of(graph, items, events.all(), drops);
     const std::vector<Held> answers = answers_to(questions, items, edges, drops.size());
 

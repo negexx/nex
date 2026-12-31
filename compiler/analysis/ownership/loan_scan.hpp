@@ -54,7 +54,8 @@ struct Passed {
 
 class Scan {
 public:
-    Scan(const flow::Graph& graph, Roots& roots, const std::vector<bool>& reached);
+    Scan(const flow::Graph& graph, Roots& roots, const std::vector<bool>& reached,
+         FieldMoves fields);
 
     // The edits and the moves, by block, and in order in each.
     [[nodiscard]] std::span<const Access> accesses() const noexcept { return accesses_; }

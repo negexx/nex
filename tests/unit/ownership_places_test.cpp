@@ -335,7 +335,8 @@ TEST(OwnershipPlaces, ALoanOfALoanIsFollowedToItsPlace) {
         draft.end(entry, flow::ReturnTerminator{});
         const nex::names::Resolution resolution{};
         const ownership::detail::Findings findings =
-            ownership::detail::check_moves(draft.graph(), resolution, nex::kDefaultMaxDiagnostics);
+            ownership::detail::check_moves(draft.graph(), resolution, nex::kDefaultMaxDiagnostics,
+                                           {.tracked = false, .with_drop_block = {}});
         ASSERT_EQ(findings.kept.size(), 1U);
         EXPECT_EQ(findings.kept.front().code.text(), code);
         EXPECT_EQ(findings.kept.front().message, kBorrowed);
@@ -632,6 +633,62 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
                                               .at = "b",
                                               .code = "NX0105",
                                               .message = "3 further errors were not reported"}}));
+}
+
+// ----- Field moves, with the test-only switch on (ADR 0055) -----
+
+// The code and message of what is refused in f when fields have a state of their own. The struct
+// of the first parameter has a drop block where that is asked for.
+[[nodiscard]] std::vector<std::string> refused_with_fields(std::string_view program,
+                                                           bool drop_block = false) {
+    const flow_fixture::Lowered made =
+        flow_fixture::lowered({{.path = "main", .text = std::format("{}{}", kHelpers, program)}});
+    const flow::Graph* graph = flow_fixture::graph_of(made, "f");
+    if (graph == nullptr) {
+        ADD_FAILURE() << "no graph of f\n" << program;
+        return {};
+    }
+    std::vector<nex::analysis::TypeRef> blocks;
+    if (drop_block) {
+        blocks.push_back(graph->locals[graph->parameters.front().index].type);
+    }
+    const ownership::detail::Findings findings = ownership::detail::check_moves(
+        *graph, made.typed.checked.resolution, nex::kDefaultMaxDiagnostics,
+        {.tracked = true, .with_drop_block = blocks});
+    std::vector<std::string> refused;
+    for (const ownership::detail::Violation& violation : findings.kept) {
+        refused.push_back(std::format("{} {}", violation.code.text(), violation.message));
+    }
+    return refused;
+}
+
+TEST(OwnershipPlaces, AFieldOfAnOwnedValueMovesOutWithTheSwitch) {
+    for (const std::string_view program : {
+             "fn f(take pair: Pair) { keep(pair.first) }\n",
+             "fn f() {\n    let pair = make_pair()\n    keep(pair.first)\n}\n",
+             "fn f() {\n    var pair = make_pair()\n    keep(pair.first)\n}\n",
+         }) {
+        EXPECT_EQ(refused_with_fields(program), std::vector<std::string>{}) << program;
+    }
+}
+
+TEST(OwnershipPlaces, TheSwitchOpensNoOtherPart) {
+    const std::string field = std::format("NX0210 {}", kField);
+    for (const std::string_view program : {
+             "fn f(pair: Pair) { keep(pair.first) }\n",
+             "fn f(edit pair: Pair) { keep(pair.first) }\n",
+             "struct Outer { pair: Pair }\nfn f(take o: Outer) { keep(o.pair.first) }\n",
+             "fn f() { keep(make_pair().first) }\n",
+             "fn f(take pairs: Vec<Pair>) { keep(pairs[0].first) }\n",
+         }) {
+        EXPECT_EQ(refused_with_fields(program), std::vector<std::string>{field}) << program;
+    }
+}
+
+TEST(OwnershipPlaces, NoFieldMovesOutOfAStructWithADropBlock) {
+    EXPECT_EQ(refused_with_fields("fn f(take pair: Pair) { keep(pair.first) }\n", true),
+              std::vector<std::string>{
+                  "NX0210 a field cannot be moved out of a struct with a `drop` block"});
 }
 
 }  // namespace

@@ -113,11 +113,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "019eda4c-bc5e-4e0b-8877-85c772132069",
+      "evidence": "Check passed (one timing test failed once under load, 2.0 ratio alone); corpus and format-check clean; reviewer: pass, three minors carried to 4.3 and 6.2."
     },
     {
       "id": "t4-2",
@@ -882,6 +886,29 @@
       "action": "done",
       "key": "t3-2",
       "note": "Check passed; corpus, lexer recovery, native corpus and format-check passed after the review's two blockers were fixed."
+    },
+    {
+      "at": "2026-12-31T19:52:14.238Z",
+      "action": "start",
+      "key": "t4-1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T20:07:29.989Z",
+      "key": "t4-1",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T20:08:37.201Z",
+      "key": "t4-1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T20:10:16.499Z",
+      "action": "done",
+      "key": "t4-1",
+      "note": "Check passed (one timing test failed once under load, 2.0 ratio alone); corpus and format-check clean; reviewer: pass, three minors carried to 4.3 and 6.2."
     }
   ],
   "challengeRequired": true,

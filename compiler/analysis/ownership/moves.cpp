@@ -375,7 +375,14 @@ private:
     std::vector<std::optional<Point>> consumers_;  // by TempId: the first, a case test included
 };
 
-[[nodiscard]] std::string value_name(const Graph& graph, std::size_t item) {
+// The fields are those of the events, whose slots come after the temporaries.
+[[nodiscard]] std::string value_name(const Graph& graph, std::span<const MovedField> fields,
+                                     std::size_t item) {
+    const std::size_t first_field = graph.locals.size() + graph.temps.size();
+    if (item >= first_field) {
+        const MovedField& moved = fields[item - first_field];
+        return std::format("`{}.{}`", graph.locals[moved.local.index].name, moved.field);
+    }
     if (item < graph.locals.size() && !graph.locals[item].name.empty()) {
         return std::format("`{}`", graph.locals[item].name);
     }
@@ -385,7 +392,9 @@ private:
 // One violation for each move that reaches a use, in the source order of the moves, less those that
 // repeat the place of an earlier one.
 [[nodiscard]] std::vector<Violation> violations_of(const Graph& graph, const Edges& edges,
-                                                   const Reasons& reasons, const Misused& value) {
+                                                   const Reasons& reasons,
+                                                   std::span<const MovedField> fields,
+                                                   const Misused& value) {
     const Events events = value.events;
     const auto in_source = [&graph, &events](std::size_t at) {
         return source_order(graph, events[at].point);
@@ -412,7 +421,7 @@ private:
         }
         return cycles->joins(events[use].point, events[move].point);
     };
-    const std::string name = value_name(graph, value.item);
+    const std::string name = value_name(graph, fields, value.item);
     std::vector<Violation> violations;
     std::set<std::pair<std::uint32_t, std::uint32_t>> said;
     for (const std::size_t move : moves) {
@@ -480,14 +489,14 @@ private:
 }  // namespace
 
 Findings check_moves(const Graph& graph, const names::Resolution& resolution, std::size_t limit,
-                     std::optional<ViewTypes> views) {
-    return check_moves(graph, facts_of(graph), resolution, limit, views);
+                     FieldMoves fields, std::optional<ViewTypes> views) {
+    return check_moves(graph, facts_of(graph), resolution, limit, fields, views);
 }
 
 Findings check_moves(const Graph& graph, const GraphFacts& facts,
-                     const names::Resolution& resolution, std::size_t limit,
+                     const names::Resolution& resolution, std::size_t limit, FieldMoves fields,
                      std::optional<ViewTypes> views) {
-    const ValueEvents log{graph, facts.reached, views};
+    const ValueEvents log{graph, facts.reached, fields, views};
     const std::vector<std::size_t> items = items_to_check(log.all());
     const std::vector<Violation> rejected = log.rejected();
     if (items.empty() && rejected.empty()) {
@@ -521,7 +530,7 @@ Findings check_moves(const Graph& graph, const GraphFacts& facts,
             if (!reasons) {
                 reasons.emplace(graph, resolution);
             }
-            std::ranges::move(violations_of(graph, edges, *reasons, values.front()),
+            std::ranges::move(violations_of(graph, edges, *reasons, log.fields(), values.front()),
                               std::back_inserter(findings.kept));
         } else {
             leave_out(findings, *use);

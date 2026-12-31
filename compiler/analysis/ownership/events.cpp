@@ -13,6 +13,8 @@
 #include <cstdint>
 #include <iterator>
 #include <optional>
+#include <set>
+#include <string_view>
 #include <tuple>
 #include <utility>
 #include <variant>
@@ -23,14 +25,27 @@ namespace nex::analysis::ownership::detail {
 using flow::Instruction;
 using flow::LocalId;
 
+namespace {
+
+[[nodiscard]] constexpr bool is_field(const flow::Projection& step) noexcept {
+    return step.kind == flow::ProjectionKind::field ||
+           step.kind == flow::ProjectionKind::open_field;
+}
+
+}  // namespace
+
 bool is_payload_move(const flow::Read& read) noexcept {
     return read.access == flow::Access::move && !read.place.projections.empty() &&
            read.place.projections.back().kind == flow::ProjectionKind::payload;
 }
 
 ValueEvents::ValueEvents(const flow::Graph& graph, const std::vector<bool>& reached,
-                         std::optional<ViewTypes> views)
-    : graph_{graph}, rules_{graph}, last_(graph.locals.size() + graph.temps.size()) {
+                         FieldMoves fields, std::optional<ViewTypes> views)
+    : graph_{graph}, rules_{graph, fields} {
+    if (rules_.tracks_fields()) {
+        find_fields(reached);
+    }
+    last_.resize(field_slot(fields_.size()));
     for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
         if (reached[block]) {
             read(block);
@@ -78,6 +93,10 @@ void ValueEvents::read(std::uint32_t block) {
         flow::detail::mentions_of(graph_.get(), from.terminator);
     mark_all(mentions.read, point, &ValueEvent::uses);
     mark_all(mentions.locals, point, &ValueEvent::uses);
+    if (const auto* test = std::get_if<flow::CaseTest>(&from.terminator);
+        test != nullptr && !fields_.empty()) {
+        mark_fields(graph_.get().case_subjects[test->subject].place, point, &ValueEvent::uses);
+    }
 }
 
 void ValueEvents::read(const Instruction& instruction, Point point) {
@@ -108,6 +127,76 @@ void ValueEvents::read(const Instruction& instruction, Point point) {
     }
     if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
         mark_item(end->item, point, &ValueEvent::ends);
+    }
+    if (!fields_.empty()) {
+        note_fields(instruction, point);
+    }
+}
+
+void ValueEvents::find_fields(const std::vector<bool>& reached) {
+    std::set<std::pair<std::uint32_t, std::string_view>> found;
+    for (std::uint32_t block = 0; block < graph_.get().blocks.size(); ++block) {
+        if (!reached[block]) {
+            continue;
+        }
+        for (const Instruction& instruction : graph_.get().blocks[block].instructions) {
+            const auto* read = std::get_if<flow::Read>(&instruction.data);
+            if (read == nullptr) {
+                continue;
+            }
+            const std::optional<MovedField> moved = rules_.field_move(*read);
+            if (moved && found.emplace(moved->local.index, moved->field).second) {
+                fields_of_.resize(graph_.get().locals.size());
+                fields_of_[moved->local.index].push_back(fields_.size());
+                fields_.push_back(*moved);
+            }
+        }
+    }
+}
+
+void ValueEvents::mark_fields(LocalId local, Point point, bool ValueEvent::* what) {
+    for (const std::size_t field : fields_of_[local.index]) {
+        event_in(field_slot(field), point).*what = true;
+    }
+}
+
+void ValueEvents::mark_fields(const flow::Place& place, Point point, bool ValueEvent::* what) {
+    const auto* local = std::get_if<LocalId>(&place.root);
+    if (local == nullptr) {
+        return;
+    }
+    if (place.projections.empty() || !is_field(place.projections.front())) {
+        mark_fields(*local, point, what);
+        return;
+    }
+    for (const std::size_t field : fields_of_[local->index]) {
+        if (fields_[field].field == place.projections.front().name) {
+            event_in(field_slot(field), point).*what = true;
+        }
+    }
+}
+
+// A store to a field alone fills it again; one to a part of it needs it.
+void ValueEvents::note_fields(const Instruction& instruction, Point point) {
+    if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
+        mark_fields(read->place, point, &ValueEvent::uses);
+        if (rules_.field_move(*read)) {
+            mark_fields(read->place, point, &ValueEvent::moves);
+        }
+    } else if (const auto* store = std::get_if<flow::Store>(&instruction.data)) {
+        const std::vector<flow::Projection>& way = store->place.projections;
+        const bool fills = way.empty() || (way.size() == 1 && is_field(way.front()));
+        mark_fields(store->place, point, fills ? &ValueEvent::initialises : &ValueEvent::uses);
+    } else if (const auto* init = std::get_if<flow::Init>(&instruction.data)) {
+        mark_fields(init->local, point, &ValueEvent::initialises);
+    } else if (const auto* begin = std::get_if<flow::Begin>(&instruction.data)) {
+        if (const auto* local = std::get_if<LocalId>(&begin->item)) {
+            mark_fields(*local, point, &ValueEvent::begins);
+        }
+    } else if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
+        if (const auto* local = std::get_if<LocalId>(&end->item)) {
+            mark_fields(*local, point, &ValueEvent::ends);
+        }
     }
 }
 

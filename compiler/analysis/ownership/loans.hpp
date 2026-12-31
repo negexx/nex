@@ -9,6 +9,7 @@
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/holders.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
@@ -37,7 +38,7 @@ class Loans {
 public:
     // The arguments must outlive it. The facts are those of the graph.
     Loans(const flow::Graph& graph, const Analysis& analysis, const names::Resolution& resolution,
-          const GraphFacts& facts, Classify classify);
+          const GraphFacts& facts, Classify classify, FieldMoves fields);
 
     // Its parts refer to one another.
     Loans(const Loans&) = delete;
@@ -94,6 +95,7 @@ private:
     std::reference_wrapper<const names::Resolution> resolution_;
     std::optional<flow::LocalId> origin_;  // the parameter that the result is borrowed from
     std::reference_wrapper<const GraphFacts> facts_;
+    FieldMoves fields_;
     Roots roots_;
     Holders holders_;
     // What live_view of a violation is a place in: of an NX0202 and an NX0205 the second.

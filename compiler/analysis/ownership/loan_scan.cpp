@@ -88,8 +88,8 @@ const flow::Instruction& instruction_at(const flow::Graph& graph, Point point) {
     return graph.blocks[point.block].instructions[point.at];
 }
 
-Scan::Scan(const Graph& graph, Roots& roots, const std::vector<bool>& reached)
-    : graph_{graph}, roots_{roots}, rules_{graph}, first_(graph.blocks.size() + 1),
+Scan::Scan(const Graph& graph, Roots& roots, const std::vector<bool>& reached, FieldMoves fields)
+    : graph_{graph}, roots_{roots}, rules_{graph, fields}, first_(graph.blocks.size() + 1),
       made_(graph.temps.size()) {
     // What an operand is made by may stand in a later block than what takes it.
     for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
@@ -257,8 +257,10 @@ void Scan::note_read(const flow::Read& read, Span span, Point point) {
                               .path = roots_.get().path_of(read.place)});
             break;
         case flow::Access::move:
-            // What is refused where it stands moves nothing.
-            if (read.place.projections.empty() && !rules_.rejected(read, span)) {
+            // What is refused where it stands moves nothing. The move of a field is one of the
+            // whole owner (ADR 0055, row 17).
+            if ((read.place.projections.empty() && !rules_.rejected(read, span)) ||
+                rules_.field_move(read)) {
                 accesses_.push_back({.point = point,
                                      .root = Roots::storage(*local),
                                      .kind = AccessKind::take,

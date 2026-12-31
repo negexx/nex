@@ -319,7 +319,8 @@ public:
         : from_{lowered(program)}, graph_{flow_fixture::graph_of(from_, name)},
           types_{from_.typed.checked.resolution, from_.typed.analysis} {
         if (graph_ != nullptr) {
-            plan_ = ownership::plan_cleanup(*graph_, types_);
+            plan_ =
+                ownership::plan_cleanup(*graph_, types_, {.tracked = false, .with_drop_block = {}});
         }
     }
 
@@ -883,7 +884,8 @@ TEST(OwnershipCleanup, ARunThatIsEnteredHalfwayIsDroppedInOrderOnBothWays) {
 
     ownership::CleanupTypes types{types_of.typed.checked.resolution, types_of.typed.analysis};
     const flow::Graph graph = draft.take();
-    const ownership::CleanupPlan plan = ownership::plan_cleanup(graph, types);
+    const ownership::CleanupPlan plan =
+        ownership::plan_cleanup(graph, types, {.tracked = false, .with_drop_block = {}});
     const auto events_on = [&](bool way) {
         return Walk{graph, types_of.typed.checked.resolution, types, plan}.run({way});
     };
@@ -919,7 +921,8 @@ TEST(OwnershipCleanup, TheEntryOfALoopIsEnteredEmpty) {
     draft.end(done, flow::ReturnTerminator{});
 
     ownership::CleanupTypes types{types_of.typed.checked.resolution, types_of.typed.analysis};
-    const ownership::CleanupPlan plan = ownership::plan_cleanup(draft.graph(), types);
+    const ownership::CleanupPlan plan =
+        ownership::plan_cleanup(draft.graph(), types, {.tracked = false, .with_drop_block = {}});
     EXPECT_EQ(std::ranges::to<std::vector>(plan.before({.block = done.index, .at = 0})),
               (std::vector<ownership::PlannedDrop>{{.item = made, .held = Held::maybe}}));
 }
@@ -931,7 +934,8 @@ TEST(OwnershipCleanup, TheEntryOfALoopIsEnteredEmpty) {
 void walk_paths(const flow::Graph& graph, const Typed& typed) {
     constexpr std::size_t kChoices = 9;
     ownership::CleanupTypes types{typed.checked.resolution, typed.analysis};
-    const ownership::CleanupPlan plan = ownership::plan_cleanup(graph, types);
+    const ownership::CleanupPlan plan =
+        ownership::plan_cleanup(graph, types, {.tracked = false, .with_drop_block = {}});
     std::vector<bool> outcomes;
     for (;;) {
         Walk walk{graph, typed.checked.resolution, types, plan};

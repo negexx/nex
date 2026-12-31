@@ -8,6 +8,7 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <functional>
@@ -33,7 +34,8 @@ using flow::TempId;
 
 }  // namespace
 
-MoveRules::MoveRules(const flow::Graph& graph) : graph_{graph}, borrowed_(graph.temps.size()) {
+MoveRules::MoveRules(const flow::Graph& graph, FieldMoves fields)
+    : graph_{graph}, fields_{fields}, borrowed_(graph.temps.size()) {
     for (const flow::Block& block : graph.blocks) {
         for (const flow::Instruction& instruction : block.instructions) {
             const auto* read = std::get_if<flow::Read>(&instruction.data);
@@ -42,6 +44,41 @@ MoveRules::MoveRules(const flow::Graph& graph) : graph_{graph}, borrowed_(graph.
             }
         }
     }
+}
+
+std::optional<MovedField> MoveRules::owned_field(const flow::Read& read) const {
+    if (!fields_.tracked || read.access != flow::Access::move ||
+        read.place.projections.size() != 1) {
+        return std::nullopt;
+    }
+    const flow::Projection& step = read.place.projections.front();
+    const auto* id = std::get_if<LocalId>(&read.place.root);
+    if (id == nullptr ||
+        (step.kind != ProjectionKind::field && step.kind != ProjectionKind::open_field)) {
+        return std::nullopt;
+    }
+    // A hidden local holds a temporary, out of which no field moves.
+    const flow::Local& local = graph_.get().locals[id->index];
+    const bool owns =
+        local.kind == flow::LocalKind::binding ||
+        ((local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
+         local.mode == AccessMode::take);
+    if (!owns) {
+        return std::nullopt;
+    }
+    return MovedField{.local = *id, .field = step.name};
+}
+
+bool MoveRules::has_drop_block(flow::LocalId local) const {
+    return std::ranges::contains(fields_.with_drop_block, graph_.get().locals[local.index].type);
+}
+
+std::optional<MovedField> MoveRules::field_move(const flow::Read& read) const {
+    std::optional<MovedField> moved = owned_field(read);
+    if (moved && has_drop_block(moved->local)) {
+        return std::nullopt;
+    }
+    return moved;
 }
 
 std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) const {
@@ -56,6 +93,13 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
                                  "an element cannot be moved out of its array or Vec");
             case ProjectionKind::field:
             case ProjectionKind::open_field:
+                if (const std::optional<MovedField> moved = owned_field(read)) {
+                    if (!has_drop_block(moved->local)) {
+                        return std::nullopt;
+                    }
+                    return violation(kPartialMove, at,
+                                     "a field cannot be moved out of a struct with a `drop` block");
+                }
                 return violation(kPartialMove, at, "a field cannot be moved out of its value");
             case ProjectionKind::payload:
                 break;
