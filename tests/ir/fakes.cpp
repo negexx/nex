@@ -177,6 +177,8 @@ std::string to_string(const Event& event) {
             return std::format("closed {} {}", event.resource, event.name);
         case cleaned:
             return std::format("cleaned {} {}", event.resource, event.name);
+        case vec_cleaned:
+            return std::format("cleaned {} Vec", event.resource);
         case allocated:
         case released:
             return std::format("{} {} provider {} size {} align {}",
@@ -239,7 +241,8 @@ void Fakes::clean(const Value& value) {
                 if (vec->block) {
                     record(EventKind::released, *vec->block, vec->provider);
                 }
-                cleaned(vec->resource, "Vec");
+                events_.push_back(
+                    {.kind = EventKind::vec_cleaned, .resource = vec->resource, .name = {}});
                 continue;
             }
             left.push_back({.value = visited, .parts_are_done = true});

@@ -37,6 +37,12 @@ inline constexpr const char* kClosesVariable = "NEX_NATIVE_FAILING_CLOSES";
 inline constexpr const char* kFirstFileVariable = "NEX_NATIVE_FIRST_FILE";
 
 // How the runner ends where the function did not return: by a trap, or for a fault of the test.
+// The requests for a block that fail, counted from 0 over all providers (ir::eval::Script).
+inline constexpr const char* kAllocationsVariable = "NEX_SCRIPTED_ALLOCATIONS";
+
+// The providers of the harness: the heap one and two more (scripted_rt.hpp).
+inline constexpr std::uint32_t kProviders = 3;
+
 inline constexpr int kTrapStatus = 40;
 inline constexpr int kRunnerFault = 41;
 
@@ -57,22 +63,56 @@ struct Relocation {
     friend bool operator==(const Relocation&, const Relocation&) = default;
 };
 
+// The eight bytes at `at` are to hold the address of a provider.
+struct ProviderUse {
+    std::uint64_t at{};
+    std::uint32_t number{};
+
+    friend bool operator==(const ProviderUse&, const ProviderUse&) = default;
+};
+
+// A block of a Vec that exists before the run: the runtime makes it, the bytes of the image from
+// begin on are copied into it, and the eight bytes at `at` are to hold its address.
+struct BlockUse {
+    std::uint64_t at{};
+    std::uint64_t begin{};
+    std::uint64_t size{};
+    std::uint32_t number{};
+    std::uint32_t provider{};
+    std::uint32_t align{};
+
+    friend bool operator==(const BlockUse&, const BlockUse&) = default;
+};
+
 // Offsets, until it is placed: of each argument, and of the space for the result.
 struct Image {
     std::vector<std::byte> bytes;
     std::vector<Relocation> relocations;
     std::vector<std::uint64_t> arguments;
     std::uint64_t result{};
+    std::vector<ProviderUse> providers{};
+    std::vector<BlockUse> blocks{};  // in the order of their numbers
 
     friend bool operator==(const Image&, const Image&) = default;
 };
 
-// The memory after a call: the image, and the program with its constants and its Files.
+// A block that was not released when the call returned.
+struct LiveBlock {
+    std::uint64_t address{};
+    std::vector<std::byte> bytes;
+
+    friend bool operator==(const LiveBlock&, const LiveBlock&) = default;
+};
+
+// The memory after a call: the image, the program with its constants and its Files, and the blocks.
 struct Dump {
     std::uint64_t image_base{};
     std::uint64_t program_base{};
     std::vector<std::byte> image;
     std::vector<std::byte> program;
+    std::array<std::uint64_t, kProviders> providers{};  // the address of each
+    std::vector<std::uint64_t> adopted{};  // of each block of the image, as it was made
+    std::vector<LiveBlock> blocks{};
 
     friend bool operator==(const Dump&, const Dump&) = default;
 };
@@ -86,10 +126,16 @@ struct Dump {
 // Writes the addresses into an image whose first byte is at the base.
 void relocate(Image& image, std::uint64_t base);
 
+// Writes the addresses of the providers and of the blocks that were made for the image, one for
+// each of its blocks and in their order.
+void write_pointers(Image& image, std::span<const std::uint64_t, kProviders> providers,
+                    std::span<const std::uint64_t> blocks);
+
 // ----- Values -----
 
 // argument: of one parameter, by value. storage: of the caller, which a reference or a view names.
-enum class Role : std::uint8_t { argument, result, storage, text, file };
+// block: the content of a block of a Vec that the run is given.
+enum class Role : std::uint8_t { argument, result, storage, text, file, block };
 
 // Something that has a place in an image.
 struct Object {
@@ -111,7 +157,7 @@ struct Marshalled {
 
 // The image of a call. A reference must lead to a whole storage, and a view to elements of one. The
 // error is a fault of the test: another view or reference, a value that does not suit its type, or
-// a Vec or String, which native code does not have yet.
+// a String, which native code does not have yet.
 [[nodiscard]] std::expected<Marshalled, std::string>
 marshal(const ir::Module& module, const ir::Function& function,
         std::span<const ir::eval::Value> arguments);
@@ -124,6 +170,8 @@ marshal(const ir::Module& module, const ir::Function& function,
 //   view 2 in storage 0 at 4        two elements, from the fourth byte on; of anything else, such
 //   ref storage 1 at 8              as a global, what it leads to: view [1, 2] and ref 5
 //   file 0 a.bin
+//   vec [1, 2] capacity 3 provider 0        a Vec; its number is in the events of the interpreter
+//   allocator 1
 struct Left {
     std::string result;
     std::vector<std::string> storage;

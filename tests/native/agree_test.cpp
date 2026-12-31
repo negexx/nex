@@ -12,6 +12,7 @@
 #include "native/agree_cases.hpp"
 #include "native/harness.hpp"
 #include "native/image.hpp"
+#include "native/scripted_rt.hpp"
 #include "native/slice9_list.hpp"
 #include "repo_root.hpp"
 #include "runtime/nex_rt.hpp"
@@ -337,12 +338,101 @@ TEST(NativeImage, FindsAWriteOutsideTheResultAndTheStorages) {
                     .starts_with("the run wrote outside the result and the storages"));
 }
 
+// ----- NativeImage: Vecs and Allocators -----
+
+constexpr std::uint64_t kBlockBase = 0x30'0000'0000;
+constexpr std::array<std::uint64_t, kProviders> kProviderAt{kProgramBase + 16, kProgramBase + 32,
+                                                            kProgramBase + 48};
+
+// A Vec that the run is given is a block of the runtime, in the order of the values: a Vec before
+// its elements.
+TEST(NativeImage, AVecHasABlockThatTheRuntimeMakes) {
+    Builder b;
+    const TypeId inner = b.vec(b.type(TypeKind::u16));
+    const TypeId outer = b.vec(inner);
+    const ir::Function function = signature(b, {outer}, b.type(TypeKind::void_type));
+    Value second = ir::eval::vec(2, {number(2), number(3)});
+    std::get<ir::eval::FakeVec>(second.data).provider = 2;
+    const std::array arguments{ir::eval::vec(0, {ir::eval::vec(1, {number(1)}, 2), second})};
+    const auto call = marshal(b.module(), function, arguments);
+    ASSERT_TRUE(call.has_value()) << call.error();
+    ASSERT_EQ(call->image.blocks.size(), 3U);
+    const std::vector<std::uint64_t> sizes{call->image.blocks[0].size, call->image.blocks[1].size,
+                                           call->image.blocks[2].size};
+    EXPECT_EQ(sizes, (std::vector<std::uint64_t>{64, 6, 4}));
+    EXPECT_EQ(call->image.blocks[1].number, 1U);
+    EXPECT_EQ(call->image.blocks[2].number, 2U);
+    EXPECT_EQ(call->image.blocks[2].provider, 2U);
+    EXPECT_EQ(call->image.blocks[2].align, 2U);
+    EXPECT_EQ(slice(call->image.bytes, call->image.blocks[2].begin, 4), bytes_of({2, 0, 3, 0}));
+    // The length and the capacity of the argument.
+    const std::uint64_t at = call->image.arguments.front();
+    EXPECT_EQ(slice(call->image.bytes, at + 8, 1), bytes_of({2}));
+    EXPECT_EQ(slice(call->image.bytes, at + 16, 1), bytes_of({2}));
+}
+
+// What a run left of a Vec of two u16 with room for one more, as the result.
+[[nodiscard]] std::expected<Left, std::string>
+read_vec(const std::function<void(Dump& dump)>& damage) {
+    Builder b;
+    const TypeId type = b.vec(b.type(TypeKind::u16));
+    const ir::Function function = signature(b, {type}, type);
+    const std::array arguments{ir::eval::vec(0, {number(1), number(2)}, 1)};
+    const auto call = marshal(b.module(), function, arguments);
+    if (!call) {
+        return std::unexpected(call.error());
+    }
+    const std::uint64_t from = call->image.arguments.front();
+    Dump dump = dump_after(*call, [&](Bytes& bytes) {
+        put_address(bytes, from, kBlockBase);
+        put_address(bytes, from + 24, kProviderAt[0]);
+        std::ranges::copy(slice(bytes, from, 32),
+                          bytes.begin() + static_cast<std::ptrdiff_t>(call->image.result));
+    });
+    dump.providers = kProviderAt;
+    dump.adopted = {kBlockBase};
+    dump.blocks = {{.address = kBlockBase, .bytes = bytes_of({1, 0, 2, 0, 0, 0})}};
+    damage(dump);
+    const Left interpreted = describe(b.module(), *call, arguments.front());
+    EXPECT_EQ(interpreted.result, "vec [1, 2] capacity 3 provider 0");
+    return read_back(b.module(), *call, dump);
+}
+
+TEST(NativeImage, ReadsAVecFromItsBlock) {
+    const auto native = read_vec([](Dump& /*dump*/) {});
+    ASSERT_TRUE(native.has_value()) << native.error();
+    EXPECT_EQ(native->result, "vec [1, 2] capacity 3 provider 0");
+    EXPECT_EQ(read_vec([](Dump& dump) { dump.blocks.clear(); }).error_or("no error"),
+              "a Vec leads to no block of its size");
+}
+
+TEST(NativeImage, AnAllocatorIsAProvider) {
+    Builder b;
+    const TypeId allocator = b.type(TypeKind::allocator);
+    const ir::Function function = signature(b, {allocator}, allocator);
+    const std::array arguments{ir::eval::allocator(2)};
+    const auto call = marshal(b.module(), function, arguments);
+    ASSERT_TRUE(call.has_value()) << call.error();
+    ASSERT_EQ(call->image.providers.size(), 1U);
+    EXPECT_EQ(call->image.providers[0].at, call->image.arguments.front());
+    EXPECT_EQ(call->image.providers[0].number, 2U);
+    Dump dump = dump_after(*call, [&](Bytes& bytes) {
+        put_address(bytes, call->image.arguments.front(), kProviderAt[2]);
+        put_address(bytes, call->image.result, kProviderAt[1]);
+    });
+    dump.providers = kProviderAt;
+    const auto native = read_back(b.module(), *call, dump);
+    ASSERT_TRUE(native.has_value()) << native.error();
+    EXPECT_EQ(native->result, "allocator 1");
+    EXPECT_EQ(describe(b.module(), *call, ir::eval::allocator(1)).result, "allocator 1");
+}
+
 TEST(NativeImage, RefusesAnArgumentThatDoesNotSuitItsType) {
     const Damage nothing = [](Bytes& /*bytes*/, const Image& /*image*/) {};
     EXPECT_EQ(error_after(TypeKind::u8, boolean(true), nothing),
               "an argument does not suit the type of its parameter");
     EXPECT_EQ(error_after(TypeKind::string, ir::eval::string(0, "a"), nothing),
-              "native code has no Vec or String yet");
+              "native code has no String yet");
     Builder b;
     const ir::Function function = signature(b, {b.type(TypeKind::u8)}, b.type(TypeKind::u8));
     const auto call = marshal(b.module(), function, {});
@@ -959,6 +1049,56 @@ TEST_F(NativeAgree, TheScriptedRuntimeRecordsFilesAndFailsWhatTheScriptSays) {
                                    "cleaned 7 \n"
                                    "called main.f\n"
                                    "error E.bad\n");
+}
+
+// Blocks are numbered in the order in which they are made, and a request that fails takes no
+// number. Requests are counted from 0 over all providers, and an adopted block is no request.
+TEST_F(NativeAgree, TheScriptedProvidersRecordBlocksAndFailWhatTheScriptSays) {
+    const nex_test::TempDirectory directory;
+    const std::string events = directory.file("events.txt");
+    set_environment(kEventsVariable, events);
+    set_environment(kAllocationsVariable, "1");
+
+    const RtProvider* const one = nex_test_provider(1);
+    ASSERT_EQ(nex_test_provider(0), &nex_rt_heap);
+    void* const adopted = nex_test_adopt(4, 2, 6, 2);
+    ASSERT_NE(adopted, nullptr);
+    void* const first = nex_rt_heap.allocate(8, 8);
+    EXPECT_EQ(one->allocate(16, 4), nullptr);
+    void* const second = one->allocate(3, 1);
+    ASSERT_TRUE(first != nullptr && second != nullptr);
+    EXPECT_EQ(std::bit_cast<std::uintptr_t>(first) % 16, 0U);
+
+    const void* block = nullptr;
+    std::uint64_t size = 0;
+    ASSERT_EQ(nex_test_live(2, &block, &size), 1U);
+    EXPECT_EQ(block, second);
+    EXPECT_EQ(size, 3U);
+    EXPECT_EQ(nex_test_live(3, &block, &size), 0U);
+
+    nex_rt_heap.release(first, 8, 8);
+    nex_test_provider(2)->release(adopted, 6, 2);
+    one->release(second, 3, 1);
+    EXPECT_EQ(nex_test_live(0, &block, &size), 0U);
+    EXPECT_EQ(contents_of(events), "allocated 5 provider 0 size 8 align 8\n"
+                                   "allocated 6 provider 1 size 3 align 1\n"
+                                   "released 5 provider 0 size 8 align 8\n"
+                                   "released 4 provider 2 size 6 align 2\n"
+                                   "released 6 provider 1 size 3 align 1\n");
+}
+
+// A release by another provider, with another size or alignment, or a second one ends the run.
+TEST_F(NativeAgree, TheScriptedProvidersCheckWhatTheyTakeBack) {
+    const nex_test::TempDirectory directory;
+    set_environment(kEventsVariable, directory.file("events.txt"));
+    void* const block = nex_rt_heap.allocate(8, 8);
+    const auto ends = testing::ExitedWithCode(kRunnerFault);
+    constexpr const char* kSaid = "a release that does not match its block";
+    EXPECT_EXIT(nex_test_provider(1)->release(block, 8, 8), ends, kSaid);
+    EXPECT_EXIT(nex_rt_heap.release(block, 4, 8), ends, kSaid);
+    EXPECT_EXIT(nex_rt_heap.release(block, 8, 4), ends, kSaid);
+    nex_rt_heap.release(block, 8, 8);
+    EXPECT_EXIT(nex_rt_heap.release(block, 8, 8), ends, kSaid);
 }
 
 }  // namespace

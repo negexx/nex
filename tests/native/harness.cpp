@@ -245,6 +245,7 @@ run_process(Command command, const fs::path& directory, std::chrono::millisecond
          {std::pair{kEventsVariable, std::string{kEventsFile}},
           std::pair{kOpensVariable, list_of(script.failing_opens)},
           std::pair{kClosesVariable, list_of(script.failing_closes)},
+          std::pair{kAllocationsVariable, list_of(script.failing_allocations)},
           std::pair{kFirstFileVariable, std::format("{}", first_file)}}) {
         std::format_to(std::back_inserter(block), "{}={}", name, value);
         block.push_back('\0');
@@ -414,7 +415,9 @@ std::expected<NativeProgram, std::string> NativeProgram::build(const Made& made,
                     .path_prefix = std::string{kPathPrefix},
                     .probes = {},
                     .trace_calls = true};
-    std::string exports;
+    // What the runner places and reads the blocks of a run with (scripted_rt.hpp).
+    std::string exports{
+        "/export:nex_test_provider\n/export:nex_test_adopt\n/export:nex_test_live\n"};
     for (std::uint32_t at = 0; at < module.functions.size(); ++at) {
         options.probes.push_back({.function = {at}, .symbol = probe_of(at)});
         std::format_to(std::back_inserter(exports), "/export:{}\n", probe_of(at));
@@ -430,9 +433,6 @@ std::expected<NativeProgram, std::string> NativeProgram::build(const Made& made,
 }
 
 NativeOutcome NativeProgram::run(const Case& of, std::chrono::milliseconds limit) const {
-    if (!of.script.failing_allocations.empty()) {
-        return ended("native code makes no allocations that a script can fail");
-    }
     const ir::Module& module = made_->lowered.module;
     const Expected<ir::FunctionId> id = function_of(*made_, of);
     if (!id) {
@@ -482,8 +482,12 @@ NativeOutcome run_interpreted(const Made& made, const Case& of) {
     }
     const ir::eval::Outcome outcome = lower_fixture::run(made, *id, arguments, of.script);
     Events events;
-    std::ranges::transform(outcome.events, std::back_inserter(events),
-                           [](const ir::eval::Event& event) { return to_string(event); });
+    for (const ir::eval::Event& event : outcome.events) {
+        // Native code has no event for the Vec itself, only for its block.
+        if (event.kind != ir::eval::EventKind::vec_cleaned) {
+            events.push_back(to_string(event));
+        }
+    }
     if (const auto* trap = std::get_if<ir::eval::Trap>(&outcome.end)) {
         return ended(trap_of(made, *trap), std::move(events));
     }

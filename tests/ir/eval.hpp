@@ -226,13 +226,15 @@ struct LimitReached {
 // opened: an open that succeeds. closed: a close, whether it fails or not. cleaned: a drop, or the
 // cleanup by a built-in of what it took. called: a function of the
 // module is entered, the first one included. failed: a failure of a test is recorded. allocated
-// and released: a block of a Vec.
+// and released: a block of a Vec. vec_cleaned: the Vec itself
+// is cleaned up, which native code has no event for.
 enum class EventKind : std::uint8_t {
     opened,
     closed,
     cleaned,
     allocated,
     released,
+    vec_cleaned,
     called,
     failed
 };

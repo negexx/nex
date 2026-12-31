@@ -82,6 +82,8 @@ constexpr std::string_view kHelpers{
             return "allocated";
         case EventKind::released:
             return "released";
+        case EventKind::vec_cleaned:
+            return "~Vec";
         case EventKind::failed:
             return "failed";
         case EventKind::called:
