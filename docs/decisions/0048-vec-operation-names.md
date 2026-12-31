@@ -1,6 +1,6 @@
 # 0048. `Vec` operation names, `insert` and `remove`
 
-- Status: accepted by the owner on 30 December 2026. Not implemented
+- Status: accepted by the owner on 30 December 2026. Partly implemented: `push`, `reserve`, `extend`, `clone`, `insert` and `remove`, not `reserve_exact` or `copy_of`
 - Date: 2026-12-30
 - Amends the name `try_clone` in ruling 37 of [ADR 0021](0021-feature-audit-rulings.md), and the `try_` names of [Nex.md](../../Nex.md)
 
