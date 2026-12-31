@@ -113,27 +113,16 @@ TEST(NativeUnsupported, AVecAndAnAllocatorAreBuilt) {
               Strings{});
 }
 
-// The operations of a Vec that have no native code yet, each at its call.
-TEST(NativeUnsupported, TheOperationsOfAVecThatAreNotEmittedYet) {
-    struct Row {
-        std::string_view before;
-        std::string_view call;
-        std::string_view what;
-    };
-
-    const std::vector<Row> rows{
-        {.before = "_ = ", .call = "v.clone(mem)", .what = "Vec.clone"},
-        {.before = "_ = ", .call = "v.insert(0, 1)", .what = "Vec.insert"},
-        {.before = "_ = ", .call = "v.remove(0)", .what = "Vec.remove"},
-        {.before = "_ = ", .call = "v.extend(more)", .what = "Vec.extend"},
-        {.before = "_ = ", .call = "v.pop()", .what = "Vec.pop"},
-    };
-    for (const auto& [before, call, what] : rows) {
-        const Made made = built(std::format("fn f(edit v: Vec<u8>, mem: Allocator, more: View<u8>)"
-                                            " {{\n    {}{}\n}}\n",
-                                            before, call));
-        EXPECT_EQ(reports_of(made), Strings{said(call, what)}) << call;
-    }
+TEST(NativeUnsupported, EveryOperationOfAVecIsBuilt) {
+    EXPECT_EQ(reports_of("fn f(edit v: Vec<u8>, mem: Allocator, more: View<u8>)"
+                         " throws(AllocError) {\n"
+                         "    let copy = v.clone(mem)?\n"
+                         "    v.insert(0, 1)?\n"
+                         "    _ = v.remove(0)\n"
+                         "    v.extend(more)?\n"
+                         "    _ = v.pop()\n"
+                         "}\n"),
+              Strings{});
 }
 
 // The lowering keeps the slots of code on no path, but not its instructions.

@@ -262,12 +262,24 @@ private:
     [[nodiscard]] VecOf vec_of(const ir::CallBuiltin& call);
     // The status of nex_rt_vec_reserve: 1 where there is room for that many more elements.
     [[nodiscard]] llvm::Value* reserve_room(const VecOf& vec, llvm::Value* additional);
-    // Copies the value in the slot behind the last element, where there is room.
-    [[nodiscard]] Done append(const VecOf& vec, ir::SlotId value);
+    // Copies the value in the slot to the element at the index, behind which all elements have
+    // moved up already, and counts it. There is room.
+    [[nodiscard]] Done put(const VecOf& vec, llvm::Value* index, ir::SlotId value);
+    // Moves the elements from the index to the length, of which there are none at the length, by
+    // one element up or down.
+    void shift_elements(const VecOf& vec, llvm::Value* index, bool up);
     [[nodiscard]] Done lower_reserve(const ir::CallBuiltin& call);
     [[nodiscard]] Done lower_push(const ir::CallBuiltin& call);
     [[nodiscard]] Done lower_push_reserved(const ir::CallBuiltin& call);
     [[nodiscard]] Done lower_clear(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_clone(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_remove(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_extend(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_pop(const ir::CallBuiltin& call);
+    // Copies that many elements of the type, which have no cleanup, to where none are.
+    void copy_elements(llvm::Value* to, llvm::Value* from, llvm::Value* count, ir::TypeId element);
+    // A Vec without a block at the address: no data, no length, no room and the provider.
+    void store_empty_vec(llvm::Value* address, llvm::Value* provider);
 
     // The Result of a built-in, until it is copied from its temporary to its destination.
     struct Building {

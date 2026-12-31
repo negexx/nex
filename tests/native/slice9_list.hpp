@@ -1185,6 +1185,77 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
     return [] { return std::vector{lent(ir::eval::vec(0)), file(1, "a"), file(2, "b")}; };
 }
 
+[[nodiscard]] inline std::vector<Program> change_programs() {
+    const auto cloned = [] {
+        return std::vector{lent(cases::byte_vec({7, 8}, 3)), lent(ir::eval::allocator(2))};
+    };
+    const auto held = [] { return std::vector{lent(cases::byte_vec({10, 20})), number(30)}; };
+    const auto last = [](const std::vector<std::uint64_t>& of) -> Arguments {
+        return [of] { return std::vector{lent(cases::byte_vec(of))}; };
+    };
+    const auto insert_at = [](std::uint64_t index) -> Arguments {
+        return [index] {
+            return std::vector{lent(ir::eval::vec(0)), number(index), file(1, "a"), file(2, "b")};
+        };
+    };
+    const auto extended = [] {
+        return std::vector{lent(cases::byte_vec({})), lent(cases::byte_vec({1, 2})), viewed({5})};
+    };
+    constexpr std::string_view kEmpty{"vec [] capacity 0 provider 0"};
+    return {
+        {.test = "LowerBuiltins.ACloneCopiesThroughTheAllocatorThatItIsGiven",
+         .source = "fn f(v: Vec<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {\n"
+                   "    return v.clone(mem)?\n"
+                   "}\n",
+         .runs = {on("main.f", cloned, "case 0(vec [7, 8] capacity 2 provider 2)",
+                     {"allocated 1 provider 2 size 2 align 1"},
+                     {"vec [7, 8] capacity 5 provider 0", "allocator 2"})}},
+        {.test = "LowerBuiltins.InsertRemoveAndPopMoveTheElements",
+         .source = "fn f(edit v: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+                   "    v.insert(v.len, x)?\n"
+                   "    v.insert(0, 1)?\n"
+                   "    return v.remove(1)\n"
+                   "}\n"
+                   "fn last(edit v: Vec<u8>) -> Option<u8> => v.pop()\n",
+         .runs = {on("main.f", held, "case 0(10)",
+                     {"allocated 1 provider 0 size 4 align 1",
+                      "released 0 provider 0 size 2 align 1"},
+                     {"vec [1, 20, 30] capacity 4 provider 0"}),
+                  on("main.last", last({1, 20, 30}), "case 0(30)", {},
+                     {"vec [1, 20] capacity 3 provider 0"}),
+                  on("main.last", last({}), "case 1", {}, {std::string{kEmpty}})}},
+        {.test = "LowerBuiltins.AnInsertTakesItsValueAlsoWhereItFails",
+         .source = with_helpers("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
+                                " throws(AllocError) {\n"
+                                "    files.insert(i, a)?\n"
+                                "    touch(b)\n"
+                                "}\n"
+                                "fn g(edit files: Vec<File>, i: usize) -> File {\n"
+                                "    return files.remove(i)\n"
+                                "}\n"),
+         .runs = {failing_allocation(0, on("main.f", insert_at(0), std::string{kNoMemory},
+                                           {"cleaned 1 a", "cleaned 2 b"}, {std::string{kEmpty}})),
+                  on("main.f", insert_at(1), "trap index at 'files.insert(i, a)'"),
+                  on(
+                      "main.g", [] { return std::vector{lent(ir::eval::vec(0)), number(0)}; },
+                      "trap index at 'files.remove(i)'")}},
+        {.test = "LowerBuiltins.AnExtendCopiesAVecAnArrayASliceOrAView",
+         .source = "fn f(edit out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {\n"
+                   "    let fixed: [u8; 2] = [3, 4]\n"
+                   "    out.extend(more)?\n"
+                   "    out.extend(fixed)?\n"
+                   "    out.extend(fixed[1..])?\n"
+                   "    out.extend(part)?\n"
+                   "}\n",
+         .runs = {
+             on("main.f", extended, "case 0",
+                {"allocated 1 provider 0 size 2 align 1", "allocated 2 provider 0 size 4 align 1",
+                 "released 1 provider 0 size 2 align 1", "allocated 3 provider 0 size 8 align 1",
+                 "released 2 provider 0 size 4 align 1"},
+                {"vec [1, 2, 3, 4, 4, 5] capacity 8 provider 0", "vec [1, 2] capacity 2 provider 0",
+                 "[5]"})}}};
+}
+
 [[nodiscard]] inline std::vector<Program> push_programs() {
     constexpr std::string_view kEmpty{"vec [] capacity 0 provider 0"};
     constexpr std::string_view kOne{"vec [file 1 a] capacity 1 provider 0"};
@@ -1652,13 +1723,13 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         copied("LowerBuiltins.AClearCleansTheElementsFromTheLastAndKeepsTheRoom", "push_programs"),
         copied("LowerBuiltins.AVecThatIsAPartIsClearedWhereItIs", "push_programs"),
         copied("LowerBuiltins.AVecIsCleanedAfterItsElementsFromTheLast", "push_programs"),
+        copied("LowerBuiltins.ACloneCopiesThroughTheAllocatorThatItIsGiven", "change_programs"),
+        copied("LowerBuiltins.InsertRemoveAndPopMoveTheElements", "change_programs"),
+        copied("LowerBuiltins.AnInsertTakesItsValueAlsoWhereItFails", "change_programs"),
+        copied("LowerBuiltins.AnExtendCopiesAVecAnArrayASliceOrAView", "change_programs"),
         copied("LowerBuiltins.AReserveBeyondAddressableCapacityFails", "reserve_programs",
                "the reserves that succeed near the limit would take that much memory")};
     all.append_range(left_out("LowerBuiltins", kTooLarge, {"APushBeyondAddressableCapacityFails"}));
-    all.append_range(left_out(
-        "LowerBuiltins", kVec,
-        {"ACloneCopiesThroughTheAllocatorThatItIsGiven", "InsertRemoveAndPopMoveTheElements",
-         "AnInsertTakesItsValueAlsoWhereItFails", "AnExtendCopiesAVecAnArrayASliceOrAView"}));
     all.append_range(
         left_out("LowerBuiltins", kTestBlock,
                  {"TheTestsOfThePayloadDecoderPass", "AFailedExpectationIsRecordedAndTheTestGoesOn",

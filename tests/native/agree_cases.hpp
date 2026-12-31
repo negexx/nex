@@ -1919,4 +1919,173 @@ inline constexpr std::string_view kVecs{"import std.fs.{File, IoError}\n"
         std::move(opened)};
 }
 
+// ----- clone, insert, remove, extend and pop -----
+
+// [u8; 0] is an element of size zero. It is not Copy, and the one Copy type of size zero, void, is
+// not lowered in a Vec, so no clone or extend has such elements.
+inline constexpr std::string_view kChanges{
+    "fn insert(edit v: Vec<u8>, i: usize, x: u8) throws(AllocError) {\n"
+    "    v.insert(i, x)?\n"
+    "}\n"
+    "fn remove(edit v: Vec<u8>, i: usize) -> u8 {\n"
+    "    return v.remove(i)\n"
+    "}\n"
+    "fn pop(edit v: Vec<u8>) -> Option<u8> => v.pop()\n"
+    "fn extend(edit v: Vec<u8>, more: View<u8>) throws(AllocError) { v.extend(more)? }\n"
+    "fn clone(v: Vec<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {\n"
+    "    return v.clone(mem)?\n"
+    "}\n"
+    "fn wide(v: Vec<u32>, mem: Allocator) -> Vec<u32> throws(AllocError) {\n"
+    "    return v.clone(mem)?\n"
+    "}\n"
+    "struct P { a: u8, b: u32 }\n"
+    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, p)? }\n"
+    "fn first(edit v: Vec<P>) -> P { return v.remove(0) }\n"
+    "fn group(edit v: Vec<Vec<u8>>, take one: Vec<u8>) throws(AllocError) {\n"
+    "    v.insert(0, one)?\n"
+    "}\n"
+    "fn ungroup(edit v: Vec<Vec<u8>>, i: usize) -> Vec<u8> { return v.remove(i) }\n"
+    "fn gap(edit v: Vec<[u8; 0]>, i: usize, take g: [u8; 0]) throws(AllocError) {\n"
+    "    v.insert(i, g)?\n"
+    "}\n"
+    "fn ungap(edit v: Vec<[u8; 0]>, i: usize) -> [u8; 0] { return v.remove(i) }\n"
+    "fn last_gap(edit v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"};
+
+[[nodiscard]] inline std::vector<Case> vec_change_cases() {
+    const auto of = [](std::string_view name, std::string_view function, Arguments arguments,
+                       std::string_view end, Strings storage = {}, const Events& more = {}) {
+        Case made = memory_case(name, kChanges, function, std::move(arguments), end,
+                                {.called = {function.substr(std::string_view{"main."}.size())},
+                                 .storage = std::move(storage)});
+        made.expected_events.append_range(more);
+        return made;
+    };
+    constexpr std::string_view kFailed{"case 1(case 0)"};
+    const auto failing = [](Case made) {
+        made.script.failing_allocations = {0};
+        return made;
+    };
+    // Room for one more.
+    const auto room = [](std::uint64_t index) -> Arguments {
+        return [index] {
+            return std::vector{lent(byte_vec({10, 20, 30}, 1)), number(index), number(7)};
+        };
+    };
+    const auto full = [](std::uint64_t index) -> Arguments {
+        return [index] { return std::vector{lent(byte_vec({10, 20})), number(index), number(7)}; };
+    };
+    const auto at = [](std::uint64_t index) -> Arguments {
+        return [index] { return std::vector{lent(byte_vec({10, 20, 30}, 1)), number(index)}; };
+    };
+    const auto bare = [](std::uint64_t spare) -> Arguments {
+        return [spare] { return std::vector{lent(byte_vec({}, spare))}; };
+    };
+    const auto extended = [](const std::vector<std::uint64_t>& held, std::uint64_t spare,
+                             const std::vector<std::uint64_t>& more) -> Arguments {
+        return
+            [held, spare, more] { return std::vector{lent(byte_vec(held, spare)), viewed(more)}; };
+    };
+    const auto cloned = [](const std::vector<std::uint64_t>& held) -> Arguments {
+        return
+            [held] { return std::vector{lent(byte_vec(held, 3)), lent(ir::eval::allocator(2))}; };
+    };
+    const auto pair = [](std::uint64_t a, std::uint64_t b) {
+        return parts({number(a), number(b)});
+    };
+    const auto two_pairs = [pair] { return ir::eval::vec(0, {pair(1, 100), pair(2, 200)}); };
+    const auto one_group = [] { return ir::eval::vec(0, {ir::eval::vec(1, {number(1)})}); };
+    const auto groups = [] {
+        return std::vector{lent(ir::eval::vec(0, {ir::eval::vec(1, {number(1)}),
+                                                  ir::eval::vec(2, {number(2), number(3)})})),
+                           number(0)};
+    };
+    const auto gap = [] { return parts({}); };
+    const auto two_gaps = [gap] { return ir::eval::vec(0, {gap(), gap()}); };
+    const auto at_gap = [two_gaps, gap](std::uint64_t index) -> Arguments {
+        return
+            [two_gaps, gap, index] { return std::vector{lent(two_gaps()), number(index), gap()}; };
+    };
+    const std::string three{"vec [10, 20, 30] capacity 4 provider 0"};
+    const std::string two{"vec [10, 20] capacity 2 provider 0"};
+    const Events grown{"allocated 1 provider 0 size 4 align 1",
+                       "released 0 provider 0 size 2 align 1"};
+    return {
+        of("insert first", "main.insert", room(0), kDone,
+           {"vec [7, 10, 20, 30] capacity 4 provider 0"}),
+        of("insert in the middle", "main.insert", room(1), kDone,
+           {"vec [10, 7, 20, 30] capacity 4 provider 0"}),
+        of("insert behind the last", "main.insert", room(3), kDone,
+           {"vec [10, 20, 30, 7] capacity 4 provider 0"}),
+        of("insert past the length", "main.insert", room(4), "trap index at main.nex:2:5-2:19"),
+        of("insert that grows", "main.insert", full(1), kDone,
+           {"vec [10, 7, 20] capacity 4 provider 0"}, grown),
+        of("insert past the length of a full one", "main.insert", full(3),
+           "trap index at main.nex:2:5-2:19"),
+        failing(of("insert without memory", "main.insert", full(1), kFailed, {two})),
+        of("remove first", "main.remove", at(0), "10", {"vec [20, 30] capacity 4 provider 0"}),
+        of("remove in the middle", "main.remove", at(1), "20",
+           {"vec [10, 30] capacity 4 provider 0"}),
+        of("remove last", "main.remove", at(2), "30", {"vec [10, 20] capacity 4 provider 0"}),
+        of("remove at the length", "main.remove", at(3), "trap index at main.nex:5:12-5:23"),
+        of("pop", "main.pop", [] { return std::vector{lent(byte_vec({10, 20, 30}, 1))}; },
+           "case 0(30)", {"vec [10, 20] capacity 4 provider 0"}),
+        of("pop of an empty one", "main.pop", bare(2), "case 1", {"vec [] capacity 2 provider 0"}),
+        of("extend that grows", "main.extend", extended({10}, 0, {1, 2, 3}), kDone,
+           {"vec [10, 1, 2, 3] capacity 4 provider 0", "[1, 2, 3]"},
+           {"allocated 1 provider 0 size 4 align 1", "released 0 provider 0 size 1 align 1"}),
+        of("extend within the room", "main.extend", extended({10}, 2, {1, 2}), kDone,
+           {"vec [10, 1, 2] capacity 3 provider 0", "[1, 2]"}),
+        of("extend by nothing", "main.extend", extended({}, 0, {}), kDone,
+           {"vec [] capacity 0 provider 0", "[]"}),
+        failing(of("extend without memory", "main.extend", extended({10}, 0, {1}), kFailed,
+                   {"vec [10] capacity 1 provider 0", "[1]"})),
+        of("clone", "main.clone", cloned({7, 8}), "case 0(vec [7, 8] capacity 2 provider 2)",
+           {"vec [7, 8] capacity 5 provider 0", "allocator 2"},
+           {"allocated 1 provider 2 size 2 align 1"}),
+        of("clone of an empty one", "main.clone", cloned({}),
+           "case 0(vec [] capacity 0 provider 2)", {"vec [] capacity 3 provider 0", "allocator 2"}),
+        failing(of("clone without memory", "main.clone", cloned({7, 8}), kFailed,
+                   {"vec [7, 8] capacity 5 provider 0", "allocator 2"})),
+        of("clone of a wider element", "main.wide",
+           [] {
+               return std::vector{lent(ir::eval::vec(0, {number(5), number(6)})),
+                                  lent(ir::eval::allocator(1))};
+           },
+           "case 0(vec [5, 6] capacity 2 provider 1)",
+           {"vec [5, 6] capacity 2 provider 0", "allocator 1"},
+           {"allocated 1 provider 1 size 8 align 4"}),
+        of("insert of a struct", "main.pairs",
+           [two_pairs, pair] { return std::vector{lent(two_pairs()), pair(3, 300)}; }, kDone,
+           {"vec [[1, 100], [3, 300], [2, 200]] capacity 4 provider 0"},
+           {"allocated 1 provider 0 size 32 align 4", "released 0 provider 0 size 16 align 4"}),
+        of("remove of a struct", "main.first",
+           [two_pairs] { return std::vector{lent(two_pairs())}; }, "[1, 100]",
+           {"vec [[2, 200]] capacity 2 provider 0"}),
+        of("insert of an owner", "main.group",
+           [one_group] { return std::vector{lent(one_group()), byte_vec({9})}; }, kDone,
+           {"vec [vec [9] capacity 1 provider 0, vec [1] capacity 1 provider 0] capacity 2 "
+            "provider 0"},
+           {"allocated 3 provider 0 size 64 align 8", "released 0 provider 0 size 32 align 8"}),
+        failing(of("insert of an owner without memory", "main.group",
+                   [one_group] { return std::vector{lent(one_group()), byte_vec({9})}; }, kFailed,
+                   {"vec [vec [1] capacity 1 provider 0] capacity 1 provider 0"},
+                   {"released 2 provider 0 size 1 align 1"})),
+        of("remove of an owner", "main.ungroup", groups, "vec [1] capacity 1 provider 0",
+           {"vec [vec [2, 3] capacity 2 provider 0] capacity 2 provider 0"}),
+        of("insert of size zero", "main.gap", at_gap(1), kDone,
+           {"vec [[], [], []] capacity 4 provider 0"}),
+        of("insert of size zero past the length", "main.gap", at_gap(3),
+           "trap index at main.nex:23:5-23:19"),
+        of("remove of size zero", "main.ungap",
+           [two_gaps] { return std::vector{lent(two_gaps()), number(1)}; }, "[]",
+           {"vec [[]] capacity 2 provider 0"}),
+        of(
+            "remove of size zero at the length", "main.ungap",
+            [two_gaps] { return std::vector{lent(two_gaps()), number(2)}; },
+            "trap index at main.nex:25:62-25:73"),
+        of("pop of size zero", "main.last_gap",
+           [two_gaps] { return std::vector{lent(two_gaps())}; }, "case 0([])",
+           {"vec [[]] capacity 2 provider 0"})};
+}
+
 }  // namespace nex::native::cases

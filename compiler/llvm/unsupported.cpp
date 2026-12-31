@@ -107,25 +107,6 @@ void offer(std::optional<At>& first, Span span, Found what) {
     }
 }
 
-// The operations of a Vec that have no native code yet.
-[[nodiscard]] Found not_emitted(ir::Builtin builtin) {
-    using enum ir::Builtin;
-    switch (builtin) {
-        case vec_clone:
-            return "Vec.clone";
-        case vec_insert:
-            return "Vec.insert";
-        case vec_remove:
-            return "Vec.remove";
-        case vec_extend:
-            return "Vec.extend";
-        case vec_pop:
-            return "Vec.pop";
-        default:
-            return std::nullopt;
-    }
-}
-
 class Check {
 public:
     explicit Check(const ir::Module& module)
@@ -237,7 +218,7 @@ private:
         if (call != nullptr && call->builtin == ir::Builtin::expect_error) {
             return "expect.error";
         }
-        return call != nullptr ? not_emitted(call->builtin) : std::nullopt;
+        return std::nullopt;
     }
 
     [[nodiscard]] Found in_signature(const ir::Function& function) const {

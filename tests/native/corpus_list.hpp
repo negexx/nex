@@ -631,6 +631,64 @@ using ir::eval::vec;
                    {"vec [1, 2] capacity 2 provider 0"})};
 }
 
+[[nodiscard]] inline std::vector<Case> vec_clone() {
+    const auto numbers = [] {
+        ir::eval::Value held = vec(0, {number(1), number(2)});
+        std::get<ir::eval::FakeVec>(held.data).provider = 2;
+        return std::vector{lent(held)};
+    };
+    const std::string kept{"vec [1, 2] capacity 2 provider 2"};
+    return {run_of("a copy", numbers, "case 0(vec [1, 2] capacity 2 provider 2)",
+                   {"vec_clone.copied", "allocated 1 provider 2 size 8 align 4"}, {kept}),
+            failing_allocation(
+                0, run_of("no memory", numbers, "case 1(case 0)", {"vec_clone.copied"}, {kept}))};
+}
+
+[[nodiscard]] inline std::vector<Case> vec_extend() {
+    const auto three = [] {
+        return std::vector{lent(byte_vec({})), lent(byte_vec({9})), viewed({5})};
+    };
+    return {
+        run_of("four extends", three, "case 0",
+               {"vec_extend.gather", "allocated 1 provider 0 size 1 align 1",
+                "allocated 2 provider 0 size 5 align 1", "released 1 provider 0 size 1 align 1",
+                "allocated 3 provider 0 size 10 align 1", "released 2 provider 0 size 5 align 1"},
+               {"vec [9, 1, 2, 3, 4, 2, 3, 4, 5] capacity 10 provider 0",
+                "vec [9] capacity 1 provider 0", "[5]"})};
+}
+
+[[nodiscard]] inline std::vector<Case> vec_insert() {
+    const auto both = [] {
+        return std::vector{lent(vec(0, {number(1)})), lent(vec(1, {})), byte_vec({9})};
+    };
+    constexpr std::string_view kBoth{"vec_insert.both"};
+    constexpr std::string_view kWider{"allocated 2 provider 0 size 8 align 4"};
+    constexpr std::string_view kFirstGone{"released 0 provider 0 size 4 align 4"};
+    return {run_of("a number and a group", both, "case 0",
+                   {kBoth, kWider, kFirstGone, "allocated 3 provider 0 size 32 align 8"},
+                   {"vec [1, 7] capacity 2 provider 0",
+                    "vec [vec [9] capacity 1 provider 0] capacity 1 provider 0"}),
+            failing_allocation(
+                1, run_of("no memory for the group", both, "case 1(case 0)",
+                          {kBoth, kWider, kFirstGone, "released 1 provider 0 size 1 align 1"},
+                          {"vec [1, 7] capacity 2 provider 0", "vec [] capacity 0 provider 0"}))};
+}
+
+[[nodiscard]] inline std::vector<Case> vec_pop() {
+    return {run_of("the last", [] { return std::vector{lent(vec(0, {number(4), number(5)}))}; },
+                   "5", {"vec_pop.last"}, {"vec [4] capacity 2 provider 0"}),
+            run_of("none", [] { return std::vector{lent(vec(0))}; }, "0", {"vec_pop.last"},
+                   {"vec [] capacity 0 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> vec_remove() {
+    const auto two = [] {
+        return std::vector{lent(vec(0, {vec(1, {number(1)}), vec(2, {number(2), number(3)})}))};
+    };
+    return {run_of("the first", two, "vec [1] capacity 1 provider 0", {"vec_remove.first"},
+                   {"vec [vec [2, 3] capacity 2 provider 0] capacity 2 provider 0"})};
+}
+
 // ----- The list -----
 
 inline constexpr std::string_view kNotLowered{"NX1001"};
@@ -716,12 +774,12 @@ inline constexpr std::array kPrograms{
     built("pass/unused_values.nex", corpus::unused_values),
     built("pass/unwrap_result_take.nex", unwrap_result_take),
     built("pass/vec_allocator.nex", corpus::vec_allocator),
-    out_of_scope("pass/vec_clone.nex", kNotSupported),
-    out_of_scope("pass/vec_extend.nex", kNotSupported),
-    out_of_scope("pass/vec_insert.nex", kNotSupported),
+    built("pass/vec_clone.nex", corpus::vec_clone),
+    built("pass/vec_extend.nex", corpus::vec_extend),
+    built("pass/vec_insert.nex", corpus::vec_insert),
     out_of_scope("pass/vec_new.nex", kNotLowered),
-    out_of_scope("pass/vec_pop.nex", kNotSupported),
-    out_of_scope("pass/vec_remove.nex", kNotSupported),
+    built("pass/vec_pop.nex", corpus::vec_pop),
+    built("pass/vec_remove.nex", corpus::vec_remove),
     built("pass/view_rebound_before_edit.nex", corpus::view_rebound_before_edit),
     built("pass/viewmut_edit_parameter_passed_on.nex", viewmut_edit_parameter_passed_on),
     built("pass/viewmut_part_as_edit_argument.nex", viewmut_part_as_edit_argument),
