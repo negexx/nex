@@ -427,6 +427,8 @@ private:
         if (kind != TypeKind::vec || vec.elements.size() > vec.capacity) {
             return false;
         }
+        // The interpreter numbers its files past those of the Vecs in the arguments too.
+        made_.first_file = std::max(made_.first_file, vec.resource + 1);
         const TypeId element = types_.get(item.type).element;
         const ir::TypeLayout layout = types_.layouts().of(element);
         put_number(item.at, kPointerBytes, 0);

@@ -152,7 +152,7 @@ struct Marshalled {
     std::vector<Object> objects;
     std::vector<std::shared_ptr<ir::eval::Storage>> storages;
     std::vector<std::shared_ptr<const std::string>> texts;
-    std::uint32_t first_file{};  // one more than the largest number of a File in it
+    std::uint32_t first_file{};  // one more than the largest number of a File or Vec in it
 };
 
 // The image of a call. A reference must lead to a whole storage, and a view to elements of one. The

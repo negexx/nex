@@ -50,6 +50,7 @@ struct Run {
     // "cleaned ...", "allocated ..." and "released ..." as they are.
     std::vector<std::string_view> events;
     Strings storage;
+    ir::eval::Script script;
 };
 
 // A test may have several.
@@ -65,7 +66,14 @@ struct Program {
             .arguments = std::move(arguments),
             .end = std::move(end),
             .events = std::move(events),
-            .storage = std::move(storage)};
+            .storage = std::move(storage),
+            .script = {}};
+}
+
+// The run in which one request for memory fails, counted from 0.
+[[nodiscard]] inline Run failing_allocation(std::uint32_t request, Run run) {
+    run.script.failing_allocations = {request};
+    return run;
 }
 
 // "main.nex:2:12-2:17", for a place in one line. A column is one code point.
@@ -104,7 +112,8 @@ struct Program {
             Events events{std::format("called {}", run.function)};
             for (const std::string_view event : run.events) {
                 events.push_back(event.starts_with("cleaned ") || event.starts_with("allocated ") ||
-                                         event.starts_with("released ")
+                                         event.starts_with("released ") ||
+                                         event.starts_with("opened ")
                                      ? std::string{event}
                                      : std::format("called main.{}", event));
             }
@@ -112,7 +121,7 @@ struct Program {
                            .source = of.source,
                            .function = run.function,
                            .arguments = run.arguments,
-                           .script = {},
+                           .script = run.script,
                            .expected_end = placed(of.source, run.end),
                            .expected_events = std::move(events),
                            .expected_storage = run.storage});
@@ -1153,6 +1162,301 @@ inline constexpr std::string_view kRows{
                      {"cleaned 1 f1", "cleaned 0 f0", "released 0 provider 0 size 16 align 8"})}}};
 }
 
+// ----- Of lower_builtins_test.cpp, the operations that change a Vec -----
+
+inline constexpr std::string_view kBuiltinHelpers{
+    "import std.fs.{File, IoError}\n"
+    "struct Two { x: File, y: File }\n"
+    "enum Fault { lost(File), other }\n"
+    "fn open(name: str) -> File throws(IoError) { return File.open(name)? }\n"
+    "fn lose(take file: File) -> File throws(Fault) { throw .lost(file) }\n"
+    "fn give(take file: File) -> File throws(Fault) { return file }\n"
+    "fn touch(file: File) { }\n"};
+
+// A Result that is an AllocError.
+inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
+
+[[nodiscard]] inline std::string with_helpers(std::string_view program) {
+    return std::format("{}{}", kBuiltinHelpers, program);
+}
+
+// A lent Vec without room, and two files that the function takes.
+[[nodiscard]] inline Arguments vec_and_two_files() {
+    return [] { return std::vector{lent(ir::eval::vec(0)), file(1, "a"), file(2, "b")}; };
+}
+
+[[nodiscard]] inline std::vector<Program> push_programs() {
+    constexpr std::string_view kEmpty{"vec [] capacity 0 provider 0"};
+    constexpr std::string_view kOne{"vec [file 1 a] capacity 1 provider 0"};
+    constexpr std::string_view kFirst{"allocated 0 provider 0 size 8 align 8"};
+    std::vector<Program> all;
+
+    const Arguments two = vec_and_two_files();
+    all.push_back(
+        {.test = "LowerBuiltins.APushTakesItsValueAlsoWhereItFails",
+         .source = with_helpers("fn f(edit files: Vec<File>, take first: File, take second: File)"
+                                " throws(AllocError) {\n"
+                                "    files.push(first)?\n"
+                                "    files.push(second)?\n"
+                                "}\n"),
+         .runs = {on("main.f", two, std::string{cases::kDone},
+                     {kFirst, "allocated 1 provider 0 size 16 align 8",
+                      "released 0 provider 0 size 8 align 8"},
+                     {"vec [file 1 a, file 2 b] capacity 2 provider 0"}),
+                  failing_allocation(0, on("main.f", two, std::string{kNoMemory},
+                                           {"cleaned 1 a", "cleaned 2 b"}, {std::string{kEmpty}})),
+                  failing_allocation(1, on("main.f", two, std::string{kNoMemory},
+                                           {kFirst, "cleaned 2 b"}, {std::string{kOne}}))}});
+
+    for (const std::string_view push :
+         {"files.push(file) catch { }", "_ = files.push(file)",
+          "match files.push(file) { .ok() => { }, .err(_) => { } }"}) {
+        all.push_back({.test = "LowerBuiltins.TheResultOfAPushIsHandledInEveryWay",
+                       .source = with_helpers(
+                           std::format("fn f(edit files: Vec<File>, take file: File, "
+                                       "take other: File) {{\n    {}\n    touch(other)\n}}\n",
+                                       push)),
+                       .runs = {failing_allocation(0, on("main.f", two, "nothing",
+                                                         {"cleaned 1 a", "touch", "cleaned 2 b"},
+                                                         {std::string{kEmpty}})),
+                                on("main.f", two, "nothing", {kFirst, "touch", "cleaned 2 b"},
+                                   {std::string{kOne}})}});
+    }
+
+    all.push_back(
+        {.test = "LowerBuiltins.ACopyValueStaysUsableAfterAPush",
+         .source = with_helpers("fn f(edit out: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+                                "    out.push(x)?\n"
+                                "    out.push(7)?\n"
+                                "    return x\n"
+                                "}\n"),
+         .runs = {
+             on("main.f", [] { return std::vector{lent(cases::byte_vec({1})), number(5)}; },
+                "case 0(5)",
+                {"allocated 1 provider 0 size 2 align 1", "released 0 provider 0 size 1 align 1",
+                 "allocated 2 provider 0 size 4 align 1", "released 1 provider 0 size 2 align 1"},
+                {"vec [1, 5, 7] capacity 4 provider 0"})}});
+
+    const Arguments pairs = [] { return std::vector{lent(ir::eval::vec(0))}; };
+    Run no_second = on("main.f", pairs, "case 1(case 0)",
+                       {"open", "opened 1 x", "open", "cleaned 1 x"}, {std::string{kEmpty}});
+    no_second.script.failing_opens = {1};
+    all.push_back(
+        {.test = "LowerBuiltins.APushOfAFreshValue",
+         .source = with_helpers("fn f(edit pairs: Vec<Two>) throws(IoError) {\n"
+                                "    _ = pairs.push(Two { x: open(\"x\")?, y: open(\"y\")? })\n"
+                                "}\n"),
+         .runs = {std::move(no_second),
+                  failing_allocation(0, on("main.f", pairs, std::string{cases::kDone},
+                                           {"open", "opened 1 x", "open", "opened 2 y",
+                                            "cleaned 2 y", "cleaned 1 x"},
+                                           {std::string{kEmpty}})),
+                  on("main.f", pairs, std::string{cases::kDone},
+                     {"open", "opened 1 x", "open", "opened 2 y",
+                      "allocated 0 provider 0 size 16 align 8"},
+                     {"vec [[file 1 x, file 2 y]] capacity 1 provider 0"})}});
+
+    all.push_back(
+        {.test = "LowerBuiltins.AReserveMakesRoomForPushesThatCannotFail",
+         .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File)"
+                                " throws(AllocError) {\n"
+                                "    files.reserve(2)?\n"
+                                "    files.push_reserved(a)\n"
+                                "    files.push_reserved(b)\n"
+                                "}\n"),
+         .runs = {failing_allocation(0, on("main.f", two, std::string{kNoMemory},
+                                           {"cleaned 2 b", "cleaned 1 a"}, {std::string{kEmpty}})),
+                  on("main.f", two, std::string{cases::kDone},
+                     {"allocated 0 provider 0 size 16 align 8"},
+                     {"vec [file 1 a, file 2 b] capacity 2 provider 0"})}});
+
+    const auto with_spare = [](std::uint64_t spare) -> Arguments {
+        return [spare] {
+            return std::vector{lent(ir::eval::vec(0, {file(3, "c")}, spare)), file(1, "a"),
+                               file(2, "b")};
+        };
+    };
+    all.push_back(
+        {.test = "LowerBuiltins.APushReservedWithoutCapacityTraps",
+         .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File) {\n"
+                                "    let held = b\n"
+                                "    files.push_reserved(a)\n"
+                                "    touch(held)\n"
+                                "}\n"),
+         .runs = {on("main.f", with_spare(0), "trap no capacity at 'files.push_reserved(a)'"),
+                  on("main.f", with_spare(1), "nothing", {"touch", "cleaned 2 b"},
+                     {"vec [file 3 c, file 1 a] capacity 2 provider 0"})}});
+
+    all.push_back(
+        {.test = "LowerBuiltins.AClearCleansTheElementsFromTheLastAndKeepsTheRoom",
+         .source = with_helpers("fn f(edit pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
+                                "    pairs.clear()\n"
+                                "    pairs.push(next)?\n"
+                                "}\n"),
+         .runs = {on("main.f",
+                     [] {
+                         return std::vector{
+                             lent(ir::eval::vec(0, {parts({file(1, "a"), file(2, "b")}),
+                                                    parts({file(3, "c"), file(4, "d")})})),
+                             parts({file(5, "e"), file(6, "f")})};
+                     },
+                     std::string{cases::kDone},
+                     {"cleaned 4 d", "cleaned 3 c", "cleaned 2 b", "cleaned 1 a"},
+                     {"vec [[file 5 e, file 6 f]] capacity 2 provider 0"})}});
+
+    all.push_back(
+        {.test = "LowerBuiltins.AVecThatIsAPartIsClearedWhereItIs",
+         .source = with_helpers("struct S {\n"
+                                "    n: u8\n"
+                                "    files: Vec<File>\n"
+                                "    edit fn reset() { files.clear() }\n"
+                                "}\n"
+                                "fn f(edit s: S, edit rows: Vec<Vec<File>>, i: usize) {\n"
+                                "    s.reset()\n"
+                                "    rows[i].clear()\n"
+                                "}\n"),
+         .runs = {on("main.f",
+                     [] {
+                         return std::vector{
+                             lent(parts({number(9), ir::eval::vec(0, {file(1, "a")})})),
+                             lent(ir::eval::vec(2, {ir::eval::vec(3, {file(4, "b")}),
+                                                    ir::eval::vec(5, {file(6, "c")})})),
+                             number(1)};
+                     },
+                     "nothing", {"S.reset", "cleaned 1 a", "cleaned 6 c"},
+                     {"[9, vec [] capacity 1 provider 0]",
+                      "vec [vec [file 4 b] capacity 1 provider 0, vec [] capacity 1 provider 0] "
+                      "capacity 2 provider 0"})}});
+
+    const Arguments rows = [] {
+        return std::vector{
+            ir::eval::vec(0, {ir::eval::vec(1, {file(2, "a")}), ir::eval::vec(3, {file(4, "b")})}),
+            file(5, "c")};
+    };
+    all.push_back(
+        {.test = "LowerBuiltins.AVecIsCleanedAfterItsElementsFromTheLast",
+         .source = with_helpers("fn f(take rows: Vec<Vec<File>>, take file: File)"
+                                " throws(AllocError) {\n"
+                                "    rows[0].push(file)?\n"
+                                "}\n"),
+         .runs = {
+             on("main.f", rows, std::string{cases::kDone},
+                {"allocated 3 provider 0 size 16 align 8", "released 1 provider 0 size 8 align 8",
+                 "cleaned 4 b", "released 2 provider 0 size 8 align 8", "cleaned 5 c",
+                 "cleaned 2 a", "released 3 provider 0 size 16 align 8",
+                 "released 0 provider 0 size 64 align 8"}),
+             failing_allocation(
+                 0, on("main.f", rows, std::string{kNoMemory},
+                       {"cleaned 5 c", "cleaned 4 b", "released 2 provider 0 size 8 align 8",
+                        "cleaned 2 a", "released 1 provider 0 size 8 align 8",
+                        "released 0 provider 0 size 64 align 8"}))}});
+    return all;
+}
+
+// The reserves that are refused, and two that take no more memory than a test can have.
+[[nodiscard]] inline std::vector<Program> reserve_programs() {
+    constexpr std::uint64_t kLimit = 0x7FFF'FFFF'FFFF'FFFF;
+    constexpr std::uint64_t kMax = 0xFFFF'FFFF'FFFF'FFFF;
+
+    struct Row {
+        std::string_view element;
+        std::uint64_t more;
+        std::string_view room;  // of the event of the block; none for no memory
+        bool reserved;
+    };
+
+    constexpr std::array kReserves{
+        Row{.element = "u64", .more = kMax, .room = {}, .reserved = false},
+        Row{.element = "u8", .more = kLimit + 1, .room = {}, .reserved = false},
+        Row{.element = "u64", .more = (kLimit / 8) + 1, .room = {}, .reserved = false},
+        Row{.element = "Wide", .more = (kLimit / 32) + 1, .room = {}, .reserved = false},
+        Row{.element = "Gap", .more = kMax, .room = {}, .reserved = true},
+        Row{.element = "Wide",
+            .more = 3,
+            .room = "allocated 0 provider 0 size 96 align 8",
+            .reserved = true}};
+    std::vector<Program> all;
+    for (const Row& row : kReserves) {
+        const std::uint64_t more = row.more;
+        const Arguments arguments = [more] {
+            return std::vector{lent(ir::eval::vec(0)), number(more)};
+        };
+        std::vector<std::string_view> events;
+        if (!row.room.empty()) {
+            events.push_back(row.room);
+        }
+        const std::uint64_t capacity = row.reserved ? more : 0;
+        all.push_back(
+            {.test = "LowerBuiltins.AReserveBeyondAddressableCapacityFails",
+             .source = std::format("struct Wide {{ a: u64, b: [u32; 6] }}\n"
+                                   "struct Gap {{ gap: void }}\n"
+                                   "fn f(edit b: Vec<{}>, n: usize)"
+                                   " throws(AllocError) {{\n    b.reserve(n)?\n}}\n",
+                                   row.element),
+             .runs = {on("main.f", arguments, std::string{row.reserved ? cases::kDone : kNoMemory},
+                         events, {std::format("vec [] capacity {} provider 0", capacity)})}});
+    }
+    return all;
+}
+
+// ----- Of lower_corpus_test.cpp, the cases that push -----
+
+[[nodiscard]] inline std::vector<Program> push_corpus_programs() {
+    const Arguments encoded = [] { return std::vector{lent(ir::eval::vec(0)), ir::eval::vec(1)}; };
+    constexpr std::string_view kOne{"allocated 0 provider 0 size 1 align 1"};
+    constexpr std::string_view kTwo{"allocated 1 provider 0 size 2 align 1"};
+    constexpr std::string_view kFirstGone{"released 0 provider 0 size 1 align 1"};
+    const Arguments stored = [] {
+        return std::vector{lent(ir::eval::vec(0)), file(1, "a"), file(2, "b")};
+    };
+    constexpr std::string_view kGrown{"allocated 0 provider 0 size 8 align 8"};
+    return {
+        {.test = "LowerCorpus.EncodeWithEachPushFailingInTurn",
+         .source = "fn encode(edit out: Vec<u8>, take spare: Vec<u8>) throws(AllocError) {\n"
+                   "    out.push(1)?\n"
+                   "    out.push(2)?\n"
+                   "    out.push(3)?\n"
+                   "}\n",
+         .runs = {on("main.encode", encoded, std::string{cases::kDone},
+                     {kOne, kTwo, kFirstGone, "allocated 2 provider 0 size 4 align 1",
+                      "released 1 provider 0 size 2 align 1"},
+                     {"vec [1, 2, 3] capacity 4 provider 0"}),
+                  failing_allocation(0, on("main.encode", encoded, std::string{kNoMemory}, {},
+                                           {"vec [] capacity 0 provider 0"})),
+                  failing_allocation(1, on("main.encode", encoded, std::string{kNoMemory}, {kOne},
+                                           {"vec [1] capacity 1 provider 0"})),
+                  failing_allocation(2, on("main.encode", encoded, std::string{kNoMemory},
+                                           {kOne, kTwo, kFirstGone},
+                                           {"vec [1, 2] capacity 2 provider 0"}))}},
+        {.test = "LowerCorpus.StoreWithEachPushFailingInTurn",
+         .source = "import std.fs.{File}\n"
+                   "fn store(edit files: Vec<File>, take file: File) throws(AllocError) {\n"
+                   "    files.push(file)?\n"
+                   "}\n"
+                   "fn store_two(edit files: Vec<File>, take first: File, take second: File)"
+                   " throws(AllocError) {\n"
+                   "    files.push(first)?\n"
+                   "    files.push(second)?\n"
+                   "}\n",
+         .runs = {
+             on("main.store", [] { return std::vector{lent(ir::eval::vec(0)), file(1, "a")}; },
+                std::string{cases::kDone}, {kGrown}, {"vec [file 1 a] capacity 1 provider 0"}),
+             failing_allocation(
+                 0,
+                 on("main.store", [] { return std::vector{lent(ir::eval::vec(0)), file(1, "a")}; },
+                    std::string{kNoMemory}, {"cleaned 1 a"}, {"vec [] capacity 0 provider 0"})),
+             on("main.store_two", stored, std::string{cases::kDone},
+                {kGrown, "allocated 1 provider 0 size 16 align 8",
+                 "released 0 provider 0 size 8 align 8"},
+                {"vec [file 1 a, file 2 b] capacity 2 provider 0"}),
+             failing_allocation(0, on("main.store_two", stored, std::string{kNoMemory},
+                                      {"cleaned 1 a", "cleaned 2 b"},
+                                      {"vec [] capacity 0 provider 0"})),
+             failing_allocation(1, on("main.store_two", stored, std::string{kNoMemory},
+                                      {kGrown, "cleaned 2 b"},
+                                      {"vec [file 1 a] capacity 1 provider 0"}))}}};
+}
+
 // ----- Two modules -----
 
 inline constexpr std::string_view kMath{"pub fn factorial(n: u64) -> u64 {\n"
@@ -1183,6 +1487,7 @@ struct Listed {
 
 inline constexpr std::string_view kVec{"Vec or String, which are not lowered before slice 12 "
                                        "(NX1002)"};
+inline constexpr std::string_view kTooLarge{"a value that has no room in the native layout"};
 inline constexpr std::string_view kTestBlock{"a test block, which nex build leaves out"};
 inline constexpr std::string_view kNoIr{"a function that has no IR yet (NX1001)"};
 inline constexpr std::string_view kNoRun{"the test runs no program"};
@@ -1337,17 +1642,23 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         copied("LowerBuiltins.AGetReadsAnElementOrNone", "builtin_programs"),
         copied("LowerBuiltins.AVecIsMadeWithItsAllocator", "builtin_programs"),
         copied("LowerBuiltins.AGetOfWhatIsNoParameter", "builtin_programs"),
-        copied("LowerBuiltins.AReturnedBuiltinIsBuiltInTheResult", "builtin_programs")};
+        copied("LowerBuiltins.AReturnedBuiltinIsBuiltInTheResult", "builtin_programs"),
+        copied("LowerBuiltins.APushTakesItsValueAlsoWhereItFails", "push_programs"),
+        copied("LowerBuiltins.TheResultOfAPushIsHandledInEveryWay", "push_programs"),
+        copied("LowerBuiltins.ACopyValueStaysUsableAfterAPush", "push_programs"),
+        copied("LowerBuiltins.APushOfAFreshValue", "push_programs"),
+        copied("LowerBuiltins.AReserveMakesRoomForPushesThatCannotFail", "push_programs"),
+        copied("LowerBuiltins.APushReservedWithoutCapacityTraps", "push_programs"),
+        copied("LowerBuiltins.AClearCleansTheElementsFromTheLastAndKeepsTheRoom", "push_programs"),
+        copied("LowerBuiltins.AVecThatIsAPartIsClearedWhereItIs", "push_programs"),
+        copied("LowerBuiltins.AVecIsCleanedAfterItsElementsFromTheLast", "push_programs"),
+        copied("LowerBuiltins.AReserveBeyondAddressableCapacityFails", "reserve_programs",
+               "the reserves that succeed near the limit would take that much memory")};
+    all.append_range(left_out("LowerBuiltins", kTooLarge, {"APushBeyondAddressableCapacityFails"}));
     all.append_range(left_out(
         "LowerBuiltins", kVec,
-        {"APushTakesItsValueAlsoWhereItFails", "TheResultOfAPushIsHandledInEveryWay",
-         "ACopyValueStaysUsableAfterAPush", "APushOfAFreshValue",
-         "AReserveMakesRoomForPushesThatCannotFail", "APushReservedWithoutCapacityTraps",
-         "AClearCleansTheElementsFromTheLastAndKeepsTheRoom", "AVecThatIsAPartIsClearedWhereItIs",
-         "AVecIsCleanedAfterItsElementsFromTheLast", "AReserveBeyondAddressableCapacityFails",
-         "APushBeyondAddressableCapacityFails", "ACloneCopiesThroughTheAllocatorThatItIsGiven",
-         "InsertRemoveAndPopMoveTheElements", "AnInsertTakesItsValueAlsoWhereItFails",
-         "AnExtendCopiesAVecAnArrayASliceOrAView"}));
+        {"ACloneCopiesThroughTheAllocatorThatItIsGiven", "InsertRemoveAndPopMoveTheElements",
+         "AnInsertTakesItsValueAlsoWhereItFails", "AnExtendCopiesAVecAnArrayASliceOrAView"}));
     all.append_range(
         left_out("LowerBuiltins", kTestBlock,
                  {"TheTestsOfThePayloadDecoderPass", "AFailedExpectationIsRecordedAndTheTestGoesOn",
@@ -1452,9 +1763,8 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
     all.append_range(aggregate_tests());
     all.append_range(builtin_tests());
     all.append_range(cleanup_tests());
-    all.append_range(
-        left_out("LowerCorpus", kVec,
-                 {"EncodeWithEachPushFailingInTurn", "StoreWithEachPushFailingInTurn"}));
+    all.push_back(copied("LowerCorpus.EncodeWithEachPushFailingInTurn", "push_corpus_programs"));
+    all.push_back(copied("LowerCorpus.StoreWithEachPushFailingInTurn", "push_corpus_programs"));
     all.append_range(left_out("LowerCorpus", kNoRun,
                               {"TheCasesThatRunAreThoseTestedHere", "EveryBodyIsLoweredOrReported",
                                "TheTextIsTheSameEveryTime", "ModuleOrderDoesNotChangeTheText"}));

@@ -32,6 +32,14 @@ Done FunctionEmitter::lower(const ir::CallBuiltin& call) {
             return lower_new_vec(call);
         case ir::Builtin::vec_allocator:
             return lower_allocator(call);
+        case ir::Builtin::vec_reserve:
+            return lower_reserve(call);
+        case ir::Builtin::vec_push:
+            return lower_push(call);
+        case ir::Builtin::vec_push_reserved:
+            return lower_push_reserved(call);
+        case ir::Builtin::vec_clear:
+            return lower_clear(call);
         default:
             return not_lowered(ir::to_string(call.builtin));
     }
@@ -79,6 +87,92 @@ Done FunctionEmitter::lower_allocator(const ir::CallBuiltin& call) {
         load_pointer(offset_by(builder_, load(call.arguments[0]), offsetof(RtVec, provider)));
     return locate(*call.dst).transform(
         [&](const Located& dst) { store_to(dst.address, dst.type, {provider}); });
+}
+
+FunctionEmitter::VecOf FunctionEmitter::vec_of(const ir::CallBuiltin& call) {
+    const ir::TypeTable& types = program_->module->types;
+    const ir::TypeId vec = types.get(type_of(call.arguments[0])).element;
+    return {.address = load(call.arguments[0]), .element = types.get(vec).element};
+}
+
+llvm::Value* FunctionEmitter::reserve_room(const VecOf& vec, llvm::Value* additional) {
+    const llvm::FunctionCallee reserve = program_->out->getOrInsertFunction(
+        "nex_rt_vec_reserve", builder_.getInt32Ty(), builder_.getPtrTy(), builder_.getInt64Ty(),
+        builder_.getInt64Ty(), builder_.getInt64Ty());
+    const ir::TypeLayout layout = program_->layouts.of(vec.element);
+    return builder_.CreateCall(reserve, {vec.address, additional, builder_.getInt64(layout.size),
+                                         builder_.getInt64(layout.align)});
+}
+
+Done FunctionEmitter::append(const VecOf& vec, ir::SlotId value) {
+    llvm::Value* const length_at = offset_by(builder_, vec.address, offsetof(RtVec, length));
+    llvm::Value* const length = load_length(vec.address);
+    Done done = copy_value(element_at(load_pointer(vec.address), vec.element, length),
+                           slots_[value.index], vec.element);
+    builder_.CreateAlignedStore(builder_.CreateAdd(length, builder_.getInt64(1)), length_at,
+                                llvm::Align{kWordBytes});
+    return done;
+}
+
+Done FunctionEmitter::lower_reserve(const ir::CallBuiltin& call) {
+    const auto result = start_building(call);
+    if (!result) {
+        return std::unexpected(result.error());
+    }
+    return finish_result(*result, reserve_room(vec_of(call), load(call.arguments[1])));
+}
+
+// The value is taken either way: where there is no room it is cleaned up here.
+Done FunctionEmitter::lower_push(const ir::CallBuiltin& call) {
+    const auto result = start_building(call);
+    if (!result) {
+        return std::unexpected(result.error());
+    }
+    const VecOf vec = vec_of(call);
+    llvm::Value* const status = reserve_room(vec, builder_.getInt64(1));
+    llvm::BasicBlock* const room = new_block("room");
+    llvm::BasicBlock* const none = new_block("none");
+    llvm::BasicBlock* const taken = new_block("taken");
+    builder_.CreateCondBr(builder_.CreateICmpEQ(status, builder_.getInt32(1)), room, none);
+
+    builder_.SetInsertPoint(room);
+    if (Done done = append(vec, call.arguments[1]); !done) {
+        return done;
+    }
+    builder_.CreateBr(taken);
+
+    builder_.SetInsertPoint(none);
+    if (Done done = drop_value(*program_, builder_, slots_[call.arguments[1].index], vec.element);
+        !done) {
+        return done;
+    }
+    builder_.CreateBr(taken);
+
+    builder_.SetInsertPoint(taken);
+    return finish_result(*result, status);
+}
+
+Done FunctionEmitter::lower_push_reserved(const ir::CallBuiltin& call) {
+    const VecOf vec = vec_of(call);
+    llvm::Value* const capacity = builder_.CreateAlignedLoad(
+        builder_.getInt64Ty(), offset_by(builder_, vec.address, offsetof(RtVec, capacity)),
+        llvm::Align{kWordBytes});
+    llvm::Value* const spare = builder_.CreateICmpULT(load_length(vec.address), capacity);
+    if (Done done = trap_unless(spare, ir::TrapKind::no_capacity); !done) {
+        return done;
+    }
+    return append(vec, call.arguments[1]);
+}
+
+// The elements are cleaned up from the last one, and the block stays.
+Done FunctionEmitter::lower_clear(const ir::CallBuiltin& call) {
+    const VecOf vec = vec_of(call);
+    Done done = drop_elements(*program_, builder_, load_pointer(vec.address),
+                              load_length(vec.address), vec.element);
+    builder_.CreateAlignedStore(builder_.getInt64(0),
+                                offset_by(builder_, vec.address, offsetof(RtVec, length)),
+                                llvm::Align{kWordBytes});
+    return done;
 }
 
 std::expected<FunctionEmitter::Building, std::string>

@@ -122,10 +122,6 @@ TEST(NativeUnsupported, TheOperationsOfAVecThatAreNotEmittedYet) {
     };
 
     const std::vector<Row> rows{
-        {.before = "", .call = "v.clear()", .what = "Vec.clear"},
-        {.before = "_ = ", .call = "v.push(1)", .what = "Vec.push"},
-        {.before = "_ = ", .call = "v.reserve(1)", .what = "Vec.reserve"},
-        {.before = "", .call = "v.push_reserved(1)", .what = "Vec.push_reserved"},
         {.before = "_ = ", .call = "v.clone(mem)", .what = "Vec.clone"},
         {.before = "_ = ", .call = "v.insert(0, 1)", .what = "Vec.insert"},
         {.before = "_ = ", .call = "v.remove(0)", .what = "Vec.remove"},

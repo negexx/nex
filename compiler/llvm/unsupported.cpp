@@ -111,14 +111,6 @@ void offer(std::optional<At>& first, Span span, Found what) {
 [[nodiscard]] Found not_emitted(ir::Builtin builtin) {
     using enum ir::Builtin;
     switch (builtin) {
-        case vec_clear:
-            return "Vec.clear";
-        case vec_push:
-            return "Vec.push";
-        case vec_reserve:
-            return "Vec.reserve";
-        case vec_push_reserved:
-            return "Vec.push_reserved";
         case vec_clone:
             return "Vec.clone";
         case vec_insert:

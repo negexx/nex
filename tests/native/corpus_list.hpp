@@ -318,6 +318,137 @@ using ir::eval::vec;
     return {run_of("the heap", none, "allocator 0", {"allocator_heap.pick", kKeep, kKeep})};
 }
 
+// The run in which one request for memory fails, counted from 0.
+[[nodiscard]] inline Case failing_allocation(std::uint32_t request, Case of) {
+    of.script.failing_allocations = {request};
+    return of;
+}
+
+[[nodiscard]] inline std::vector<Case> row5_push_fails_midway() {
+    constexpr std::string_view kEncode{"row5_push_fails_midway.encode"};
+    constexpr std::string_view kNoMemory{"case 1(case 0)"};
+    constexpr std::string_view kOne{"allocated 0 provider 0 size 1 align 1"};
+    constexpr std::string_view kTwo{"allocated 1 provider 0 size 2 align 1"};
+    constexpr std::string_view kFirstGone{"released 0 provider 0 size 1 align 1"};
+    const auto two = [] { return std::vector{lent(vec(0)), vec(1)}; };
+    return {run_of("three pushes", two, kDone,
+                   {kEncode, kOne, kTwo, kFirstGone, "allocated 2 provider 0 size 4 align 1",
+                    "released 1 provider 0 size 2 align 1"},
+                   {"vec [1, 2, 3] capacity 4 provider 0"}),
+            failing_allocation(0, run_of("the first push fails", two, kNoMemory, {kEncode},
+                                         {"vec [] capacity 0 provider 0"})),
+            failing_allocation(1, run_of("the second fails", two, kNoMemory, {kEncode, kOne},
+                                         {"vec [1] capacity 1 provider 0"})),
+            failing_allocation(2, run_of("the third fails", two, kNoMemory,
+                                         {kEncode, kOne, kTwo, kFirstGone},
+                                         {"vec [1, 2] capacity 2 provider 0"}))};
+}
+
+[[nodiscard]] inline std::vector<Case> push_takes_file() {
+    constexpr std::string_view kStore{"push_takes_file.store"};
+    constexpr std::string_view kStoreTwo{"push_takes_file.store_two"};
+    constexpr std::string_view kNoMemory{"case 1(case 0)"};
+    constexpr std::string_view kGrown{"allocated 0 provider 0 size 8 align 8"};
+    const auto one = [] { return std::vector{lent(vec(0)), file(1, "a")}; };
+    const auto two = [] { return std::vector{lent(vec(0)), file(1, "a"), file(2, "b")}; };
+    return {
+        run_of("one file", one, kDone, {kStore, kGrown}, {"vec [file 1 a] capacity 1 provider 0"}),
+        failing_allocation(0, run_of("one file, no memory", one, kNoMemory, {kStore, "cleaned 1 a"},
+                                     {"vec [] capacity 0 provider 0"})),
+        run_of("two files", two, kDone,
+               {kStoreTwo, kGrown, "allocated 1 provider 0 size 16 align 8",
+                "released 0 provider 0 size 8 align 8"},
+               {"vec [file 1 a, file 2 b] capacity 2 provider 0"}),
+        failing_allocation(0, run_of("two files, no memory", two, kNoMemory,
+                                     {kStoreTwo, "cleaned 1 a", "cleaned 2 b"},
+                                     {"vec [] capacity 0 provider 0"})),
+        failing_allocation(1, run_of("no memory for the second", two, kNoMemory,
+                                     {kStoreTwo, kGrown, "cleaned 2 b"},
+                                     {"vec [file 1 a] capacity 1 provider 0"}))};
+}
+
+[[nodiscard]] inline std::vector<Case> append_marker() {
+    constexpr std::string_view kAppend{"append_marker.append_marker"};
+    return {run_of("a marker", borrowed({1}), kDone,
+                   {kAppend, "allocated 1 provider 0 size 2 align 1",
+                    "released 0 provider 0 size 1 align 1"},
+                   {"vec [1, 255] capacity 2 provider 0"}),
+            failing_allocation(0, run_of("no memory", borrowed({1}), "case 1(case 0)", {kAppend},
+                                         {"vec [1] capacity 1 provider 0"}))};
+}
+
+[[nodiscard]] inline std::vector<Case> call_arguments_accepted() {
+    constexpr std::string_view kSized{"call_arguments_accepted.sized"};
+    const auto two = [] { return std::vector{lent(byte_vec({1})), lent(byte_vec({2, 3}))}; };
+    return {run_of("a merge", two, "nothing",
+                   {"call_arguments_accepted.merge", "call_arguments_accepted.append",
+                    "call_arguments_accepted.exchange", "call_arguments_accepted.resize"},
+                   {"vec [1] capacity 1 provider 0", "vec [2, 3] capacity 2 provider 0"}),
+            run_of("a growth", borrowed({1, 2}), kDone,
+                   {"call_arguments_accepted.grow", "allocated 1 provider 0 size 4 align 1",
+                    "released 0 provider 0 size 2 align 1"},
+                   {"vec [1, 2] capacity 4 provider 0"}),
+            run_of("a length read first", taken({1}), "nothing",
+                   {"call_arguments_accepted.early_read", kSized,
+                    "released 0 provider 0 size 1 align 1"})};
+}
+
+[[nodiscard]] inline std::vector<Case> inspect_save_length() {
+    constexpr std::string_view kPayload{"inspect_save_length.payload"};
+    constexpr std::string_view kInspect{"inspect_save_length.inspect"};
+    return {run_of("no length", [] { return std::vector{viewed({})}; }, "case 1(case 0)",
+                   {kPayload}, {"[]"}),
+            run_of("a payload", [] { return std::vector{viewed({1, 7, 9})}; },
+                   "case 0(view 1 in storage 0 at 1)", {kPayload}, {"[1, 7, 9]"}),
+            run_of("a size", borrowed({2, 5, 6}), "case 0(2)", {kInspect, kPayload},
+                   {"vec [] capacity 3 provider 0"}),
+            run_of("cut short", borrowed({5}), "case 1(case 1)", {kInspect, kPayload},
+                   {"vec [5] capacity 1 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> row6_reserve_beyond_capacity() {
+    constexpr std::string_view kMore{"row6_reserve_beyond_capacity.reserve_more"};
+    const auto two = [] { return std::vector{lent(byte_vec({1})), number(2)}; };
+    return {run_of("room for two more", two, "true",
+                   {kMore, "allocated 1 provider 0 size 3 align 1",
+                    "released 0 provider 0 size 1 align 1"},
+                   {"vec [1] capacity 3 provider 0"}),
+            run_of("too much", borrowed({1}), "false",
+                   {"row6_reserve_beyond_capacity.reserve_all", kMore},
+                   {"vec [1] capacity 1 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> scratch_reused_under_select_field() {
+    constexpr std::string_view kTwo{"scratch_reused_under_select_field.two_fields"};
+    constexpr std::string_view kSelect{"scratch_reused_under_select_field.select_field"};
+    const auto of = [](const std::vector<std::uint64_t>& packet) -> Arguments {
+        return [packet] { return std::vector{lent(byte_vec(packet)), lent(byte_vec({1}))}; };
+    };
+    return {run_of("two fields", of({9, 8, 7}), "case 0(3)", {kTwo, kSelect, kSelect},
+                   {"vec [] capacity 3 provider 0", "vec [] capacity 1 provider 0"}),
+            run_of("no field", of({}), "case 1(case 0)", {kTwo, kSelect},
+                   {"vec [] capacity 0 provider 0", "vec [1] capacity 1 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> select_field_from_input() {
+    const auto of = [](const std::vector<std::uint64_t>& input) -> Arguments {
+        return [input] { return std::vector{viewed(input), lent(byte_vec({1}))}; };
+    };
+    return {run_of("a field", of({9, 8, 7}), "case 0(2)",
+                   {"select_field_from_input.run", "select_field_from_input.select_field",
+                    "select_field_from_input.reset"},
+                   {"[9, 8, 7]", "vec [] capacity 1 provider 0"}),
+            run_of("no field", of({}), "case 1(case 0)",
+                   {"select_field_from_input.run", "select_field_from_input.select_field"},
+                   {"[]", "vec [1] capacity 1 provider 0"})};
+}
+
+[[nodiscard]] inline std::vector<Case> view_rebound_before_edit() {
+    const auto two = [] { return std::vector{lent(byte_vec({1, 2})), lent(byte_vec({3, 4, 5}))}; };
+    return {run_of("a view of the other", two, "3", {"view_rebound_before_edit.rebound"},
+                   {"vec [] capacity 2 provider 0", "vec [3, 4, 5] capacity 3 provider 0"})};
+}
+
 [[nodiscard]] inline std::vector<Case> from_owner_result() {
     const auto two = [] { return std::vector{lent(allocator(1)), lent(allocator(2))}; };
     return {run_of("of the receiver", [] { return std::vector{lent(parts({allocator(1)}))}; },
@@ -529,8 +660,8 @@ struct Listed {
 inline constexpr std::array kPrograms{
     out_of_scope("pass/add_hot_loop.nex", kNotLowered),
     built("pass/allocator_heap.nex", corpus::allocator_heap),
-    out_of_scope("pass/append_marker.nex", kNotSupported),
-    out_of_scope("pass/call_arguments_accepted.nex", kNotSupported),
+    built("pass/append_marker.nex", corpus::append_marker),
+    built("pass/call_arguments_accepted.nex", corpus::call_arguments_accepted),
     built("pass/catch_block_converts_error.nex", catch_block_converts_error),
     built("pass/catch_fallback_static.nex", catch_fallback_static),
     built_only("pass/comptime_assert_true.nex",
@@ -549,7 +680,7 @@ inline constexpr std::array kPrograms{
     built("pass/from_self_method.nex", corpus::from_self_method),
     built("pass/index_reads_own_length.nex", corpus::index_reads_own_length),
     built("pass/indexed_write_reads_root.nex", corpus::indexed_write_reads_root),
-    out_of_scope("pass/inspect_save_length.nex", kNotSupported),
+    built("pass/inspect_save_length.nex", corpus::inspect_save_length),
     built("pass/integer_literals_with_context.nex", integer_literals_with_context),
     out_of_scope("pass/interface_constraint.nex", kNotLowered),
     built("pass/lexical_forms.nex", lexical_forms),
@@ -568,18 +699,18 @@ inline constexpr std::array kPrograms{
     built("pass/payload_export.nex", payload_export),
     built("pass/opaque_type_alias.nex", opaque_type_alias),
     out_of_scope("pass/pub_import_reexport", kNotLowered),
-    out_of_scope("pass/row5_push_fails_midway.nex", kNotSupported),
-    out_of_scope("pass/row6_reserve_beyond_capacity.nex", kNotSupported),
+    built("pass/row5_push_fails_midway.nex", corpus::row5_push_fails_midway),
+    built("pass/row6_reserve_beyond_capacity.nex", corpus::row6_reserve_beyond_capacity),
     out_of_scope("pass/row7_generic_body_change/rev1", kNotLowered),
     out_of_scope("pass/row7_generic_body_change/rev2", kNotLowered),
-    out_of_scope("pass/scratch_reused_under_select_field.nex", kNotSupported),
-    out_of_scope("pass/select_field_from_input.nex", kNotSupported),
+    built("pass/scratch_reused_under_select_field.nex", corpus::scratch_reused_under_select_field),
+    built("pass/select_field_from_input.nex", corpus::select_field_from_input),
     out_of_scope("pass/shadowing_in_inner_block.nex", kNotLowered),
     built("pass/static_data_views.nex", static_data_views),
     built("pass/struct_parameter_from.nex", corpus::struct_parameter_from),
     built("pass/subview_through_question.nex", subview_through_question),
     built("pass/temporary_view_in_statement.nex", corpus::temporary_view_in_statement),
-    out_of_scope("pass/push_takes_file.nex", kNotSupported),
+    built("pass/push_takes_file.nex", corpus::push_takes_file),
     built("pass/two_allocators_from_static.nex", corpus::two_allocators_from_static),
     out_of_scope("pass/type_parameter_from.nex", kNotLowered),
     built("pass/unused_values.nex", corpus::unused_values),
@@ -591,7 +722,7 @@ inline constexpr std::array kPrograms{
     out_of_scope("pass/vec_new.nex", kNotLowered),
     out_of_scope("pass/vec_pop.nex", kNotSupported),
     out_of_scope("pass/vec_remove.nex", kNotSupported),
-    out_of_scope("pass/view_rebound_before_edit.nex", kNotSupported),
+    built("pass/view_rebound_before_edit.nex", corpus::view_rebound_before_edit),
     built("pass/viewmut_edit_parameter_passed_on.nex", viewmut_edit_parameter_passed_on),
     built("pass/viewmut_part_as_edit_argument.nex", viewmut_part_as_edit_argument),
     built("pass/viewmut_reborrow.nex", corpus::viewmut_reborrow)};

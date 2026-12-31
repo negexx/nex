@@ -253,6 +253,22 @@ private:
     [[nodiscard]] Done lower_new_vec(const ir::CallBuiltin& call);
     [[nodiscard]] Done lower_allocator(const ir::CallBuiltin& call);
 
+    // The Vec that the first argument is a reference to, and the type of its elements.
+    struct VecOf {
+        llvm::Value* address{};
+        ir::TypeId element{};
+    };
+
+    [[nodiscard]] VecOf vec_of(const ir::CallBuiltin& call);
+    // The status of nex_rt_vec_reserve: 1 where there is room for that many more elements.
+    [[nodiscard]] llvm::Value* reserve_room(const VecOf& vec, llvm::Value* additional);
+    // Copies the value in the slot behind the last element, where there is room.
+    [[nodiscard]] Done append(const VecOf& vec, ir::SlotId value);
+    [[nodiscard]] Done lower_reserve(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_push(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_push_reserved(const ir::CallBuiltin& call);
+    [[nodiscard]] Done lower_clear(const ir::CallBuiltin& call);
+
     // The Result of a built-in, until it is copied from its temporary to its destination.
     struct Building {
         Located dst;
