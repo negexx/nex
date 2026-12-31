@@ -201,11 +201,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "2efbe9e7-15dc-480a-ba33-b2fd3bac678c",
+      "evidence": "Check 130/130; implementer run 772/772 and format-check; reviewer: pass, minors carried to 4.5."
     },
     {
       "id": "t4-5",
@@ -957,6 +961,23 @@
       "action": "done",
       "key": "t4-3",
       "note": "Check passed; corpus and native corpus agree; adversarial review found no wrong acceptance; generic struct build stops with NX1001."
+    },
+    {
+      "at": "2026-12-31T21:23:11.995Z",
+      "action": "start",
+      "key": "t4-4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T21:41:17.637Z",
+      "key": "t4-4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T21:43:21.486Z",
+      "action": "done",
+      "key": "t4-4",
+      "note": "Check 130/130; implementer run 772/772 and format-check; reviewer: pass, minors carried to 4.5."
     }
   ],
   "challengeRequired": true,

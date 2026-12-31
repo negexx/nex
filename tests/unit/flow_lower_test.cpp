@@ -1389,3 +1389,25 @@ TEST(FlowLower, GraphsComeInModuleThenSourceOrder) {
 }
 
 }  // namespace
+
+// ADR 0055, row 28: the place with its index check, then the new value.
+TEST(FlowLower, ReplaceEvaluatesTheIndexOfThePlaceBeforeTheNewValue) {
+    const Lowered made = lowered_main("fn at() -> usize { return 0 }\n"
+                                      "fn fresh() -> Vec<u8> { return Vec.new() }\n"
+                                      "fn f(edit v: Vec<Vec<u8>>) {\n"
+                                      "    _ = replace(edit v[at()], fresh())\n"
+                                      "}\n");
+    std::string text;
+    for (const std::string& line : first_block(made, "f")) {
+        text += line + "\n";
+    }
+    const std::size_t index = text.find("main.at()");
+    const std::size_t value = text.find("main.fresh()");
+    const std::size_t exchange = text.find("call replace(");
+    ASSERT_NE(exchange, std::string::npos) << text;
+    EXPECT_LT(index, value) << text;
+    EXPECT_LT(value, exchange) << text;
+    // The place is lent for change, and the new value is taken.
+    EXPECT_NE(text.find("= borrow edit %1["), std::string::npos) << text;
+    EXPECT_NE(text.find("call replace(%4, take %5)"), std::string::npos) << text;
+}

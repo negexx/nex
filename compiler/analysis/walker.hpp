@@ -1007,7 +1007,8 @@ private:
     TypedParts typed_parts_;  // of typed_as
     // The span of the throw of each call of a case that is thrown, by module and ExprId.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;
-    TypeRef boolean_;  // the parameter list of assert
+    TypeRef boolean_;                    // the parameter list of assert
+    std::array<TypeRef, 2> replaced_{};  // that of replace, set where it is called
 };
 
 }  // namespace nex::analysis::detail

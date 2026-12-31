@@ -34,6 +34,7 @@ namespace {
 using names::SymbolKind;
 
 constexpr std::string_view kPrint{"print"};
+constexpr std::string_view kReplace{"replace"};
 // The built-in type of the test context.
 constexpr std::string_view kExpect{"expect"};
 
@@ -555,6 +556,14 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
     }
     if (counted) {
         check_markers(work, call, callee.modes, name);
+        // The one call that must show what it changes (ADR 0054, row 9).
+        if (callee.generic && callee.generic->get().replaces && !arguments.front().edit) {
+            const Context& context = context_;
+            const Span written = span_of(arguments.front().value);
+            report(kBadMarker, written,
+                   std::format("`replace` changes `{}`: write `edit` before it",
+                               spelling(context, written)));
+        }
     }
     if (counted && callee.generic) {
         begin_generic_call(work, arguments, callee, callee.generic->get());
@@ -817,6 +826,20 @@ void Walker::not_a_function(const ExprWork& work, const Call& call) {
 std::optional<Callee> Walker::callee_of(names::SymbolId function) {
     const Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, function);
+    if (!named.module && named.name == kReplace) {
+        const auto signature = generic_signatures_.of(function);
+        const auto built_in =
+            std::ranges::find(names::builtin_functions(), kReplace, &names::BuiltinFunction::name);
+        if (!signature || built_in == names::builtin_functions().end()) {
+            return std::nullopt;
+        }
+        replaced_.fill(signature->get().own.front());
+        return Callee{.form = CallForm::parameters,
+                      .params = replaced_,
+                      .modes = built_in->modes,
+                      .result = replaced_.front(),
+                      .generic = signature};
+    }
     if (!named.module) {
         // print, whose argument has a rule of its own, and assert.
         const bool is_print = named.name == kPrint;

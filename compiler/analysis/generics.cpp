@@ -335,6 +335,12 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
         signature.built_in ? std::nullopt : record_use(use.expr, inference);
     // What is wrong is reported already where there is a report, so nothing more is compared.
     const bool quiet = context.reports.size() != inference.reports;
+    if (signature.replaces && !quiet && !poisoned) {
+        check_built_in_argument(
+            context_, body_.module, span_of(use.expr),
+            engine_.substitute(inference.bindings, callee.result, inference.bindings.unbound),
+            "replace");
+    }
     if (recorded && !quiet && !poisoned) {
         (void)check_use(context_.get(), body_.module, span_of(use.expr), *recorded,
                         owner_is_given(use, inference, *recorded), Placement::other);

@@ -208,7 +208,8 @@ TEST(NamesBuiltins, NoOtherTypeHasAMemberOrACase) {
 }
 
 TEST(NamesBuiltins, FunctionsConstraintsAndAttributesAreThoseOfTheAppendix) {
-    EXPECT_EQ(function_lines(), (std::vector<std::string>{"print void", "assert void"}));
+    EXPECT_EQ(function_lines(),
+              (std::vector<std::string>{"print void", "assert void", "replace T"}));
     EXPECT_EQ(nex::names::builtin_constraints() | std::ranges::to<Names>(),
               (Names{"Copy", "Ordered"}));
     EXPECT_EQ(nex::names::builtin_attributes() | std::ranges::to<Names>(),
@@ -252,6 +253,7 @@ TEST(NamesBuiltins, ResultsAndParametersHaveTheirElementsAndTypes) {
         {.name = "expect.equal", .result = "void", .element = "", .params = {}},
         {.name = "print", .result = "void", .element = "", .params = {}},
         {.name = "assert", .result = "void", .element = "", .params = {"bool"}},
+        {.name = "replace", .result = "T", .element = "", .params = {"T", "T"}},
     };
 
     std::vector<std::string> expected_lines;
@@ -311,6 +313,15 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
         "expect.equal read",
     };
     EXPECT_EQ(lines, expected);
+
+    // A function lists its modes only where they are not one read parameter.
+    for (const nex::names::BuiltinFunction& function : nex::names::builtin_functions()) {
+        const std::vector<AccessMode> modes(function.modes.begin(), function.modes.end());
+        EXPECT_EQ(modes, function.name == "replace"
+                             ? (std::vector<AccessMode>{AccessMode::edit, AccessMode::take})
+                             : std::vector<AccessMode>{})
+            << function.name;
+    }
 }
 
 TEST(NamesBuiltins, EmptyPackageHasEveryBuiltinSymbolAndNoDiagnostic) {
@@ -320,7 +331,8 @@ TEST(NamesBuiltins, EmptyPackageHasEveryBuiltinSymbolAndNoDiagnostic) {
     EXPECT_EQ(symbol_names(resolution, SymbolKind::builtin_type),
               types_where([](const BuiltinType&) { return true; }));
     EXPECT_EQ(symbol_names(resolution, SymbolKind::module), (Names{"std.fs"}));
-    EXPECT_EQ(symbol_names(resolution, SymbolKind::function), (Names{"print", "assert"}));
+    EXPECT_EQ(symbol_names(resolution, SymbolKind::function),
+              (Names{"print", "assert", "replace"}));
     EXPECT_EQ(symbol_names(resolution, SymbolKind::constraint), (Names{"Copy", "Ordered"}));
     EXPECT_EQ(symbol_names(resolution, SymbolKind::attribute), (Names{"repr", "export"}));
     EXPECT_EQ(symbol_names(resolution, SymbolKind::test_context), (Names{"expect"}));

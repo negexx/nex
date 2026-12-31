@@ -421,3 +421,20 @@ TEST(AnalysisHandling, AResultThatIsNotKnownIsNotReported) {
 }
 
 }  // namespace
+
+// ADR 0055, question 4: the value that replace leaves in a local is a new result, and the one that
+// it gives is an owned value as any other.
+TEST(AnalysisHandling, ReplaceLeavesANewResultInALocal) {
+    expect_rows({
+        {.lines = {"var r = g()", "_ = replace(edit r, g())"}, .reported = {0}},
+        {.lines = {"var r = g()", "_ = replace(edit r, g())", "use(r)"}, .reported = {}},
+        {.lines = {"var r = g()", "let old = replace(edit r, g())", "use(r)"}, .reported = {1}},
+        {.lines = {"var r = g()", "let old = replace(edit r, g())", "use(r)", "use(old)"},
+         .reported = {}},
+        {.lines = {"var r = g()", "replace(edit r, g())", "use(r)"}, .reported = {1}},
+        {.lines = {"var r = g()", "let s = g()", "_ = replace(edit r, s)", "use(r)"},
+         .reported = {}},
+    });
+    expect_functions("fn f(take p: Result<u8, E>) { _ = replace(edit p, g()) }", {0});
+    expect_functions("fn f(edit p: Result<u8, E>) { _ = replace(edit p, g()) }", {});
+}

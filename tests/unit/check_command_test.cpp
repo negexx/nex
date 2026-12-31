@@ -1805,3 +1805,93 @@ TEST(NativePath, EmptyPathIsAnEmptyPath) {
 }
 
 }  // namespace
+
+// ----- replace (ADR 0036, ADR 0055) -----
+
+[[nodiscard]] std::vector<std::string> codes_of(std::string_view source) {
+    std::vector<std::string> codes;
+    for (const Found& found : found_in(check_source(source, true).out)) {
+        codes.push_back(found.code);
+    }
+    return codes;
+}
+
+TEST(CheckCommand, ReplaceAcceptsEveryMutablePlace) {
+    for (const std::string_view source : {
+             "fn f() { var a: u32 = 1\n    _ = replace(edit a, 2) }\n",
+             "fn f(edit a: Vec<u8>, take b: Vec<u8>) -> Vec<u8> { return replace(edit a, b) }\n",
+             "fn f(take a: u32) { _ = replace(edit a, 2) }\n",
+             "struct S { v: Vec<u8> }\n"
+             "fn f(edit s: S, take b: Vec<u8>) { _ = replace(edit s.v, b) }\n",
+             "fn f(edit v: Vec<Vec<u8>>, take b: Vec<u8>) { _ = replace(edit v[0], b) }\n",
+             "fn f(edit v: ViewMut<u32>) { _ = replace(edit v[0], 1) }\n",
+             "fn f(edit o: Option<Vec<u8>>) -> Option<Vec<u8>> {\n"
+             "    return replace(edit o, .none)\n}\n",
+         }) {
+        EXPECT_EQ(codes_of(source), std::vector<std::string>{}) << source;
+    }
+}
+
+TEST(CheckCommand, ReplaceHasTheRulesOfAnEditAndATakeArgument) {
+    struct Row {
+        std::string_view source;
+        std::string_view code;
+    };
+
+    for (const Row& row : {
+             Row{.source = "fn f(marked: u32) { _ = replace(marked, 1) }\n", .code = "NX0212"},
+             Row{.source = "fn f(edit a: u32, b: u32) { _ = replace(edit a, edit b) }\n",
+                 .code = "NX0212"},
+             Row{.source = "fn f(a: u32) { _ = replace(edit a, 1) }\n", .code = "NX0207"},
+             Row{.source = "fn f() { let a: u32 = 1\n    _ = replace(edit a, 2) }\n",
+                 .code = "NX0207"},
+             Row{.source = "fn g() -> u32 { return 0 }\nfn f() { _ = replace(edit g(), 1) }\n",
+                 .code = "NX0207"},
+             Row{.source = "fn g(take v: Vec<u8>) { }\n"
+                           "fn f(take a: Vec<u8>, take b: Vec<u8>) {\n"
+                           "    g(a)\n    _ = replace(edit a, b) }\n",
+                 .code = "NX0203"},
+             Row{.source = "fn f(take a: Vec<u8>) { _ = replace(edit a, a) }\n", .code = "NX0204"},
+             Row{.source = "fn w(take v: Vec<u8>) -> Vec<u8> { return v }\n"
+                           "fn f(take a: Vec<u8>) { _ = replace(edit a, w(a)) }\n",
+                 .code = "NX0203"},
+         }) {
+        EXPECT_EQ(codes_of(row.source), std::vector<std::string>{std::string{row.code}})
+            << row.source;
+    }
+}
+
+TEST(CheckCommand, AProgramsOwnReplaceHidesThePreludeOne) {
+    EXPECT_EQ(codes_of("fn replace(a: u32, b: u32) -> u32 { return a }\n"
+                       "fn f() { let v: u32 = replace(1, 2)\n    _ = v }\n"),
+              std::vector<std::string>{});
+    EXPECT_EQ(codes_of("fn replace(a: u32) { }\nfn f(edit n: u32) { replace(edit n) }\n"),
+              std::vector<std::string>{"NX0212"});
+}
+
+// Typed and checked, not lowered: nothing of it may reach the backend.
+TEST(CheckCommand, ReplaceIsNotLowered) {
+    const TempDirectory dir;
+    const auto emitted = [&dir](std::string_view source) {
+        write_bytes(dir.file("t.nex"), source);
+        return run({"check", "--emit=ir", dir.file("t.nex")});
+    };
+    const nex::CheckRun direct =
+        emitted("fn f(edit a: u32) -> u32 { return replace(edit a, 1) }\n");
+    EXPECT_EQ(direct.status, 1);
+    EXPECT_TRUE(direct.err.starts_with("error[NX1001]: a call of replace is not lowered yet"))
+        << direct.err;
+    EXPECT_TRUE(direct.out.contains("fn t.f(%0) -> u32 (no body)")) << direct.out;
+
+    const nex::CheckRun generic =
+        emitted("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, b) }\n"
+                "fn f(edit n: u32) { _ = put(edit n, 2) }\n");
+    EXPECT_EQ(generic.status, 1);
+    EXPECT_TRUE(generic.err.contains("error[NX1001]: a generic function is not lowered yet"))
+        << generic.err;
+    EXPECT_TRUE(generic.err.contains("error[NX1001]: a call of a generic function")) << generic.err;
+
+    // A constant has no place to lend and no call to evaluate.
+    EXPECT_FALSE(codes_of("const C: u32 = replace(edit 1, 2)\n").empty());
+    EXPECT_FALSE(codes_of("const A: u32 = 1\nconst C: u32 = replace(edit A, 2)\n").empty());
+}

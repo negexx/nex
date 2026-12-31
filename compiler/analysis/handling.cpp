@@ -792,6 +792,9 @@ private:
     void read_path(ExprId expr, const PathExpr& path);
     void read_member(const Member& access);
     void read_match(const Match& match, std::optional<std::uint32_t> into);
+    void read_call(ExprId expr, const Call& call);
+    // The local that is the place of a call of the prelude's replace, when it holds a result.
+    [[nodiscard]] std::optional<std::uint32_t> replaced(ExprId expr, const Call& call) const;
     void read_catch(ExprId expr, const CatchExpr& node, std::optional<std::uint32_t> into);
     void report(Span at, std::string message);
     void report_member(Span at);
@@ -1205,10 +1208,7 @@ void ResultReader::read_expression(ExprId expr) {
             then(binary->rhs);
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
-        then(call->callee);
-        for (const CallArg argument : syntax.list(call->args)) {
-            then(argument.value);
-        }
+        read_call(expr, *call);
     } else if (const auto* index = std::get_if<Index>(&data)) {
         then(index->base);
         for (const std::optional<ExprId> bound : {index->subscript.lower, index->subscript.upper}) {
@@ -1229,6 +1229,36 @@ void ResultReader::read_expression(ExprId expr) {
             then(field.value);
         }
     }
+}
+
+std::optional<std::uint32_t> ResultReader::replaced(ExprId expr, const Call& call) const {
+    const Context& context = context_;
+    const auto& target = context.result.modules[module_.index].targets[expr.index];
+    if (!target || target->kind != TargetKind::builtin_function || !target->symbol ||
+        names::symbol(context.resolution, *target->symbol).name != "replace") {
+        return std::nullopt;
+    }
+    // No parentheses to look through: "edit (" is a call of a function named edit.
+    const auto arguments = syntax_->list(call.args);
+    return arguments.size() == 2 ? named_variable(arguments.front().value) : std::nullopt;
+}
+
+// replace hands what its place holds to its result and leaves a new value there, after the second
+// argument: an early exit in that one leaves the place as it was (ADR 0055, question 4).
+void ResultReader::read_call(ExprId expr, const Call& call) {
+    const SyntaxTree& syntax = *syntax_;
+    const auto place = replaced(expr, call);
+    then(call.callee);
+    const auto arguments = syntax.list(call.args);
+    if (!place) {
+        for (const CallArg argument : arguments) {
+            then(argument.value);
+        }
+        return;
+    }
+    then(arguments.back().value);
+    then(FlowKind::use, *place);
+    then(FlowKind::gen, *place);
 }
 
 // The segments of a path that follow a value are its members. The first one of a result is the

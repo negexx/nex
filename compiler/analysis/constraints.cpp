@@ -507,6 +507,16 @@ bool check_use(Context& context, names::ModuleId module, Span at, const GenericU
                           placement);
 }
 
+void check_built_in_argument(Context& context, names::ModuleId module, Span at, TypeRef type,
+                             std::string_view name) {
+    const TypeTable& types = context.result.types;
+    if (types.has_error(type) || types.has_handed_off(type) ||
+        (!view_bearing(context, type) && !copies_allocator(context, type))) {
+        return;
+    }
+    report_unfit(context, module, at, type, name, Placement::other);
+}
+
 void note_written(Context& context, names::ModuleId module, TypeId type, TypeRef typed,
                   Placement placement) {
     const TypeData& data = context.result.types.get(typed);
