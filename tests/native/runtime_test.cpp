@@ -1,5 +1,5 @@
-// The File functions of nex_rt on real files. Generated code takes exactly 1 for success, so the
-// tests compare with it.
+// The File and Vec functions of nex_rt, on real files and on the heap. Generated code takes exactly
+// 1 for success, so the tests compare with it.
 #include "runtime/nex_rt.hpp"
 
 #include <errhandlingapi.h>
@@ -11,16 +11,22 @@
 #include <winerror.h>
 #include <winnt.h>
 
+#include <algorithm>
 #include <array>
+#include <bit>
+#include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <filesystem>
 #include <format>
 #include <fstream>
 #include <ios>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace {
 
@@ -222,6 +228,114 @@ TEST_F(NativeRuntime, DropsTheFile) {
     EXPECT_FALSE(is_unused(path));
     nex_rt_file_drop(*file);
     EXPECT_TRUE(is_unused(path));
+}
+
+// ----- Vec -----
+
+// What a provider was asked for, in order.
+struct Asked {
+    std::string_view what;  // "allocate" or "release"
+    void* block{};
+    std::uint64_t size{};
+    std::uint64_t align{};
+
+    friend bool operator==(const Asked&, const Asked&) = default;
+};
+
+// A provider over two fixed blocks, which fails where it is told to.
+struct Recorder {
+    static inline std::vector<Asked> asked;
+    static inline bool fails{};
+    alignas(16) static inline std::array<std::array<std::byte, 64>, 2> blocks{};
+    static inline std::size_t used{};
+
+    static void* allocate(std::uint64_t size, std::uint64_t align) noexcept {
+        void* const block = fails ? nullptr : blocks.at(used++).data();
+        asked.push_back({.what = "allocate", .block = block, .size = size, .align = align});
+        return block;
+    }
+
+    // What is read here shows that the old block is released after it was copied.
+    static void release(void* block, std::uint64_t size, std::uint64_t align) noexcept {
+        asked.push_back({.what = "release", .block = block, .size = size, .align = align});
+        std::ranges::fill(std::span{static_cast<std::byte*>(block), size}, std::byte{0xEE});
+    }
+
+    static constexpr RtProvider kProvider{.allocate = &allocate, .release = &release};
+
+    static void reset() {
+        asked.clear();
+        fails = false;
+        used = 0;
+    }
+};
+
+TEST(NativeRuntimeVec, TheHeapGivesAlignedMemoryThatItTakesBack) {
+    for (const std::uint64_t size : {1U, 7U, 4096U}) {
+        void* const block = nex_rt_heap.allocate(size, 16);
+        ASSERT_NE(block, nullptr);
+        EXPECT_EQ(std::bit_cast<std::uintptr_t>(block) % 16, 0U) << size;
+        std::ranges::fill(std::span{static_cast<std::byte*>(block), size}, std::byte{0x5A});
+        nex_rt_heap.release(block, size, 16);
+    }
+    EXPECT_EQ(nex_rt_heap.allocate(std::uint64_t{1} << 62U, 8), nullptr);
+}
+
+TEST(NativeRuntimeVec, GrowsByTheSharedScheduleAndReleasesTheOldBlockLast) {
+    Recorder::reset();
+    RtVec vec{.data = nullptr, .length = 0, .capacity = 0, .provider = &Recorder::kProvider};
+    ASSERT_EQ(nex_rt_vec_reserve(&vec, 3, 4, 4), 1U);
+    void* const first = vec.data;
+    EXPECT_EQ(vec.capacity, 3U);
+    EXPECT_EQ(vec.length, 0U);
+    const std::array<std::uint32_t, 3> content{10, 20, 30};
+    std::memcpy(first, content.data(), sizeof content);
+    vec.length = 3;
+    // Room enough asks for nothing.
+    ASSERT_EQ(nex_rt_vec_reserve(&vec, 0, 4, 4), 1U);
+    ASSERT_EQ(nex_rt_vec_reserve(&vec, 1, 4, 4), 1U);
+    EXPECT_EQ(vec.capacity, 6U);
+    std::array<std::uint32_t, 3> moved{};
+    std::memcpy(moved.data(), vec.data, sizeof moved);
+    EXPECT_EQ(moved, content);
+    EXPECT_EQ(Recorder::asked, (std::vector<Asked>{
+                                   {.what = "allocate", .block = first, .size = 12, .align = 4},
+                                   {.what = "allocate", .block = vec.data, .size = 24, .align = 4},
+                                   {.what = "release", .block = first, .size = 12, .align = 4},
+                               }));
+    Recorder::asked.clear();
+    nex_rt_vec_release(&vec, 4, 4);
+    EXPECT_EQ(Recorder::asked,
+              (std::vector<Asked>{{.what = "release", .block = vec.data, .size = 24, .align = 4}}));
+}
+
+TEST(NativeRuntimeVec, AFailureChangesNothing) {
+    Recorder::reset();
+    RtVec vec{.data = nullptr, .length = 0, .capacity = 0, .provider = &Recorder::kProvider};
+    ASSERT_EQ(nex_rt_vec_reserve(&vec, 2, 8, 8), 1U);
+    vec.length = 2;
+    const RtVec before = vec;
+    Recorder::asked.clear();
+    // Past the most that an isize counts in bytes: nothing is asked for.
+    EXPECT_EQ(nex_rt_vec_reserve(&vec, std::uint64_t{1} << 60U, 8, 8), 0U);
+    EXPECT_EQ(Recorder::asked, std::vector<Asked>{});
+    Recorder::fails = true;
+    EXPECT_EQ(nex_rt_vec_reserve(&vec, 1, 8, 8), 0U);
+    EXPECT_EQ(Recorder::asked, (std::vector<Asked>{{.what = "allocate", .size = 32, .align = 8}}));
+    EXPECT_EQ(vec.data, before.data);
+    EXPECT_EQ(vec.length, before.length);
+    EXPECT_EQ(vec.capacity, before.capacity);
+}
+
+TEST(NativeRuntimeVec, ElementsOfSizeZeroTakeNoMemory) {
+    Recorder::reset();
+    Recorder::fails = true;
+    RtVec vec{.data = nullptr, .length = 0, .capacity = 0, .provider = &Recorder::kProvider};
+    EXPECT_EQ(nex_rt_vec_reserve(&vec, 5, 0, 1), 1U);
+    EXPECT_EQ(vec.capacity, 5U);
+    EXPECT_EQ(vec.data, nullptr);
+    nex_rt_vec_release(&vec, 0, 1);
+    EXPECT_EQ(Recorder::asked, std::vector<Asked>{});
 }
 
 }  // namespace

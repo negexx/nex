@@ -2,6 +2,8 @@
 // what the compiler itself uses, so a C host can link it.
 #include "runtime/nex_rt.hpp"
 
+#include "runtime/vec_rt.hpp"
+
 #include <fileapi.h>
 #include <handleapi.h>
 #include <heapapi.h>
@@ -111,7 +113,27 @@ private:
     bool is_valid_{};
 };
 
+// HeapAlloc aligns to 16 bytes on x64, which is the most that is asked for.
+void* allocate_on_heap(std::uint64_t size, std::uint64_t /*align*/) noexcept {
+    return HeapAlloc(GetProcessHeap(), 0, size);
+}
+
+void release_on_heap(void* block, std::uint64_t /*size*/, std::uint64_t /*align*/) noexcept {
+    HeapFree(GetProcessHeap(), 0, block);
+}
+
 }  // namespace
+
+const RtProvider nex_rt_heap{.allocate = &allocate_on_heap, .release = &release_on_heap};
+
+std::uint32_t nex_rt_vec_reserve(RtVec* vec, std::uint64_t additional, std::uint64_t stride,
+                                 std::uint64_t align) noexcept {
+    return nex::rt::reserve(*vec, additional, stride, align) ? 1 : 0;
+}
+
+void nex_rt_vec_release(RtVec* vec, std::uint64_t stride, std::uint64_t align) noexcept {
+    nex::rt::release(*vec, stride, align);
+}
 
 void nex_rt_trap(RtTrap kind, const RtSite* site) noexcept {
     write("nex: trap: ");
