@@ -1,0 +1,841 @@
+{
+  "schema": 1,
+  "id": "slice-12-steps-3-6",
+  "title": "Slice 12 steps 3 to 6: edit marker, field moves, payload modes, drop block",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "marker",
+      "text": "edit at a call: accepted on an edit argument, NX0212 when wrong or missing on replace",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"nex_corpus\""
+    },
+    {
+      "id": "moves",
+      "text": "Every row of the field-move table has a corpus case; accepted rows count cleanup",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"nex_corpus\""
+    },
+    {
+      "id": "replace",
+      "text": "replace works in check and build on the five places and drops nothing itself",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval\""
+    },
+    {
+      "id": "payload",
+      "text": "match edit changes a payload, match take cleans each payload once, a lent scrutinee cannot change",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"nex_corpus\""
+    },
+    {
+      "id": "drop",
+      "text": "A drop block runs exactly once for each fully built value, before the fields",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval\""
+    },
+    {
+      "id": "final",
+      "text": "Full suite and format-check pass, tidy runs once, documents match",
+      "check": "ctest --preset clang-cl-release -j 3"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t3-1",
+      "title": "3.1 Parse edit on an argument",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Expression|SyntaxSupport|FieldSensitivity|FlowLower|AnalysisGenerics|AnalysisHandling\"",
+      "after": [],
+      "covers": [
+        "marker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/names",
+        "compiler/analysis",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t3-2",
+      "title": "3.2 NX0212 for a wrong marker",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"CheckCommand|FlowLower|LowerCorpus\"",
+      "after": [
+        "t3-1"
+      ],
+      "covers": [
+        "marker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "compiler/frontend",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t4-1",
+      "title": "4.1 Field state in the events",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|LowerCleanup\"",
+      "after": [
+        "t3-2"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t4-2",
+      "title": "4.2 Cleanup plan per field and lowering",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"OwnershipCleanup|LowerCleanup|LowerCorpus|IrVerify\"",
+      "after": [
+        "t4-1"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t4-3",
+      "title": "4.3 Open field moves",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|LowerCorpus|IrEval\"",
+      "after": [
+        "t4-2"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t4-4",
+      "title": "4.4 Type and check replace",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"NamesBuiltins|AnalysisGenerics|AnalysisHandling|FlowLower\"",
+      "after": [
+        "t3-2"
+      ],
+      "covers": [
+        "replace"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/names",
+        "compiler/analysis",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t4-5",
+      "title": "4.5 Lower replace",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval|IrVerify|OwnershipMoves\"",
+      "after": [
+        "t4-3",
+        "t4-4"
+      ],
+      "covers": [
+        "replace"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower",
+        "compiler/analysis/ownership",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t4-6",
+      "title": "4.6 Work bounds for field state",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"OwnershipScaling|FlowScaling\"",
+      "after": [
+        "t4-3"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_scaling_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t5-1",
+      "title": "5.1 Unpack in the graph",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"FlowGraph|FlowVerify|FlowPrint\"",
+      "after": [
+        "t4-3"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t5-2",
+      "title": "5.2 Interpreter keeps the root on a payload move",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"IrEval|LowerCorpus\"",
+      "after": [
+        "t4-5"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/ir",
+        "tests/unit/ir_eval_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t5-3",
+      "title": "5.3 Ownership and lowering read Unpack",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|LowerCleanup\"",
+      "after": [
+        "t5-1",
+        "t5-2"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t5-4",
+      "title": "5.4 match take with Result handling",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"AnalysisMatch|AnalysisHandling|FlowControl|LowerCorpus|FieldSensitivity\"",
+      "after": [
+        "t5-3"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/analysis",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t5-5a",
+      "title": "5.5a Lent bindings: kind, roots, versions, loans",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|Flow\"",
+      "after": [
+        "t5-4"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "compiler/analysis/ownership",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "extreme",
+      "failureCost": "high"
+    },
+    {
+      "id": "t5-5b",
+      "title": "5.5b Loan rows 14 to 16b",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership\"",
+      "after": [
+        "t5-5a"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t5-6",
+      "title": "5.6 Open plain match on owned payloads",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|Flow|LowerCorpus\"",
+      "after": [
+        "t5-5b"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t5-7",
+      "title": "5.7 match edit",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|Flow|LowerCorpus\"",
+      "after": [
+        "t5-6"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/analysis",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-1",
+      "title": "6.1 drop block syntax, names and typing",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"FieldSensitivity|CheckCommand|SyntaxSupport|GrammarGenerated|GrammarHarness|FlowLower|Declaration\"",
+      "after": [
+        "t5-7"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/names",
+        "compiler/analysis",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t6-2",
+      "title": "6.2 drop block ownership rules",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|FlowLower\"",
+      "after": [
+        "t6-1"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-3",
+      "title": "6.3 IR names the drop function",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"IrPrint|IrVerify|LowerCleanup\"",
+      "after": [
+        "t6-2"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir",
+        "compiler/lower",
+        "compiler/analysis/ownership",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-4",
+      "title": "6.4 Interpreter runs drop blocks",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"IrEval|LowerCorpus\"",
+      "after": [
+        "t6-3"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/ir",
+        "tests/unit/ir_eval_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-5",
+      "title": "6.5 Native drop function calls the block",
+      "check": "ctest --preset clang-cl-native -j 3 -R \"Native\"",
+      "after": [
+        "t6-3"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm",
+        "tests/native/codegen_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-6",
+      "title": "6.6 Checked interface shows drop",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"CheckCommand|Interface\"",
+      "after": [
+        "t6-1"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/checked_interface.cpp",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    },
+    {
+      "id": "t6-7",
+      "title": "6.7 Open drop blocks in both backends",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval\"",
+      "after": [
+        "t6-4",
+        "t6-5",
+        "t6-6"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t7",
+      "title": "7 Reference, contracts, architecture, site",
+      "check": "python -I docs/site/build.py",
+      "after": [
+        "t4-6",
+        "t6-7"
+      ],
+      "covers": [
+        "final"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs",
+        "tests/conformance/coverage.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "low"
+    },
+    {
+      "id": "t8",
+      "title": "8 Full gate and independent review",
+      "check": "ctest --preset clang-cl-release -j 3",
+      "after": [
+        "t7"
+      ],
+      "covers": [
+        "final"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/plans"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-31T18:31:31.958Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-31T18:31:31.968Z",
+      "action": "criterion",
+      "key": "marker"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "moves"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "replace"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "payload"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "drop"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "final"
+    },
+    {
+      "at": "2026-12-31T18:31:31.972Z",
+      "action": "task",
+      "key": "t3-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.972Z",
+      "action": "task",
+      "key": "t3-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.973Z",
+      "action": "task",
+      "key": "t4-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.973Z",
+      "action": "task",
+      "key": "t4-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.973Z",
+      "action": "task",
+      "key": "t4-3"
+    },
+    {
+      "at": "2026-12-31T18:31:31.974Z",
+      "action": "task",
+      "key": "t4-4"
+    },
+    {
+      "at": "2026-12-31T18:31:31.975Z",
+      "action": "task",
+      "key": "t4-5"
+    },
+    {
+      "at": "2026-12-31T18:31:31.975Z",
+      "action": "task",
+      "key": "t4-6"
+    },
+    {
+      "at": "2026-12-31T18:31:31.976Z",
+      "action": "task",
+      "key": "t5-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.976Z",
+      "action": "task",
+      "key": "t5-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.977Z",
+      "action": "task",
+      "key": "t5-3"
+    },
+    {
+      "at": "2026-12-31T18:31:31.978Z",
+      "action": "task",
+      "key": "t5-4"
+    },
+    {
+      "at": "2026-12-31T18:31:31.978Z",
+      "action": "task",
+      "key": "t5-5a"
+    },
+    {
+      "at": "2026-12-31T18:31:31.979Z",
+      "action": "task",
+      "key": "t5-5b"
+    },
+    {
+      "at": "2026-12-31T18:31:31.979Z",
+      "action": "task",
+      "key": "t5-6"
+    },
+    {
+      "at": "2026-12-31T18:31:31.980Z",
+      "action": "task",
+      "key": "t5-7"
+    },
+    {
+      "at": "2026-12-31T18:31:31.981Z",
+      "action": "task",
+      "key": "t6-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.981Z",
+      "action": "task",
+      "key": "t6-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.982Z",
+      "action": "task",
+      "key": "t6-3"
+    },
+    {
+      "at": "2026-12-31T18:31:31.983Z",
+      "action": "task",
+      "key": "t6-4"
+    },
+    {
+      "at": "2026-12-31T18:31:31.983Z",
+      "action": "task",
+      "key": "t6-5"
+    },
+    {
+      "at": "2026-12-31T18:31:31.984Z",
+      "action": "task",
+      "key": "t6-6"
+    },
+    {
+      "at": "2026-12-31T18:31:31.985Z",
+      "action": "task",
+      "key": "t6-7"
+    },
+    {
+      "at": "2026-12-31T18:31:31.985Z",
+      "action": "task",
+      "key": "t7"
+    },
+    {
+      "at": "2026-12-31T18:31:31.986Z",
+      "action": "task",
+      "key": "t8"
+    },
+    {
+      "at": "2026-12-31T18:31:32.268Z",
+      "action": "approve",
+      "note": "Owner, 31 December 2026: 'Approve the plan' (docs/plans/2026-12-31-slice-12-steps-3-6.md at 3491745)"
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Owner, 31 December 2026: 'Approve the plan' (docs/plans/2026-12-31-slice-12-steps-3-6.md at 3491745)"
+}
