@@ -34,6 +34,11 @@ namespace {
     return kind == TypeKind::vec || kind == TypeKind::string || kind == TypeKind::file;
 }
 
+[[nodiscard]] bool has_drop_function(const Module& module, const Type& type) {
+    return type.kind == TypeKind::structure &&
+           module.structs[type.structure.index].drop.has_value();
+}
+
 [[nodiscard]] std::expected<TypeId, std::string> no(std::string why) {
     return std::unexpected{std::move(why)};
 }
@@ -75,7 +80,7 @@ bool CleanupMemo::needs(TypeId type) {
             return answer;
         }
         const Type& data = module_->types.get(asked);
-        if (is_owner(data.kind)) {
+        if (is_owner(data.kind) || has_drop_function(*module_, data)) {
             answers_.emplace(asked, true);
             return true;
         }

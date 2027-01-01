@@ -4,6 +4,7 @@
 // written by hand from docs/reference.md, Cleanup order. The interpreter judges by the
 // value, so each path that must drop has one that owns a File.
 #include "analysis/flow/flow.hpp"
+#include "analysis/ownership/cleanup.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis_fixture.hpp"
 #include "flow_fixture.hpp"
@@ -14,6 +15,7 @@
 #include "lower/lower.hpp"
 #include "lower/lowerer.hpp"
 #include "lower_fixture.hpp"
+#include "names/resolution.hpp"
 
 #include <gtest/gtest.h>
 
@@ -1571,6 +1573,113 @@ TEST(LowerCleanup, AProgramsOwnReplaceIsAnOrdinaryCall) {
     const Made made = lowered("fn replace(a: u8, b: u8) -> u8 => a - b\n"
                               "fn f() { assert(replace(9, 4) == 5) }\n");
     EXPECT_EQ(run(made), (Events{"replace"}));
+}
+
+// ----- The drop block of a struct (ADR 0057, rows 14, 17, 27 and 29) -----
+
+// The programs that are lowered with their blocks. Until 6.4 none of them runs.
+[[nodiscard]] Made with_blocks(std::string_view program) {
+    return made_one(
+        std::format("struct Guard {{\n    n: u8\n    drop {{ n = 0 }}\n}}\n{}", program),
+        {.drop_blocks = true});
+}
+
+// The block is the only cleanup that Guard has: none of its fields needs any.
+TEST(LowerCleanup, AStructWithOnlyADropBlockIsDropped) {
+    struct Row {
+        std::string_view body;
+        std::size_t drops;
+    };
+
+    for (const auto& [body, drops] : {
+             Row{.body = "fn f(take g: Guard) { }\n", .drops = 1},
+             Row{.body = "fn f() { let g = Guard { n: 1 } }\n", .drops = 1},
+             Row{.body = "fn f() { _ = Guard { n: 1 } }\n", .drops = 1},
+             Row{.body = "fn f() -> Guard { let g = Guard { n: 1 }\n return g }\n", .drops = 0},
+             Row{.body = "fn f(edit g: Guard) { g = Guard { n: 1 } }\n", .drops = 1},
+             Row{.body = "fn f(g: Guard) { }\n", .drops = 0},
+             Row{.body = "struct Holder { guard: Guard }\nfn f(take h: Holder) { }\n", .drops = 1},
+             Row{.body = "fn f(take g: [Guard; 2]) { }\n", .drops = 1},
+             Row{.body = "fn f(take g: Option<Guard>) { }\n", .drops = 1},
+             Row{.body = "struct Empty { drop { } }\nfn f(take e: Empty) { }\n", .drops = 1},
+         }) {
+        const Made made = with_blocks(body);
+        EXPECT_EQ(reports(made), Events{}) << body;
+        EXPECT_EQ(count(printed(made, "main.f"), "  drop %"), drops) << body;
+    }
+}
+
+TEST(LowerCleanup, AStructWithOnlyADropBlockHasAFlagWhereItMayBeMoved) {
+    const Made made = with_blocks("fn keep(take g: Guard) { }\n"
+                                  "fn f(take g: Guard, give: bool) {\n"
+                                  "    if give { keep(g) }\n"
+                                  "}\n");
+    EXPECT_EQ(reports(made), Events{});
+    const std::string text = printed(made, "main.f");
+    EXPECT_EQ(count(text, "  drop %0\n"), 1U) << text;
+    EXPECT_EQ(count(text, "  branch "), 2U) << text;
+}
+
+// A field and its default may be called drop too, so the function has a name that no source has.
+TEST(LowerCleanup, AStructNamesTheFunctionOfItsDropBlock) {
+    const Made made = made_one("struct Flagged {\n"
+                               "    drop: bool = true\n"
+                               "    drop { drop = false }\n"
+                               "}\n"
+                               "struct Plain { n: u8 }\n",
+                               {.drop_blocks = true});
+    EXPECT_EQ(reports(made), Events{});
+    const std::string text = nex::ir::print(made.lowered.module);
+    EXPECT_TRUE(text.starts_with("struct main.Flagged { drop: bool } drop main.Flagged.{drop}\n"
+                                 "struct main.Plain { n: u8 }\n"))
+        << text;
+    const std::string block = printed(made, "main.Flagged.{drop}");
+    EXPECT_TRUE(block.starts_with("fn main.Flagged.{drop}(%0) -> void\n"
+                                  "  slot %0 self: &main.Flagged\n"))
+        << block;
+    EXPECT_EQ(count(block, "  %0.*.drop = copy %1\n"), 1U) << block;
+}
+
+// The plan asks the analysis, and the backends ask the IR.
+TEST(LowerCleanup, TheAnalysisAndTheIrAgreeOnWhatADropBlockCleans) {
+    const Made made = with_blocks("struct Plain { n: u8 }\n"
+                                  "struct Holder { n: u8, guard: Guard }\n"
+                                  "struct Empty { drop { } }\n"
+                                  "enum Case { one(u8, Guard), none }\n"
+                                  "enum Flat { one(u8, Plain), none }\n"
+                                  "fn f(take yes0: Guard, take yes1: Holder, take yes2: Empty,"
+                                  " take yes3: [Guard; 2], take yes4: Option<Holder>,"
+                                  " take yes5: Case, take yes6: [Option<Guard>; 1],"
+                                  " take yes7: Vec<Guard>,"
+                                  " take no0: Plain, take no1: [Plain; 2], take no2: Flat,"
+                                  " no3: View<Guard>) { }\n");
+    ASSERT_EQ(reports(made), Events{});
+    const auto& [checked, analysis] = made.typed;
+    nex::analysis::ownership::CleanupTypes types{checked.resolution, analysis};
+    const nex::ir::Module& module = made.lowered.module;
+    const std::vector<nex::ir::FunctionId> found = lower_fixture::functions_named(made, "main.f");
+    ASSERT_EQ(found.size(), 1U);
+    std::size_t asked = 0;
+    for (std::uint32_t at = 0; at < checked.resolution.symbols.size(); ++at) {
+        const nex::names::Symbol& symbol = checked.resolution.symbols[at];
+        for (const nex::ir::Slot& slot : module.functions[found.front().index].slots) {
+            if (symbol.kind == nex::names::SymbolKind::param && symbol.name == slot.name) {
+                const bool needed = symbol.name.starts_with("yes");
+                EXPECT_EQ(types.needs(analysis.declared[at].value()), needed) << symbol.name;
+                EXPECT_EQ(nex::ir::needs_cleanup(module, slot.type), needed) << symbol.name;
+                ++asked;
+            }
+        }
+    }
+    EXPECT_EQ(asked, 12U);
+}
+
+// Row 17: each use would be a value of its own, whose block would run.
+TEST(LowerCleanup, AConstantWithADropBlockIsNotLowered) {
+    const Made made = with_blocks("const G: Guard = Guard { n: 1 }\nfn f() -> u8 => G.n\n");
+    EXPECT_EQ(reports(made),
+              Events{"NX1001 'G.n': a constant of type Guard is not lowered yet: a limit of this "
+                     "compiler, not a rule of the language"});
 }
 
 // ----- What is not lowered -----

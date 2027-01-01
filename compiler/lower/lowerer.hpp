@@ -107,6 +107,8 @@ private:
     void declare_function(names::ModuleId module, FnId fn, std::optional<Receiver> receiver,
                           bool generic_owner, Span span);
     void declare_default(names::ModuleId module, MemberId member, bool generic_owner, Span span);
+    // The struct then names the function of the block, where it has IR.
+    void declare_drop(names::ModuleId module, MemberId block, bool generic_owner, Span span);
     void declare(names::ModuleId module, flow::GraphSite site,
                  std::optional<names::SymbolId> symbol, Declared declared, Signature signature,
                  Span span);
@@ -410,6 +412,7 @@ private:
     names::Queries queries_;
     analysis::ownership::CleanupTypes cleanup_types_;
     bool for_build_;
+    bool drop_blocks_;  // Options::drop_blocks
 
     ir::Module module_;
     std::map<std::pair<names::ModuleId, flow::GraphSite>, Declared> declared_;

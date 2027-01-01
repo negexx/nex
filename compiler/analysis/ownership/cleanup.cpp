@@ -886,7 +886,8 @@ bool CleanupTypes::needs(TypeRef type) {
         if (const auto known = answers_.find(asked); known != answers_.end()) {
             return known->second;
         }
-        if (is_owner(analysis_.get().types.get(asked).kind)) {
+        if (is_owner(analysis_.get().types.get(asked).kind) ||
+            std::ranges::binary_search(analysis_.get().with_drop_block, asked)) {
             answers_.emplace(asked, true);
             return true;
         }

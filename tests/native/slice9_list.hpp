@@ -1964,7 +1964,12 @@ inline constexpr std::string_view kByHand{
                           {"void values"}));
     all.push_back(cleanup("AProgramsOwnReplaceIsAnOrdinaryCall", "replace_cases",
                           {"a replace of the program"}));
-    all.append_range(left_out("LowerCleanup", kNoRun, {"AMovedFieldOfAGenericStructIsNotLowered"}));
+    all.append_range(left_out(
+        "LowerCleanup", kNoRun,
+        {"AMovedFieldOfAGenericStructIsNotLowered", "AStructWithOnlyADropBlockIsDropped",
+         "AStructWithOnlyADropBlockHasAFlagWhereItMayBeMoved",
+         "AStructNamesTheFunctionOfItsDropBlock", "TheAnalysisAndTheIrAgreeOnWhatADropBlockCleans",
+         "AConstantWithADropBlockIsNotLowered"}));
     all.append_range(
         left_out("LowerCleanup", kByHand,
                  {"AnUnpackCleansWhatItDoesNotBindAndTheArmCleansTheRest",

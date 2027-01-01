@@ -116,7 +116,7 @@ Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const Options& options)
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
       queries_{map, package, resolution}, cleanup_types_{resolution, analysis},
-      for_build_{options.for_build} {
+      for_build_{options.for_build}, drop_blocks_{options.drop_blocks} {
     for (std::uint32_t index = 0; index < resolution.symbols.size(); ++index) {
         const names::Symbol& symbol = resolution.symbols[index];
         if (symbol.parent && symbol.module &&
@@ -196,9 +196,7 @@ void Lowerer::declare_members(names::ModuleId module, const std::vector<MemberId
                 declare_default(module, id, generic_owner, span);
             }
         } else {
-            // No function yet, as the type of its self has no IR (may_have_ir).
-            declare(module, id, std::nullopt,
-                    {.generic = generic_owner, .name = drop_word(syntax, id)}, {}, span);
+            declare_drop(module, id, generic_owner, span);
         }
     }
 }
@@ -251,6 +249,33 @@ void Lowerer::declare_default(names::ModuleId module, MemberId member, bool gene
              .parameters = {},
              .result = generic_owner ? std::nullopt : type_of(*type)},
             span);
+}
+
+void Lowerer::declare_drop(names::ModuleId module, MemberId block, bool generic_owner, Span span) {
+    const Declared declared{.generic = generic_owner, .name = drop_word(tree(module), block)};
+    if (generic_owner) {
+        declare(module, block, std::nullopt, declared, {}, span);
+        return;
+    }
+    const std::optional<names::SymbolId> self =
+        queries_.declared(module, names::SymbolKind::self_value, block);
+    const std::optional<names::SymbolId> owner =
+        self ? names::symbol(resolution_.get(), *self).parent : std::nullopt;
+    if (!owner) {
+        fault("a drop block has no struct");
+        return;
+    }
+    // No source can write the name: a method or a field of the struct may be called drop.
+    Signature signature{.name = std::format("{}.{{drop}}", qualified(module, *owner)),
+                        .parameters = {},
+                        .result = module_.types.of(ir::TypeKind::void_type)};
+    add_parameter(signature, *self, AccessMode::edit);
+    if (signature.lowerable && !signature.parameters.empty()) {
+        const ir::Type& lent_self = module_.types.get(signature.parameters.front().type);
+        module_.structs[module_.types.get(lent_self.element).structure.index].drop =
+            ir::FunctionId{static_cast<std::uint32_t>(module_.functions.size())};
+    }
+    declare(module, block, std::nullopt, declared, std::move(signature), span);
 }
 
 void Lowerer::add_parameter(Signature& signature, names::SymbolId symbol, AccessMode mode) {

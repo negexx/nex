@@ -591,11 +591,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "f27dfef2-c714-4782-8584-98eacb6a2abf",
+      "evidence": "check passed; release 3701/3701, native 326/326, format-check pass; reviewer: pass, no findings"
     },
     {
       "id": "t6-4",
@@ -1242,6 +1246,23 @@
       "action": "done",
       "key": "t6-2",
       "note": "check passed; release 3694/3694, native 326/326, format-check pass; adversarial review: no soundness hole; owner decisions recorded in the plan (row 12 self = v, constants of a block struct)"
+    },
+    {
+      "at": "2027-01-01T17:37:38.069Z",
+      "action": "start",
+      "key": "t6-3"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T18:04:33.026Z",
+      "key": "t6-3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T18:04:33.196Z",
+      "action": "done",
+      "key": "t6-3",
+      "note": "check passed; release 3701/3701, native 326/326, format-check pass; reviewer: pass, no findings"
     }
   ],
   "challengeRequired": true,

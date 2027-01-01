@@ -22,6 +22,9 @@ struct Options {
     // Lowers what nex build makes code of: the test blocks are left out, and main is found and
     // checked, as are the exports for C.
     bool for_build{};
+    // For tests only, until slice 12, task 6.7, takes it out: lowers a struct with a drop block,
+    // which no backend runs yet. Without it the struct is a kNotLowered.
+    bool drop_blocks{};
 };
 
 // NOLINTNEXTLINE(bugprone-exception-escape): an ir::Module holds a std::map

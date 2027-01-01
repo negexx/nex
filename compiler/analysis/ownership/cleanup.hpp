@@ -59,10 +59,10 @@ struct CleanupField {
     std::string_view name;
 };
 
-// Which types have cleanup (reference, Partial moves): a Vec, a String, a File, and a type that
-// holds one by value. A view holds nothing, and neither does a bare type parameter: the graph of a
-// generic body is not lowered. It refers to the resolution and the analysis, which must outlive it.
-// What is found of a type is kept, and every walk is iterative.
+// Which types have cleanup (reference, Partial moves): a Vec, a String, a File, a struct with a
+// drop block, and a type that holds one by value. A view holds nothing, and neither does a bare
+// type parameter: the graph of a generic body is not lowered. It refers to the resolution and the
+// analysis, which must outlive it. What is found of a type is kept, and every walk is iterative.
 class CleanupTypes {
 public:
     CleanupTypes(const names::Resolution& resolution, const Analysis& analysis);
