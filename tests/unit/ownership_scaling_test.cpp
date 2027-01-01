@@ -33,6 +33,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 namespace {
 
 namespace ownership = nex::analysis::ownership;
@@ -681,6 +685,16 @@ constexpr std::string_view kMade{"enum Fault { bad }\n"
                                  "fn pass(take x: Vec<u8>) -> Vec<u8> => x\n"
                                  "fn pick(x: Vec<u8>, take y: Vec<u8>) -> Vec<u8> => y\n"};
 
+// A plan takes buffers of many megabytes, which glibc gives back to the system when they are freed.
+// Each run of the larger size would then fault its pages in again and those of the smaller would
+// not, so the ratio would measure the memory and not the planner.
+void keep_freed_memory() {
+#ifdef __GLIBC__
+    EXPECT_EQ(mallopt(M_MMAP_MAX, 0), 1);
+    EXPECT_EQ(mallopt(M_TRIM_THRESHOLD, -1), 1);
+#endif
+}
+
 // The shortest of a few runs that plan every graph of the program, which must have as many flags
 // as it says.
 [[nodiscard]] double seconds_to_plan(const Program& program, std::size_t flags) {
@@ -693,6 +707,7 @@ constexpr std::string_view kMade{"enum Fault { bad }\n"
     }
     const nex::analysis::flow::GraphSet set = nex::analysis::flow::build_graphs(
         typed.checked.map, typed.checked.package, typed.checked.resolution, typed.analysis);
+    keep_freed_memory();
     double shortest = std::numeric_limits<double>::max();
     for (int run = 0; run < kRuns; ++run) {
         const auto before = std::chrono::steady_clock::now();
