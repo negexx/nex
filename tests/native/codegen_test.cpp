@@ -670,7 +670,7 @@ TEST(NativeCodegen, AnExportHasTheLineOfItsFunction) {
 TEST(NativeCodegen, AValueInMemoryIsCopiedByTheCalleeAndGivenThroughATemporary) {
     const std::string ir = llvm_ir_of("struct P { a: u64, b: u8 }\n"
                                       "fn swap(take p: P) -> P { return p }\n"
-                                      "fn twice(take p: P) -> P { return swap(p) }\n");
+                                      "fn twice(take p: P) -> P { return swap(take p) }\n");
     const std::string swap = definition(ir, "nex$main$swap");
     EXPECT_TRUE(has(swap, "define void @\"nex$main$swap\"(ptr %, ptr %)"));
     EXPECT_TRUE(has_in_order(

@@ -283,6 +283,7 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const CallArg> 
         }
         fill(parts);
     }
+    check_take_markers(work.expr, calls_.back().modes, arguments);
     calls_.pop_back();
     inference_.inferences.pop_back();
 }

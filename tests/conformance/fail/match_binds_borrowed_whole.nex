@@ -6,6 +6,6 @@ fn consume(take value: Option<Vec<u8>>) { }
 
 fn pass_on(take r: Option<Vec<u8>>) {
     match r {
-        s => consume(s),
+        s => consume(take s),
     }
 }

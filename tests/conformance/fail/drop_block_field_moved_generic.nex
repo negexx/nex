@@ -11,5 +11,5 @@ struct Shelf<T> {
 }
 
 fn f(take shelf: Shelf<u8>) {
-    keep(shelf.other)
+    keep(take shelf.other)
 }

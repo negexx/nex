@@ -6,7 +6,7 @@ fn consume(take packet: Vec<u8>) { }
 
 fn drain(take held: Option<Vec<u8>>) {
     match held {
-        .some(packet) => consume(packet),
+        .some(packet) => consume(take packet),
         .none => { }
     }
 }

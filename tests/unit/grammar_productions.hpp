@@ -120,6 +120,7 @@ enum class Production : std::uint8_t {
     postfix_expr,
     suffix,
     args,
+    arg,
     subscript,
     bound,
     primary,
@@ -305,6 +306,7 @@ inline constexpr std::array kProductions{
         .production = Production::postfix_expr, .name = "postfix_expr", .layer = Layer::parser},
     ProductionInfo{.production = Production::suffix, .name = "suffix", .layer = Layer::parser},
     ProductionInfo{.production = Production::args, .name = "args", .layer = Layer::parser},
+    ProductionInfo{.production = Production::arg, .name = "arg", .layer = Layer::parser},
     ProductionInfo{
         .production = Production::subscript, .name = "subscript", .layer = Layer::parser},
     ProductionInfo{.production = Production::bound, .name = "bound", .layer = Layer::parser},
@@ -328,7 +330,7 @@ inline constexpr std::array kProductions{
     ProductionInfo{.production = Production::attr_arg, .name = "attr_arg", .layer = Layer::parser},
 };
 
-inline constexpr std::size_t kProductionCount = 116;
+inline constexpr std::size_t kProductionCount = 117;
 
 static_assert(kProductions.size() == kProductionCount);
 static_assert(static_cast<std::size_t>(Production::attr_arg) + 1 == kProductionCount);

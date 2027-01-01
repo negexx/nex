@@ -2,6 +2,7 @@
 
 - Status: accepted by the owner on 23 December 2026. Numbered 0021 because the slice 8 work uses 0019 and 0020.
 - Date: 2026-12-23
+- Amended by [ADR 0058](0058-call-site-take.md): ruling 1, for `take` arguments.
 
 ## Context
 

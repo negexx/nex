@@ -270,6 +270,8 @@ void Walker::run() {
     context.muted = 0;
     std::ranges::move(context.held, std::back_inserter(context.reports));
     context.held.clear();
+    std::ranges::move(context.markers, std::back_inserter(context.reports));
+    context.markers.clear();
 }
 
 void Walker::step(const ExprWork& work) {

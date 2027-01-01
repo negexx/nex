@@ -93,22 +93,34 @@ struct Binary {
     ExprId rhs;
 };
 
-// [ "edit" ] expr. edit() says that the contextual word was written (ADR 0054); the span of the
-// expression excludes it. The mark is the top bit of the stored ID, so that a marker costs no byte
-// in a tree: an argument's ID is below 2^31, which a source under 2 GiB cannot pass.
+// The word written before a call argument.
+enum class ArgMarker : std::uint8_t { none, edit, take };
+
+// [ "edit" | "take" ] expr. marker() says which contextual word was written (ADR 0054, ADR 0058);
+// the span of the expression excludes it. The marker is the top two bits of the stored ID, so that
+// it costs no byte in a tree: an argument's ID is below 2^30, as is a struct field's, which the
+// analysis also packs. Only a source of 1 GiB or more can pass that, and the parser reports it
+// where holds() says no.
 class CallArg {
 public:
     constexpr CallArg() noexcept = default;
 
-    explicit constexpr CallArg(ExprId value, bool edit = false) noexcept
-        : bits_{value.index | (edit ? kEdit : 0U)} {}
+    explicit constexpr CallArg(ExprId value, ArgMarker marker = ArgMarker::none) noexcept
+        : bits_{value.index | (static_cast<std::uint32_t>(marker) << kShift)} {}
 
-    [[nodiscard]] constexpr ExprId value() const noexcept { return {.index = bits_ & ~kEdit}; }
+    [[nodiscard]] static constexpr bool holds(ExprId value) noexcept {
+        return value.index <= kValue;
+    }
 
-    [[nodiscard]] constexpr bool edit() const noexcept { return (bits_ & kEdit) != 0; }
+    [[nodiscard]] constexpr ExprId value() const noexcept { return {.index = bits_ & kValue}; }
+
+    [[nodiscard]] constexpr ArgMarker marker() const noexcept {
+        return static_cast<ArgMarker>(bits_ >> kShift);
+    }
 
 private:
-    static constexpr std::uint32_t kEdit{std::uint32_t{1} << 31U};
+    static constexpr std::uint32_t kShift{30};
+    static constexpr std::uint32_t kValue{(std::uint32_t{1} << kShift) - 1U};
 
     std::uint32_t bits_{};
 };

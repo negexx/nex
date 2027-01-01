@@ -219,20 +219,21 @@ TEST(OwnershipMutability, ADropBlockChangesTheFieldsOfItsSelfAndNotTheWhole) {
          }) {
         EXPECT_EQ(in_block(statement), (Founds{immutable(5, at, kWhole)})) << statement;
     }
-    for (const std::string_view statements : {
-             "n = n + 1",
-             "self.n = self.size()",
-             "log.push(1) catch { }",
-             "log = fresh()",
-             "log[0] = 1",
-             "reset(edit log)",
-             "fill(self.log)",
-             "_ = replace(edit slot, .none)",
-             "match edit slot {\n .some(v) => reset(v)\n .none => { }\n}",
-             "see(self)",
-             // Another value of the same type is an ordinary one.
-             "var other = make()\n change(other)\n other = make()\n other.empty()\n keep(other)",
-         }) {
+    for (
+        const std::string_view statements : {
+            "n = n + 1",
+            "self.n = self.size()",
+            "log.push(1) catch { }",
+            "log = fresh()",
+            "log[0] = 1",
+            "reset(edit log)",
+            "fill(self.log)",
+            "_ = replace(edit slot, .none)",
+            "match edit slot {\n .some(v) => reset(v)\n .none => { }\n}",
+            "see(self)",
+            // Another value of the same type is an ordinary one.
+            "var other = make()\n change(other)\n other = make()\n other.empty()\n keep(take other)",
+        }) {
         EXPECT_EQ(in_block(statements), Founds{}) << statements;
     }
 }

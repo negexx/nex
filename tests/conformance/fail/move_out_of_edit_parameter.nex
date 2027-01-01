@@ -5,5 +5,5 @@
 fn consume(take packet: Vec<u8>) { }
 
 fn pass_on(edit packet: Vec<u8>) {
-    consume(packet)
+    consume(take packet)
 }

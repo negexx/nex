@@ -475,7 +475,7 @@ inline constexpr std::string_view kStructs{
     "    return v\n"
     "}\n"
     "fn kept(take v: Two) -> u32 {\n"
-    "    let w = changed(v, 10)\n"
+    "    let w = changed(take v, 10)\n"
     "    return w.a.z * 1000 + w.b.z\n"
     "}\n"
     "fn many(a: u8, take b: Big, c: u16, take d: Big, edit e: Big, f: View<u8>, g: str) -> Big {\n"
@@ -1205,7 +1205,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    var c = a\n"
                     "    c.peek()\n"
                     "    c.change()\n"
-                    "    c.end(b)\n"
+                    "    c.end(take b)\n"
                     "    touch(open(\"last\") catch { return })\n"
                     "}\n",
          .runs = {file_run(
@@ -1233,7 +1233,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
     const Value opened = success(file(0, "r"));
     return {
         {.program = "fn f(flag: bool, take p: File, take q: File) {\n"
-                    "    if flag { keep(p) }\n"
+                    "    if flag { keep(take p) }\n"
                     "    touch(q)\n"
                     "}\n",
          .runs = {file_run("moved on this branch", two(true), {"keep", "~0 p", "touch", "~1 q"},
@@ -1243,7 +1243,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f(n: usize) throws(IoError) {\n"
                     "    for i in 0..n {\n"
                     "        let x = open(\"x\")?\n"
-                    "        if i % 2 == 0 { keep(x) }\n"
+                    "        if i % 2 == 0 { keep(take x) }\n"
                     "        touch(open(\"t\")?)\n"
                     "    }\n"
                     "}\n",
@@ -1263,7 +1263,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    for i in 0..n {\n"
                     "        if i == leave { return }\n"
                     "        x = open(\"y\")?\n"
-                    "        if i % 2 == 1 { keep(x) }\n"
+                    "        if i % 2 == 1 { keep(take x) }\n"
                     "    }\n"
                     "}\n",
          .runs = {file_run("left in the first pass", passes(3, 0), {"+0 x", "~0 x"}, kDone),
@@ -1338,7 +1338,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                               kIoError))}},
         // What pick gives is made after the temporary of pass(a).
         {.program = "fn f(take r: Result<File, IoError>, take a: File, take b: File) {\n"
-                    "    touch(r catch pick(pass(a), b))\n"
+                    "    touch(r catch pick(pass(take a), take b))\n"
                     "}\n",
          .runs = {file_run("a joined value of the handler",
                            given({io_error(), file(1, "a"), file(2, "b")}),
@@ -1419,7 +1419,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
     const Arguments one = given({file(0, "p")});
     const Arguments two = given({file(0, "p"), file(1, "q")});
     return {{.program = "fn f(take p: File) throws(IoError) {\n"
-                        "    touch(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?))\n"
+                        "    touch(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?))\n"
                         "}\n",
              .runs = {file_run("the error ends with its handler", one,
                                {"lose", "+1 a", "+2 b", "pick", "~0 p", "touch", "~2 b", "~1 a"},
@@ -1429,7 +1429,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                       failing_opens({0}, file_run("an exit with the error alone", one,
                                                   {"lose", "-", "~0 p"}, kIoError))}},
             {.program = "fn f(take p: File) throws(IoError) {\n"
-                        "    look(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
+                        "    look(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
                         " open(\"c\")?)\n"
                         "}\n",
              .runs = {file_run("an argument after the handler", one,
@@ -1443,7 +1443,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                                    "~2 b", "~1 a"},
                                                   kIoError))}},
             {.program = "fn f(take p: File, take q: File) throws(IoError) {\n"
-                        "    look(lose(p) catch |e| pick(pass(q), open(\"b\")?),"
+                        "    look(lose(take p) catch |e| pick(pass(take q), open(\"b\")?),"
                         " open(\"c\")?)\n"
                         "}\n",
              .runs = {failing_opens({0}, file_run("the one exit from the handler", two,
@@ -1487,7 +1487,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "fn f(take a: File, take b: File) {\n"
                     "    var s = S { n: 1, file: .some(a) }\n"
                     "    s.n = 2\n"
-                    "    s.reset(b)\n"
+                    "    s.reset(take b)\n"
                     "    s.drop_it()\n"
                     "    s.file = .none\n"
                     "}\n",
@@ -1496,14 +1496,14 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                            {"S.reset", "~0 a", "S.drop_it", "~1 b"}, "nothing")}},
         {.program = "fn f(take p: File) {\n"
                     "    var x = p\n"
-                    "    x = pass(x)\n"
+                    "    x = pass(take x)\n"
                     "    touch(x)\n"
                     "}\n",
          .runs = {file_run("a store to what its value was made of", given({file(0, "p")}),
                            {"pass", "touch", "~0 p"}, "nothing")}},
         {.program = "fn f(flag: bool, take p: File, take q: File) {\n"
                     "    var x = p\n"
-                    "    if flag { keep(x) }\n"
+                    "    if flag { keep(take x) }\n"
                     "    x = q\n"
                     "    touch(x)\n"
                     "}\n",
@@ -1621,12 +1621,12 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                   failing_opens({0}, file_run("the converted error", none, {"open_records"},
                                               "case 1(case 0)"))}},
         {.program = "fn f(take p: File, take q: File) throws(Fault) {\n"
-                    "    let x = lose(p)?\n"
+                    "    let x = lose(take p)?\n"
                     "}\n",
          .runs = {file_run("an error that owns a File is passed on", two, {"lose", "~1 q"},
                            "case 1(case 0(file 0 p))")}},
         {.program = "fn f(take p: File, take q: File) {\n"
-                    "    let x = lose(p) catch |e| {\n"
+                    "    let x = lose(take p) catch |e| {\n"
                     "        touch(q)\n"
                     "        return\n"
                     "    }\n"
@@ -1634,13 +1634,13 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
          .runs = {file_run("it is cleaned with its binding", two, {"lose", "touch", "~0 p", "~1 q"},
                            "nothing")}},
         {.program = "fn f(take p: File, take q: File) {\n"
-                    "    touch(lose(p) catch q)\n"
+                    "    touch(lose(take p) catch q)\n"
                     "}\n",
          .runs = {file_run("it is cleaned without a name", two, {"lose", "touch", "~1 q", "~0 p"},
                            "nothing")}},
         {.program = "enum Outer { plain, wrapped(Fault) }\n"
                     "fn f(take p: File, take q: File) throws(Outer) {\n"
-                    "    touch(lose(p) catch |e| { throw .wrapped(e) })\n"
+                    "    touch(lose(take p) catch |e| { throw .wrapped(e) })\n"
                     "}\n",
          .runs = {file_run("it is wrapped in another", two, {"lose", "~1 q"},
                            "case 1(case 1(case 0(file 0 p)))")}},
@@ -1648,16 +1648,16 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    return File.open(name)\n"
                     "}\n"
                     "fn wrapped(take p: File) -> File throws(IoError) {\n"
-                    "    return pass(p)\n"
+                    "    return pass(take p)\n"
                     "}\n"
                     "fn named(take p: File) -> File {\n"
-                    "    let x = pass(p)\n"
+                    "    let x = pass(take p)\n"
                     "    return x\n"
                     "}\n"
                     "fn f(take p: File) throws(IoError) {\n"
                     "    let a = fresh(\"a\")?\n"
-                    "    let b = wrapped(a)?\n"
-                    "    look(named(b), p)\n"
+                    "    let b = wrapped(take a)?\n"
+                    "    look(named(take b), p)\n"
                     "    _ = fresh(\"c\")\n"
                     "}\n",
          .runs = {file_run("results that are built in place or moved", one,
@@ -1681,7 +1681,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
          .runs = {file_run("a File that is not there", none, {}, "case 1")}},
         // Of LowerBuiltins, whose other programs with a File have a Vec or a test.
         {.program = "fn give(take file: File) -> File throws(Fault) { return file }\n"
-                    "fn f(take p: File) -> File throws(Fault) { return give(p)? }\n",
+                    "fn f(take p: File) -> File throws(Fault) { return give(take p)? }\n",
          .runs = {file_run("a File in a Result", one, {"give"}, "case 0(file 0 p)")}}};
 }
 
@@ -1765,8 +1765,9 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                "trap assertion at main.nex:15:5-15:18"),
                       file_run("the same without the trap", one(1),
                                {"+1 x", "touch", "~1 x", "~0 p"}, kDone)}},
-            {.program = "fn deep(take file: File, n: u8) -> u8 { return 10 / n }\n"
-                        "fn f(take p: File, take q: File, n: u8) -> u8 { return deep(p, n) }\n",
+            {.program =
+                 "fn deep(take file: File, n: u8) -> u8 { return 10 / n }\n"
+                 "fn f(take p: File, take q: File, n: u8) -> u8 { return deep(take p, n) }\n",
              .runs = {file_run("a trap in a callee", two(0), {"deep"},
                                "trap zero divisor at main.nex:12:48-12:54"),
                       file_run("a callee without one", two(2), {"deep", "~0 p", "~1 q"}, "5")}}};
@@ -1795,36 +1796,36 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         return file_run(name, given({number(how)}), words, end);
     };
     return {
-        with_three("    keep(t.b)\n",
+        with_three("    keep(take t.b)\n",
                    {three("one field moved", 0, {"keep", "~1 b", "~2 c", "~0 a"})}),
-        with_three("    keep(t.a)\n    keep(t.c)\n",
+        with_three("    keep(take t.a)\n    keep(take t.c)\n",
                    {three("two fields moved", 0, {"keep", "~0 a", "keep", "~2 c", "~1 b"})}),
         with_three(
-            "    keep(t.a)\n    keep(t.c)\n    keep(t.b)\n",
+            "    keep(take t.a)\n    keep(take t.c)\n    keep(take t.b)\n",
             {three("every field moved", 0, {"keep", "~0 a", "keep", "~2 c", "keep", "~1 b"})}),
-        with_three("    let d = open(\"d\")?\n    keep(t.b)\n    t.b = d\n    touch(t.a)\n",
+        with_three("    let d = open(\"d\")?\n    keep(take t.b)\n    t.b = d\n    touch(t.a)\n",
                    {three("a moved field filled", 0,
                           {"+3 d", "keep", "~1 b", "touch", "~2 c", "~3 d", "~0 a"})}),
         with_three(
-            "    t.b = open(\"d\")?\n    keep(t.b)\n",
+            "    t.b = open(\"d\")?\n    keep(take t.b)\n",
             {three("a held field replaced", 0, {"+3 d", "~1 b", "keep", "~3 d", "~2 c", "~0 a"})}),
-        with_three("    keep(t.b)\n"
+        with_three("    keep(take t.b)\n"
                    "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n",
                    {three("a store to the whole", 0,
                           {"keep", "~1 b", "+3 x", "+4 y", "+5 z", "~2 c", "~0 a", "~5 z", "~4 y",
                            "~3 x"})}),
-        with_three("    if how == 1 { keep(t.b) }\n"
-                   "    if how == 2 { keep(t.c) }\n"
+        with_three("    if how == 1 { keep(take t.b) }\n"
+                   "    if how == 2 { keep(take t.c) }\n"
                    "    if how == 3 { t.b = open(\"d\")? }\n",
                    {three("no way taken", 0, {"~2 c", "~1 b", "~0 a"}),
                     three("b moved on a way", 1, {"keep", "~1 b", "~2 c", "~0 a"}),
                     three("c moved on a way", 2, {"keep", "~2 c", "~1 b", "~0 a"}),
                     three("b replaced on a way", 3, {"+3 d", "~1 b", "~2 c", "~3 d", "~0 a"})}),
         with_three(
-            "    if how == 1 { keep(t.b) }\n    t.b = open(\"d\")?\n",
+            "    if how == 1 { keep(take t.b) }\n    t.b = open(\"d\")?\n",
             {three("a field that is held", 0, {"+3 d", "~1 b", "~2 c", "~3 d", "~0 a"}),
              three("a field that was moved", 1, {"keep", "~1 b", "+3 d", "~2 c", "~3 d", "~0 a"})}),
-        with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n"
+        with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n"
                    "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n",
                    {three("a whole that is held", 0,
                           {"+3 x", "+4 y", "+5 z", "~2 c", "~1 b", "~0 a", "~5 z", "~4 y", "~3 x"}),
@@ -1834,16 +1835,16 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     three("a whole that was moved", 2,
                           {"eat", "~2 c", "~1 b", "~0 a", "+3 x", "+4 y", "+5 z", "~5 z", "~4 y",
                            "~3 x"})}),
-        with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n",
+        with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n",
                    {three("neither", 0, {"~2 c", "~1 b", "~0 a"}),
                     three("a field on one way", 1, {"keep", "~1 b", "~2 c", "~0 a"}),
                     three("the whole on one way", 2, {"eat", "~2 c", "~1 b", "~0 a"})}),
-        with_three("    keep(t.b)\n    t.b = open(\"d\")?\n",
+        with_three("    keep(take t.b)\n    t.b = open(\"d\")?\n",
                    {failing_opens({3}, three("a ? after a move", 0,
                                              {"keep", "~1 b", "-", "~2 c", "~0 a"}, kIoError))}),
         with_three(
             "    for _ in 0..how {\n"
-            "        keep(t.b)\n"
+            "        keep(take t.b)\n"
             "        t.b = open(\"d\")?\n"
             "    }\n",
             {three("a loop that refills", 2,
@@ -1851,7 +1852,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f(n: u8) throws(IoError) {\n"
                     "    for i in 0..n {\n"
                     "        let t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
-                    "        if i == 1 { keep(t.x) }\n"
+                    "        if i == 1 { keep(take t.x) }\n"
                     "    }\n"
                     "}\n",
          .runs = {file_run("a binding of a loop body", given({number(3)}),
@@ -1865,7 +1866,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "fn split(take t: Three) -> File => t.b\n"
                     "fn f() throws(IoError) {\n"
                     "    let t = Three { a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }\n"
-                    "    let got = split(t)\n"
+                    "    let got = split(take t)\n"
                     "    let s = S { x: open(\"x\")?, y: open(\"y\")? }\n"
                     "    let x = s.first(open(\"o\")?)\n"
                     "}\n",
@@ -1878,7 +1879,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "fn eat(take p: P) { }\n"
                     "fn f(how: u8) throws(IoError) {\n"
                     "    var s = S { p: P { n: 1 }, file: open(\"a\")? }\n"
-                    "    if how == 1 { eat(s.p) }\n"
+                    "    if how == 1 { eat(take s.p) }\n"
                     "    if how == 2 { s.p = P { n: 2 } }\n"
                     "}\n",
          .runs = {file_run("nothing done", given({number(0)}), {"+0 a", "~0 a"}, kDone),
@@ -1907,7 +1908,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "fn f(how: u8, pick: Option<u8>) throws(E) {\n"
                     "    var t = Three { a: open(\"a\") catch { throw .bad }, b: open(\"b\") "
                     "catch { throw .bad }, c: open(\"c\") catch { throw .bad } }\n"
-                    "    keep(t.b)\n"
+                    "    keep(take t.b)\n"
                     "    if how == 1 { return }\n"
                     "    if how == 2 { throw .bad }\n"
                     "    let w = open(\"w\") catch { return }\n"
@@ -2011,7 +2012,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                         "    match h.slot {\n"
                         "        .some(s) => {\n"
                         "            touch(s)\n"
-                        "            eat(h.slot)\n"
+                        "            eat(take h.slot)\n"
                         "        }\n"
                         "        .none => {}\n"
                         "    }\n"
@@ -2115,7 +2116,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                             "file",       "opened 5 p", "~3 r",       "~5 p",       "~4 q"},
                            kDone)}},
         {.program = std::format("{}fn swap(edit slot: File, take n: File) -> File {{\n"
-                                "    return replace(edit slot, n)\n"
+                                "    return replace(edit slot, take n)\n"
                                 "}}\n"
                                 "fn f() throws(Fault) {{\n"
                                 "    var j = job()?\n"
@@ -2197,7 +2198,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
               .events = {"~2 c", "~1 b", "~0 a"}},
         Shape{.name = "one moved on",
               .arms = ".all(a, _, c)",
-              .use = "keep(c)",
+              .use = "keep(take c)",
               .events = {"~1 b", "keep", "~2 c", "~0 a"}},
     };
     const auto how = [](std::uint64_t value) { return given({number(value)}); };
@@ -2234,7 +2235,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         if (!shape.use.empty()) {
             failed.push_back(shape.events[at++]);
             // keep cleans what it takes before it returns.
-            if (shape.use == "keep(c)") {
+            if (shape.use == "keep(take c)") {
                 failed.push_back(shape.events[at++]);
             }
             failed.emplace_back("-");
@@ -2388,7 +2389,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                        "    let o: Option<Two> = .some(Two { x: open(\"x\")?, y: open(\"y\")? })\n"
                        "    match take o {\n"
                        "        .some(two) => {\n"
-                       "            keep(two.x)\n"
+                       "            keep(take two.x)\n"
                        "            if early { return }\n"
                        "            touch(two.y)\n"
                        "        }\n"
@@ -2418,12 +2419,12 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    var x = open(\"a\")?\n"
                     "    let n = open(\"b\")?\n"
                     "    touch(x)\n"
-                    "    let old = replace(edit x, n)\n"
+                    "    let old = replace(edit x, take n)\n"
                     "    touch(x)\n"
                     "}\n",
          .runs = {done("a local", nothing(), {"+0 a", "+1 b", "touch", "touch", "~0 a", "~1 b"})}},
         {.program = "fn swap(edit slot: File, take fresh: File) -> File throws(IoError) {\n"
-                    "    return replace(edit slot, fresh)\n"
+                    "    return replace(edit slot, take fresh)\n"
                     "}\n"
                     "fn f() throws(IoError) {\n"
                     "    var x = open(\"a\")?\n"
@@ -2481,24 +2482,25 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "}\n",
          .runs = {file_run("an index out of range", how(2), {"+0 a", "+1 b"},
                            "trap index at main.nex:14:22-14:26")}},
-        {.program = "struct Holder { file: File\n"
-                    "    edit fn swap(take fresh: File) -> File => replace(edit self.file, fresh)\n"
-                    "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, fresh)\n"
-                    "}\n"
-                    "fn f() throws(IoError) {\n"
-                    "    var h = Holder { file: open(\"a\")? }\n"
-                    "    let old = h.swap(open(\"b\")?)\n"
-                    "    let was = h.reset(Holder { file: open(\"c\")? })\n"
-                    "    touch(h.file)\n"
-                    "}\n",
+        {.program =
+             "struct Holder { file: File\n"
+             "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
+             "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
+             "}\n"
+             "fn f() throws(IoError) {\n"
+             "    var h = Holder { file: open(\"a\")? }\n"
+             "    let old = h.swap(open(\"b\")?)\n"
+             "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+             "    touch(h.file)\n"
+             "}\n",
          .runs = {done("self", nothing(),
                        {"+0 a", "+1 b", "Holder.swap", "+2 c", "Holder.reset", "touch", "~1 b",
                         "~0 a", "~2 c"})}},
         {.program = "fn f(how: u8) throws(IoError) {\n"
                     "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
-                    "    if how == 1 { keep(t.y) }\n"
+                    "    if how == 1 { keep(take t.y) }\n"
                     "    let old = replace(edit t.x, open(\"n\")?)\n"
-                    "    if how == 2 { keep(old) }\n"
+                    "    if how == 2 { keep(take old) }\n"
                     "}\n",
          .runs = {done("beside a held field", how(0),
                        {"+0 x", "+1 y", "+2 n", "~0 x", "~1 y", "~2 n"}),
@@ -2529,9 +2531,9 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f(how: u8) throws(IoError) {\n"
                     "    var x = open(\"x\")?\n"
                     "    let n = open(\"n\")?\n"
-                    "    if how == 1 { _ = replace(edit x, n) }\n"
+                    "    if how == 1 { _ = replace(edit x, take n) }\n"
                     "    touch(x)\n"
-                    "    if how == 2 { keep(x) }\n"
+                    "    if how == 2 { keep(take x) }\n"
                     "}\n",
          .runs = {done("not on the branch", how(0), {"+0 x", "+1 n", "touch", "~1 n", "~0 x"}),
                   done("on the branch", how(1), {"+0 x", "+1 n", "~0 x", "touch", "~1 n"}),
@@ -2550,7 +2552,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                   file_run("an arm that gives", option(true),
                            {"+0 x", "+1 n", "touch", "~0 x", "~1 n"}, kDone, {"case 0(1)"})}},
         {.program = "fn swap(edit w: ViewMut<File>, take n: File) -> File {\n"
-                    "    return replace(edit w[0], n)\n"
+                    "    return replace(edit w[0], take n)\n"
                     "}\n"
                     "fn f() throws(IoError) {\n"
                     "    var v: [File; 1] = [open(\"a\")?]\n"
@@ -2587,7 +2589,7 @@ inline constexpr std::string_view kMarks{
                                    "    var b = Mark { id: 1 }\n"
                                    "    b = Mark { id: 2 }\n"
                                    "    _ = Mark { id: 3 }\n"
-                                   "    if give { hold(b) }\n"
+                                   "    if give { hold(take b) }\n"
                                    "}\n"),
              .runs = {file_run("a block for each value", given({boolean(false)}),
                                {"Mark.{drop}", "+0 m1", "~0 m1", "Mark.{drop}", "+1 m3", "~1 m3",
@@ -2713,7 +2715,7 @@ inline constexpr std::string_view kMarks{
                                " v: Mark { id: 2 } })\n"
                                "    match take x {\n"
                                "        .held(t) => {\n"
-                               "            hold(t.v)\n"
+                               "            hold(take t.v)\n"
                                "            if early { return }\n"
                                "            beep()\n"
                                "        }\n"
@@ -2749,7 +2751,7 @@ inline constexpr std::string_view kMarks{
                                "}\n"
                                "fn f(fails: bool) throws(Bad) {\n"
                                "    var t = Marks { g: Mark { id: 1 }, v: Mark { id: 2 } }\n"
-                               "    hold(t.v)\n"
+                               "    hold(take t.v)\n"
                                "    t.v = Mark { id: make(fails)? }\n"
                                "}\n"),
          .runs = {file_run("a moved field whose refill fails", given({boolean(true)}),
@@ -2803,7 +2805,7 @@ inline constexpr std::string_view kReplacedVec{"fn mark() { }\n"
                                                "    v.push(1)?\n"
                                                "    var n: Vec<u8> = Vec.new()\n"
                                                "    n.push(2)?\n"
-                                               "    let old = replace(edit v, n)\n"
+                                               "    let old = replace(edit v, take n)\n"
                                                "    mark()\n"
                                                "    assert(old[0] == 1 && v[0] == 2)\n"
                                                "}\n"};
@@ -3034,14 +3036,14 @@ inline constexpr std::string_view kChanges{
     "    return v.clone(mem)?\n"
     "}\n"
     "struct P { a: u8, b: u32 }\n"
-    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, p)? }\n"
+    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, take p)? }\n"
     "fn first(edit v: Vec<P>) -> P { return v.remove(0) }\n"
     "fn group(edit v: Vec<Vec<u8>>, take one: Vec<u8>) throws(AllocError) {\n"
-    "    v.insert(0, one)?\n"
+    "    v.insert(0, take one)?\n"
     "}\n"
     "fn ungroup(edit v: Vec<Vec<u8>>, i: usize) -> Vec<u8> { return v.remove(i) }\n"
     "fn gap(edit v: Vec<[u8; 0]>, i: usize, take g: [u8; 0]) throws(AllocError) {\n"
-    "    v.insert(i, g)?\n"
+    "    v.insert(i, take g)?\n"
     "}\n"
     "fn ungap(edit v: Vec<[u8; 0]>, i: usize) -> [u8; 0] { return v.remove(i) }\n"
     "fn last_gap(edit v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"
@@ -3180,7 +3182,7 @@ inline constexpr std::string_view kChanges{
         of("insert of size zero", "main.gap", at_gap(1), kDone,
            {"vec [[], [], []] capacity 4 provider 0"}),
         of("insert of size zero past the length", "main.gap", at_gap(3),
-           "trap index at main.nex:23:5-23:19"),
+           "trap index at main.nex:23:5-23:24"),
         of("remove of size zero", "main.ungap",
            [two_gaps] { return std::vector{lent(two_gaps()), number(1)}; }, "[]",
            {"vec [[]] capacity 2 provider 0"}),
@@ -3219,10 +3221,10 @@ inline constexpr std::string_view kProviders{
     "    var rows: Vec<Vec<u8>> = Vec.new_in(mem)\n"
     "    var row: Vec<u8> = Vec.new_in(other)\n"
     "    row.push(7)?\n"
-    "    rows.push(row)?\n"
+    "    rows.push(take row)?\n"
     "    var more: Vec<u8> = Vec.new_in(mem)\n"
     "    more.push(8)?\n"
-    "    rows.insert(0, more)?\n"
+    "    rows.insert(0, take more)?\n"
     "    _ = rows.remove(1)\n"
     "}\n"
     "fn build(mem: Allocator) -> Vec<u8> throws(AllocError) {\n"

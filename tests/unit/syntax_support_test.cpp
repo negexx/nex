@@ -1426,13 +1426,21 @@ TEST(SyntaxSupportExpressions, TheDumpListsTheEditMarksOfACall) {
     EXPECT_NE(text.find("Call 10..22 args=2 marks=[value,edit]\n"), std::string::npos) << text;
 }
 
+TEST(SyntaxSupportExpressions, TheDumpListsTheTakeMarksOfACall) {
+    const nex_test::Parsed parsed = nex_test::parse_checked("const c = f(take x, edit y)");
+    const std::string text =
+        nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value());
+    EXPECT_NE(text.find("args=2 marks=[take,edit]\n"), std::string::npos) << text;
+}
+
 TEST(SyntaxSupportExpressions, TheDigestTellsAnEditMarkerApart) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = f(a)");
     const auto digest_with = [&fixture](bool edit) {
         nex::SyntaxTree tree{fixture.id};
         const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
         const std::vector<nex::CallArg> arguments{
-            nex::CallArg{add_name(tree, fixture.id, 12, 13), edit}};
+            nex::CallArg{add_name(tree, fixture.id, 12, 13),
+                         edit ? nex::ArgMarker::edit : nex::ArgMarker::none}};
         add_const(
             tree, 14,
             add_expr(tree, 10, 14,
@@ -2096,6 +2104,15 @@ TEST(SyntaxSupportControlFlow, AnArmListBeyondItsPoolIsReported) {
     EXPECT_TRUE(
         reported(messages, "Match #1 at offset 10: names a list beyond the storage of its kind"))
         << listing(messages);
+}
+
+TEST(SyntaxTree, ACallArgumentRefusesAnIdItsMarkerBitsWouldCut) {
+    constexpr nex::ExprId last{.index = (std::uint32_t{1} << 30U) - 1U};
+    constexpr nex::ExprId past{.index = std::uint32_t{1} << 30U};
+
+    static_assert(nex::CallArg::holds(last));
+    static_assert(!nex::CallArg::holds(past));
+    EXPECT_EQ(nex::CallArg(last, nex::ArgMarker::take).value().index, last.index);
 }
 
 }  // namespace

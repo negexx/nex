@@ -1,5 +1,5 @@
 // The table of accepting examples of the reference's grammar (slice 3, step 9): one or more rows
-// for each of its 116 productions (see grammar_productions.hpp).
+// for each of its 117 productions (see grammar_productions.hpp).
 //
 // A lexer row holds source text and the token kinds that the lexer must give for it, without the
 // final eof, and no diagnostic. A parser row holds a fragment of source and the context that the
@@ -305,6 +305,7 @@ namespace examples {
         parser_row(Production::postfix_expr, expression, "fetch()?.decode()?"),
         parser_row(Production::suffix, expression, "a.b(c)[0]?.d"),
         parser_row(Production::args, expression, "send(connect()?, read_message()?,)"),
+        parser_row(Production::arg, expression, "move(edit dst, take src, len)"),
         parser_row(Production::subscript, expression, "input[1..] + body[..count] + x[a..b]"),
         parser_row(Production::bound, expression, "tail[^1]"),
         parser_row(Production::primary, expression, "(a) + self + .missing + 4"),

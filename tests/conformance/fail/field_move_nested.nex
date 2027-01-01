@@ -14,5 +14,5 @@ struct Outer {
 }
 
 fn f(take outer: Outer) {
-    keep(outer.pair.first)
+    keep(take outer.pair.first)
 }

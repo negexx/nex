@@ -14,5 +14,5 @@ fn pair_of(take a: Vec<u8>, take b: Vec<u8>) -> Pair {
 }
 
 fn f(take a: Vec<u8>, take b: Vec<u8>) {
-    keep(pair_of(a, b).first)
+    keep(pair_of(take a, take b).first)
 }

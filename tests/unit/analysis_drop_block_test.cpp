@@ -172,7 +172,7 @@ TEST(DeclarationDropBlock, AValueOfATypeParameterThatItDropsMayBeNoResult) {
                           "    drop {\n"
                           "        match take replace(edit v, .none) {\n"
                           "            .some(old) => {\n"
-                          "                let kept = same(old)\n"
+                          "                let kept = same(take old)\n"
                           "            }\n"
                           "            .none => { }\n"
                           "        }\n"

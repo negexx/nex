@@ -12,7 +12,7 @@ fn keep(take bytes: Vec<u8>) { }
 fn take_pair(take pair: Pair) { }
 
 fn f(take pair: Pair) {
-    keep(pair.first)
-    keep(pair.second)
-    take_pair(pair)
+    keep(take pair.first)
+    keep(take pair.second)
+    take_pair(take pair)
 }

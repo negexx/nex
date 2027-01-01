@@ -166,7 +166,7 @@ TEST(OwnershipPlaces, AnElementIsNotMovedOutWhateverOwnsTheRoot) {
          .found = borrowed(2, "files[0]", kElement)},
         {.text = "fn f(files: Vec<File>) {\n    let g = files[0]\n}\n",
          .found = borrowed(2, "files[0]", kElement)},
-        {.text = "fn f(edit files: Vec<File>) {\n    keep(files[0])\n}\n",
+        {.text = "fn f(edit files: Vec<File>) {\n    keep(take files[0])\n}\n",
          .found = borrowed(2, "files[0]", kElement)},
         {.text = "fn f(take pairs: [Vec<u8>; 2]) -> Vec<u8> {\n    return pairs[1]\n}\n",
          .found = borrowed(2, "pairs[1]", kElement)},
@@ -207,7 +207,7 @@ TEST(OwnershipPlaces, APatternLendsAPayloadThatIsNotCopy) {
                                parameter, arm);
         };
         EXPECT_EQ(found_in(program("peek(b)")), Founds{});
-        EXPECT_EQ(found_in(program("keep(b)")), (Founds{borrowed(3, "b", kLentByPattern)}));
+        EXPECT_EQ(found_in(program("keep(take b)")), (Founds{borrowed(3, "b", kLentByPattern)}));
         EXPECT_EQ(found_in(program("{ let c = b }")), (Founds{borrowed(3, "b", kLentByPattern)}));
     }
     expect_rejected({
@@ -224,25 +224,28 @@ TEST(OwnershipPlaces, APatternLendsAPayloadThatIsNotCopy) {
         // A part of it is no value of its own.
         {.text =
              "fn f(take o: Option<Pair>) {\n"
-             "    match o {\n        .some(p) => keep(p.first)\n        .none => { }\n    }\n}\n",
+             "    match o {\n        .some(p) => keep(take p.first)\n        .none => { }\n    }\n}\n",
          .found = partial(3, "p.first", kField)},
-        {.text = "fn f(take o: Option<Vec<Vec<u8>>>) {\n"
-                 "    match o {\n        .some(l) => keep(l[0])\n        .none => { }\n    }\n}\n",
+        {.text =
+             "fn f(take o: Option<Vec<Vec<u8>>>) {\n"
+             "    match o {\n        .some(l) => keep(take l[0])\n        .none => { }\n    }\n}\n",
          .found = borrowed(3, "l[0]", kElement)},
         // Nor is what ? would take out of it.
         {.text = "fn f(take o: Option<Result<File, IoError>>) throws(IoError) {\n"
                  "    match o {\n        .some(b) => keep(b?)\n        .none => { }\n    }\n}\n",
          .found = borrowed(3, "b", kLentByPattern)},
         // In a generic function a payload of T is not known to be Copy.
-        {.text = "fn f<T>(take o: Option<T>) {\n"
-                 "    match o {\n        .some(b) => keep(b)\n        .none => { }\n    }\n}\n",
+        {.text =
+             "fn f<T>(take o: Option<T>) {\n"
+             "    match o {\n        .some(b) => keep(take b)\n        .none => { }\n    }\n}\n",
          .found = borrowed(3, "b", kLentByPattern)},
     });
     // An arm owns the payloads of a temporary.
     EXPECT_EQ(
-        found_in("fn f() {\n"
-                 "    match search() {\n        .found(b) => keep(b)\n        _ => { }\n    }\n"
-                 "}\n"),
+        found_in(
+            "fn f() {\n"
+            "    match search() {\n        .found(b) => keep(take b)\n        _ => { }\n    }\n"
+            "}\n"),
         Founds{});
 }
 
@@ -250,7 +253,7 @@ TEST(OwnershipPlaces, EachPayloadThatAPatternBindsIsOfItsOwn) {
     // An arm owns the payloads of a temporary (ADR 0056).
     EXPECT_EQ(found_in(R"(fn f() {
     match two() {
-        .both(a, b) => keep(a)
+        .both(a, b) => keep(take a)
         .none => { }
     }
 })"),
@@ -261,12 +264,12 @@ TEST(OwnershipPlaces, EachPayloadThatAPatternBindsIsOfItsOwn) {
         .both(a, b) => { }
         .none => { }
     }
-    keep(t)
+    keep(take t)
 })"),
               Founds{});
     EXPECT_EQ(found_in(R"(fn f(take t: Two) {
     match t {
-        .both(b, c) => two_of(b, c)
+        .both(b, c) => two_of(take b, take c)
         .none => { }
     }
 }
@@ -297,7 +300,7 @@ TEST(OwnershipPlaces, AQuestionOrACatchDoesNotTakeAPayloadThroughALoan) {
 
 TEST(OwnershipPlaces, AParameterThatIsNotTakeIsNotMoved) {
     expect_rejected({
-        {.text = "fn f(edit packet: Vec<u8>) {\n    keep(packet)\n}\n",
+        {.text = "fn f(edit packet: Vec<u8>) {\n    keep(take packet)\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
         {.text = "fn f(packet: Vec<u8>) -> Vec<u8> {\n    return packet\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
@@ -307,7 +310,7 @@ TEST(OwnershipPlaces, AParameterThatIsNotTakeIsNotMoved) {
          .found = borrowed(2, "w", lent("w"))},
         {.text = "fn f(edit w: ViewMut<u8>) {\n    let w2: ViewMut<u8> = w\n}\n",
          .found = borrowed(2, "w", lent("w"))},
-        {.text = "fn f<T>(value: T) {\n    keep(value)\n}\n",
+        {.text = "fn f<T>(value: T) {\n    keep(take value)\n}\n",
          .found = borrowed(2, "value", lent("value"))},
         {.text = "struct Box { item: Vec<u8>\n    fn copy() -> Box {\n        return self\n    }\n"
                  "}\n",
@@ -331,19 +334,21 @@ TEST(OwnershipPlaces, HandlingOrDiscardingALentResultMovesIt) {
 
 TEST(OwnershipPlaces, APatternDoesNotBindAWholeBorrowedValue) {
     expect_rejected({
-        {.text = "fn f(take r: Search) {\n    match r {\n        s => keep(s)\n    }\n}\n",
+        {.text = "fn f(take r: Search) {\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = partial(3, "s", kBorrowed)},
-        {.text = "fn f(r: Search) {\n    match r {\n        s => keep(s)\n    }\n}\n",
+        {.text = "fn f(r: Search) {\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = borrowed(3, "s", kBorrowed)},
-        {.text = "fn f(edit r: Search) {\n    match r {\n        s => keep(s)\n    }\n}\n",
+        {.text = "fn f(edit r: Search) {\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = borrowed(3, "s", kBorrowed)},
-        {.text = "fn f() {\n    let r = search()\n    match r {\n        s => keep(s)\n    }\n}\n",
+        {.text =
+             "fn f() {\n    let r = search()\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = partial(4, "s", kBorrowed)},
-        {.text = "fn f(take list: Vec<Search>) {\n    match list[0] {\n        g => keep(g)\n"
+        {.text = "fn f(take list: Vec<Search>) {\n    match list[0] {\n        g => keep(take g)\n"
                  "    }\n}\n",
          .found = borrowed(3, "g", kBorrowed)},
-        {.text = "struct Held { search: Search }\n"
-                 "fn f(held: Held) {\n    match held.search {\n        b => keep(b)\n    }\n}\n",
+        {.text =
+             "struct Held { search: Search }\n"
+             "fn f(held: Held) {\n    match held.search {\n        b => keep(take b)\n    }\n}\n",
          .found = partial(4, "b", kBorrowed)},
     });
 }
@@ -424,10 +429,10 @@ TEST(OwnershipPlaces, AReadOfAPatternMovesNoPayload) {
 
 TEST(OwnershipPlaces, WhatTheFunctionOwnsIsMoved) {
     expect_clean({
-        "fn f() {\n    match search() {\n        s => keep(s)\n    }\n}\n",
+        "fn f() {\n    match search() {\n        s => keep(take s)\n    }\n}\n",
         R"(fn f(take a: Search, take b: Search, k: Option<u8>) {
     match match k { .some(_) => a, .none => b } {
-        v => keep(v)
+        v => keep(take v)
     }
 }
 )",
@@ -440,7 +445,7 @@ TEST(OwnershipPlaces, WhatTheFunctionOwnsIsMoved) {
         "fn f(take r: Result<File, IoError>, take x: File) {\n    let file = r catch x\n}\n",
         R"(fn f(take r: Result<Vec<u8>, Failure>, take x: Vec<u8>) {
     let b = r catch |e| {
-        keep(e)
+        keep(take e)
         return
     }
 }
@@ -482,7 +487,7 @@ TEST(OwnershipPlaces, WhatIsCopiedOrOnlyReadIsNoMove) {
     }
 }
 )",
-        "fn f(take r: Search) {\n    match r {\n        _ => { }\n    }\n    keep(r)\n}\n",
+        "fn f(take r: Search) {\n    match r {\n        _ => { }\n    }\n    keep(take r)\n}\n",
         R"(fn f(pair: Pair, list: Vec<Pair>) {
     peek(pair.first)
     peek(list[0].second)
@@ -521,8 +526,8 @@ TEST(OwnershipPlaces, AnArrayOfViewsInCodeThatIsNotReachedIsSilent) {
 
 TEST(OwnershipPlaces, AnArrayOfViewsCountsPastTheLimit) {
     constexpr std::string_view kProgram{R"(fn f(v: View<u8>, pair: Pair) {
-    keep(pair.first)
-    keep(pair.second)
+    keep(take pair.first)
+    keep(take pair.second)
     _ = [v]
 })"};
     const Founds all{partial(2, "pair.first", kField), partial(3, "pair.second", kField),
@@ -559,7 +564,7 @@ TEST(OwnershipPlaces, AViewIsBoundStoredAndChosenFreely) {
 
 TEST(OwnershipPlaces, ARejectedMoveMovesNothing) {
     EXPECT_EQ(found_in(R"(fn f(edit packet: Vec<u8>) {
-    keep(packet)
+    keep(take packet)
     peek(packet)
 })"),
               (Founds{borrowed(2, "packet", lent("packet"))}));
@@ -567,31 +572,31 @@ TEST(OwnershipPlaces, ARejectedMoveMovesNothing) {
     for _ in 0..n {
         let first = pairs[0].first
     }
-    keep(pairs)
+    keep(take pairs)
 })"),
               (Founds{partial(3, "pairs[0].first", kField)}));
 }
 
 TEST(OwnershipPlaces, ARejectedMoveIsAUse) {
     EXPECT_EQ(found_in(R"(fn f(take pairs: Vec<Pair>) {
-    keep(pairs)
+    keep(take pairs)
     let first = pairs[0].first
 })"),
               (Founds{used(3, "pairs", "pairs"), partial(3, "pairs[0].first", kField)}));
 }
 
 TEST(OwnershipPlaces, CodeThatIsNotReachedIsSilent) {
-    expect_clean({"fn f(packet: Vec<u8>, pair: Pair) {\n    return\n    keep(packet)\n"
-                  "    keep(pair.first)\n}\n"});
+    expect_clean({"fn f(packet: Vec<u8>, pair: Pair) {\n    return\n    keep(take packet)\n"
+                  "    keep(take pair.first)\n}\n"});
 }
 
 TEST(OwnershipPlaces, TheLimitCountsBothKindsInSourceOrder) {
     constexpr std::string_view kProgram{R"(fn f(take a: Vec<u8>, pair: Pair) {
-    keep(pair.first)
-    keep(a)
-    keep(a)
-    keep(pair.second)
-    keep(pair)
+    keep(take pair.first)
+    keep(take a)
+    keep(take a)
+    keep(take pair.second)
+    keep(take pair)
 })"};
     const Founds all{partial(2, "pair.first", kField), used(4, "a", "a"),
                      partial(5, "pair.second", kField), borrowed(6, "pair", lent("pair"))};
@@ -612,8 +617,8 @@ TEST(OwnershipPlaces, TheLimitCountsBothKindsInSourceOrder) {
 // and the note has the whole span of the first that is left out.
 TEST(OwnershipPlaces, TheNoteHasTheWholeSpanOfAMoveThatBeginsWithAUse) {
     constexpr std::string_view kProgram{R"(fn f(take holder: Holder, pair: Pair) throws(IoError) {
-    keep(pair.first)
-    keep(holder)
+    keep(take pair.first)
+    keep(take holder)
     let file = holder.result?
 })"};
     const Found first = partial(2, "pair.first", kField);
@@ -649,8 +654,8 @@ TEST(OwnershipPlaces, TheNoteHasTheWholeSpanOfAMoveThatBeginsWithAUse) {
 TEST(OwnershipPlaces, TheLimitCountsMovesAndMutationsTogetherInSourceOrder) {
     constexpr std::string_view kMoveFirst{R"(fn f(take a: Vec<u8>) {
     let n: usize = 0
-    keep(a)
-    keep(a)
+    keep(take a)
+    keep(take a)
     n = 1
 })"};
     const Founds move_first{used(4, "a", "a"), immutable(5, "n = 1", "n")};
@@ -660,8 +665,8 @@ TEST(OwnershipPlaces, TheLimitCountsMovesAndMutationsTogetherInSourceOrder) {
     constexpr std::string_view kMoveLast{R"(fn f(take a: Vec<u8>) {
     let n: usize = 0
     n = 1
-    keep(a)
-    keep(a)
+    keep(take a)
+    keep(take a)
 })"};
     EXPECT_EQ(found_in(kMoveLast, 1), (Founds{immutable(3, "n = 1", "n"), left_out(5, "a")}));
 }
@@ -671,7 +676,7 @@ TEST(OwnershipPlaces, AnAccessThatBothRefuseIsReportedAsNotMutable) {
     constexpr std::string_view kOne{R"(fn reset(edit b: Vec<u8>) { }
 fn f(take b: Vec<u8>) {
     let a = b
-    keep(a)
+    keep(take a)
     reset(a)
 })"};
     EXPECT_EQ(found_in(kOne), (Founds{immutable(5, "a", "a")}));
@@ -681,7 +686,7 @@ fn f(take b: Vec<u8>) {
     let n: usize = 0
     n = 1
     let a = b
-    keep(a)
+    keep(take a)
     reset(a)
 })"};
     EXPECT_EQ(found_in(kPast, 1), (Founds{immutable(4, "n = 1", "n"), left_out(7, "a")}));
@@ -694,15 +699,15 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
     constexpr std::string_view kProgram{
         R"(fn f(take a: Vec<u8>, take b: Vec<u8>, take c: Vec<u8>, take d: Vec<u8>) {
     let n: usize = 0
-    keep(a)
-    keep(a)
-    keep(b)
-    keep(b)
-    keep(c)
-    keep(c)
+    keep(take a)
+    keep(take a)
+    keep(take b)
+    keep(take b)
+    keep(take c)
+    keep(take c)
     c = d
-    keep(c)
-    keep(c)
+    keep(take c)
+    keep(take c)
     n = 1
 })"};
     EXPECT_EQ(found_in(kProgram, 1), (Founds{used(4, "a", "a"),
@@ -736,9 +741,9 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
 
 TEST(OwnershipPlaces, AFieldOfAnOwnedValueMovesOut) {
     for (const std::string_view program : {
-             "fn f(take pair: Pair) { keep(pair.first) }\n",
-             "fn f() {\n    let pair = make_pair()\n    keep(pair.first)\n}\n",
-             "fn f() {\n    var pair = make_pair()\n    keep(pair.first)\n}\n",
+             "fn f(take pair: Pair) { keep(take pair.first) }\n",
+             "fn f() {\n    let pair = make_pair()\n    keep(take pair.first)\n}\n",
+             "fn f() {\n    var pair = make_pair()\n    keep(take pair.first)\n}\n",
          }) {
         EXPECT_EQ(refused_in_f(program), std::vector<std::string>{}) << program;
     }
@@ -747,11 +752,11 @@ TEST(OwnershipPlaces, AFieldOfAnOwnedValueMovesOut) {
 TEST(OwnershipPlaces, NoOtherPartMovesOut) {
     const std::string field = std::format("NX0210 {}", kField);
     for (const std::string_view program : {
-             "fn f(pair: Pair) { keep(pair.first) }\n",
-             "fn f(edit pair: Pair) { keep(pair.first) }\n",
-             "struct Outer { pair: Pair }\nfn f(take o: Outer) { keep(o.pair.first) }\n",
+             "fn f(pair: Pair) { keep(take pair.first) }\n",
+             "fn f(edit pair: Pair) { keep(take pair.first) }\n",
+             "struct Outer { pair: Pair }\nfn f(take o: Outer) { keep(take o.pair.first) }\n",
              "fn f() { keep(make_pair().first) }\n",
-             "fn f(take pairs: Vec<Pair>) { keep(pairs[0].first) }\n",
+             "fn f(take pairs: Vec<Pair>) { keep(take pairs[0].first) }\n",
          }) {
         EXPECT_EQ(refused_in_f(program), std::vector<std::string>{field}) << program;
     }
@@ -774,19 +779,19 @@ TEST(OwnershipPlaces, NoFieldMovesOutOfAStructWithADropBlock) {
 
     for (
         const auto& [function, at] : {
-            Row{.function = "fn f(take g: Guard) { keep(g.log) }", .at = "g.log"},
+            Row{.function = "fn f(take g: Guard) { keep(take g.log) }", .at = "g.log"},
             Row{.function =
-                    "fn f(take g: Guard, take b: Vec<u8>) {\n var own = g\n keep(own.log)\n own.log = b\n}",
+                    "fn f(take g: Guard, take b: Vec<u8>) {\n var own = g\n keep(take own.log)\n own.log = b\n}",
                 .at = "own.log"},
             Row{.function = "fn f(take g: Guard) -> Vec<u8> { return g.log }", .at = "g.log"},
             Row{.function = "fn f(take g: Guard) { let log = g.log }", .at = "g.log"},
             Row{.function = "fn f(take g: Guard) throws(IoError) { g.file.close()? }",
                 .at = "g.file.close"},
             Row{.function = "fn f(take g: Guard) {\n match take g.slot {\n"
-                            " .some(v) => keep(v)\n .none => { }\n }\n}",
+                            " .some(v) => keep(take v)\n .none => { }\n }\n}",
                 .at = "g.slot"},
             Row{.function = "fn f(take o: Option<Guard>) {\n match take o {\n"
-                            " .some(g) => keep(g.log)\n .none => { }\n }\n}",
+                            " .some(g) => keep(take g.log)\n .none => { }\n }\n}",
                 .at = "g.log"},
         }) {
         const Founds found = found_in(std::format("{}}}\n{}\n", kGuard, function));
@@ -819,11 +824,11 @@ TEST(OwnershipPlaces, NoPayloadMovesOutOfAFieldOfAStructWithADropBlock) {
 TEST(OwnershipPlaces, NoFieldMovesOutOfAnInstanceOfAGenericStructWithADropBlock) {
     constexpr std::string_view kShelf{"struct Shelf<T> { item: T, other: Vec<u8>, drop { } }\n"};
     for (const auto& [function, at] : {
-             std::pair{"fn f(take s: Shelf<u8>) { keep(s.other) }\n", "s.other"},
-             std::pair{"fn f(take s: Shelf<Vec<u8>>) { keep(s.item) }\n", "s.item"},
-             std::pair{"fn f<U>(take s: Shelf<U>) { keep(s.item) }\n", "s.item"},
+             std::pair{"fn f(take s: Shelf<u8>) { keep(take s.other) }\n", "s.other"},
+             std::pair{"fn f(take s: Shelf<Vec<u8>>) { keep(take s.item) }\n", "s.item"},
+             std::pair{"fn f<U>(take s: Shelf<U>) { keep(take s.item) }\n", "s.item"},
              std::pair{"fn f(take log: Vec<u8>) {\n let s = Shelf { item: true, other: log }\n"
-                       " keep(s.other)\n}\n",
+                       " keep(take s.other)\n}\n",
                        "s.other"},
          }) {
         const Founds found = found_in(std::format("{}{}", kShelf, function));
@@ -840,9 +845,9 @@ TEST(OwnershipPlaces, NoFieldMovesOutOfAStructOfAnotherModuleWithADropBlock) {
          .text = "pub struct Guard { pub log: Vec<u8>, drop { } }\n"
                  "pub struct Plain { pub log: Vec<u8> }\n"}};
     EXPECT_EQ(found_in("import guards.{Guard, Plain}\n"
-                       "fn f(take g: Guard) { keep(g.log) }\n"
-                       "fn g(take p: Plain) { keep(p.log) }\n"
-                       "fn h(take g: Guard) { keep(g) }\n",
+                       "fn f(take g: Guard) { keep(take g.log) }\n"
+                       "fn g(take p: Plain) { keep(take p.log) }\n"
+                       "fn h(take g: Guard) { keep(take g) }\n",
                        nex::kDefaultMaxDiagnostics, others),
               (Founds{partial(2, "g.log", kBlocked)}));
 }
@@ -850,9 +855,9 @@ TEST(OwnershipPlaces, NoFieldMovesOutOfAStructOfAnotherModuleWithADropBlock) {
 // ADR 0057 row 15: never Copy, whatever its fields are.
 TEST(OwnershipPlaces, AValueWithADropBlockIsNotCopied) {
     for (const auto& [function, at, name] : {
-             std::tuple{"fn f(take c: Count) { keep(c)\n keep(c) }\n", "c", "c"},
+             std::tuple{"fn f(take c: Count) { keep(take c)\n keep(take c) }\n", "c", "c"},
              std::tuple{"fn f() { let c = Count { n: 1 }\n let d = c\n peek_at(c) }\n", "c", "c"},
-             std::tuple{"fn f(take o: Option<Count>) { keep(o)\n keep(o) }\n", "o", "o"},
+             std::tuple{"fn f(take o: Option<Count>) { keep(take o)\n keep(take o) }\n", "o", "o"},
          }) {
         const Founds found = found_in(std::format(
             "struct Count {{ n: usize, drop {{ }} }}\nfn peek_at(c: Count) {{ }}\n{}", function));
@@ -864,9 +869,9 @@ TEST(OwnershipPlaces, AValueWithADropBlockIsNotCopied) {
 // The whole value moves like any other, out of a field of a struct that has no block too.
 TEST(OwnershipPlaces, AWholeValueWithADropBlockMoves) {
     for (const std::string_view function : {
-             "fn f(take g: Guard) { keep(g) }\n",
-             "struct Outer { guard: Guard }\nfn f(take o: Outer) { keep(o.guard) }\n",
-             "fn f(edit g: Guard, take h: Guard) {\n let old = replace(edit g, h)\n}\n",
+             "fn f(take g: Guard) { keep(take g) }\n",
+             "struct Outer { guard: Guard }\nfn f(take o: Outer) { keep(take o.guard) }\n",
+             "fn f(edit g: Guard, take h: Guard) {\n let old = replace(edit g, take h)\n}\n",
              "fn f(edit g: Guard) { _ = replace(edit g.slot, .none) }\n",
              "fn f(take g: Guard) -> usize { return g.size }\n",
          }) {
@@ -877,10 +882,10 @@ TEST(OwnershipPlaces, AWholeValueWithADropBlockMoves) {
 // ADR 0057 row 10.
 TEST(OwnershipPlaces, ADropBlockMovesNoFieldOfItsStruct) {
     for (const auto& [statement, at] : {
-             std::pair{"keep(log)", "log"},
-             std::pair{"keep(self.log)", "self.log"},
+             std::pair{"keep(take log)", "log"},
+             std::pair{"keep(take self.log)", "self.log"},
              std::pair{"let taken = log", "log"},
-             std::pair{"match take slot {\n .some(v) => keep(v)\n .none => { }\n }", "slot"},
+             std::pair{"match take slot {\n .some(v) => keep(take v)\n .none => { }\n }", "slot"},
              std::pair{"file.close() catch { }", "file.close"},
          }) {
         const Founds found = found_in(
@@ -900,7 +905,7 @@ TEST(OwnershipPlaces, ADropBlockMovesNoFieldOfItsStruct) {
 // ADR 0057 row 13.
 TEST(OwnershipPlaces, ADropBlockDoesNotMoveItsSelf) {
     for (const std::string_view statement :
-         {"keep(self)", "let other = self", "_ = self", "self.shut()"}) {
+         {"keep(take self)", "let other = self", "_ = self", "self.shut()"}) {
         const Founds found = found_in(std::format("struct Own {{ log: Vec<u8>, drop {{\n {}\n}}\n"
                                                   "take fn shut() {{ }} }}\n",
                                                   statement));
@@ -943,9 +948,9 @@ TEST(OwnershipPlaces, ALentBindingIsNotMoved) {
         // That the function owns x changes nothing: the arm does not.
         for (const std::string_view program : {
                  "fn f(x: Option<Vec<u8>>) {\n"
-                 "    match x {\n        .some(a) => keep(a)\n        .none => {}\n    }\n}\n",
+                 "    match x {\n        .some(a) => keep(take a)\n        .none => {}\n    }\n}\n",
                  "fn f(take x: Option<Vec<u8>>) {\n"
-                 "    match x {\n        .some(a) => keep(a)\n        .none => {}\n    }\n}\n",
+                 "    match x {\n        .some(a) => keep(take a)\n        .none => {}\n    }\n}\n",
              }) {
             const auto refused = refused_of_lent(program, mode);
             expect_refused(refused, "NX0211", "`a` is lent by its pattern, so it cannot be moved",
@@ -956,13 +961,13 @@ TEST(OwnershipPlaces, ALentBindingIsNotMoved) {
         }
         const auto field = refused_of_lent(
             "fn f(take x: Option<Pair>) {\n"
-            "    match x {\n        .some(a) => keep(a.first)\n        .none => {}\n    }\n}\n",
+            "    match x {\n        .some(a) => keep(take a.first)\n        .none => {}\n    }\n}\n",
             mode);
         expect_refused(field, "NX0210", kField, "a field");
         // A whole value that is borrowed of it is no more its own.
         const auto whole = refused_of_lent(
             "fn f(take x: Option<Search>) {\n    match x {\n"
-            "        .some(a) => match a { s => keep(s) }\n        .none => {}\n    }\n}\n",
+            "        .some(a) => match a { s => keep(take s) }\n        .none => {}\n    }\n}\n",
             mode);
         expect_refused(whole, "NX0211", kBorrowed, "a whole value");
         EXPECT_TRUE(refused_of_lent("fn f(x: Option<Vec<u8>>) {\n    match x {\n"

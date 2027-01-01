@@ -6,6 +6,6 @@ fn consume(take packet: Vec<u8>) { }
 
 fn drain(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(packet)
+        consume(take packet)
     }
 }

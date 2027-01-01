@@ -13,5 +13,5 @@ fn both(edit pair: Pair, take bytes: Vec<u8>) { }
 
 fn f(take pair: Pair) {
     var own = pair
-    both(edit own, own.first)
+    both(edit own, take own.first)
 }

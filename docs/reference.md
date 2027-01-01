@@ -876,7 +876,7 @@ fn pass(take buffer: Vec<u8>) -> Vec<u8> {
 
 ### Access modes and call sites
 
-**Core.** A parameter has one of three modes, written before its name. `read` is the default when no mode is written. The signature says what a call does to each argument. A call may also write `edit` before an argument that it lends for change, and must do so for [`replace`](#replace).
+**Core.** A parameter has one of three modes, written before its name. `read` is the default when no mode is written. A call writes `take` before a named non-`Copy` argument of a `take` parameter, and may write `edit` before an argument of an `edit` parameter (see [call-site markers](#call-site-markers)). It writes nothing else, so the signature says the rest.
 
 | Mode | The callee may | After the call |
 |---|---|---|
@@ -939,19 +939,33 @@ fn rebind_view(input: View<u8>, other: View<u8>) -> usize {
 }
 ```
 
-**Draft.** `edit` may be written before an argument whose parameter is `edit`, as in `reset(edit scratch)` ([ADR 0054](decisions/0054-call-site-edit.md)). It changes no meaning and may be left out, except on the first argument of [`replace`](#replace). It is a marker only at the start of an argument and before a name or `self`, and it covers the whole argument, so `edit a.b[0]` marks `a.b[0]`. Elsewhere `edit` stays an ordinary name. A marker on an argument for a `read` or `take` parameter, or of a case, a conversion, `print`, `assert`, `expect.equal` or `expect.error`, is rejected (NX0212), and a receiver takes no marker (NX0102).
+**Decided, not implemented (ADR 0021).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode.
 
-```text
-reset(edit scratch)                   // accepted
-fill(edit window)                     // accepted
-inspect(scratch)                      // a read argument takes no marker
-inspect(edit scratch)                 // rejected (NX0212): the parameter of inspect is read
-scratch.clear()                       // a receiver takes no marker
+### Call-site markers
+
+**Core ([ADR 0054](decisions/0054-call-site-edit.md), [ADR 0058](decisions/0058-call-site-take.md)).** `edit` or `take` may stand at the start of an argument. Neither is a keyword: the word is a marker only when a name or `self` follows it, so `take(x)`, `take.f` and a lone `take` keep it as a name. So a marked argument is not written in parentheses: `f(take (x))` calls a function named `take`, which is the one case where parentheses change a program.
+
+- `take` is required before a *named* argument of a `take` parameter whose type at this call is not `Copy`. Named means a local, a parameter, `self` or a field of it, then any fields and indexes, in any parentheses. A constant stays usable, and a range such as `w[1..]` is a new view, so neither is named. A generic value without `T: Copy` counts as not `Copy`.
+- `take` is rejected before a `Copy` value, before a constant and before a value with no name, such as a call result, and where the parameter is not `take`.
+- `edit` may be written before an argument of an `edit` parameter, is required by `replace`, and is rejected elsewhere.
+- A marker is rejected on an argument of a case, a conversion, `print`, `assert`, `expect.equal` and `expect.error`.
+
+Each of these is NX0212, and the message says what to type. A marker changes nothing that is emitted, and does not stand in for the move rules: `destroy(take x)` with a `read` parameter `x` is NX0211. A `take fn` receiver and the other [implicit transfer sites](#implicit-transfer-sites) are not marked, so `file.close()` and `destroy(r?)` end `file` and `r` with no word.
+
+```nex
+fn destroy(take data: Vec<u8>) { }
+
+fn run(take packet: Vec<u8>) {
+    destroy(take packet)          // packet cannot be used after this
+}
 ```
 
-**Decided, not implemented (ADR 0021).** The marker is required on every argument that the callee can change. Today only `replace` requires it.
-
-**Decided, not implemented (ADR 0021).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode.
+```text
+fn run(take packet: Vec<u8>, n: u32) {
+    destroy(packet)               // rejected (NX0212): write take packet
+    pair(take n, n)               // rejected (NX0212): n is Copy, so it stays usable
+}
+```
 
 ### Copy types
 
@@ -998,11 +1012,11 @@ struct UserId { value: u64 }
 
 ### Implicit transfer sites
 
-**Core.** A *move* gives ownership of a whole non-`Copy` value from one binding to another place. Nex writes no marker for it. A value moves at exactly these sites, and a `Copy` value is copied at the same sites.
+**Core.** A *move* gives ownership of a whole non-`Copy` value from one binding to another place. Nex writes no marker for it, except on a [call argument](#call-site-markers). A value moves at exactly these sites, and a `Copy` value is copied at the same sites.
 
 | Site | Example |
 |---|---|
-| An argument for a `take` parameter, or the receiver of a `take fn` | `consume(packet)`, `file.close()` |
+| An argument for a `take` parameter, or the receiver of a `take fn` | `consume(take packet)`, `file.close()` |
 | The initializer of a binding | `let moved = packet`, `var slot = packet` |
 | The right side of an assignment | `slot = packet`, `holder.buf = packet` |
 | The operand of `return` or `throw`, and the expression of an expression body | `return packet`, `throw failure`, `fn take_it(take packet: Vec<u8>) -> Vec<u8> => packet` |
@@ -1014,7 +1028,7 @@ Any other mention of a binding is a use that does not move it. Passing it to a `
 
 **Draft.** Every expression value is produced into a new owner, such as a binding, an argument, an operand or a field, or it is discarded with `_ =`. So a transfer site stays a transfer site when its expression is the value of a larger one. The value expression of a `match` arm, and the operand and fallback of `catch`, pass their position through. A bare non-`Copy` binding in one of them moves when the enclosing expression's value is taken by a transfer site. Parentheses are transparent to ownership, access modes and place identity: `(e)` means what `e` means in every position, so adding or removing redundant parentheses never changes a program. `peek((packet))`, `(packet).len`, `(packet)[1..]`, `match (packet)`, `fill((w))` and `return (packet)` with a `View<u8>` result do what the same forms without parentheses do and move nothing, and `let c = (packet)` moves because `let` is a transfer site. In `let kept = match flag { .some(_) => a, .none => b }`, `a` moves when the first arm is taken and `b` moves when the second is. An arm that is not taken moves nothing. After the `match`, a binding is moved if any arm moved it (see [moves across branches](#moves-across-branches)). A scrutinee that is a place is not a transfer site unless `match take` is written: its patterns copy `Copy` payloads and lend the others (see [match binding modes](#match-binding-modes)), and a binding of the whole of a non-`Copy` place is rejected, so nothing moves out of it. A temporary scrutinee, as in `match make() { s => keep(s) }`, is its own owner, and a binding of the whole of it moves it. A wildcard binds nothing and is allowed on either. No other position holds a value. A block arm yields no value in the first version, since its type is `void` (see [exhaustive match](#exhaustive-match)), and a bare name that is a statement of a block is NX0103, so a block has no tail value that could move a binding. `if` is a statement and has no value form. The operators of the first version apply to scalars only, so an operand never moves a non-`Copy` value.
 
-**Draft.** Arguments are evaluated left to right, and the receiver comes first. A `take` argument moves its binding when that argument is evaluated, not when the call starts. A later argument of the same call that mentions the binding is therefore a use after move (NX0203), reported at that later argument. A `Copy` value that an earlier argument read out of the binding, as in `sized(packet.len, packet)`, is not affected. [Edit exclusivity](#edit-exclusivity) gives the other argument combinations.
+**Draft.** Arguments are evaluated left to right, and the receiver comes first. A `take` argument moves its binding when that argument is evaluated, not when the call starts. A later argument of the same call that mentions the binding is therefore a use after move (NX0203), reported at that later argument. A `Copy` value that an earlier argument read out of the binding, as in `sized(packet.len, take packet)`, is not affected. [Edit exclusivity](#edit-exclusivity) gives the other argument combinations.
 
 **Draft.** `r?` where `r` is a binding of type `Result<T, E>` moves the whole `Result`, not only its payload, unless the `Result` is `Copy`, which it is when `T` and `E` are. After `let a = r?` the binding `r` is moved, and a second `r?` is a use after move (NX0203). The operand of `catch` moves the same way. An explicit discard moves a non-`Copy` binding too: after `_ = r`, a later `r?` is NX0203. The fallback of `catch` moves its binding only on the path that evaluates it (see [moves across branches](#moves-across-branches)). A call or any other expression that is not a bare binding holds nothing to move. A bare binding that is a `read` or `edit` parameter cannot be moved out of, so `r?`, `r catch ...` and `_ = r` on one are rejected (NX0211), reported at the operand.
 
@@ -1029,11 +1043,11 @@ A pattern that binds a `Copy` payload, such as `.ok(data)` over a `View<u8>`, co
 ```nex
 fn pass_on(take packet: Vec<u8>) {
     let moved = packet            // packet moves into moved
-    consume(moved)                // moved moves into the take parameter
+    consume(take moved)           // moved moves into the take parameter
 }
 
 fn sizes(take packet: Vec<u8>) {
-    sized(packet.len, packet)     // accepted: packet.len is read before packet moves
+    sized(packet.len, take packet)// accepted: packet.len is read before packet moves
 }
 
 fn unwrap(take r: Result<File, IoError>) throws(IoError) {
@@ -1051,11 +1065,11 @@ fn choose(take a: File, take b: File, flag: Option<u8>) -> File {
 
 ```text
 fn pass_on(edit packet: Vec<u8>) {
-    consume(packet)               // rejected (NX0211): packet is lent to this function, so it cannot be moved
+    consume(take packet)          // rejected (NX0211): packet is lent to this function, so it cannot be moved
 }
 
 fn twice(take packet: Vec<u8>) {
-    both(packet, packet)          // rejected (NX0203): the first argument moved packet, the second uses it
+    both(take packet, packet)     // rejected (NX0203): the first argument moved packet, the second uses it
 }
 
 fn unwrap_twice(take r: Result<File, IoError>) throws(IoError) {
@@ -1116,7 +1130,7 @@ fn reborrow(edit packet: Vec<u8>) {
 ```nex
 fn restart(take first: Vec<u8>, take second: Vec<u8>) {
     var current = first
-    consume(current)
+    consume(take current)
     current = second              // current holds a value again
     peek(current)
 }
@@ -1124,7 +1138,7 @@ fn restart(take first: Vec<u8>, take second: Vec<u8>) {
 
 ```text
 fn twice(take packet: Vec<u8>) {
-    consume(packet)               // moves packet into a take parameter
+    consume(take packet)          // moves packet into a take parameter
     peek(packet)                  // rejected (NX0203): use after move, the move is the call above
 }
 ```
@@ -1136,7 +1150,7 @@ fn twice(take packet: Vec<u8>) {
 ```nex
 fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
-        consume(packet)
+        consume(take packet)
         return                    // this branch does not continue
     }
     peek(packet)                  // accepted: only the branch that returned moved packet
@@ -1146,7 +1160,7 @@ fn route(take packet: Vec<u8>, flag: bool) {
 ```text
 fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
-        consume(packet)           // moved on this branch, which continues
+        consume(take packet)      // moved on this branch, which continues
     }
     peek(packet)                  // rejected (NX0203): packet is moved after the merge
 }
@@ -1165,7 +1179,7 @@ fn merge_arms(take a: File, take b: File, flag: Option<u8>) {
 fn swap_in(take packet: Vec<u8>, take other: Vec<u8>, flag: bool) {
     var current = packet
     if flag {
-        consume(current)
+        consume(take current)
         current = other           // restored on the branch that moved it
     }
     peek(current)                 // accepted: available on both branches
@@ -1206,7 +1220,7 @@ fn each(n: usize) throws(IoError) {
 ```nex
 fn first_only(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(packet)
+        consume(take packet)
         return                    // this path never reaches the next pass or the code after the loop
     }
     peek(packet)                  // accepted: only the zero-pass path leaves the loop normally, and it moved nothing
@@ -1216,7 +1230,7 @@ fn first_only(take packet: Vec<u8>, n: usize) {
 ```text
 fn drain(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(packet)           // rejected (NX0203): the previous pass moved packet
+        consume(take packet)      // rejected (NX0203): the previous pass moved packet
     }
 }
 ```
@@ -1237,7 +1251,7 @@ fn drain(take packet: Vec<u8>, n: usize) {
 | A live view binding of the root (a `let` or `var` that holds a view of it), with an `edit` or `take` argument in either order | NX0201 at the `edit` or `take` argument |
 | An argument that forms a view of the root inside the call, such as `packet` converted for a `View` parameter or `packet[1..]` | A mention of the root, like any other. It is not a view binding, so it never gives NX0201 |
 
-NX0201 wins over NX0203 and NX0204 when a view binding is involved. When an argument is a view binding of the root of an `edit` or `take` argument, the condition is the whole-owner conflict of [whole-owner conflicts](#whole-owner-conflicts), reported at the `edit` or `take` argument and not at the other one. A view that the call forms from the root is only a mention. So an `edit` argument with a mention of its root is NX0204, as in `append_view(packet, packet)`, and a `take` argument before a mention is NX0203, as in `take_view(packet, packet)`. A conflict that involves no view binding is NX0204, and a `take` followed by a mention is NX0203.
+NX0201 wins over NX0203 and NX0204 when a view binding is involved. When an argument is a view binding of the root of an `edit` or `take` argument, the condition is the whole-owner conflict of [whole-owner conflicts](#whole-owner-conflicts), reported at the `edit` or `take` argument and not at the other one. A view that the call forms from the root is only a mention. So an `edit` argument with a mention of its root is NX0204, as in `append_view(packet, packet)`, and a `take` argument before a mention is NX0203, as in `take_view(take packet, packet)`. A conflict that involves no view binding is NX0204, and a `take` followed by a mention is NX0203.
 
 **Draft.** A `read` argument, an `edit` place that an earlier argument names (`p`, `p[0]` or `p.field`) and any view that an earlier argument evaluates are loans on their root binding. The loan is held while the later arguments are evaluated, including inside nested calls. A later argument whose evaluation edits, clears, reserves or moves that root conflicts with it. A nested edit use of the root is NX0204, the edit case of the table. A nested move of the root is NX0203. Both are reported at the later argument. A nested call that only reads the root, and a read of a `Copy` value such as `p.len`, conflict with nothing, so `resize(p, p.len)` stays accepted. The nested call is not itself an argument of this call, which is why a nested move is NX0203 and not the NX0204 of the table for a direct `take` argument.
 
@@ -1281,7 +1295,7 @@ fn convert(edit packet: Vec<u8>) {
 }
 
 fn take_first(take packet: Vec<u8>) {
-    take_view(packet, packet)     // rejected (NX0203): the first, take argument moved packet before the second mentions it
+    take_view(take packet, packet)// rejected (NX0203): the first, take argument moved packet before the second mentions it
 }
 
 fn nested(take first: Vec<u8>) {
@@ -1345,18 +1359,18 @@ fn run() throws(IoError) {
 
 ```nex
 fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
-    files.push(file)?               // file is consumed here, even when this call fails
+    files.push(take file)?          // file is consumed here, even when this call fails
 }
 ```
 
 ```text
 fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
-    files.push(file)?
+    files.push(take file)?
     touch(file)                         // rejected (NX0203): push took file, whether or not it failed
 }
 
 fn store_match(edit files: Vec<File>, take file: File) {
-    match files.push(file) {
+    match files.push(take file) {
         .ok()   => { }
         .err(_) => touch(file)          // rejected (NX0203): file moved when the scrutinee was evaluated, before this arm ran
     }
@@ -1648,14 +1662,14 @@ fn grow(edit packet: Vec<u8>) throws(AllocError) {
 
 fn early_read(take packet: Vec<u8>) {
     let v: View<u8> = packet
-    sized(v.len, packet)             // accepted: v.len is read first, so v is dead when packet moves
+    sized(v.len, take packet)        // accepted: v.len is read first, so v is dead when packet moves
 }
 ```
 
 ```text
 fn late_read(take packet: Vec<u8>) {
     let v: View<u8> = packet
-    take_then(packet, v.len)         // rejected (NX0201): packet moves here, and v is read by the next argument
+    take_then(take packet, v.len)    // rejected (NX0201): packet moves here, and v is read by the next argument
 }
 
 fn loop_clear(edit packet: Vec<u8>, n: usize) throws(DecodeError) {
@@ -1734,11 +1748,11 @@ fn keep(take b: Vec<u8>) -> View<u8> {
 
 ### Temporary owners
 
-**Draft.** A *temporary owner* is a non-`Copy` owning value that no binding holds. The result of `pass(b)` in `pass(b)[..1]` is one, and so is an array literal with a non-literal element. A temporary owner lives until the end of the statement that creates it and is cleaned up there (see [cleanup order](#cleanup-order)). A view whose origin is a temporary owner may be used inside that statement. It may not be bound with `let` or `var`, assigned or returned, because it would be used after its owner is gone. That is NX0202, reported at the `let`, the assignment or the `return` line, and once: what is done with a binding after it is refused is not reported again. A binding that begins after the temporary, such as one of a `match` arm, may hold the view, as it ends first ([ADR 0019](decisions/0019-loan-rulings.md)). [Static data](#static-data), the storage of a named constant included, is not a temporary owner and is exempt.
+**Draft.** A *temporary owner* is a non-`Copy` owning value that no binding holds. The result of `pass(take b)` in `pass(take b)[..1]` is one, and so is an array literal with a non-literal element. A temporary owner lives until the end of the statement that creates it and is cleaned up there (see [cleanup order](#cleanup-order)). A view whose origin is a temporary owner may be used inside that statement. It may not be bound with `let` or `var`, assigned or returned, because it would be used after its owner is gone. That is NX0202, reported at the `let`, the assignment or the `return` line, and once: what is done with a binding after it is refused is not reported again. A binding that begins after the temporary, such as one of a `match` arm, may hold the view, as it ends first ([ADR 0019](decisions/0019-loan-rulings.md)). [Static data](#static-data), the storage of a named constant included, is not a temporary owner and is exempt.
 
 ```nex
 fn temp_len(take b: Vec<u8>) -> usize {
-    let n = pass(b)[..1].len         // accepted: the view lives and dies inside this statement
+    let n = pass(take b)[..1].len    // accepted: the view lives and dies inside this statement
     let s: View<u8> = [1, 2]         // accepted: static data is exempt
     return n + s.len
 }
@@ -1746,13 +1760,13 @@ fn temp_len(take b: Vec<u8>) -> usize {
 
 ```text
 fn temp_bound(take b: Vec<u8>) -> usize {
-    let v = pass(b)[..1]             // rejected (NX0202): v would outlive the temporary, which ends with this statement
+    let v = pass(take b)[..1]        // rejected (NX0202): v would outlive the temporary, which ends with this statement
     return v.len
 }
 
 fn temp_assigned(take b: Vec<u8>) -> usize {
     var v: View<u8> = [1]
-    v = pass(b)[..]                  // rejected (NX0202): a view of a temporary is assigned and outlives the statement
+    v = pass(take b)[..]             // rejected (NX0202): a view of a temporary is assigned and outlives the statement
     return v.len
 }
 ```
@@ -2396,7 +2410,7 @@ fn pick(input: View<u8>) -> View<u8> {
 
 fn keep(input: View<u8>, take packet: Vec<u8>) -> usize {
     let v = payload(input) catch packet[..]
-    consume(packet)                        // rejected (NX0201): v may be a view of packet, and v is used below
+    consume(take packet)                   // rejected (NX0201): v may be a view of packet, and v is used below
     return v.len
 }
 ```
@@ -2658,7 +2672,7 @@ fn keep(take buffer: Vec<u8>) { }
 
 fn drain(take slot: Option<Vec<u8>>) {
     match take slot {
-        .some(buffer) => keep(buffer),      // slot is consumed
+        .some(buffer) => keep(take buffer), // slot is consumed
         .none => {},
     }
 }
@@ -3932,7 +3946,8 @@ mul_expr       = unary_expr { ( "*" | "/" | "%" ) unary_expr }
 unary_expr     = ( "-" | "!" ) unary_expr | postfix_expr
 postfix_expr   = primary { suffix }
 suffix         = "(" [ args ] ")" | "[" subscript "]" | "." IDENT | "?"
-args           = [ "edit" ] expr { "," [ "edit" ] expr } [ "," ]
+args           = arg { "," arg } [ "," ]
+arg            = [ "edit" | "take" ] expr                  (* a marker only where a name or self follows *)
 subscript      = [ bound ] ".." [ bound ] | bound              (* slices are Prototype *)
 bound          = [ "^" ] expr                                  (* from-end bounds are Prototype *)
 primary        = literal | "self" | "." IDENT | struct_literal | path

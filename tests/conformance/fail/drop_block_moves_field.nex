@@ -7,6 +7,6 @@ fn keep(take bytes: Vec<u8>) { }
 struct Guard {
     log: Vec<u8>,
     drop {
-        keep(log)
+        keep(take log)
     }
 }

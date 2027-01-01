@@ -9,7 +9,7 @@ struct Guard {
 
     drop {
         match take log {
-            .some(bytes) => keep(bytes)
+            .some(bytes) => keep(take bytes)
             .none => { }
         }
     }

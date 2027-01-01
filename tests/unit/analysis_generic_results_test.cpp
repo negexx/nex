@@ -53,7 +53,7 @@ TEST(AnalysisGenericResults, AGenericThatDropsItsTIsNX0501AtTheCall) {
 TEST(AnalysisGenericResults, ThroughTwoGenerics) {
     const Typed typed = type_check({{.path = "main",
                                      .text = std::string{kSink} + "fn pass<U>(take u: U) {\n"
-                                                                  "    sink(u)\n"
+                                                                  "    sink(take u)\n"
                                                                   "}\n"
                                                                   "fn example(take file: File) {\n"
                                                                   "    pass(file.close())\n"
@@ -70,7 +70,7 @@ TEST(AnalysisGenericResults, ThroughRecursion) {
     EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
                           "fn spin<U>(take u: U, n: u8) {\n"
                           "    if n > 0 {\n"
-                          "        spin(u, n - 1)\n"
+                          "        spin(take u, n - 1)\n"
                           "    }\n"
                           "}\n"
                           "fn example(take file: File) {\n"
@@ -83,11 +83,11 @@ TEST(AnalysisGenericResults, ThroughMutualRecursion) {
     EXPECT_EQ(type_errors("import std.fs.{File, IoError}\n"
                           "fn ping<A>(take a: A, n: u8) {\n"
                           "    if n > 0 {\n"
-                          "        pong(a, n - 1)\n"
+                          "        pong(take a, n - 1)\n"
                           "    }\n"
                           "}\n"
                           "fn pong<B>(take b: B, n: u8) {\n"
-                          "    ping(b, n)\n"
+                          "    ping(take b, n)\n"
                           "}\n"
                           "fn example(take file: File) {\n"
                           "    pong(file.close(), 3)\n"
@@ -187,7 +187,7 @@ TEST(AnalysisGenericResults, AParameterPassedToAGenericMethodThroughAConstraintT
                           "    fn take_one<U>(take u: U)\n"
                           "}\n"
                           "fn g<T: M, V>(x: T, take v: V) {\n"
-                          "    x.take_one(v)\n"
+                          "    x.take_one(take v)\n"
                           "}\n"
                           "fn h<T: M>(x: T, take file: File) {\n"
                           "    g(x, file.close())\n"
@@ -205,7 +205,7 @@ TEST(AnalysisGenericResults, ADropIsAnyWayThatAValueOfTGoesUnhandled) {
         "fn h<T>(take v: T, c: bool) {\n    let w = v\n}\n",
         "fn h<T>(take v: T, c: bool) {\n    var w = v\n    w = v\n    _ = w\n}\n",
         "fn give<T>(take v: T) -> T { return v }\n"
-        "fn h<T>(take v: T, c: bool) {\n    give(v)\n}\n",
+        "fn h<T>(take v: T, c: bool) {\n    give(take v)\n}\n",
         "fn h<T>(take v: T, c: bool) {\n    if c {\n        _ = v\n    }\n}\n",
     };
     for (const std::string& drop : drops) {
@@ -292,8 +292,8 @@ TEST(AnalysisGenericResults, AResultInsideAGenericIsReportedThere) {
                           "    _ = v\n"
                           "}\n"
                           "fn example(take a: File, take b: File) {\n"
-                          "    h(1, a)\n"
-                          "    h(b.close(), a)\n"
+                          "    h(1, take a)\n"
+                          "    h(b.close(), take a)\n"
                           "}\n"),
               unhandled_at({3}));
 }

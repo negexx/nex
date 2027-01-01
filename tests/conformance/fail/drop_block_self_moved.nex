@@ -7,6 +7,6 @@ fn keep(take guard: Guard) { }
 struct Guard {
     count: u32,
     drop {
-        keep(self)
+        keep(take self)
     }
 }
