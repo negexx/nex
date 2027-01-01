@@ -1,6 +1,6 @@
 # 0055. Moving a field out, and `replace`
 
-- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Partly implemented: rows 1 to 8 and 10 to 23, not row 9 and not `replace`
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Implemented: every row, and questions 1 to 4
 - Date: 2026-12-31
 - Amends: [ADR 0018](0018-move-checking.md) (one bit for each local), [ADR 0024](0024-cleanup-plan.md) ("a store to a part is always held"), [ADR 0036](0036-replace-through-exclusive-access.md) (the code for a nested move, question 1)
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (ruling 13), [ADR 0042](0042-must-finish-types-and-the-drop-block.md), [ADR 0054](0054-call-site-edit.md)
@@ -62,7 +62,7 @@ IR: no new instruction. A move and a drop already take a place with a field step
 | # | Question | Ruling | Rejected |
 |---|---|---|---|
 | 24 | Name | A prelude function. A program's own `replace` hides it, as name lookup already does (`compiler/names/body_names.cpp:82-109`) | A keyword |
-| 25 | `T` | Solved from the place first, so `replace(edit slot, .none)` works. Every rule on type arguments holds for `T`: a `T` that holds a view, or an `Allocator` other than inside `Option` or `Result` ([ADR 0049](0049-scoped-allocators-tied-owners.md), rule 3), is NX0602. A later type that may not be a type argument, such as `TextOut`, is refused the same way | |
+| 25 | `T` | Solved from the place first, so `replace(edit slot, .none)` works. Every rule on type arguments holds for `T`: a `T` that holds a view, and an `Allocator` or an `Option` or `Result` that holds one and is or may be `Copy` ([ADR 0049](0049-scoped-allocators-tied-owners.md), rule 3), is NX0602. A later type that may not be a type argument, such as `TextOut`, is refused the same way | |
 | 26 | First argument | Written with `edit`, else NX0212. An immutable place or a temporary is NX0207. A moved place or field is NX0203 | |
 | 27 | Places | Any mutable place, among them a `var`, a `take` or `edit` parameter, a `match edit` binding, and a field or an element reached through one or through a `ViewMut` | |
 | 28 | Order | The place is evaluated once, with its index check. Then `fresh`. Then the exchange | |
@@ -94,7 +94,7 @@ NX0210 and NX0211 for a field, a borrowed value or an element now suggest `repla
 
 The owner accepted every recommendation on 31 December 2026.
 
-1. **Which code for a move of the place nested in the second argument of `replace`?** Recommended: follow the reference, so `replace(edit x, wrap(x))` is NX0203, and a direct `replace(edit x, x)` or an edit is NX0204. This corrects one clause of ADR 0036 and needs no special case. *Accept?*
+1. **Which code for a move of the place nested in the second argument of `replace`?** Recommended: follow the reference, so `replace(edit x, wrap(x))` is NX0203, and a direct `replace(edit x, x)` or an edit is NX0204. This corrects one clause of ADR 0036 and needs no special case. *Accept?* A value that is `Copy` is copied before the call, so `replace(edit n, n)` is accepted: NX0204 is for a value that is not `Copy`.
 2. **Do `x.f?`, `x.f catch` and `_ = x.f` move the field?** Recommended: no. They stay as they are, since those operands move only a bare name. Write `let r = x.f` first. *Accept?*
 3. **May `self` be the place of `replace`?** ADR 0036 leaves it open. Recommended: yes in an `edit fn` or `take fn`, as `self` can already be lent to any `edit` parameter. Not inside a `drop` block (ADR 0042). *Accept?*
 4. **Must the value that `replace` leaves in a `Result` place be handled?** Naming the place as an argument handles the old value, and the new one would go unnoticed. Recommended: yes where the place is a local, which then holds a new unhandled result (NX0501 if it is not handled). A field or an element is not tracked, as today. *Accept?*

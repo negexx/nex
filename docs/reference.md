@@ -37,20 +37,20 @@ The sections below fix the rules a conformance program is judged by. Each rule h
 
 | Rule | Section |
 |---|---|
-| Access modes, mutable places, `Copy` types | [Access modes and call sites](#access-modes-and-call-sites) · [Copy types](#copy-types) |
+| Access modes, mutable places, `Copy` types | [Access modes and call sites](#access-modes-and-call-sites) · [Copy types](#copy-types) · [Replace](#replace) |
 | Moves and use after move | [Implicit transfer sites](#implicit-transfer-sites) · [Use after move](#use-after-move) · [Moves across branches](#moves-across-branches) · [Moves in loops](#moves-in-loops) |
-| Exclusive access, `close`, cleanup | [Edit exclusivity](#edit-exclusivity) · [Consuming methods and close](#consuming-methods-and-close) · [Take arguments of failing calls](#take-arguments-of-failing-calls) · [Cleanup order](#cleanup-order) · [Unused values](#unused-values) · [Partial moves](#partial-moves) |
+| Exclusive access, `close`, cleanup | [Edit exclusivity](#edit-exclusivity) · [Consuming methods and close](#consuming-methods-and-close) · [Take arguments of failing calls](#take-arguments-of-failing-calls) · [Cleanup order](#cleanup-order) · [Unused values](#unused-values) · [Partial moves](#partial-moves) · [The drop block](#the-drop-block) |
 | Views, last use and conflicts | [Forming a view](#forming-a-view) · [Forming a ViewMut](#forming-a-viewmut) · [Returning a ViewMut](#returning-a-viewmut) · [Uses of a view](#uses-of-a-view) · [Borrow lifetime and last use](#borrow-lifetime-and-last-use) · [Whole-owner conflicts](#whole-owner-conflicts) (`NX0201`) · [A view must not outlive its owner](#a-view-must-not-outlive-its-owner) (`NX0202`) · [Temporary owners](#temporary-owners) · [Loans through calls](#loans-through-calls) · [Calls that can store a view](#calls-that-can-store-a-view) |
 | Returned views and static data | [Inferred origin](#inferred-origin) · [Two eligible parameters need from](#two-eligible-parameters-need-from) · [The from clause names one eligible parameter](#the-from-clause-names-one-eligible-parameter) · [ViewMut results need an edit origin](#viewmut-results-need-an-edit-origin) · [Error types hold no views](#error-types-hold-no-views) · [Every return must match the origin](#every-return-must-match-the-origin) · [No eligible parameter](#no-eligible-parameter) · [Static data](#static-data) · [Views through results, options and match](#views-through-results-options-and-match) |
 | Stored views | [Views stored in structs](#views-stored-in-structs) · [Edit parameters that hold views](#edit-parameters-that-hold-views) |
 | Errors and results | [The propagation operator](#the-propagation-operator) · [throw and return forms](#throw-and-return-forms) · [Discarded results](#discarded-results) · [Handling a result with match](#handling-a-result-with-match) · [catch with a fallback value](#catch-with-a-fallback-value) |
-| Names, types and matching | [Unresolved names](#unresolved-names) · [Nominal type identity](#nominal-type-identity) · [Struct literals](#struct-literals) · [Exhaustive match](#exhaustive-match) · [Arms must name cases of the scrutinee type](#arms-must-name-cases-of-the-scrutinee-type) · [Private items across modules](#private-items-across-modules) |
+| Names, types and matching | [Unresolved names](#unresolved-names) · [Nominal type identity](#nominal-type-identity) · [Struct literals](#struct-literals) · [Exhaustive match](#exhaustive-match) · [Arms must name cases of the scrutinee type](#arms-must-name-cases-of-the-scrutinee-type) · [Match binding modes](#match-binding-modes) · [Private items across modules](#private-items-across-modules) |
 | Numbers and indexing | [Integer types and conversions](#integer-types-and-conversions) · [Mixed integer operand types](#mixed-integer-operand-types) · [Narrowing and sign-changing conversions](#narrowing-and-sign-changing-conversions) · [Integer literals](#integer-literals) · [The width of usize](#the-width-of-usize) · [Overflow and constants](#overflow-and-constants) · [Float literals](#float-literals) · [Bounds-checked indexing and get](#bounds-checked-indexing-and-get) · [For ranges](#for-ranges) · [Conditions and operand types](#conditions-and-operand-types) |
 | Generics | [Generic types](#generic-types) · [Ordered and Copy constraints](#ordered-and-copy-constraints) · [Operations a constraint justifies](#operations-a-constraint-justifies) · [Generics over views](#generics-over-views) · [Conformance](#conformance) · [Results through type parameters](#results-through-type-parameters) · [Instances](#instances) |
 | Files, names and scope | [Modules](#modules) · [Imports and re-exports](#imports-and-re-exports) · [Error types from other modules](#error-types-from-other-modules) · [Import cycles and ambiguous roots](#import-cycles-and-ambiguous-roots) · [Libraries and executables](#libraries-and-executables) · [Duplicate declarations](#duplicate-declarations) |
 | Contracts, syntax and reporting | [Compile-time assertions](#compile-time-assertions) · [Lexical and syntax errors](#lexical-and-syntax-errors) · [Statements](#statements) · [Attributes](#attributes) · [One diagnostic per program](#one-diagnostic-per-program) |
 | Traps and stubs | [Traps and runtime failure](#traps-and-runtime-failure) · [Names usable without an import](#names-usable-without-an-import) · [Described signatures](#described-signatures) |
-| Decided, not implemented ([ADR 0021](decisions/0021-feature-audit-rulings.md)) | [Loop forms](#loop-forms) · [Match binding modes](#match-binding-modes) · [Array repeat](#array-repeat) · [Self and ordered user types](#self-and-ordered-user-types) · [The drop block](#the-drop-block) · [Unsafe code and the C boundary](#unsafe-code-and-the-c-boundary) |
+| Decided, not implemented ([ADR 0021](decisions/0021-feature-audit-rulings.md)) | [Loop forms](#loop-forms) · [Array repeat](#array-repeat) · [Self and ordered user types](#self-and-ordered-user-types) · [Unsafe code and the C boundary](#unsafe-code-and-the-c-boundary) |
 
 Also see [typed errors](#typed-errors), [tests and diagnostics](#tests-and-diagnostics), [one diagnostic per program](#one-diagnostic-per-program), [ownership and access modes](#ownership-and-access-modes), [views and origins](#views-and-origins), [errors, results and discarded values](#errors-results-and-discarded-values), [types and matching rules the corpus relies on](#types-and-matching-rules-the-corpus-relies-on), [traps and runtime failure](#traps-and-runtime-failure), the [grammar](#grammar) and the [stub declarations the corpus assumes](#appendix-stub-declarations-the-corpus-assumes).
 
@@ -229,7 +229,7 @@ struct Counter {
 
 ### Lifetime
 
-A borrow may end at its last use. Cleanup of an initialized owner occurs in reverse initialization order on scope exit, including early return and propagated failure. Ownership transfer cancels the previous owner's cleanup. Partial initialization cleans up only completed parts. Do not move fields out of a type with custom cleanup in the first subset.
+A borrow may end at its last use. Cleanup of an initialized owner occurs in reverse initialization order on scope exit, including early return and propagated failure. Ownership transfer cancels the previous owner's cleanup. Partial initialization cleans up only completed parts. No field can be moved out of a type with custom cleanup, which is a struct with a [`drop` block](#the-drop-block).
 
 ```nex
 let bytes = payload(packet)?
@@ -240,7 +240,7 @@ print(size)
 
 Assume `packet` grants exclusive access. Moving `print(bytes.len)` after `clear()` instead of saving the size is rejected. A borrowed result inherits one eligible source. With multiple candidates, write `-> View<u8> from input throws(DecodeError)`. Track this dependency through results, options, matches and subslices. A literal backing a view must survive every use of that view. Reject escapes from temporary or local storage that cannot meet that obligation.
 
-**Decided, not implemented (ADR 0021).** A single field may be moved out of a struct the function owns, except from a type with a `drop` block (see [partial moves](#partial-moves) and [the drop block](#the-drop-block)).
+A single field may be moved out of a struct that the function owns, except from a type with a `drop` block (see [partial moves](#partial-moves)).
 
 ## Definitions and uniqueness
 
@@ -876,7 +876,7 @@ fn pass(take buffer: Vec<u8>) -> Vec<u8> {
 
 ### Access modes and call sites
 
-**Core.** A parameter has one of three modes, written before its name. `read` is the default when no mode is written. The call site writes no marker, so the signature alone says what a call does to each argument.
+**Core.** A parameter has one of three modes, written before its name. `read` is the default when no mode is written. The signature says what a call does to each argument. A call may also write `edit` before an argument that it lends for change, and must do so for [`replace`](#replace).
 
 | Mode | The callee may | After the call |
 |---|---|---|
@@ -939,15 +939,17 @@ fn rebind_view(input: View<u8>, other: View<u8>) -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0021).** The call site writes `edit` for an argument the callee can change. Nothing is written for reading, for a method receiver or for `take`.
+**Draft.** `edit` may be written before an argument whose parameter is `edit`, as in `reset(edit scratch)` ([ADR 0054](decisions/0054-call-site-edit.md)). It changes no meaning and may be left out, except on the first argument of [`replace`](#replace). It is a marker only at the start of an argument and before a name or `self`, and it covers the whole argument, so `edit a.b[0]` marks `a.b[0]`. Elsewhere `edit` stays an ordinary name. A marker on an argument for a `read` or `take` parameter, or of a case, a conversion, `print`, `assert`, `expect.equal` or `expect.error`, is rejected (NX0212), and a receiver takes no marker (NX0102).
 
 ```text
-// Decided, not implemented. nex check does not accept this behaviour today.
-reset(edit scratch)
-fill(edit window)
-inspect(scratch)
+reset(edit scratch)                   // accepted
+fill(edit window)                     // accepted
+inspect(scratch)                      // a read argument takes no marker
+inspect(edit scratch)                 // rejected (NX0212): the parameter of inspect is read
 scratch.clear()                       // a receiver takes no marker
 ```
+
+**Decided, not implemented (ADR 0021).** The marker is required on every argument that the callee can change. Today only `replace` requires it.
 
 **Decided, not implemented (ADR 0021).** A written `read` is cut: a parameter or receiver with no mode reads, and `read` stays the name of that mode.
 
@@ -1010,7 +1012,7 @@ struct UserId { value: u64 }
 
 Any other mention of a binding is a use that does not move it. Passing it to a `read` or `edit` parameter, reading `packet.len`, indexing and forming a view are such uses.
 
-**Draft.** Every expression value is produced into a new owner, such as a binding, an argument, an operand or a field, or it is discarded with `_ =`. So a transfer site stays a transfer site when its expression is the value of a larger one. The value expression of a `match` arm, and the operand and fallback of `catch`, pass their position through. A bare non-`Copy` binding in one of them moves when the enclosing expression's value is taken by a transfer site. Parentheses are transparent to ownership, access modes and place identity: `(e)` means what `e` means in every position, so adding or removing redundant parentheses never changes a program. `peek((packet))`, `(packet).len`, `(packet)[1..]`, `match (packet)`, `fill((w))` and `return (packet)` with a `View<u8>` result do what the same forms without parentheses do and move nothing, and `let c = (packet)` moves because `let` is a transfer site. In `let kept = match flag { .some(_) => a, .none => b }`, `a` moves when the first arm is taken and `b` moves when the second is. An arm that is not taken moves nothing. After the `match`, a binding is moved if any arm moved it (see [moves across branches](#moves-across-branches)). A scrutinee that is a place is not a transfer site: its patterns bind `Copy` payloads, and a binding of the whole of a non-`Copy` place is rejected, so nothing moves out of it. A temporary scrutinee, as in `match make() { s => keep(s) }`, is its own owner, and a binding of the whole of it moves it. A wildcard binds nothing and is allowed on either. No other position holds a value. A block arm yields no value in the first version, since its type is `void` (see [exhaustive match](#exhaustive-match)), and a bare name that is a statement of a block is NX0103, so a block has no tail value that could move a binding. `if` is a statement and has no value form. The operators of the first version apply to scalars only, so an operand never moves a non-`Copy` value.
+**Draft.** Every expression value is produced into a new owner, such as a binding, an argument, an operand or a field, or it is discarded with `_ =`. So a transfer site stays a transfer site when its expression is the value of a larger one. The value expression of a `match` arm, and the operand and fallback of `catch`, pass their position through. A bare non-`Copy` binding in one of them moves when the enclosing expression's value is taken by a transfer site. Parentheses are transparent to ownership, access modes and place identity: `(e)` means what `e` means in every position, so adding or removing redundant parentheses never changes a program. `peek((packet))`, `(packet).len`, `(packet)[1..]`, `match (packet)`, `fill((w))` and `return (packet)` with a `View<u8>` result do what the same forms without parentheses do and move nothing, and `let c = (packet)` moves because `let` is a transfer site. In `let kept = match flag { .some(_) => a, .none => b }`, `a` moves when the first arm is taken and `b` moves when the second is. An arm that is not taken moves nothing. After the `match`, a binding is moved if any arm moved it (see [moves across branches](#moves-across-branches)). A scrutinee that is a place is not a transfer site unless `match take` is written: its patterns copy `Copy` payloads and lend the others (see [match binding modes](#match-binding-modes)), and a binding of the whole of a non-`Copy` place is rejected, so nothing moves out of it. A temporary scrutinee, as in `match make() { s => keep(s) }`, is its own owner, and a binding of the whole of it moves it. A wildcard binds nothing and is allowed on either. No other position holds a value. A block arm yields no value in the first version, since its type is `void` (see [exhaustive match](#exhaustive-match)), and a bare name that is a statement of a block is NX0103, so a block has no tail value that could move a binding. `if` is a statement and has no value form. The operators of the first version apply to scalars only, so an operand never moves a non-`Copy` value.
 
 **Draft.** Arguments are evaluated left to right, and the receiver comes first. A `take` argument moves its binding when that argument is evaluated, not when the call starts. A later argument of the same call that mentions the binding is therefore a use after move (NX0203), reported at that later argument. A `Copy` value that an earlier argument read out of the binding, as in `sized(packet.len, packet)`, is not affected. [Edit exclusivity](#edit-exclusivity) gives the other argument combinations.
 
@@ -1020,9 +1022,9 @@ Only a binding that holds its value can be moved: a `let` or `var` binding, a `t
 
 **Draft.** Returning a bare binding that is an `edit` parameter of type `ViewMut<T>` is a move of a value the caller lent, so it is rejected (NX0211), reported at the `return`. It is not the conversion that forms a `ViewMut` from an owner at a `return`, which stays accepted where rule 4 allows the result type (see [forming a view](#forming-a-view) and [returning a ViewMut](#returning-a-viewmut)).
 
-A pattern that binds a `Copy` payload, such as `.ok(data)` over a `View<u8>`, copies it. **Draft.** A pattern that binds a payload that is not `Copy` would move it out of the scrutinee. The first version rejects it (NX0210), reported at the pattern. Use `?` to take a `File` out of a `Result<File, IoError>`.
+A pattern that binds a `Copy` payload, such as `.ok(data)` over a `View<u8>`, copies it. A payload that is not `Copy` is lent to its binding, or given to the arm, as [match binding modes](#match-binding-modes) says.
 
-**Draft.** The code for taking a value out depends on what is taken ([ADR 0017](decisions/0017-slice-8-rulings.md)). A field or a payload is NX0210 and an element is NX0211, whatever owns the root, and in a mixed path such as `pairs[0].first` the last step decides. A whole value taken through a loan, such as a binding of the whole of a borrowed scrutinee, is NX0211 when the root is a `read` or `edit` parameter and NX0210 when the function owns the root. `?` and `catch` take the payload of a `Result` binding, which they move, but not of one held in a field or an element, as in `holder.result?` (NX0210).
+**Draft.** The code for taking a value out depends on what is taken ([ADR 0017](decisions/0017-slice-8-rulings.md), [ADR 0056](decisions/0056-match-payload-modes.md)). A field that may not be moved (see [partial moves](#partial-moves)) is NX0210, and an element and a payload that a `match` lends to its binding are NX0211, whatever owns the root, and in a mixed path such as `pairs[0].first` the last step decides. A whole value taken through a loan, such as a binding of the whole of a borrowed scrutinee, is NX0211 when the root is a `read` or `edit` parameter and NX0210 when the function owns the root. `?` and `catch` take the payload of a `Result` binding, which they move, but not of one held in a field or an element, as in `holder.result?` (NX0210).
 
 ```nex
 fn pass_on(take packet: Vec<u8>) {
@@ -1088,7 +1090,7 @@ fn example(take file: File, flag: Option<u8>) {
 
 fn open_it(r: Result<File, IoError>) {
     match r {
-        .ok(file) => touch(file)  // rejected (NX0210): file is a payload that is not Copy
+        .ok(file) => { _ = file.close() },   // rejected (NX0211): file is lent by its pattern, so it cannot be moved
         .err(_) => { }
     }
 }
@@ -1101,7 +1103,7 @@ fn reborrow(edit packet: Vec<u8>) {
 }
 ```
 
-**Decided, not implemented (ADR 0021).** A pattern may bind a payload that is not `Copy`, under the [match binding modes](#match-binding-modes). `let p = items[i]` [borrows the element](#bounds-checked-indexing-and-get), and a field may be [moved out of an owned struct](#partial-moves).
+**Decided, not implemented (ADR 0021).** `let p = items[i]` [borrows the element](#bounds-checked-indexing-and-get).
 
 ### Use after move
 
@@ -1365,13 +1367,16 @@ fn store_match(edit files: Vec<File>, take file: File) {
 
 **Core.** Cleanup is observable only when a program runs. It never makes a program accepted or rejected, except through the move and view rules in this reference.
 
-- A binding that holds a value with cleanup (a `Vec`, a `String`, a `File` or a type that contains one) is cleaned up when its scope ends, in the reverse of the order in which the bindings were initialized. A function's `take` parameters were initialized before its locals, so they are cleaned up last, in reverse parameter order.
+- A binding that holds a value with cleanup (a `Vec`, a `String`, a `File`, a struct with a [`drop` block](#the-drop-block) or a type that contains one) is cleaned up when its scope ends, in the reverse of the order in which the bindings were initialized. A function's `take` parameters were initialized before its locals, so they are cleaned up last, in reverse parameter order.
 - On `return`, `throw` and a failing `?`, every such binding initialized so far in every enclosing scope is cleaned up, innermost scope first and in reverse initialization order, before the function returns. A binding not yet initialized is not cleaned up.
 - A moved value is not cleaned up at its old place. A value moved on only some paths is cleaned up only on the paths where it is still held. **Draft.** `?`, `catch` and `_ =` move a bare operand binding, so the `r` of `r?` is not cleaned up at its old place either.
 - **Draft.** A temporary owner (see [temporary owners](#temporary-owners)) is cleaned up at the end of the statement that creates it, in the reverse of the order in which the temporaries were created. If `return`, `throw` or a failing `?` leaves the statement early, the temporaries of the statement and the bindings of its `match` arms and `catch` blocks are cleaned up in the reverse of the order in which they were created, before the bindings outside the statement. So a temporary created before an arm's binding is cleaned up after that binding.
 - Arguments and field initializers are evaluated left to right. If a later one fails, the earlier results are cleaned up before the error propagates. A struct or array under construction cleans up only the parts already built.
 - **Draft.** Assigning to a `var` that still holds a value evaluates the new value, cleans up the old value and then stores the new one. The `var` keeps the place in the cleanup order that its first initialization gave it.
 - **Draft.** The parts of one value are cleaned up in reverse: the fields of a struct in reverse declaration order, and the elements of an array or a `Vec` from the last to the first, a `Vec` after its elements. An enum cleans up the payloads of the case that it holds, from the last to the first.
+- A struct with a `drop` block runs the block before its fields are cleaned.
+- A struct with a moved field cleans up only the fields that it still holds, in the same reverse order.
+- A payload that a `match take`, or a `match` on a temporary, takes from its case and binds to no name is cleaned up on entry to the arm, from the last to the first.
 - A fatal trap carries no promise of cleanup.
 
 ```nex
@@ -1385,22 +1390,32 @@ fn run() throws(IoError) {
 
 If the second `open` fails, `first` is cleaned up before the error is returned. If `second.close()?` fails, `first` is cleaned up and `second` is not, because `close` consumed it.
 
-**Decided, not implemented (ADR 0021).** A struct with a `drop` block runs it before its fields are cleaned. See [the drop block](#the-drop-block).
-
 ### The drop block
 
-**Decided, not implemented (ADR 0021).** A `drop { }` block in a struct is its cleanup hook, as [designed](proposals/language/ownership.md#proposed-user-defined-cleanup). It has no name, parameters or result, cannot be called and cannot fail. It runs before the fields, which are cleaned in reverse declaration order. A type with `drop` cannot be `Copy` and no single field can be moved out of it. `drop` always runs, exactly once for every value: a `take fn close()` that releases the resource itself marks it released, for example by zeroing the handle, and `drop` checks that. No word switches `drop` off.
+**Draft.** A `drop { }` block in a struct is its cleanup hook ([ADR 0057](decisions/0057-drop-block.md)). It has no name, parameters or result, cannot be called and cannot fail. A struct holds at most one (NX0303 at the second). `pub` or an attribute before it, and a block in an enum, an interface or an `impl`, are rejected (NX0102). `drop` is not a keyword: it opens the block only at the start of a struct member and before `{`.
 
-```text
-// Decided, not implemented. nex check does not accept this behaviour today.
-struct Registration {
-    id: u64,
+**The body** is checked as an `edit fn` with no parameters, no result and no `throws`, so bare field names work and `return` leaves the block, after which the fields are cleaned. `return` with a value, `throw` and `?` are rejected (NX0504, NX0503, NX0502). The block may read `self` and change its fields. `self` cannot change as a whole: passing it as an `edit` argument, `replace` included, or calling an `edit fn` on it is NX0207, and `self = v` is NX0102, as the syntax has no such assignment. Moving `self`, or a `take fn` on it, is NX0211. No field can be moved out, in the block or anywhere else, also in a `take fn` of the struct (NX0210).
+
+**The type** has cleanup, even if no field needs any, and so has every type that holds it. It is never `Copy`.
+
+**When it runs.** The block runs wherever a value of the struct is cleaned up (see [cleanup order](#cleanup-order)): at the end of a scope or of a `take fn`, on overwriting, at `_ =`, for a temporary and an unbound payload, on `clear`, on a failed `push` or `insert`, and for each element of an array or a `Vec`, from the last to the first. The block runs, then the fields are cleaned in reverse declaration order. It does not run on a move, on `replace`, or for a struct literal that was left early, whose built parts are cleaned on their own. So it runs once for each fully built value on every path that does not trap. A trap, also inside a block, ends the process with no further cleanup. A block that builds a value of its own type may overflow the stack or never end.
+
+**Draft.** A constant has no end at which a block could run, so a `const`, an array length or a `comptime assert` that builds a struct with a block is rejected (NX0701), also as a part of another value or through a field default ([amendment](decisions/0057-drop-block.md#amendment-constants-1-january-2027)). A generic struct may have a block. It checks, and `nex build` rejects its use (NX1001), as for all generic code.
+
+```nex
+struct Guard {
+    log: Vec<u8>,
     active: bool,
 
     drop {
         if active {
-            unregister_best_effort(id)
+            log.push(1) catch { }
+            active = false
         }
+    }
+
+    take fn close() {
+        active = false              // the block still runs, and does nothing
     }
 }
 ```
@@ -1417,7 +1432,11 @@ fn ignore(take packet: Vec<u8>, unused: usize) {
 
 ### Partial moves
 
-**Core.** Initially, moving a field out of a type with cleanup is forbidden. A type has cleanup when it is `Vec<T>`, `String` or `File`, or contains a field or payload of a type with cleanup. **Draft.** The first version also rejects moving a non-`Copy` field out of any other struct, so move state is tracked per whole binding. Reading a `Copy` field copies it, and passing a field to a `read` or `edit` parameter is an ordinary use. The partial move is rejected (NX0210), reported at the move.
+**Core.** A single field may be moved out of a struct that the function owns ([ADR 0055](decisions/0055-field-moves-and-replace.md)). That is `x.f` at a transfer site where `x` is a `let`, a `var`, a `take` parameter or an owned pattern binding, and `self.f` in a `take fn`, also as the receiver of a `take fn`. The value of a `match` arm and the fallback of `catch` are transfer sites for a field as for a binding. A `Copy` field is copied, and passing a field to a `read` or `edit` parameter is an ordinary use. The operand of `?`, `catch` and `_ =` moves only a bare name, so write `let r = x.f` first.
+
+**Draft.** A move is rejected (NX0210), reported at the move, for a nested field `x.a.b`, a field of a temporary, of an element or of a value that the function only borrows, and any field of a struct with a [`drop` block](#the-drop-block).
+
+**Draft.** After the move, a use of the field, or of the value as a whole, is rejected (NX0203). The other fields stay usable. `x.f = v` fills the field again, which needs a mutable place, and `x = v` fills everything. A field moved on one continuing branch is moved after the merge. A field move counts as a move of the whole owner for views and loans. Each field that the value still holds is cleaned up once.
 
 ```nex
 struct Pair {
@@ -1430,13 +1449,38 @@ fn inspect_first(pair: Pair) {
 }
 ```
 
-```text
+```nex
 fn split(take pair: Pair) -> Vec<u8> {
-    return pair.first             // rejected (NX0210): partial move out of a type with cleanup
+    return pair.first             // accepted: pair.second is cleaned up here, once
 }
 ```
 
-**Decided, not implemented (ADR 0021).** A single field may be moved out of a struct the function owns. The field is unusable, and the struct cannot be used as a whole, until the field is assigned again, which needs a `var`. Other fields stay usable. Borrowed structs, array and `Vec` elements and types with `drop` do not allow it. A field moved on one continuing branch is moved after the merge.
+```text
+fn split_lent(pair: Pair) -> Vec<u8> {
+    return pair.first             // rejected (NX0210): pair is only borrowed
+}
+```
+
+### Replace
+
+**Draft.** `replace(edit place, fresh)` is a prelude function ([ADR 0055](decisions/0055-field-moves-and-replace.md)). It moves `fresh` into the place and returns the value that the place held, so it takes a value out of a place that the function does not own. Its signature is `replace<T>(edit place: T, take fresh: T) -> T`, and `T` is solved from the place first, so `replace(edit slot, .none)` works. A program's own `replace` hides it.
+
+- The first argument is written with `edit`, else NX0212. It is any mutable place: an immutable place or a temporary is NX0207, and a moved one NX0203.
+- The place is evaluated once, with its index check, then `fresh`, then the two are exchanged. If `fresh` leaves early, the place is untouched.
+- Nothing is cleaned up during the call, and no `drop` block runs. The result is an ordinary temporary.
+- A view of the place that is live gives NX0201. A direct move or edit of the place in the second argument is NX0204, and a move nested in it NX0203. A value that is `Copy` is copied before the call, so `replace(edit n, n)` is accepted.
+- `T` may not hold a view, nor be an `Allocator` or an `Option` or `Result` that holds one (NX0602).
+- A `Result` that `replace` leaves in a local must be handled (NX0501).
+
+```nex
+fn rotate(edit current: Vec<u8>, take fresh: Vec<u8>) -> Vec<u8> {
+    return replace(edit current, fresh)
+}
+
+fn take_slot(edit slot: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    return replace(edit slot, .none)
+}
+```
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.
@@ -2277,6 +2321,8 @@ fn falls_off(input: View<u8>) -> u8 throws(DecodeError) {
 
 **Core.** A value of type `Result<T, E>` must be handled (NX0501). A bare call whose result is a `Result` is rejected, reported at the statement. So is a `let` or `var` binding of type `Result` that reaches the end of its scope with no handling, reported at the binding. A parameter and a `var` that is assigned over are reported elsewhere, as below. An unused binding does not handle a result. A result is handled when it is propagated with `?`, matched with `match`, given a fallback with `catch`, discarded with `_ =`, returned, or passed as an argument. Write `_ = save()` to ignore a result on purpose. It evaluates once and drops the result, including an owned payload. With a bare non-`Copy` binding, as in `_ = r`, it moves the binding (see [implicit transfer sites](#implicit-transfer-sites)). `_ = save()?` propagates a failure and ignores only the success value. `_ = expr` is also accepted when `expr` is not a `Result`. A call whose value is not a `Result` may stand alone, and its value is a temporary owner that is cleaned up at the end of the statement (see [temporary owners](#temporary-owners)). The `@must_use` attribute is Prototype, and no corpus program uses it.
 
+**Draft.** A `Result` payload that an arm owns, under `match take` or a `match` on a temporary, must be handled as a `let` must. A payload that is lent, and `_`, report nothing.
+
 **Draft.** A result must be handled on every path that leaves the scope of its binding normally or by `return`. A path that leaves by `?` or `throw` is not counted. The rule covers `let` and `var` bindings and `take` parameters of type `Result`. Storing a result in a field, element or payload handles it too. Moving a result to another binding, directly, through parentheses or as the value of a `match` arm, hands the duty to that binding. Naming a result as a call argument handles it, even if a later argument of the same call leaves the function. An expression statement of type `Result` is rejected, a `match` included. An unhandled result is reported at its `let` or `var`, and one in a parameter at the `return` or closing `}` that drops it. A `var` that is assigned over while its result is unhandled is reported at the assignment. A member access on a `Result`, as in `file.close().len`, is rejected (NX0501) at the member, and is that result's one diagnostic.
 
 ```nex
@@ -2301,7 +2347,7 @@ fn keep(take file: File) {
 
 ### Handling a result with match
 
-**Core.** A `match` on a `Result` is handling. It must name `.ok` and `.err`, or use `_` for the other case, as for any enum (see [exhaustive match](#exhaustive-match)). For `Result<void, E>` the success pattern is `.ok()`. In the first version a pattern that binds a payload that is not `Copy` is rejected (NX0210), so the corpus matches `Result<View<u8>, DecodeError>` and `Result<void, IoError>` and uses `?` for a `File`. All arms have one type. A block arm has type `void` (see [exhaustive match](#exhaustive-match)).
+**Core.** A `match` on a `Result` is handling. It must name `.ok` and `.err`, or use `_` for the other case, as for any enum (see [exhaustive match](#exhaustive-match)). For `Result<void, E>` the success pattern is `.ok()`. A payload that is not `Copy` is lent or given to the arm as [match binding modes](#match-binding-modes) says. All arms have one type. A block arm has type `void` (see [exhaustive match](#exhaustive-match)).
 
 ```nex
 fn describe(input: View<u8>) -> usize {
@@ -2585,17 +2631,36 @@ fn wrong_count(take result: Lookup) -> u8 {
 
 ### Match binding modes
 
-**Decided, not implemented (ADR 0021).** `match x` lends each payload, `match edit x` lends it for changes, and `match take x` moves it out and consumes `x`. A temporary scrutinee gives the values themselves. `Copy` payloads are copied.
+**Draft.** The word after `match` says what a pattern binding of a payload that is not `Copy` is ([ADR 0056](decisions/0056-match-payload-modes.md)). A `Copy` payload is copied in every form. A scrutinee that is not a place, such as a call, is a temporary.
 
-```text
-// Decided, not implemented. nex check does not accept this behaviour today.
-match edit slot {
-    .some(buffer) => buffer.clear(),  // changes the payload in slot
-    .none => {},
+| Form | A payload that is not `Copy` |
+|---|---|
+| `match x`, `x` a place | Lent for reading, like a `read` parameter |
+| `match edit x` | Lent for change, like an `edit` parameter |
+| `match take x` | Owned by the arm, like a `let`. `x` is moved, in every arm and afterwards |
+| `match` on a temporary, `match take` on a temporary too | Owned by the arm |
+
+- `match edit` needs a mutable place (NX0207). Assigning to a binding of a `Copy` payload, or to a binding whose payload holds a view, is NX0207. A store through another binding cleans up the old value first.
+- `match take` on a `read` or `edit` parameter, a lent binding or an element is NX0211. `match take x.f` is a [field move](#partial-moves). On a `Copy` value it copies.
+- Moving out of a lent binding is NX0211. A bare name as a whole arm of `match edit` or `match take` is rejected (NX0409).
+- A lent binding keeps `x` lent up to its last use, or that of a view made from it, and not to the end of the arm. In that time a change, move or `replace` of `x` is NX0201, and under `match edit` a read of `x` is NX0209. Bindings of one pattern name separate parts and do not conflict with each other. A nested pattern has the mode of the `match`.
+- A payload that an owning arm leaves unbound is cleaned up on entry to the arm.
+
+```nex
+fn reset(edit slot: Option<Vec<u8>>) {
+    match edit slot {
+        .some(buffer) => buffer.clear(),    // changes the payload in slot
+        .none => {},
+    }
 }
-match take slot {
-    .some(buffer) => keep(buffer),    // slot is consumed
-    .none => {},
+
+fn keep(take buffer: Vec<u8>) { }
+
+fn drain(take slot: Option<Vec<u8>>) {
+    match take slot {
+        .some(buffer) => keep(buffer),      // slot is consumed
+        .none => {},
+    }
 }
 ```
 
@@ -3249,7 +3314,7 @@ a - b           what a matches, except what b matches (lexical rules only)
 (* note *)      comment. Carries the labels Core, Prototype and Draft
 ```
 
-Lower-case names are syntactic productions. Upper-case names are either tokens produced by the lexical part (`IDENT`, `INT_LIT`, `FLOAT_LIT`, `STRING_LIT`, `NL`) or single characters (`BOM`, `HT`, `LF`, `CR`). A quoted word in the syntactic part is a keyword or punctuation token. The words `read`, `edit`, `take`, `test` and `assert` are quoted too, but they are `IDENT` tokens whose spelling matters only at the position shown. Everywhere else they are ordinary names, so `option.take()` is a method call.
+Lower-case names are syntactic productions. Upper-case names are either tokens produced by the lexical part (`IDENT`, `INT_LIT`, `FLOAT_LIT`, `STRING_LIT`, `NL`) or single characters (`BOM`, `HT`, `LF`, `CR`). A quoted word in the syntactic part is a keyword or punctuation token. The words `read`, `edit`, `take`, `drop`, `test` and `assert` are quoted too, but they are `IDENT` tokens whose spelling matters only at the position shown. Everywhere else they are ordinary names, so `option.take()` is a method call.
 
 A production with no label is **Core**. `(* Prototype *)` marks forms that `Nex.md` or the [feature catalogue](https://github.com/negexx/nex/blob/765a180/docs/language/features.md) call prototype: the `from` clause, generics and constraints, slices, spreads and from-end bounds, expression bodies, `impl` and attributes. `(* Draft *)` marks a spelling that this grammar proposes because no earlier document fixes it. Where `Nex.md` gives a form no label (`if`, `for`), it is baseline control flow and counts as Core.
 
@@ -3331,7 +3396,7 @@ let fn = 3              // rejected (NX0102): keyword
 let async = 4           // rejected (NX0102): reserved for later
 ```
 
-**Decided, not implemented (ADR 0021).** `break` and `continue` become reserved. `unsafe` gets a meaning, and `drop` and `Self` are needed by [the drop block](#the-drop-block) and [ordered types](#self-and-ordered-user-types).
+**Decided, not implemented (ADR 0021).** `break` and `continue` become reserved. `unsafe` gets a meaning, and `Self` is needed by [ordered types](#self-and-ordered-user-types). `drop` is not reserved: it is a contextual word of [the drop block](#the-drop-block).
 
 #### Literals
 
@@ -3582,7 +3647,8 @@ struct_decl    = [ "pub" ] "struct" IDENT [ generics ] [ conformance ] struct_bo
 enum_decl      = [ "pub" ] "enum" IDENT [ generics ] [ conformance ] enum_body
 conformance    = ":" path { "+" path }
 struct_body    = "{" [ struct_member { list_sep struct_member } [ list_sep ] ] "}"
-struct_member  = { attribute [ NL ] } ( field | method_decl )
+struct_member  = { attribute [ NL ] } ( field | method_decl ) | drop_block
+drop_block     = "drop" block
 field          = [ "pub" ] IDENT ":" type [ "=" expr ]
 enum_body      = "{" [ enum_case { list_sep enum_case } { list_sep { attribute [ NL ] } method_decl } [ list_sep ] ] "}"
 enum_case      = IDENT [ "(" ( "from" type | type { "," type } ) [ "," ] ")" ]
@@ -3593,7 +3659,7 @@ impl_decl      = "impl" path "for" type
 list_sep       = "," | NL
 ```
 
-A struct body lists fields and methods. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax. A payload case lists the payload types in parentheses, or one type after `from`. An enum body may declare methods after its cases, with the receivers and rules of struct methods. A method cannot have the name of a case (NX0303), and `.name` always means a case, never a `static fn`. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype, and their `generics` list takes the trailing comma that `type_args` lacks (see [type syntax](#type-syntax)).
+A struct body lists fields, methods and at most one [`drop` block](#the-drop-block), which takes no `pub` and no attribute. A field without a default is required in every struct literal. The comma and the line break are interchangeable separators, and one trailing separator is allowed. Several members on one line need commas. Enum cases carry no discriminant syntax. A payload case lists the payload types in parentheses, or one type after `from`. An enum body may declare methods after its cases, with the receivers and rules of struct methods. A method cannot have the name of a case (NX0303), and `.name` always means a case, never a `static fn`. `interface` bodies hold method signatures without bodies. `impl` is a separate declaration of conformance. The bodies of `interface` and `impl` use the same separators. Generics on a struct or enum are Prototype, and their `generics` list takes the trailing comma that `type_args` lacks (see [type syntax](#type-syntax)).
 
 The `nex` block below shows syntax only. Its examples need not satisfy the semantic rules of the earlier sections. Here `File` is not the library `File`, `Handle` and `max_retries` are not declared, and `struct File: Closable` together with `impl Closable for File { }` shows two ways to state conformance that one program would not combine.
 
@@ -3647,7 +3713,7 @@ edit fn reset() { }              // error at module level: receiver modifiers ne
 interface I { fn f() { } }       // error: an interface member has no body
 ```
 
-**Decided, not implemented (ADR 0021).** A struct may hold one `drop { }` block, and an interface signature may name `Self`.
+**Decided, not implemented (ADR 0021).** An interface signature may name `Self`.
 
 #### Functions and methods
 
@@ -3849,7 +3915,7 @@ count                            // rejected (NX0103): a name is not a call
 input.len                        // rejected (NX0103): a member read is not a call
 ```
 
-**Decided, not implemented (ADR 0021).** `for` takes the [four loop forms](#loop-forms), `break` and `continue` are statements, `let edit` borrows an element and `match` may be followed by `edit` or `take`.
+**Decided, not implemented (ADR 0021).** `for` takes the [four loop forms](#loop-forms), `break` and `continue` are statements, `let edit` borrows an element.
 
 #### Expressions
 
@@ -3866,7 +3932,7 @@ mul_expr       = unary_expr { ( "*" | "/" | "%" ) unary_expr }
 unary_expr     = ( "-" | "!" ) unary_expr | postfix_expr
 postfix_expr   = primary { suffix }
 suffix         = "(" [ args ] ")" | "[" subscript "]" | "." IDENT | "?"
-args           = expr { "," expr } [ "," ]
+args           = [ "edit" ] expr { "," [ "edit" ] expr } [ "," ]
 subscript      = [ bound ] ".." [ bound ] | bound              (* slices are Prototype *)
 bound          = [ "^" ] expr                                  (* from-end bounds are Prototype *)
 primary        = literal | "self" | "." IDENT | struct_literal | path
@@ -3876,7 +3942,7 @@ struct_literal = path "{" [ field_init { list_sep field_init } [ list_sep ] ] "}
 field_init     = IDENT ":" expr
 array_literal  = "[" [ element { "," element } [ "," ] ] "]"
 element        = expr | ".." expr                              (* spreads are Prototype *)
-match_expr     = "match" expr "{" [ arm { list_sep arm } [ list_sep ] ] "}"
+match_expr     = "match" [ "edit" | "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}"
 arm            = pattern "=>" ( expr | block )
 ```
 
@@ -3928,7 +3994,7 @@ x[1..2..3]                       // error: one .. per subscript
 x catch { fallback() } + 1        // error: catch sits above +, so its result is not an operand of +. Write (x catch { fallback() }) + 1
 ```
 
-**Decided, not implemented (ADR 0021).** A call argument may start with `edit`. `catch` next to an operator needs parentheses, so level 5 of the table no longer reads `a + b catch c` as `(a + b) catch c`. Bitwise and shift operators are added at one level between `+` and `catch`, with [parentheses where they mix](proposals/language/operators.md#how-the-proposed-syntax-fits-nex), and `[value; count]` is an [array literal](#array-repeat).
+**Decided, not implemented (ADR 0021).** `catch` next to an operator needs parentheses, so level 5 of the table no longer reads `a + b catch c` as `(a + b) catch c`. Bitwise and shift operators are added at one level between `+` and `catch`, with [parentheses where they mix](proposals/language/operators.md#how-the-proposed-syntax-fits-nex), and `[value; count]` is an [array literal](#array-repeat).
 
 #### Patterns
 
@@ -4000,7 +4066,7 @@ struct Header { length: u8 }
 #### Rules the productions do not state
 
 1. **Head restriction.** Directly in an `if`, `for` or `match` head, `path {` is the head followed by its body. Inside any `(`, `[` or `{` nested in the head, and everywhere outside a head, `path {` is a struct literal (see Statements).
-2. **Contextual words.** `read`, `edit` and `take` are modes when another name or `fn` follows them. Decided, not implemented ([ADR 0021](decisions/0021-feature-audit-rulings.md), ruling 1): at the start of an argument, `edit` is also a mode when `self` follows. `test` starts an item only before a string. `assert` is special only after `comptime`.
+2. **Contextual words.** In a parameter list and before `fn`, `read`, `edit` and `take` are modes when another name or `fn` follows them. At the start of a call argument `edit` is a marker, and after `match` `edit` and `take` are modes, when a name or `self` follows. `drop` opens a block only at the start of a struct member and before `{`. `test` starts an item only before a string. `assert` is special only after `comptime`.
 3. **Greedy paths.** A `path` takes every `.name` it can. `import` paths stop before `.{`.
 4. **Statement forms.** A statement that begins with a postfix expression is an assignment when an assignment operator follows it, and an expression statement otherwise.
 5. **Closing angle brackets.** Two `>` close two type argument lists, and `>=` after type arguments is split (see Punctuation).
@@ -4104,7 +4170,7 @@ No production is left-recursive. The binary levels are loops, `lower { op lower 
 
 - **Types.** `bool`, `i8`, `i16`, `i32`, `i64`, `u8`, `u16`, `u32`, `u64`, `isize`, `usize`, `f32`, `f64`, `void`, `str`, `String`, `View`, `ViewMut`, `Vec`, `Allocator`, `Option`, `Result` and `AllocError`.
 - **Constraints.** `Copy` and `Ordered`.
-- **Functions.** `print` and `assert`.
+- **Functions.** `print`, `assert` and [`replace`](#replace).
 - **Cases.** `.some`, `.none`, `.ok` and `.err`, where the expected type is known.
 - **`expect`.** Inside a `test` block only. The test runner supplies it.
 
@@ -4206,6 +4272,8 @@ expect                   A test block only
 
 print(value)             Reads one value of any integer type, bool, str or a payload-free enum and writes it. Returns void. Any other argument type is outside the corpus
 assert(condition: bool)  Traps when the condition is false
+
+replace(edit place: T, take fresh: T) -> T    Moves fresh into the place and returns the old value. See Replace
 ```
 
 Every view a stub returns has the origin its note gives. `get` returns a plain element (in an `Option`), and `fn bytes() -> View<u8> from self` returns a view of the receiver. The rules for `Copy` and `Ordered` are in [copy types](#copy-types) and [Ordered and Copy constraints](#ordered-and-copy-constraints). `push`, `push_reserved` and `insert` take their value with `take`. The value is consumed even when `push` fails, and a non-`Copy` element is cleaned up exactly once (see [take arguments of failing calls](#take-arguments-of-failing-calls)). A call that none of these stubs describes is outside the corpus.

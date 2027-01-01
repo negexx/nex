@@ -1,5 +1,5 @@
 // The table of accepting examples of the reference's grammar (slice 3, step 9): one or more rows
-// for each of its 115 productions (see grammar_productions.hpp).
+// for each of its 116 productions (see grammar_productions.hpp).
 //
 // A lexer row holds source text and the token kinds that the lexer must give for it, without the
 // final eof, and no diagnostic. A parser row holds a fragment of source and the context that the
@@ -215,6 +215,7 @@ namespace examples {
         parser_row(Production::struct_body, module, "struct S { a: u8, b: u8 }"),
         parser_row(Production::struct_member, struct_member,
                    "@a pub take fn close() throws(IoError) {\n        handle.close()?\n    }"),
+        parser_row(Production::drop_block, struct_member, "drop {\n        count = 0\n    }"),
         parser_row(Production::field, struct_member, "pub count: usize = 0"),
         parser_row(Production::enum_body, module, "enum E { a, b(u8), pub take fn close() { } }"),
         parser_row(Production::enum_case, enum_case, "found(UserId, u8,)"),

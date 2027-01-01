@@ -4,7 +4,7 @@
 // checked here:
 //   - the generator itself: the same seed gives the same text (a digest of the first twenty is
 //     pinned, so it also holds across standard libraries), its bounds hold, and each production of
-//     the grammar (115, less reserved_word, which no valid program holds) is used often;
+//     the grammar (116, less reserved_word, which no valid program holds) is used often;
 //   - P1: every generated program parses with no diagnostic, and its tree validates;
 //   - P2: parsing a program twice gives the same tree and the same diagnostics (the digests);
 //   - P3: mutations of the programs (program_mutator.hpp) never break the properties of the parser

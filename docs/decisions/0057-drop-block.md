@@ -1,6 +1,6 @@
 # 0057. The `drop` block in the compiler
 
-- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Not implemented
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Implemented: every row, row 17 as its amendment says. Row 12 was amended on 1 January 2027 with the owner's agreement
 - Date: 2026-12-31
 - Amends: [ADR 0024](0024-cleanup-plan.md) (which types have cleanup), [ADR 0025](0025-ir-form-and-interpreter.md) ("held" judged by the value), [ADR 0028](0028-native-code.md) (drop functions)
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (rulings 17 and 40), [ADR 0042](0042-must-finish-types-and-the-drop-block.md), [ADR 0055](0055-field-moves-and-replace.md), [ADR 0056](0056-match-payload-modes.md)
@@ -38,7 +38,7 @@ It is checked as an `edit fn` with no parameters, no result and no `throws`. Bar
 | 9 | Reading, changing, assigning or replacing a field, `edit` methods of a field, `match edit` on one | Accepted |
 | 10 | Moving a field, by any form of ADR 0055 or 0056 | NX0210. The message suggests an `Option` field and `replace` |
 | 11 | Reading `self`, or calling a `fn` that reads it | Accepted |
-| 12 | `self` as an `edit` argument (`replace` included), an `edit fn` on it, or `self = v` | NX0207: "`self` cannot be changed as a whole in its `drop` block" |
+| 12 | `self` as an `edit` argument (`replace` included), or an `edit fn` on it | NX0207: "`self` cannot be changed as a whole in its `drop` block". `self = v` is NX0102, as the syntax has no such assignment; if it gains one, it is NX0207 |
 | 13 | Moving `self`, or a `take fn` on it | NX0211 |
 
 Rows 12 and 13 hold for `self` only. Another value of the same type is an ordinary value.

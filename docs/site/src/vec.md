@@ -285,7 +285,7 @@ v[i] -> T
 ```
 Reads or assigns the element at `i`, and traps when `i` is past the end.
 
-The design keeps the existing indexing. A non-`Copy` element cannot be moved out. A `let` borrow of an element is decided by ADR 0021 and is not implemented. Assigning to a slot evaluates the replacement before the old value is cleaned up. To take an owner out in place, use `replace(edit v[0], fresh)`, which the design describes and nothing implements.
+The design keeps the existing indexing. A non-`Copy` element cannot be moved out. A `let` borrow of an element is decided by ADR 0021 and is not implemented. Assigning to a slot evaluates the replacement before the old value is cleaned up. To take an owner out in place, use `replace(edit v[0], fresh)`, which `nex check` and `nex build` accept.
 
 ### Parameters
 - `i`: a `usize`.
@@ -536,7 +536,7 @@ edit fn pop() -> Option<T>
 ```
 Transfers the last element out of the vector.
 
-The vector no longer cleans up that slot. Capacity is kept. Taking a non-`Copy` payload out of the `Option` needs a pattern that moves it, which is decided by ADR 0021 and not implemented.
+The vector no longer cleans up that slot. Capacity is kept. A `match` on the call gives a non-`Copy` payload to the arm.
 
 ### Returns
 `.some(element)` with ownership, or `.none` when the vector is empty.

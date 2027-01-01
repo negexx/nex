@@ -69,6 +69,7 @@ enum class Production : std::uint8_t {
     conformance,
     struct_body,
     struct_member,
+    drop_block,
     field,
     enum_body,
     enum_case,
@@ -224,6 +225,8 @@ inline constexpr std::array kProductions{
         .production = Production::struct_body, .name = "struct_body", .layer = Layer::parser},
     ProductionInfo{
         .production = Production::struct_member, .name = "struct_member", .layer = Layer::parser},
+    ProductionInfo{
+        .production = Production::drop_block, .name = "drop_block", .layer = Layer::parser},
     ProductionInfo{.production = Production::field, .name = "field", .layer = Layer::parser},
     ProductionInfo{
         .production = Production::enum_body, .name = "enum_body", .layer = Layer::parser},
@@ -325,7 +328,7 @@ inline constexpr std::array kProductions{
     ProductionInfo{.production = Production::attr_arg, .name = "attr_arg", .layer = Layer::parser},
 };
 
-inline constexpr std::size_t kProductionCount = 115;
+inline constexpr std::size_t kProductionCount = 116;
 
 static_assert(kProductions.size() == kProductionCount);
 static_assert(static_cast<std::size_t>(Production::attr_arg) + 1 == kProductionCount);

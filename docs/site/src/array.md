@@ -499,7 +499,7 @@ let w: ViewMut<T> = a
 ```
 Converts a mutable array to an exclusive writable view.
 
-The array must be a mutable place, or it is rejected (NX0207). The conversion happens for an `edit` `ViewMut<T>` argument, a returned value and a `let` initializer. ADR 0021 decides that the call writes `edit`, which is not built.
+The array must be a mutable place, or it is rejected (NX0207). The conversion happens for an `edit` `ViewMut<T>` argument, a returned value and a `let` initializer. The call may write `edit`. ADR 0021 decides that it must, which is not built.
 
 ### Returns
 An exclusive view with the array as origin.

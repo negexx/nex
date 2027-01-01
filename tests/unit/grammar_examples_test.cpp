@@ -1,5 +1,5 @@
 // The executable check of the grammar's examples (slice 3, step 9). The table of
-// grammar_examples.hpp holds an accepting example for each of the 115 productions of
+// grammar_examples.hpp holds an accepting example for each of the 116 productions of
 // docs/reference.md. This test reads the reference and requires the production names of
 // its `ebnf` blocks to equal the names of the table, in both directions, so a production added,
 // removed or renamed in the reference fails here with the difference named. Then every example is
@@ -278,7 +278,7 @@ TEST(GrammarExamples, TheProductionsAreTheOnesTheReferenceDefines) {
         nex_test::read_file_text(nex_test::repo_root() / "docs" / "reference.md");
     ASSERT_TRUE(reference.has_value());
     const std::vector<ReferenceProduction> defined = reference_productions(*reference);
-    EXPECT_EQ(defined.size(), 115U) << "the reference defines a different number of productions";
+    EXPECT_EQ(defined.size(), 116U) << "the reference defines a different number of productions";
     EXPECT_EQ(difference_of(defined, table_productions()), "");
     std::set<std::string> distinct;
     for (const ReferenceProduction& production : defined) {
@@ -287,11 +287,11 @@ TEST(GrammarExamples, TheProductionsAreTheOnesTheReferenceDefines) {
     }
 }
 
-TEST(GrammarExamples, TheLexicalProductionsAreThirtyFiveAndTheSyntacticOnesEighty) {
+TEST(GrammarExamples, TheLexicalProductionsAreThirtyFiveAndTheSyntacticOnesEightyOne) {
     const auto lexical =
         std::ranges::count(nex_test::kProductions, Layer::lexer, &nex_test::ProductionInfo::layer);
     EXPECT_EQ(lexical, 35);
-    EXPECT_EQ(static_cast<std::ptrdiff_t>(nex_test::kProductions.size()) - lexical, 80);
+    EXPECT_EQ(static_cast<std::ptrdiff_t>(nex_test::kProductions.size()) - lexical, 81);
 }
 
 // A lexer row has no context and has tokens; a parser row has a context and a fragment.

@@ -24,7 +24,7 @@ The word is a mode only when a name or `self` follows, as in [ADR 0054](0054-cal
 | # | Form | Binding of a payload that is not `Copy` | `Copy` payload |
 |---|---|---|---|
 | 1 | `match x`, `x` a place | Lent for reading, like a `read` parameter | Copied |
-| 2 | `match edit x` | Lent for change, like an `edit` parameter: methods, assignment, `replace`, passing on | Copied. Assigning to it is NX0207 |
+| 2 | `match edit x` | Lent for change, like an `edit` parameter: methods, assignment, `replace`, passing on. A binding whose payload holds a view cannot be assigned (NX0207) | Copied. Assigning to it is NX0207 |
 | 3 | `match take x` | Owned by the arm, like a `let` | Copied |
 | 4 | `match` on an owned temporary | Owned by the arm | Copied |
 
@@ -92,7 +92,7 @@ The owner accepted every recommendation on 31 December 2026.
 
 1. **When is an unbound payload of a temporary cleaned?** Recommended: on entry to the arm, as for `match take`. One rule, and `f()` and a named value behave the same. It changes a draft sentence of the reference: today the payload lasts to the end of the statement. *Accept?*
 2. **Is `match take` on a temporary accepted?** Recommended: yes, with the meaning of plain `match`. *Accept?*
-3. **Does a `Result` payload that an arm owns have to be handled?** Today handling follows `let`, `var` and `take` parameters, and no pattern binding (`compiler/analysis/handling.cpp:728-737`, `:1288-1301`). Recommended: yes for owned bindings, as for a `let` (NX0501). A lent binding and `_` report nothing. *Accept?*
+3. **Does a `Result` payload that an arm owns have to be handled?** Today handling follows `let`, `var` and `take` parameters, and no pattern binding (`compiler/analysis/handling.cpp:728-737`, `:1288-1301`). Recommended: yes for owned bindings, as for a `let` (NX0501). A lent binding and `_` report nothing. *Accept?* A `Result` that an arm owns is handled as for a `let`, even when its payload is `Copy`.
 4. **Is a bare-name arm rejected under `match edit` and `match take` from the start?** Ruling 4 makes it an error, and no existing program uses the new forms. Recommended: yes, with a new NX0409, "a bare name cannot be a whole arm", which plain `match` takes over when ruling 4 is built. *Accept?* If not, such an arm is NX0210 or NX0211 under `match edit`, as under `match`, and owns the whole value under `match take`.
 
 ## Acceptance tests

@@ -1030,6 +1030,7 @@ private:
         use(Prod::struct_member);
         spend();
         if (rng_.get().chance(10)) {
+            use(Prod::drop_block);
             out.tok("drop");
             out.sym(Sym::block, ctx);
             return;

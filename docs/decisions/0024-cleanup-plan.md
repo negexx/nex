@@ -2,7 +2,7 @@
 
 - Status: accepted (by the owner on 26 December 2026)
 - Date: 2026-12-26
-- Amended by [ADR 0055](0055-field-moves-and-replace.md): a store to a part, [ADR 0056](0056-match-payload-modes.md): unbound payloads, and [ADR 0057](0057-drop-block.md): which types have cleanup. Not implemented.
+- Amended by [ADR 0055](0055-field-moves-and-replace.md): a store to a part, [ADR 0056](0056-match-payload-modes.md): unbound payloads, and [ADR 0057](0057-drop-block.md): which types have cleanup. All three are implemented.
 
 ## Context
 

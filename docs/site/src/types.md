@@ -135,11 +135,11 @@ value.field      self.field      field   // inside a method
 ```
 Reads or writes one field of a struct.
 
-Reading a `Copy` field copies it. Moving a non-`Copy` field out is rejected ([access modes](access-modes.html)). Writing needs a mutable place. Inside a method a bare field name means `self.field`, and a local or parameter of the same name wins over it.
+Reading a `Copy` field copies it. A non-`Copy` field may be moved out of a struct that the function owns ([partial moves](access-modes.html#partial-moves)). Writing needs a mutable place. Inside a method a bare field name means `self.field`, and a local or parameter of the same name wins over it.
 
 ### Errors
 - `NX0207`: writing through a place that is not mutable.
-- `NX0210`: moving a non-`Copy` field out.
+- `NX0210`: moving a field out where it may not be.
 - `NX0301`: there is no such member.
 
 ### Example
@@ -284,16 +284,20 @@ fn f() -> Option<u8> {
 
 ## match {status=checks group="Matching"}
 ```sig
-match scrutinee { pattern => expression | block, ... }
+match [edit | take] scrutinee { pattern => expression | block, ... }
 ```
 Picks the first arm whose pattern matches the scrutinee.
 
-The scrutinee must be an enum, `Option` or `Result`, and is evaluated once. Arms are tried in order. All arms have one type, which is the type of the `match`. A block arm has type `void`, so a `match` with a block arm is a statement. A block arm has no tail value. `match` is an expression and can also stand alone as a statement. An arm ends with a comma or a line break. A scrutinee that is a place is not moved.
+The scrutinee must be an enum, `Option` or `Result`, and is evaluated once. Arms are tried in order. All arms have one type, which is the type of the `match`. A block arm has type `void`, so a `match` with a block arm is a statement. A block arm has no tail value. `match` is an expression and can also stand alone as a statement. An arm ends with a comma or a line break.
+
+A `Copy` payload is copied. For any other payload, `match x` on a place lends it for reading, `match edit x` lends it for change, and `match take x` moves it to the arm and consumes `x` ([ADR 0056](https://github.com/negexx/nex/blob/main/docs/decisions/0056-match-payload-modes.md)). A temporary scrutinee, such as a call, gives the payload to the arm. While a lent binding is still used, changing `x` is rejected.
 
 ### Errors
 - `NX0401`: the scrutinee is not an enum.
 - `NX0402`: a case is not covered.
-- `NX0210`: a pattern binds a non-`Copy` payload.
+- `NX0211`: a lent payload is moved, or `match take` is used on what the function does not own.
+- `NX0207`: `match edit` on a place that cannot change.
+- `NX0409`: a bare name is a whole arm of `match edit` or `match take`.
 
 ### Example
 ```nex check
@@ -304,6 +308,24 @@ fn area(s: Shape) -> u32 {
         .circle(r) => r * r * 3,
         .rect(w, h) => w * h,
         .empty => 0,
+    }
+}
+```
+
+```nex check
+fn keep(take v: Vec<u8>) { }
+
+fn reset(edit slot: Option<Vec<u8>>) {
+    match edit slot {
+        .some(buffer) => buffer.clear(),
+        .none => {},
+    }
+}
+
+fn drain(take slot: Option<Vec<u8>>) {
+    match take slot {
+        .some(buffer) => keep(buffer),
+        .none => {},
     }
 }
 ```
@@ -502,16 +524,18 @@ fn f(s: S) -> bool {
 }
 ```
 
-## drop block {status=decided group="Types"}
+## drop block {status=checks group="Types"}
 ```sig
 drop { ... }
 ```
-A struct's cleanup hook, decided and not built.
+A struct's cleanup hook.
 
-See [cleanup](cleanup.html#drop-block). Today the grammar rejects it.
+See [cleanup](cleanup.html#drop-block).
 
 ### Example
-```nex
+```nex check
+fn unregister_best_effort(id: u64) { }
+
 struct Registration {
     id: u64,
     active: bool,
