@@ -169,7 +169,7 @@ TEST(AnalysisInstances, AnErrorElsewhereMeansNoInstances) {
     const Typed typed =
         type_check({{.path = "main",
                      .text = "fn id<T>(take x: T) {\n}\n"
-                             "fn f(a: u8) -> u8 {\n    id(take a)\n    return true\n}\n"}});
+                             "fn f(a: u8) -> u8 {\n    id(a)\n    return true\n}\n"}});
     ASSERT_EQ(typed.analysis.diagnostics.size(), 1U);
     EXPECT_EQ(typed.analysis.instances.size(), 0U);
     EXPECT_EQ(listed(typed), "");
@@ -189,7 +189,7 @@ TEST(AnalysisInstances, AGenericMethodOfAnImplForABuiltInIsReachedThroughAConstr
 TEST(AnalysisInstances, AnAliasAndWhatItStandsForAreOneInstance) {
     EXPECT_EQ(listed("type A = Option<u8>\n"
                      "fn id<T>(take x: T) {\n}\n"
-                     "fn f(a: A, b: Option<u8>) {\n    id(take a)\n    id(take b)\n}\n"),
+                     "fn f(a: A, b: Option<u8>) {\n    id(a)\n    id(b)\n}\n"),
               "fn main.id<Option<u8>>\n");
 }
 

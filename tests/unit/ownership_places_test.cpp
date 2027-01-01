@@ -219,23 +219,26 @@ TEST(OwnershipPlaces, APatternLendsAPayloadThatIsNotCopy) {
              "fn f(take o: Option<Pair>) {\n"
              "    match o {\n        .some(p) => keep(take p.first)\n        .none => { }\n    }\n}\n",
          .found = partial(3, "p.first", kField)},
-        {.text = "fn f(take o: Option<Vec<Vec<u8>>>) {\n"
-                 "    match o {\n        .some(l) => keep(take l[0])\n        .none => { }\n    }\n}\n",
+        {.text =
+             "fn f(take o: Option<Vec<Vec<u8>>>) {\n"
+             "    match o {\n        .some(l) => keep(take l[0])\n        .none => { }\n    }\n}\n",
          .found = borrowed(3, "l[0]", kElement)},
         // Nor is what ? would take out of it.
         {.text = "fn f(take o: Option<Result<File, IoError>>) throws(IoError) {\n"
                  "    match o {\n        .some(b) => keep(b?)\n        .none => { }\n    }\n}\n",
          .found = borrowed(3, "b", kLentByPattern)},
         // In a generic function a payload of T is not known to be Copy.
-        {.text = "fn f<T>(take o: Option<T>) {\n"
-                 "    match o {\n        .some(b) => keep(take b)\n        .none => { }\n    }\n}\n",
+        {.text =
+             "fn f<T>(take o: Option<T>) {\n"
+             "    match o {\n        .some(b) => keep(take b)\n        .none => { }\n    }\n}\n",
          .found = borrowed(3, "b", kLentByPattern)},
     });
     // An arm owns the payloads of a temporary.
     EXPECT_EQ(
-        found_in("fn f() {\n"
-                 "    match search() {\n        .found(b) => keep(take b)\n        _ => { }\n    }\n"
-                 "}\n"),
+        found_in(
+            "fn f() {\n"
+            "    match search() {\n        .found(b) => keep(take b)\n        _ => { }\n    }\n"
+            "}\n"),
         Founds{});
 }
 
@@ -330,13 +333,15 @@ TEST(OwnershipPlaces, APatternDoesNotBindAWholeBorrowedValue) {
          .found = borrowed(3, "s", kBorrowed)},
         {.text = "fn f(edit r: Search) {\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = borrowed(3, "s", kBorrowed)},
-        {.text = "fn f() {\n    let r = search()\n    match r {\n        s => keep(take s)\n    }\n}\n",
+        {.text =
+             "fn f() {\n    let r = search()\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = partial(4, "s", kBorrowed)},
         {.text = "fn f(take list: Vec<Search>) {\n    match list[0] {\n        g => keep(take g)\n"
                  "    }\n}\n",
          .found = borrowed(3, "g", kBorrowed)},
-        {.text = "struct Held { search: Search }\n"
-                 "fn f(held: Held) {\n    match held.search {\n        b => keep(take b)\n    }\n}\n",
+        {.text =
+             "struct Held { search: Search }\n"
+             "fn f(held: Held) {\n    match held.search {\n        b => keep(take b)\n    }\n}\n",
          .found = partial(4, "b", kBorrowed)},
     });
 }
@@ -804,7 +809,7 @@ TEST(OwnershipPlaces, ALentBindingIsNotMoved) {
         // A whole value that is borrowed of it is no more its own.
         const auto whole = refused_of_lent(
             "fn f(take x: Option<Search>) {\n    match x {\n"
-            "        .some(a) => match a { s => keep(s) }\n        .none => {}\n    }\n}\n",
+            "        .some(a) => match a { s => keep(take s) }\n        .none => {}\n    }\n}\n",
             mode);
         ASSERT_EQ(whole.size(), 1U);
         EXPECT_EQ(whole.front().code.text(), "NX0211");

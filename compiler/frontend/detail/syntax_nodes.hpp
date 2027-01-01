@@ -99,7 +99,7 @@ enum class ArgMarker : std::uint8_t { none, edit, take };
 // [ "edit" | "take" ] expr. marker() says which contextual word was written (ADR 0054, ADR 0058);
 // the span of the expression excludes it. The marker is the top two bits of the stored ID, so that
 // it costs no byte in a tree: an argument's ID is below 2^30, which a source under 1 GiB cannot
-// pass.
+// pass. Nothing checks a larger one.
 class CallArg {
 public:
     constexpr CallArg() noexcept = default;

@@ -620,15 +620,26 @@ private:
     void begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
                             std::string_view name);
     // Reports each marked argument whose parameter does not have the mode of the word. The modes
-    // are those of the parameters, none for a callee that has no parameter with a mode, and the name is that of the
-    // callee, empty for a conversion. Only for a call with the right number of arguments.
+    // are those of the parameters, none for a callee that has no parameter with a mode, and the
+    // name is that of the callee, empty for a conversion. Only for a call with the right number of
+    // arguments.
     void check_markers(const ExprWork& work, const Call& call, std::span<const AccessMode> modes,
                        std::string_view name);
+    // Why a word may not stand before the argument at that place.
+    [[nodiscard]] std::string marker_refusal(ExprId call, std::size_t at, ArgMarker marker,
+                                             std::span<const AccessMode> modes,
+                                             std::string_view name);
+    // One argument of a `take` parameter, and what is said where it lacks the word.
+    void check_take_marker(ExprId call, std::size_t at, CallArg argument);
+    [[nodiscard]] std::string missing_take(ExprId call, std::size_t at, ExprId value);
+    void report_marker(Span at, std::string message);
     // Of the arguments of `take` parameters: reports a `take` that is missing before a named
     // value that is not Copy, and one before any other value (ADR 0058). Once the arguments are
     // typed, so that their types are known. The modes are as for check_markers.
     void check_take_markers(ExprId call, std::span<const AccessMode> modes,
                             std::span<const CallArg> arguments);
+    // Whether the expression names a constant.
+    [[nodiscard]] bool is_constant(ExprId expr);
     // Whether the expression is a place: a local, a parameter, `self` or a field of it, then any
     // fields and indexes.
     [[nodiscard]] bool is_named_place(ExprId expr);

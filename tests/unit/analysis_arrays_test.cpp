@@ -287,8 +287,9 @@ TEST(AnalysisArrays, AGenericCallRecordsTheViewThatItsParameterTakes) {
                                              "    take_view(id(take a))\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(converted(typed), (std::vector<std::string>{"a: View<u8>", "b: View<u16>",
-                                                          "[1]: View<i64>", "id(a): View<u8>"}));
+    EXPECT_EQ(converted(typed),
+              (std::vector<std::string>{"a: View<u8>", "b: View<u16>", "[1]: View<i64>",
+                                        "id(take a): View<u8>"}));
 }
 
 TEST(AnalysisArrays, AViewFromAViewMutBindingIsNotReportedHere) {
@@ -926,7 +927,7 @@ TEST(AnalysisArrays, AnArrayMadeOfLiteralsIsNoNumber) {
               "_ = match k {{ .one => g.a, .two => {}, .three => x }}",
               "_ = match k {{ .one => {}, .two => g.a, .three => x }}",
               "var z = g.a\nz = {}\nz = x", "var z = [g.a]\nz[0] = {}\nz[0] = x",
-              "_ = same(g.a, {}, [1, 2])", "let z = [[g.a], [{}], [x]]"}) {
+              "_ = same(take g.a, {}, [1, 2])", "let z = [[g.a], [{}], [x]]"}) {
             std::string value{array};
             if (const std::size_t at = value.find('M'); at != std::string::npos) {
                 value.replace(at, 1, kLiterals);

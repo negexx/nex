@@ -1779,9 +1779,8 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Call& call,
     const std::span<const nex::CallArg> arguments = tree.list(call.args);
     // The marks are hashed only for a call that has one, so any other call digests as it did before
     // there were marks. The bit above the count says that they follow.
-    const bool marked = std::ranges::any_of(arguments, [](nex::CallArg argument) {
-        return argument.marker() != nex::ArgMarker::none;
-    });
+    const bool marked = std::ranges::any_of(
+        arguments, [](nex::CallArg argument) { return argument.marker() != nex::ArgMarker::none; });
     hash.number(arguments.size() | (marked ? std::uint64_t{1} << 32U : 0U));
     if (marked) {
         for (const nex::CallArg argument : arguments) {

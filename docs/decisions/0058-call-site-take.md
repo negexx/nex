@@ -1,6 +1,6 @@
 # 0058. `take` at a call argument
 
-- Status: accepted by the owner on 1 January 2027 ("Accept option A"), with the recommended answer to every open question. Not implemented
+- Status: accepted by the owner on 1 January 2027 ("Accept option A"), with the recommended answer to every open question. Implemented
 - Date: 2027-01-01
 - Amends: [ADR 0021](0021-feature-audit-rulings.md), ruling 1, for `take` arguments only; [ADR 0003](0003-language-surface.md), row "Passing an owner", in the same point; ADR 0054 (on `claude/slice-12-steps-3-6`), its syntax and the meaning of NX0212
 - Leaves unchanged: [ADR 0009](0009-ownership-rulings.md). The marker changes no move, loan or evaluation order
@@ -69,6 +69,8 @@ error[NX0212]: write `take packet`: `destroy` takes ownership of `data`, so `pac
 error[NX0212]: remove `take`: `n` is `u32`, which is copied, so `n` stays usable
 ```
 
+A constant is not a place: it stays usable, so it is written bare and `take` on it is rejected. A range such as `w[1..]` is a new view, not a place.
+
 The marker has no effect on the flow graph, IR, interpreter or native code.
 
 ## What stays unmarked
@@ -136,7 +138,7 @@ Slice 12 adds programs. The same search on its unfinished branch (`78b95d0`) fin
 - Adding `Copy` to a type (`@derive(Copy)`, ruling 16) turns every `take x` of it into an error, and removing it turns every bare `x` into one. Both are fixed by the message, but `Copy` becomes part of the API in one more way.
 - A change between `take` and another mode is reported at every caller.
 - The front end shares the argument flag of ADR 0054, which becomes a choice of three. It should land after that work.
-- `Nex.md` and the reference mark the decision as not implemented. The reference's rules, grammar and contextual words, the NX0212 row and the corpus change with the implementation.
+- The reference's rules and argument grammar, the NX0212 row, the corpus and the unit-test programs changed with the implementation. The corpus count above was taken before slice 12; see the change itself for what it touched.
 
 ## Open questions
 

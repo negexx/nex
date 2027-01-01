@@ -243,8 +243,8 @@ TEST(AnalysisConstraints, CopyHoldsForTheCopyTypesOfTheReference) {
               std::vector<Reported>{});
     EXPECT_EQ(type_errors(keep + "fn f(p: P, h: Held, a: [u8; 2], s: String, o: Option<P>) {\n"
                                  "    keep(p)\n"
-                                 "    keep(take h)\n"
-                                 "    keep(take a)\n"
+                                 "    keep(h)\n"
+                                 "    keep(a)\n"
                                  "    keep(s)\n"
                                  "    keep(o)\n"
                                  "}\n"),

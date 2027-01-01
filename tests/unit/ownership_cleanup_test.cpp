@@ -641,8 +641,9 @@ TEST(OwnershipCleanup, AValueMovedOnOneBranchNeedsAFlag) {
 }
 
 TEST(OwnershipCleanup, AValueMovedOnEveryBranchIsNotPlanned) {
-    Planned planned{"fn f(flag: bool, take p: File) {\n"
-                    "    if flag {\n        keep(take p)\n    } else {\n        keep(take p)\n    }\n}\n"};
+    Planned planned{
+        "fn f(flag: bool, take p: File) {\n"
+        "    if flag {\n        keep(take p)\n    } else {\n        keep(take p)\n    }\n}\n"};
     EXPECT_EQ(planned.events({true}), Events{"keep"});
     EXPECT_EQ(planned.events({false}), Events{"keep"});
     EXPECT_EQ(planned.flagged(), Events{});
@@ -657,9 +658,10 @@ TEST(OwnershipCleanup, EachPassOfALoopStartsAnew) {
 }
 
 TEST(OwnershipCleanup, AVarMovedAndGivenBackInALoopIsHeld) {
-    Planned planned{"fn f(n: usize, flag: bool) {\n    var x = one()\n    for _ in 0..n {\n"
-                    "        if flag {\n            keep(take x)\n            x = two()\n        }\n"
-                    "    }\n}\n"};
+    Planned planned{
+        "fn f(n: usize, flag: bool) {\n    var x = one()\n    for _ in 0..n {\n"
+        "        if flag {\n            keep(take x)\n            x = two()\n        }\n"
+        "    }\n}\n"};
     EXPECT_EQ(planned.events({true, true, true, true, true, false, false}),
               (Events{"one", "keep", "two", "keep", "two", "~two"}));
     EXPECT_EQ(planned.flagged(), Events{});
@@ -909,8 +911,9 @@ TEST(OwnershipCleanup, AStoreDropsWhatItReplaces) {
 TEST(OwnershipCleanup, AStoreToAMovedVarDropsNothing) {
     EXPECT_EQ(events("fn f() {\n    var x = one()\n    x = pass(take x)\n}\n"),
               (Events{"one", "pass", "~pass"}));
-    Planned planned{"fn f(flag: bool) {\n    var x = one()\n    if flag {\n        keep(take x)\n    }\n"
-                    "    x = two()\n}\n"};
+    Planned planned{
+        "fn f(flag: bool) {\n    var x = one()\n    if flag {\n        keep(take x)\n    }\n"
+        "    x = two()\n}\n"};
     EXPECT_EQ(planned.events({true}), (Events{"one", "keep", "two", "~two"}));
     EXPECT_EQ(planned.events({false}), (Events{"one", "two", "~one", "~two"}));
     // For the store alone: at the end x is held on both ways.
@@ -983,9 +986,9 @@ drops_without_branches(const Planned& planned) {
     for (std::size_t at = 0; at < values; ++at) {
         parameters += std::format(", take p{}: File", at);
         if (at % 3 == 1) {
-            body += std::format("    if flag {{\n        keep(p{})\n    }}\n", at);
+            body += std::format("    if flag {{\n        keep(take p{})\n    }}\n", at);
         } else if (at % 3 == 2) {
-            body += std::format("    keep(p{})\n", at);
+            body += std::format("    keep(take p{})\n", at);
         }
     }
     return std::format("fn f({}) {{\n{}}}\n", parameters, body);

@@ -1018,12 +1018,12 @@ TEST(AnalysisScaling, GenericUsesAndCasesNestedDeepAroundManyValues) {
     const std::string program =
         std::format("struct Box<T> {{ v: T }}\n"
                     "struct Pair<T, S> {{ t: T, s: S }}\n"
-                    "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(a) }}\n"
+                    "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(take a) }}\n"
                     "fn id<T>(take a: Box<T>) -> Box<T> {{ return a }}\n"
                     "fn boxes<T>(take a: Box<T>, take b: Pair<T, u8>) {{}}\n"
                     "fn opts<T>(take a: Option<T>, take b: Pair<T, u8>) {{}}\n"
                     "fn f(x: u8, big: [Option<u8>; {}], deep: {}) {{\n"
-                    "    boxes({}, mk(big))\n"
+                    "    boxes({}, mk(take big))\n"
                     "    opts({}, mk(deep))\n"
                     "}}\n",
                     kSize, nested("Option<", "u8", ">", kDepth - 1),
@@ -1038,7 +1038,7 @@ TEST(AnalysisScaling, GenericUsesAndCasesNestedDeepAroundManyValues) {
     }
     const std::string spreads =
         std::format("struct Pair<T, S> {{ t: T, s: S }}\n"
-                    "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(a) }}\n"
+                    "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(take a) }}\n"
                     "fn arr1<U>() -> [U; 1] {{ return arr1() }}\n"
                     "fn seen<T>(v: View<T>, take b: Pair<T, u8>) {{}}\n"
                     "fn f(x: u8) {{\n"
@@ -1053,7 +1053,7 @@ TEST(AnalysisScaling, GenericUsesAndCasesNestedDeepAroundManyValues) {
 TEST(AnalysisScaling, AChainOfGenericFunctionsThatPassOnTheirParameterIsReportedOnce) {
     std::string text{"enum E { bad }\nfn f() -> u8 throws(E) { return 1 }\n"};
     for (std::size_t at = 0; at + 1 < kSize; ++at) {
-        std::format_to(std::back_inserter(text), "fn c{0}<T>(take v: T) {{ c{1}(v) }}\n", at,
+        std::format_to(std::back_inserter(text), "fn c{0}<T>(take v: T) {{ c{1}(take v) }}\n", at,
                        at + 1);
     }
     std::format_to(std::back_inserter(text),
@@ -1067,11 +1067,11 @@ TEST(AnalysisScaling, AChainOfGenericFunctionsThatPassOnTheirParameterIsReported
 TEST(AnalysisScaling, ARingOfGenericFunctionsThatPassOnTheirParameterIsReportedOnce) {
     std::string text{"enum E { bad }\nfn f() -> u8 throws(E) { return 1 }\n"};
     for (std::size_t at = 0; at + 1 < kSize; ++at) {
-        std::format_to(std::back_inserter(text), "fn c{0}<T>(take v: T, n: u8) {{ c{1}(v, n) }}\n",
-                       at, at + 1);
+        std::format_to(std::back_inserter(text),
+                       "fn c{0}<T>(take v: T, n: u8) {{ c{1}(take v, n) }}\n", at, at + 1);
     }
     std::format_to(std::back_inserter(text),
-                   "fn c{}<T>(take v: T, n: u8) {{ if n > 0 {{ c0(v, n) }} }}\n"
+                   "fn c{}<T>(take v: T, n: u8) {{ if n > 0 {{ c0(take v, n) }} }}\n"
                    "fn g() {{\n    c0(f(), 1)\n}}\n",
                    kSize - 1);
     EXPECT_EQ(type_errors(text),
@@ -1157,12 +1157,13 @@ TEST(AnalysisScaling, ManyInstancesWithManyArguments) {
         std::format("struct Many<{0}> {{\n    f: A0\n}}\n"
                     "type W = Many<{1}>\n"
                     "fn set0<{2}, X>(take m: Many<{2}>, take x: X) -> Many<X{3}> {{\n"
-                    "    return set0(take m, x)\n"
+                    "    return set0(take m, take x)\n"
                     "}}\n",
                     numbered("A", ""), bytes, parameters, rest);
     for (std::size_t at = 0; at < kInstances; ++at) {
         std::format_to(std::back_inserter(text),
-                       "fn c{0}(take m: W, take x: [u8; {1}]) {{ _ = set0(m, x) }}\n", at, at + 1);
+                       "fn c{0}(take m: W, take x: [u8; {1}]) {{ _ = set0(take m, take x) }}\n", at,
+                       at + 1);
     }
     const Typed typed = measured_check(std::move(text));
     EXPECT_EQ(typed.analysis.diagnostics.size(), 0U);
@@ -1186,15 +1187,15 @@ TEST(AnalysisScaling, ManyCatchesInOneCallThatEachTypeTheirHandlerAgainAndAreWro
         elements += at == 0 ? "" : ", ";
         elements += "rh() catch |e| x + true";
     }
-    const Typed typed =
-        type_check({{.path = "main",
-                     .text = std::format("struct Box<T> {{ v: T }}\n"
-                                         "struct Pair<T, S> {{ t: T, s: S }}\n"
-                                         "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(a) }}\n"
-                                         "fn many<T>(take a: [T; {0}], take b: Pair<T, u8>) {{}}\n"
-                                         "fn rh<U>() -> Result<U, Box<U>> {{ return rh() }}\n"
-                                         "fn f(x: u8) {{\n    many([{1}], mk(x))\n}}\n",
-                                         kSize, elements)}});
+    const Typed typed = type_check(
+        {{.path = "main",
+          .text = std::format("struct Box<T> {{ v: T }}\n"
+                              "struct Pair<T, S> {{ t: T, s: S }}\n"
+                              "fn mk<A, B>(take a: A) -> Pair<A, B> {{ return mk(take a) }}\n"
+                              "fn many<T>(take a: [T; {0}], take b: Pair<T, u8>) {{}}\n"
+                              "fn rh<U>() -> Result<U, Box<U>> {{ return rh() }}\n"
+                              "fn f(x: u8) {{\n    many([{1}], mk(x))\n}}\n",
+                              kSize, elements)}});
     EXPECT_EQ(typed.analysis.diagnostics.size(), nex::kDefaultMaxDiagnostics + 1);
 }
 

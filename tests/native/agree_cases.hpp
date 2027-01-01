@@ -2479,16 +2479,17 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "}\n",
          .runs = {file_run("an index out of range", how(2), {"+0 a", "+1 b"},
                            "trap index at main.nex:14:22-14:26")}},
-        {.program = "struct Holder { file: File\n"
-                    "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
-                    "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
-                    "}\n"
-                    "fn f() throws(IoError) {\n"
-                    "    var h = Holder { file: open(\"a\")? }\n"
-                    "    let old = h.swap(open(\"b\")?)\n"
-                    "    let was = h.reset(Holder { file: open(\"c\")? })\n"
-                    "    touch(h.file)\n"
-                    "}\n",
+        {.program =
+             "struct Holder { file: File\n"
+             "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
+             "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
+             "}\n"
+             "fn f() throws(IoError) {\n"
+             "    var h = Holder { file: open(\"a\")? }\n"
+             "    let old = h.swap(open(\"b\")?)\n"
+             "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+             "    touch(h.file)\n"
+             "}\n",
          .runs = {done("self", nothing(),
                        {"+0 a", "+1 b", "Holder.swap", "+2 c", "Holder.reset", "touch", "~1 b",
                         "~0 a", "~2 c"})}},

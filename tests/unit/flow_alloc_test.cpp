@@ -253,7 +253,7 @@ constexpr std::size_t kUnits = 40;
                      "fn consume(take b: Vec<u8>) {}\nfn g(flag: bool) {\n"};
     for (std::size_t k = 0; k < kUnits * 5; ++k) {
         text += std::format("    let b{0} = fresh()\n    let v{0} = b{0}[..]\n    look(v{0})\n"
-                            "    if flag {{\n        look(b{0})\n    }}\n    consume(b{0})\n",
+                            "    if flag {{\n        look(b{0})\n    }}\n    consume(take b{0})\n",
                             k);
     }
     return text + "}\n";

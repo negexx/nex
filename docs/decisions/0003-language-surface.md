@@ -2,7 +2,7 @@
 
 **Accepted** · 13 December 2026 · Nex Draft 0.2
 
-Amended by [ADR 0021](0021-feature-audit-rulings.md), rulings 1 and 2, and by [ADR 0058](0058-call-site-take.md), row "Passing an owner". Not implemented.
+Amended by [ADR 0021](0021-feature-audit-rulings.md), rulings 1 and 2, and by [ADR 0058](0058-call-site-take.md), row "Passing an owner". ADR 0058 is implemented; the rest is not.
 
 ## Context
 

@@ -255,7 +255,7 @@ TEST(LowerBuiltins, APushReservedWithoutCapacityTraps) {
             made, {reference_to(store(vec(0, {file(3, "c")}, spare))), file(1, "a"), file(2, "b")});
     };
     EXPECT_EQ(lower_fixture::end_of(made, run_with(0)),
-              "trap no capacity at 'files.push_reserved(a)'");
+              "trap no capacity at 'files.push_reserved(take a)'");
     EXPECT_EQ(events_of(run_with(0)), Strings{});
     EXPECT_EQ(events_of(run_with(1)), (Strings{"called main.touch", "cleaned 2 b"}));
 }
@@ -399,7 +399,8 @@ TEST(LowerBuiltins, AnInsertTakesItsValueAlsoWhereItFails) {
     EXPECT_EQ(value_of(made, failed_one), failed());
     EXPECT_EQ(events_of(failed_one), (Strings{"cleaned 1 a", "cleaned 2 b"}));
     EXPECT_EQ(files->value, vec(0));
-    EXPECT_EQ(lower_fixture::end_of(made, inserted(1, {})), "trap index at 'files.insert(i, a)'");
+    EXPECT_EQ(lower_fixture::end_of(made, inserted(1, {})),
+              "trap index at 'files.insert(i, take a)'");
     EXPECT_EQ(events_of(inserted(1, {})), Strings{});
     EXPECT_EQ(lower_fixture::end_of(
                   made, lower_fixture::run(made, "main.g", {reference_to(files), number(0)})),

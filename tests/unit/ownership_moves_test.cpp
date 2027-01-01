@@ -33,23 +33,24 @@ namespace ownership = nex::analysis::ownership;
 using flow_fixture::Draft;
 
 // The helpers of the reference, on lines of their own before each program.
-constexpr std::string_view kHelpers{"import std.fs.{File, IoError}\n"
-                                    "enum DecodeError { missing_length, truncated }\n"
-                                    "struct Pair { first: Vec<u8>, second: Vec<u8> }\n"
-                                    "fn consume(take packet: Vec<u8>) { }\n"
-                                    "fn peek(packet: Vec<u8>) { }\n"
-                                    "fn touch(file: File) { }\n"
-                                    "fn fill(edit dst: ViewMut<u8>) { }\n"
-                                    "fn both(take a: Vec<u8>, b: Vec<u8>) { }\n"
-                                    "fn sized(n: usize, take a: Vec<u8>) { }\n"
-                                    "fn take_view(take a: Vec<u8>, b: View<u8>) { }\n"
-                                    "fn pair(take a: u32, b: u32) { }\n"
-                                    "fn append(edit dst: Vec<u8>, src: Vec<u8>) { }\n"
-                                    "fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }\n"
-                                    "fn resize(edit packet: Vec<u8>, n: usize) { }\n"
-                                    "fn fresh() -> Vec<u8> => fresh()\n"
-                                    "fn accepts(take packet: Vec<u8>) -> bool => true\n"
-                                    "fn first_of(take pair: Pair) -> Vec<u8> => first_of(take pair)\n"};
+constexpr std::string_view kHelpers{
+    "import std.fs.{File, IoError}\n"
+    "enum DecodeError { missing_length, truncated }\n"
+    "struct Pair { first: Vec<u8>, second: Vec<u8> }\n"
+    "fn consume(take packet: Vec<u8>) { }\n"
+    "fn peek(packet: Vec<u8>) { }\n"
+    "fn touch(file: File) { }\n"
+    "fn fill(edit dst: ViewMut<u8>) { }\n"
+    "fn both(take a: Vec<u8>, b: Vec<u8>) { }\n"
+    "fn sized(n: usize, take a: Vec<u8>) { }\n"
+    "fn take_view(take a: Vec<u8>, b: View<u8>) { }\n"
+    "fn pair(take a: u32, b: u32) { }\n"
+    "fn append(edit dst: Vec<u8>, src: Vec<u8>) { }\n"
+    "fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }\n"
+    "fn resize(edit packet: Vec<u8>, n: usize) { }\n"
+    "fn fresh() -> Vec<u8> => fresh()\n"
+    "fn accepts(take packet: Vec<u8>) -> bool => true\n"
+    "fn first_of(take pair: Pair) -> Vec<u8> => first_of(take pair)\n"};
 
 // One diagnostic: its line in the program after the helpers, its message, and the place that
 // explains it. The note about what was not reported has no such place, and so line 0.
@@ -699,8 +700,8 @@ fn f<T>(take value: T) {
     keep(take value)
 }
 fn g<T: Copy>(take value: T) {
-    keep(take value)
-    keep(take value)
+    keep(value)
+    keep(value)
 })"),
               (Founds{{.line = 4,
                        .message = "`value` is used after it was moved",
@@ -748,7 +749,7 @@ TEST(OwnershipMoves, ManyValuesAreToldApart) {
     Founds expected;
     for (std::int64_t at = 0; at < kValues; ++at) {
         parameters += std::format(", take p{}: Vec<u8>", at);
-        moves += std::format("    if flag {{ consume(p{}) }}\n", at);
+        moves += std::format("    if flag {{ consume(take p{}) }}\n", at);
         if (at % 3 == 0) {
             uses += std::format("    peek(p{})\n", at);
             expected.push_back({.line = 2 + kValues + static_cast<std::int64_t>(expected.size()),
@@ -1070,8 +1071,8 @@ constexpr std::string_view kByConsume{"moved here: the parameter of `consume` is
 
 TEST(OwnershipMoves, AMovedFieldCannotBeUsed) {
     for (const std::string_view use :
-         {"peek(pair.first)", "consume(take pair.first)", "let n = pair.first.len", "pair.first.clear()",
-          "let b = pair.first[0]"}) {
+         {"peek(pair.first)", "consume(take pair.first)", "let n = pair.first.len",
+          "pair.first.clear()", "let b = pair.first[0]"}) {
         EXPECT_EQ(found_with_fields(std::format(
                       "fn f(take pair: Pair) {{\n    consume(take pair.first)\n    {}\n}}\n", use)),
                   moved_then_used("pair.first"))
@@ -1240,7 +1241,7 @@ TEST(OwnershipMoves, ATakeMethodMovesAFieldOfSelf) {
     for (const std::string_view moved : {"self.items", "items"}) {
         EXPECT_EQ(found_with_fields(std::format("struct Bag {{\n"
                                                 "    items: Vec<u8>,\n"
-                                                "    take fn empty() {{ consume({})\n"
+                                                "    take fn empty() {{ consume(take {})\n"
                                                 "        peek(self.items) }}\n"
                                                 "}}\n",
                                                 moved)),

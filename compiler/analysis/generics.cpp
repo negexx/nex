@@ -261,7 +261,6 @@ void Walker::report_argument(const Inference& inference, TypeRef parameter, Expr
 // A use inside another whose expected type is not solved waits for it. Else it is concluded, and
 // what it has solved is taken to its arguments.
 void Walker::finish_generic_call(const ExprWork& work, std::span<const CallArg> arguments) {
-    check_take_markers(work.expr, calls_.back().modes, arguments);
     Inference& inference = inference_.inferences.back();
     const bool inside = inference_.inferences.size() > 1;
     if (inside && may_be_solved(work.expected)) {
@@ -284,6 +283,7 @@ void Walker::finish_generic_call(const ExprWork& work, std::span<const CallArg> 
         }
         fill(parts);
     }
+    check_take_markers(work.expr, calls_.back().modes, arguments);
     calls_.pop_back();
     inference_.inferences.pop_back();
 }

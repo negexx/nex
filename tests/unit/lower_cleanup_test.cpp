@@ -441,7 +441,7 @@ TEST(LowerCleanup, AnExitCleansTheBindingOfAHandlerInItsPlace) {
 // first have dropped with e, in its place, is not dropped again there.
 TEST(LowerCleanup, WhatAnExitDroppedEarlyIsNotDroppedAgain) {
     const Made made = lowered("fn f(take p: File) throws(IoError) {\n"
-                              "    look(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
+                              "    look(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
                               " open(\"c\")?)\n"
                               "}\n");
     EXPECT_EQ(run(made, {file(0, "p")}), (Events{"lose", "+a", "+b", "pick", "~p", "+c", "look",
@@ -453,7 +453,7 @@ TEST(LowerCleanup, WhatAnExitDroppedEarlyIsNotDroppedAgain) {
 
     // One exit from the handler, where the temporary is known to be held.
     const Made known = lowered("fn f(take p: File, take q: File) throws(IoError) {\n"
-                               "    look(lose(p) catch |e| pick(pass(q), open(\"b\")?),"
+                               "    look(lose(take p) catch |e| pick(pass(take q), open(\"b\")?),"
                                " open(\"c\")?)\n"
                                "}\n");
     EXPECT_EQ(run(known, {file(0, "p"), file(1, "q")}, failing_open(0)),
@@ -942,7 +942,8 @@ TEST(LowerCleanup, AStoreAfterAMoveOnOneBranchDropsOnlyWhatIsHeld) {
 
 // The whole is moved on one way and a field on another: the flag of the whole is tested first.
 TEST(LowerCleanup, TheWholeIsTestedBeforeItsFields) {
-    const Made made = with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n");
+    const Made made =
+        with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n");
     EXPECT_EQ(run(made, {number(0)}), opened_three({"~c", "~b", "~a", "= case 0"}));
     EXPECT_EQ(run(made, {number(1)}), opened_three({"keep", "~b", "~c", "~a", "= case 0"}));
     EXPECT_EQ(run(made, {number(2)}), opened_three({"eat", "~c", "~b", "~a", "= case 0"}));
@@ -1424,17 +1425,17 @@ TEST(LowerCleanup, ReplaceChecksItsIndexBeforeTheSecondArgument) {
 }
 
 TEST(LowerCleanup, ReplaceTakesSelfAndAFieldOfSelf) {
-    const Made made =
-        lowered("struct Holder { file: File\n"
-                "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
-                "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
-                "}\n"
-                "fn f() throws(IoError) {\n"
-                "    var h = Holder { file: open(\"a\")? }\n"
-                "    let old = h.swap(open(\"b\")?)\n"
-                "    let was = h.reset(Holder { file: open(\"c\")? })\n"
-                "    touch(h.file)\n"
-                "}\n");
+    const Made made = lowered(
+        "struct Holder { file: File\n"
+        "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
+        "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
+        "}\n"
+        "fn f() throws(IoError) {\n"
+        "    var h = Holder { file: open(\"a\")? }\n"
+        "    let old = h.swap(open(\"b\")?)\n"
+        "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+        "    touch(h.file)\n"
+        "}\n");
     EXPECT_EQ(run(made),
               (Events{"+a", "+b", "swap", "+c", "reset", "touch", "~b", "~a", "~c", "= case 0"}));
 }
@@ -1599,7 +1600,7 @@ TEST(LowerCleanup, AMovedFieldOfAGenericStructIsNotLowered) {
                                            "    keep(take s.other)\n"
                                            "}}\n"
                                            "fn parameter(take s: Shelf<u8>, how: u8) {{\n"
-                                           "    if how == 1 {{ keep(s.other) }}\n"
+                                           "    if how == 1 {{ keep(take s.other) }}\n"
                                            "}}\n",
                                            kHelpers));
     constexpr std::string_view kSaid{

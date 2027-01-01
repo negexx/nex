@@ -351,7 +351,7 @@ TEST(OwnershipLoans, ANestedEditConflictsAtTheOperandThatHasIt) {
          .found = {{.line = 2, .at = "empty_out(p)", .code = "NX0204"}}},
         {.text = "fn f(edit data: Vec<u8>, take other: Vec<u8>) -> u8 {\n"
                  "    return data[replace(data, take other)]\n}\n",
-         .found = {{.line = 2, .at = "replace(data, other)", .code = "NX0204"}}},
+         .found = {{.line = 2, .at = "replace(data, take other)", .code = "NX0204"}}},
         {.text = "fn f(edit p: Vec<u8>) -> u8 {\n    return p[^empty_out(p)]\n}\n",
          .found = {{.line = 2, .at = "empty_out(p)", .code = "NX0204"}}},
         {.text = "fn f(edit p: Vec<u8>) -> usize {\n    return p[..empty_out(p)].len\n}\n",
@@ -385,13 +385,13 @@ TEST(OwnershipLoans, ANestedEditConflictsAtTheOperandThatHasIt) {
 TEST(OwnershipLoans, ANestedMoveConflictsAtTheOperandThatHasIt) {
     expect_rejected({
         {.text = "fn f(take p: Vec<u8>) {\n    resize(p, consume_len(take p))\n}\n",
-         .found = {{.line = 2, .at = "consume_len(p)", .code = "NX0203"}}},
+         .found = {{.line = 2, .at = "consume_len(take p)", .code = "NX0203"}}},
         {.text = "fn f(take p: Vec<u8>) -> u8 {\n    return p[consume_len(take p)]\n}\n",
-         .found = {{.line = 2, .at = "consume_len(p)", .code = "NX0203"}}},
+         .found = {{.line = 2, .at = "consume_len(take p)", .code = "NX0203"}}},
         {.text = "fn f(take p: Vec<u8>) {\n    p[consume_len(take p)] = 1\n}\n",
-         .found = {{.line = 2, .at = "consume_len(p)", .code = "NX0203"}}},
+         .found = {{.line = 2, .at = "consume_len(take p)", .code = "NX0203"}}},
         {.text = "fn f(take p: Vec<u8>) {\n    p[0] = consume_byte(take p)\n}\n",
-         .found = {{.line = 2, .at = "consume_byte(p)", .code = "NX0203"}}},
+         .found = {{.line = 2, .at = "consume_byte(take p)", .code = "NX0203"}}},
         // The match is the argument, and moves p inside it.
         {.text = "fn f(take p: Vec<u8>, take q: Vec<u8>, o: Option<usize>) {\n"
                  "    give(p, match o { .some(_) => p, .none => q })\n}\n",
@@ -407,7 +407,7 @@ TEST(OwnershipLoans, ACallHoldsTheViewsOfItsArgumentsUntilItIsMade) {
         {.text = "fn f(edit p: Vec<u8>) {\n    view_n(p[..], empty_out(p))\n}\n",
          .found = {{.line = 2, .at = "empty_out(p)", .code = "NX0204"}}},
         {.text = "fn f(take p: Vec<u8>) {\n    view_n(p[..], consume_len(take p))\n}\n",
-         .found = {{.line = 2, .at = "consume_len(p)", .code = "NX0203"}}},
+         .found = {{.line = 2, .at = "consume_len(take p)", .code = "NX0203"}}},
         // A take argument is the move itself.
         {.text = "fn f(take p: Vec<u8>) {\n    view_give(p[..], take p)\n}\n",
          .found = {{.line = 2, .at = "p", .code = "NX0204"}}},
@@ -546,8 +546,9 @@ TEST(OwnershipLoans, ALiveViewBlocksEveryEditAndMoveOfItsOwner) {
                  "    pair.second.clear()\n    return v.len\n}\n",
          .found = {{.line = 3, .at = "pair.second.clear", .code = "NX0201"}}},
         // The move of a take argument comes before the later argument reads the view.
-        {.text = "fn take_then(take p: Vec<u8>, n: usize) { }\n"
-                 "fn f(take p: Vec<u8>) {\n    let v: View<u8> = p\n    take_then(take p, v.len)\n}\n",
+        {.text =
+             "fn take_then(take p: Vec<u8>, n: usize) { }\n"
+             "fn f(take p: Vec<u8>) {\n    let v: View<u8> = p\n    take_then(take p, v.len)\n}\n",
          .found = {{.line = 4, .at = "p", .code = "NX0201"}}},
         // Each access has its own report.
         {.text = "fn f(edit p: Vec<u8>) -> usize {\n    let v = p[..2]\n    p.clear()\n"
@@ -612,9 +613,10 @@ TEST(OwnershipLoans, AViewThatJoinsTwoOwnersBlocksBoth) {
          .found = {{.line = 3, .at = "p.clear", .code = "NX0201"},
                    {.line = 4, .at = "q.clear", .code = "NX0201"}}},
         // The fallback alone has a known owner.
-        {.text = "fn part(v: View<u8>) -> View<u8> throws(E) { return v }\n"
-                 "fn f(v: View<u8>, take p: Vec<u8>) -> usize {\n"
-                 "    let u = part(v) catch p[..]\n    _ = consume_len(take p)\n    return u.len\n}\n",
+        {.text =
+             "fn part(v: View<u8>) -> View<u8> throws(E) { return v }\n"
+             "fn f(v: View<u8>, take p: Vec<u8>) -> usize {\n"
+             "    let u = part(v) catch p[..]\n    _ = consume_len(take p)\n    return u.len\n}\n",
          .found = {{.line = 4, .at = "p", .code = "NX0201"}}},
         // What a pattern binds is a view of the same owner.
         {.text = "fn f(edit p: Vec<u8>) {\n    let o: Option<View<u8>> = .some(p[..])\n"
@@ -640,8 +642,9 @@ TEST(OwnershipLoans, AViewUsedOnTheNextPassHasOneReport) {
                  "            }\n        }\n        p.clear()\n    }\n}\n",
          .found = {{.line = 10, .at = "p.clear", .code = "NX0201"}}},
         // The rule for a move in a loop would report the same move.
-        {.text = "fn f(take p: Vec<u8>, n: usize) {\n    let v: View<u8> = p\n"
-                 "    for _ in 0..n {\n        _ = consume_len(take p)\n        _ = v.len\n    }\n}\n",
+        {.text =
+             "fn f(take p: Vec<u8>, n: usize) {\n    let v: View<u8> = p\n"
+             "    for _ in 0..n {\n        _ = consume_len(take p)\n        _ = v.len\n    }\n}\n",
          .found = {{.line = 4, .at = "p", .code = "NX0201"}}},
     });
 }
@@ -1529,8 +1532,9 @@ TEST(OwnershipLoans, AViewOfATemporaryIsNotBoundOrAssigned) {
         {.text = "fn f(take b: Vec<u8>) -> usize {\n    let v = pass(take b)[..1]\n    let u = v\n"
                  "    return u.len + v.len\n}\n",
          .found = {{.line = 2, .at = "let v = pass(take b)[..1]", .code = "NX0202"}}},
-        {.text = "fn f(take b: Vec<u8>) -> View<u8> {\n    let v = pass(take b)[..1]\n    let u = v\n"
-                 "    return u\n}\n",
+        {.text =
+             "fn f(take b: Vec<u8>) -> View<u8> {\n    let v = pass(take b)[..1]\n    let u = v\n"
+             "    return u\n}\n",
          .found = {{.line = 2, .at = "let v = pass(take b)[..1]", .code = "NX0202"}}},
         {.text = "fn f(take b: Vec<u8>) -> usize {\n    var v: View<u8> = [1]\n"
                  "    v = pass(take b)[..]\n    return v.len\n}\n",
@@ -1553,15 +1557,17 @@ TEST(OwnershipLoans, AViewOfATemporaryIsNotBoundOrAssigned) {
          .found = {{.line = 3, .at = "o = .some(pass(take b)[..])", .code = "NX0202"}}},
         {.text = "fn f(take b: Vec<u8>) {\n    let o: Option<View<u8>> = .some(pass(take b)[..])\n"
                  "    _ = o\n}\n",
-         .found =
-             {{.line = 2, .at = "let o: Option<View<u8>> = .some(pass(take b)[..])", .code = "NX0202"}}},
+         .found = {{.line = 2,
+                    .at = "let o: Option<View<u8>> = .some(pass(take b)[..])",
+                    .code = "NX0202"}}},
         // The arm may bind it, as that ends before the temporary does; what the match is for not.
         {.text = "fn f(take b: Vec<u8>, p: View<u8>) -> usize {\n"
                  "    let u = match Option.some(pass(take b)[..1]) { .some(v) => v, .none => p }\n"
                  "    return u.len\n}\n",
-         .found = {{.line = 2,
-                    .at = "let u = match Option.some(pass(take b)[..1]) { .some(v) => v, .none => p }",
-                    .code = "NX0202"}}},
+         .found =
+             {{.line = 2,
+               .at = "let u = match Option.some(pass(take b)[..1]) { .some(v) => v, .none => p }",
+               .code = "NX0202"}}},
         {.text = "fn f(take b: Vec<u8>, p: View<u8>) -> View<u8> {\n"
                  "    match Option.some(pass(take b)[..1]) {\n        .some(v) => { return v }\n"
                  "        .none => { }\n    }\n    return p\n}\n",
@@ -1639,7 +1645,7 @@ TEST(OwnershipLoans, TheValueOfACatchOutlivesWhatItBinds) {
         std::string_view at;
     };
 
-    constexpr std::string_view kVec{"mk(b) catch |e| e[..1]"};
+    constexpr std::string_view kVec{"mk(take b) catch |e| e[..1]"};
     for (const auto& [text, line, at] : {
              // What holds it is not reported again, whatever is done with it.
              Body{.text = "    let v = mk(take b) catch |e| e[..1]\n    _ = v.len\n    return v\n",
@@ -1663,15 +1669,15 @@ TEST(OwnershipLoans, TheValueOfACatchOutlivesWhatItBinds) {
                           "    return input\n",
                   .line = 5,
                   .at = "mk_array(1) catch |e| e[..]"},
-             Body{.text = "    let v = mk(b) catch |e| match Option.some(e[..1]) {"
+             Body{.text = "    let v = mk(take b) catch |e| match Option.some(e[..1]) {"
                           " .some(u) => u, .none => input }\n    _ = v.len\n    return input\n",
                   .line = 5,
-                  .at = "mk(b) catch |e| match Option.some(e[..1]) {"
+                  .at = "mk(take b) catch |e| match Option.some(e[..1]) {"
                         " .some(u) => u, .none => input }"},
              Body{.text = "    let o = mk_option(take b) catch |e| .some(e[..1])\n    _ = o\n"
                           "    return input\n",
                   .line = 5,
-                  .at = "mk_option(b) catch |e| .some(e[..1])"},
+                  .at = "mk_option(take b) catch |e| .some(e[..1])"},
              // The return is where it is reported.
              Body{.text = "    return mk(take b) catch |e| e[..1]\n",
                   .line = 5,
@@ -1683,13 +1689,14 @@ TEST(OwnershipLoans, TheValueOfACatchOutlivesWhatItBinds) {
             (Founds{{.line = line, .at = std::string{at}, .code = "NX0202"}}))
             << text;
     }
-    for (const std::string_view text :
-         {"    let v = mk(take b) catch |e| {\n        let u = e[..1]\n        _ = u.len\n"
-          "        return input\n    }\n    return input\n",
-          "    let n = mk(take b) catch |e| {\n        view_n(e[..1], 1)\n        return input\n    }\n"
-          "    _ = n.len\n    return input\n",
-          "    let v = mk(take b) catch |e| input[e.len..]\n    return input[v.len..]\n",
-          "    let v = mk(take b) catch |_e| input\n    return v\n"}) {
+    for (
+        const std::string_view text :
+        {"    let v = mk(take b) catch |e| {\n        let u = e[..1]\n        _ = u.len\n"
+         "        return input\n    }\n    return input\n",
+         "    let n = mk(take b) catch |e| {\n        view_n(e[..1], 1)\n        return input\n    }\n"
+         "    _ = n.len\n    return input\n",
+         "    let v = mk(take b) catch |e| input[e.len..]\n    return input[v.len..]\n",
+         "    let v = mk(take b) catch |_e| input\n    return v\n"}) {
         const std::string program = std::format(
             "{}fn f(take b: Vec<u8>, input: View<u8>) -> View<u8> {{\n{}}}\n", kMake, text);
         EXPECT_EQ(found_in(program), Founds{}) << text;
@@ -1753,7 +1760,7 @@ TEST(OwnershipLoans, ManyOwnersThatEndAreToldApart) {
                        "    {{\n        let t{0}: [u8; 1] = [1]\n        v = t{0}[..]\n    }}\n"
                        "    {1}\n    _ = v[{0}]\n    v = {2}\n",
                        at, rebound ? "v = p[..]" : "_ = p.len",
-                       at == 100 ? "pass(b)[..]" : "p[..]");
+                       at == 100 ? "pass(take b)[..]" : "p[..]");
         if (!rebound) {
             expected.push_back({.line = line + 5, .at = "v", .code = "NX0202"});
         }
@@ -1772,7 +1779,8 @@ TEST(OwnershipLoans, AnAccessOfAViewThatOutlivesItsOwnerHasOneReport) {
         {.text = "fn f(edit o: Vec<u8>) -> ViewMut<u8> {\n    var q: [u8; 1] = [0]\n"
                  "    let w: ViewMut<u8> = q\n    let x = w\n    return w\n}\n",
          .found = {{.line = 5, .at = "w", .code = "NX0203"}}},
-        {.text = "fn f(take p: Vec<u8>) -> View<u8> {\n    _ = consume_len(take p)\n    return p\n}\n",
+        {.text =
+             "fn f(take p: Vec<u8>) -> View<u8> {\n    _ = consume_len(take p)\n    return p\n}\n",
          .found = {{.line = 3, .at = "p", .code = "NX0203"}}},
         // The owner of the returned view is what was moved.
         {.text = "fn f(take p: Vec<u8>) -> View<u8> {\n    _ = consume_len(take p)\n"
@@ -1789,12 +1797,14 @@ TEST(OwnershipLoans, AnAccessOfAViewThatOutlivesItsOwnerHasOneReport) {
         {.text = "fn f(edit o: Vec<u8>) -> ViewMut<u8> {\n    var tmp: [u8; 2] = [1, 2]\n"
                  "    let w: ViewMut<u8> = tmp\n    return w[1..]\n}\n",
          .found = {{.line = 4, .at = "w[1..]", .code = "NX0207"}}},
-        {.text = "fn f(take b: Vec<u8>) {\n    let w: ViewMut<u8> = pass(take b)\n    w[0] = 1\n}\n",
-         .found = {{.line = 2, .at = "pass(b)", .code = "NX0207"}}},
-        {.text = "fn f(take b: Vec<u8>) {\n    let v: View<u8> = [1]\n    v = pass(take b)[..]\n}\n",
+        {.text =
+             "fn f(take b: Vec<u8>) {\n    let w: ViewMut<u8> = pass(take b)\n    w[0] = 1\n}\n",
+         .found = {{.line = 2, .at = "pass(take b)", .code = "NX0207"}}},
+        {.text =
+             "fn f(take b: Vec<u8>) {\n    let v: View<u8> = [1]\n    v = pass(take b)[..]\n}\n",
          .found = {{.line = 3, .at = "v = pass(take b)[..]", .code = "NX0207"}}},
         {.text = "fn f(take b: Vec<u8>) {\n    let list = [pass(take b)[..]]\n}\n",
-         .found = {{.line = 2, .at = "[pass(b)[..]]", .code = "NX0208"}}},
+         .found = {{.line = 2, .at = "[pass(take b)[..]]", .code = "NX0208"}}},
     });
     for (const auto& [use, at, code] :
          {std::tuple{"fill(w)", "w", "NX0201"}, std::tuple{"_ = w.len", "w.len", "NX0202"}}) {
@@ -2031,7 +2041,7 @@ TEST(OwnershipLoans, AResultThatNothingNamesIsLentToItsStatement) {
         {.text = "fn f(edit p: Vec<u8>) {\n    fill_n(whole_mut(p)[1..], empty_out(p))\n}\n",
          .found = {{.line = 2, .at = "empty_out(p)", .code = "NX0204"}}},
         {.text = "fn f(take p: Vec<u8>) {\n    view_n(head(p), consume_len(take p))\n}\n",
-         .found = {{.line = 2, .at = "consume_len(p)", .code = "NX0203"}}},
+         .found = {{.line = 2, .at = "consume_len(take p)", .code = "NX0203"}}},
         // A named view supplies it.
         {.text = "fn f(edit p: Vec<u8>) {\n    let v: View<u8> = p\n"
                  "    view_n(head(v), empty_out(p))\n}\n",
@@ -2461,8 +2471,9 @@ TEST(OwnershipLoans, AMethodBorrowsFromItsReceiverOrAParameter) {
              Use{.text = "append_view(x.b, x.all())",
                  .found = {{.line = 9, .at = "x.all()", .code = "NX0204"}}},
              Use{.text = "let v = Frame { b: pass(take q) }.all()",
-                 .found =
-                     {{.line = 9, .at = "let v = Frame { b: pass(take q) }.all()", .code = "NX0202"}}},
+                 .found = {{.line = 9,
+                            .at = "let v = Frame { b: pass(take q) }.all()",
+                            .code = "NX0202"}}},
          }) {
         EXPECT_EQ(found_in(std::format("{}fn f(edit x: Frame, edit p: Vec<u8>,"
                                        " take q: Vec<u8>) {{\n    {}\n}}\n",
@@ -2791,7 +2802,7 @@ TEST(OwnershipLoans, ACallThatMayStoreAViewOfWhatEndsHasOneReport) {
              "stored(w, local)",
          }) {
         for (const std::string_view after : {"", "    taken.clear()\n    _ = w[0].len\n"}) {
-            const bool moved = call.contains("pass(taken)");
+            const bool moved = call.contains("pass(take taken)");
             const std::string text =
                 std::format("fn f(edit w: ViewMut<View<u8>>, take taken: Vec<u8>, take pair: Pair,"
                             " take held: Held, n: u8) {{\n    let local: [u8; 1] = [1]\n"
@@ -3092,7 +3103,7 @@ TEST(OwnershipLoans, TheLimitCountsWhatIsLeftUnderLiveViews) {
         std::format_to(std::back_inserter(text), ", take b{}: Vec<u8>", at);
         std::format_to(std::back_inserter(views), "    let v{0}: View<u8> = b{0}\n", at);
         std::format_to(std::back_inserter(moves),
-                       "        _ = consume_len(b{0})\n        _ = v{0}.len\n", at);
+                       "        _ = consume_len(take b{0})\n        _ = v{0}.len\n", at);
     }
     std::format_to(std::back_inserter(text), ") {{\n{}    for _ in 0..n {{\n{}    }}\n}}\n", views,
                    moves);
@@ -3119,9 +3130,9 @@ TEST(OwnershipLoans, TheNoteCountsAMovePast256ConflictsBesideItsReport) {
         std::format_to(std::back_inserter(parameters), ", take b{}: Vec<u8>", at);
         std::format_to(std::back_inserter(views), "    let v{0}: View<u8> = b{0}\n", at);
         std::format_to(std::back_inserter(moves),
-                       "        _ = consume_len(b{0})\n        _ = v{0}.len\n", at);
+                       "        _ = consume_len(take b{0})\n        _ = v{0}.len\n", at);
         std::format_to(std::back_inserter(used),
-                       "    _ = consume_len(b{0})\n    _ = consume_len(b{0})\n", at);
+                       "    _ = consume_len(take b{0})\n    _ = consume_len(take b{0})\n", at);
         conflicts += "    exchange(q, q)\n";
     }
     const std::string apart = std::format("fn f({}) {{\n{}{}}}\n", parameters, used, conflicts);
@@ -3304,7 +3315,7 @@ TEST(OwnershipLoans, OneMoveUnderALoanInALoopHasOneReport) {
                                         "    for _ in 0..n {\n        exchange(q, q)\n"
                                         "        resize(p, consume_len(take p))\n    }\n}\n"};
     const Founds all{{.line = 3, .at = "q", .code = "NX0204"},
-                     {.line = 4, .at = "consume_len(p)", .code = "NX0203"}};
+                     {.line = 4, .at = "consume_len(take p)", .code = "NX0203"}};
     EXPECT_EQ(found_in(kProgram), all);
     // The one that is dropped is not counted past the limit.
     const Checked limited = check(kProgram, 1);
@@ -3363,12 +3374,13 @@ TEST(OwnershipLoans, ALiveViewIsNamedWithItsStartAndItsLastUse) {
                {.at = "p", .message = "the view starts here"},
                {.at = "v.len", .message = "`v` is last used here, on a later pass of the loop"}}));
     // The last use on the way from the move, and not one that a new view has.
-    EXPECT_EQ(said_of("fn f(take p: Vec<u8>, q: Vec<u8>) -> usize {\n"
-                      "    var v = p[..2]\n    _ = consume_len(take p)\n    _ = v[1]\n    v = q[..]\n"
-                      "    return v.len\n}\n"),
-              (Saids{{.at = "p", .message = "`p` is moved while `v` holds a view of it"},
-                     {.at = "p[..2]", .message = "the view starts here"},
-                     {.at = "v", .message = "`v` is last used here"}}));
+    EXPECT_EQ(
+        said_of("fn f(take p: Vec<u8>, q: Vec<u8>) -> usize {\n"
+                "    var v = p[..2]\n    _ = consume_len(take p)\n    _ = v[1]\n    v = q[..]\n"
+                "    return v.len\n}\n"),
+        (Saids{{.at = "p", .message = "`p` is moved while `v` holds a view of it"},
+               {.at = "p[..2]", .message = "the view starts here"},
+               {.at = "v", .message = "`v` is last used here"}}));
     // The view that waits for the edit is used by what it waits for.
     EXPECT_EQ(said_of("fn f(edit p: Vec<u8>) -> u8 {\n    let v: View<u8> = p\n"
                       "    return v[empty_out(p)]\n}\n"),
@@ -3421,8 +3433,8 @@ TEST(OwnershipLoans, AViewThatOutlivesItsOwnerIsShownWithTheOwnerAndItsStart) {
         said_of("fn f(take b: Vec<u8>) {\n    let v = pass(take b)[..1]\n}\n"),
         (Saids{{.at = "let v = pass(take b)[..1]",
                 .message = "`v` is given a view of a temporary, which ends with its statement"},
-               {.at = "pass(b)", .message = "the temporary is made here"},
-               {.at = "pass(b)[..1]", .message = "the view starts here"}}));
+               {.at = "pass(take b)", .message = "the temporary is made here"},
+               {.at = "pass(take b)[..1]", .message = "the view starts here"}}));
     EXPECT_EQ(said_of("fn f(n: u8) -> View<u8> {\n    return [n]\n}\n"),
               (Saids{{.at = "return [n]", .message = "a view of a temporary outlives the function"},
                      {.at = "[n]", .message = "the temporary is made here"},
@@ -3498,8 +3510,8 @@ TEST(OwnershipLoans, AViewThatACallMayStoreIsShownWithItsTargetAndItsStart) {
                       "    store_all(w, pass(take b))\n}\n"),
               (Saids{{.at = "store_all(w, pass(take b))",
                       .message = "a view of a temporary outlives the function"},
-                     {.at = "pass(b)", .message = "the temporary is made here"},
-                     {.at = "pass(b)", .message = "the view starts here"}}));
+                     {.at = "pass(take b)", .message = "the temporary is made here"},
+                     {.at = "pass(take b)", .message = "the view starts here"}}));
 }
 
 TEST(OwnershipLoans, AViewThatACallGivesStartsAtTheCall) {
@@ -3517,8 +3529,8 @@ TEST(OwnershipLoans, AViewThatACallGivesStartsAtTheCall) {
         said_of("fn f(take b: Vec<u8>) {\n    let v = whole(pass(take b))\n}\n"),
         (Saids{{.at = "let v = whole(pass(take b))",
                 .message = "`v` is given a view of a temporary, which ends with its statement"},
-               {.at = "pass(b)", .message = "the temporary is made here"},
-               {.at = "whole(pass(b))", .message = "the view starts here"}}));
+               {.at = "pass(take b)", .message = "the temporary is made here"},
+               {.at = "whole(pass(take b))", .message = "the view starts here"}}));
 }
 
 // ----- Field moves (ADR 0055, row 17) -----
@@ -3561,27 +3573,27 @@ TEST(OwnershipLoans, AFieldMoveMovesTheWholeOwnerUnderALiveView) {
 }
 
 TEST(OwnershipLoans, AFieldMoveWhileTheOwnerIsLentToAnArgument) {
-    EXPECT_EQ(
-        conflicts_with_fields("fn f(take pair: Pair) { give(edit pair.second, take pair.first) }\n"),
-        Conflicts{"NX0204 pair.first"});
+    EXPECT_EQ(conflicts_with_fields(
+                  "fn f(take pair: Pair) { give(edit pair.second, take pair.first) }\n"),
+              Conflicts{"NX0204 pair.first"});
     EXPECT_EQ(conflicts_with_fields("fn f(take pair: Pair) {\n"
                                     "    resize(edit pair.second, consume_len(take pair.first))\n"
                                     "}\n"),
-              Conflicts{"NX0203 consume_len(pair.first)"});
+              Conflicts{"NX0203 consume_len(take pair.first)"});
 }
 
 // The move carries the path of its field, which only tells the conservative refusals apart.
 TEST(OwnershipLoans, AFieldMoveBesideAViewOfAnotherFieldIsConservative) {
     for (const auto& [viewed, conservative] :
          {std::pair{"second", true}, std::pair{"first", false}}) {
-        const flow_fixture::Lowered made =
-            flow_fixture::lowered({{.path = "main",
-                                    .text = std::format("{}fn f(take pair: Pair) {{\n"
-                                                        "    let v: View<u8> = pair.{}\n"
-                                                        "    let out = consume_len(take pair.first)\n"
-                                                        "    view_n(v, 1)\n"
-                                                        "}}\n",
-                                                        kHelpers, viewed)}});
+        const flow_fixture::Lowered made = flow_fixture::lowered(
+            {{.path = "main",
+              .text = std::format("{}fn f(take pair: Pair) {{\n"
+                                  "    let v: View<u8> = pair.{}\n"
+                                  "    let out = consume_len(take pair.first)\n"
+                                  "    view_n(v, 1)\n"
+                                  "}}\n",
+                                  kHelpers, viewed)}});
         const nex::analysis::flow::Graph* graph = flow_fixture::graph_of(made, "f");
         ASSERT_NE(graph, nullptr);
         const ownership::detail::GraphFacts facts = ownership::detail::facts_of(*graph);
@@ -4532,9 +4544,10 @@ TEST(OwnershipLoans, ALentPayloadBesideAnEditOfItsScrutineeIsRejected) {
 }
 
 TEST(OwnershipLoans, TwoFieldMovesDoNotConflict) {
-    EXPECT_EQ(conflicts_with_fields("fn f(take pair: Pair) { both(take pair.first, take pair.second) }\n"
-                                    "fn both(take a: Vec<u8>, take b: Vec<u8>) {}\n"),
-              Conflicts{});
+    EXPECT_EQ(
+        conflicts_with_fields("fn f(take pair: Pair) { both(take pair.first, take pair.second) }\n"
+                              "fn both(take a: Vec<u8>, take b: Vec<u8>) {}\n"),
+        Conflicts{});
 }
 
 // `match take` moves its scrutinee in every arm and after the match (ADR 0056, row 10), and takes
