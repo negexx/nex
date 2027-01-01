@@ -733,11 +733,12 @@
         "tests/conformance/coverage.txt"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "low"
+      "failureCost": "low",
+      "startedAt": "2027-01-01T19:16:28.353Z"
     },
     {
       "id": "t8",
@@ -1347,6 +1348,11 @@
       "action": "done",
       "key": "t6-7",
       "note": "check passed; release 3732/3732, native 332/332, format-check pass; adversarial review found no skipped or doubled block, its constant-check findings (M1, M2, L1, L3) fixed with tests"
+    },
+    {
+      "at": "2027-01-01T19:16:28.354Z",
+      "action": "start",
+      "key": "t7"
     }
   ],
   "challengeRequired": true,
