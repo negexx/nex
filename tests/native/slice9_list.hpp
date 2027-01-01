@@ -2082,7 +2082,8 @@ inline constexpr std::string_view kByHand{
                                "AnErrorThatIsNotBuiltYet",
                                "AViewNeedsThrows",
                                "AnExportBesideMain",
-                               "AnExportThrowsNoEnumWithAFromCase"}));
+                               "AnExportThrowsNoEnumWithAFromCase",
+                               "CheckReportsTheRulesThatTheBuildReports"}));
     all.append_range(
         left_out("LowerEntry", kNoRun,
                  {"ExportsAreReportedBeforeMain", "TheThreeSignatures", "AnAliasOfI32IsAStatus",

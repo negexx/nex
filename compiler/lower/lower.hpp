@@ -1,5 +1,5 @@
-// Lowers the bodies of a package to the typed Nex IR (slice 9). nex check does it for --emit=ir
-// only.
+// Lowers the bodies of a package to the typed Nex IR (slice 9), which nex check does for --emit=ir
+// only. Also gives the rules of @export, which every check asks for (check_exports).
 #pragma once
 
 #include "analysis/analysis.hpp"
@@ -44,4 +44,11 @@ struct Lowered {
 lower(const SourceMap& map, const names::Package& package, const names::Resolution& resolution,
       const analysis::Analysis& analysis, const Options& options = {});
 
+// The reports of each @export that breaks a rule (ADR 0035), those that a build gives, for
+// nex check. One that is only not built yet is none of them. The package must have passed the
+// ownership check. The error is a fault of the compiler.
+[[nodiscard]] std::expected<std::vector<Diagnostic>, std::string>
+check_exports(const SourceMap& map, const names::Package& package,
+              const names::Resolution& resolution, const analysis::Analysis& analysis,
+              std::size_t max_diagnostics = kDefaultMaxDiagnostics);
 }  // namespace nex::lower

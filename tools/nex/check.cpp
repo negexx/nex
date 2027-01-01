@@ -13,14 +13,17 @@
 #include "names/resolution.hpp"
 #include "nex/package_load.hpp"
 #include "nex/pipeline.hpp"
+#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
 #include <format>
 #include <iosfwd>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <span>
@@ -29,6 +32,7 @@
 #include <system_error>
 #include <utility>
 #include <variant>
+#include <vector>
 
 namespace nex {
 
@@ -282,11 +286,20 @@ parse_request(std::span<const std::string_view> args) {
         return std::move(result.error());
     }
     const Checked& checked = **result;
-    if (request.emit) {
+    // The rules of @export are those of the language, though the lowering holds them.
+    std::expected<std::vector<Diagnostic>, std::string> exports =
+        lower::check_exports(checked.loaded.map, checked.package, checked.resolution,
+                             checked.analysis, max_errors_of(request));
+    if (!exports) {
+        return internal_error(exports.error());
+    }
+    if (request.emit && exports->empty()) {
         return emit_form(*request.emit, checked.loaded.map, checked.package, checked.resolution,
                          checked.analysis, max_errors_of(request));
     }
-    return finish(checked.loaded.map, checked.analysis.diagnostics, request.json);
+    std::vector<Diagnostic> found = checked.analysis.diagnostics;
+    std::ranges::move(*exports, std::back_inserter(found));
+    return finish(checked.loaded.map, found, request.json);
 }
 
 }  // namespace

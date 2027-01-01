@@ -621,4 +621,15 @@ std::expected<Lowered, std::string> lower(const SourceMap& map, const names::Pac
     return std::move(lowerer).finish(options.max_diagnostics);
 }
 
+std::expected<std::vector<Diagnostic>, std::string>
+check_exports(const SourceMap& map, const names::Package& package,
+              const names::Resolution& resolution, const analysis::Analysis& analysis,
+              std::size_t max_diagnostics) {
+    // Not for a build, so the exports give their rules alone and are not recorded.
+    detail::Lowerer lowerer{map, package, resolution, analysis, Options{}};
+    lowerer.find_exports();
+    return std::move(lowerer).finish(max_diagnostics).transform([](Lowered&& lowered) {
+        return std::move(lowered).diagnostics;
+    });
+}
 }  // namespace nex::lower

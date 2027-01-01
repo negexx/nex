@@ -1087,3 +1087,20 @@ TEST(PackageCommand, ManifestThatIsNotAFileIsNx0003AtItsPath) {
     expect_found(check(package),
                  {{.code = "NX0003", .path = package.at("nex.toml"), .line = std::nullopt}});
 }
+
+// nex check reports an @export that breaks a rule (ADR 0035), and not one that is only not built
+// yet. No form is printed for a package with such a report.
+TEST(PackageCommand, AnExportThatBreaksARuleIsReported) {
+    const Package package;
+    package.put("src/lib.nex", "@export(C)\npub fn later(x: bool) {}\n");
+    expect_clean(check(package));
+
+    package.put("src/lib.nex", "@export(C)\nfn hidden() {}\n");
+    expect_found(check(package),
+                 {{.code = "NX1004", .path = package.at("src/lib.nex"), .line = 2U}});
+
+    for (const std::string_view form : {"--emit=interface", "--emit=ir"}) {
+        SCOPED_TRACE(form);
+        expect_only_the_error(check_with({form}, package.root()), "NX1004");
+    }
+}

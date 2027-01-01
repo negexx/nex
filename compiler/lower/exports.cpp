@@ -1,5 +1,5 @@
-// The @export(C) functions of a package that is built (ADR 0035): what breaks a rule of the
-// attribute, what is legal and has no C form yet, and the record of the others.
+// The @export(C) functions of a package (ADR 0035): what breaks a rule of the
+// attribute, which every check reports, and for a build what has no C form yet and the record.
 #include "analysis/analysis.hpp"
 #include "frontend/syntax.hpp"
 #include "ir/c_signature.hpp"
@@ -141,7 +141,7 @@ void Lowerer::export_function(names::ModuleId module, FnId fn, const std::vector
     if (program && build_reports_.size() == earlier) {
         limit_export(marks.front().span, "an export in a package with `main`");
     }
-    if (build_reports_.size() != earlier) {
+    if (!for_build_ || build_reports_.size() != earlier) {
         return;
     }
     const auto found = declared_.find({module, fn});
@@ -271,7 +271,9 @@ void Lowerer::unfit_export(Span at, std::string_view role, TypeRef type, bool la
 }
 
 void Lowerer::limit_export(Span at, std::string what) {
-    build_reports_.push_back(not_lowered({.at = at, .what = std::move(what)}));
+    if (for_build_) {
+        build_reports_.push_back(not_lowered({.at = at, .what = std::move(what)}));
+    }
 }
 
 void Lowerer::invalid_export(Span at, std::string message, std::vector<RelatedLocation> related) {

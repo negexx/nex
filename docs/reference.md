@@ -3241,7 +3241,7 @@ fn main() {
 - The status is 0 on success, the error case's index plus 1, or the number of cases plus 1 for a detectably invalid argument (null `out`, null view with a length, length above `PTRDIFF_MAX`). `out` is written only on success. The order and number of the cases are part of the C contract.
 - The caller gives each view as a readable range that no thread changes during the call, and `out` as an aligned, writable object that is not shared and is apart from the views. Breaking this is undefined behaviour. No pointer is kept after the call.
 
-An export that breaks a rule of the attribute is NX1004, and one that is legal and not built yet is NX1001 ([diagnostic codes](contracts.md#diagnostic-codes)). `nex check` reports neither.
+An export that breaks a rule of the attribute is NX1004, and one that is legal and not built yet is NX1001 ([diagnostic codes](contracts.md#diagnostic-codes)). `nex check` reports NX1004, and not NX1001.
 
 ```nex
 pub enum CountError { empty }
@@ -4047,7 +4047,7 @@ attribute = "@" IDENT [ "(" [ attr_arg { "," attr_arg } [ "," ] ] ")" ]     (* P
 attr_arg  = path | INT_LIT | STRING_LIT                       (* Prototype *)
 ```
 
-An attribute precedes an item or a struct member. Any attribute name parses. Name resolution decides whether the name exists. The first version knows two attributes: `@repr(C)` on a struct or an enum, and `@export(C)` on a function. An attribute with any other name is rejected (NX0301), reported at the attribute. The catalogue also lists `@align`, `@must_use`, `@derive`, `@deprecated` and `@experimental` as prototypes, and `@requires` and `@ensures` as later. The first version does not know them either, so each is NX0301 there, and the `@derive(Copy)` row of [copy types](#copy-types) describes a planned spelling. **Prototype.** Checking where a known attribute may appear, and what its argument may be, is not specified here, except that `nex build` checks `@export` (NX1004, [C boundary](#unsafe-code-and-the-c-boundary)) and `nex check` does not. The corpus has two attribute programs: an unknown attribute name (NX0301) and an exported decoder that is accepted. It has none for where a known attribute may appear.
+An attribute precedes an item or a struct member. Any attribute name parses. Name resolution decides whether the name exists. The first version knows two attributes: `@repr(C)` on a struct or an enum, and `@export(C)` on a function. An attribute with any other name is rejected (NX0301), reported at the attribute. The catalogue also lists `@align`, `@must_use`, `@derive`, `@deprecated` and `@experimental` as prototypes, and `@requires` and `@ensures` as later. The first version does not know them either, so each is NX0301 there, and the `@derive(Copy)` row of [copy types](#copy-types) describes a planned spelling. **Prototype.** Checking where a known attribute may appear, and what its argument may be, is not specified here, except that `nex check` and `nex build` check `@export` (NX1004, [C boundary](#unsafe-code-and-the-c-boundary)). The corpus has two attribute programs: an unknown attribute name (NX0301) and an exported decoder that is accepted. It has none for where a known attribute may appear.
 
 ```nex
 @repr(C)
@@ -4067,7 +4067,7 @@ repr(C)                          // error: missing @
 struct Header { length: u8 }
 ```
 
-**Decided, not implemented (ADR 0021).** `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat. Of these rules only those of `@export(C)` are checked, by `nex build`.
+**Decided, not implemented (ADR 0021).** `@derive(Copy)`, `@derive(Ordered)`, `@derive(Key)` and `@extern(C)` are added. Each attribute has a fixed place and argument. Anything else is an error, as is a repeat. Of these rules only those of `@export(C)` are checked, by `nex check` and `nex build`.
 
 | Attribute | Goes on |
 |---|---|

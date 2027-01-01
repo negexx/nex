@@ -436,4 +436,32 @@ TEST(LowerExports, AnExportBesideMain) {
     EXPECT_TRUE(made.lowered.module.entry.has_value());
 }
 
+// nex check reports the rules of the attribute as the build does, and nothing of what is only not
+// built yet.
+TEST(LowerExports, CheckReportsTheRulesThatTheBuildReports) {
+    const Made made = built("pub struct S {\n    @export(C)\n    pub fn m() {}\n}\n"
+                            "@export(D)\n@export(C)\nfn hidden(x: str) {}\n"
+                            "@export(C)\npub fn later(x: bool) {}\n"
+                            "@export(C)\npub fn fine() {}\n"
+                            "fn main() {}\n");
+    const auto& [checked, analysis] = made.typed;
+    const auto found =
+        nex::lower::check_exports(checked.map, checked.package, checked.resolution, analysis);
+    ASSERT_TRUE(found.has_value()) << found.error();
+
+    Strings of_check;
+    for (const nex::Diagnostic& one : *found) {
+        of_check.push_back(std::format("{} '{}': {}", one.code.text(),
+                                       source_of(made, std::get<nex::Span>(one.primary)),
+                                       one.message));
+    }
+    Strings of_build = reports(made);
+    std::erase_if(of_build,
+                  [](const std::string& report) { return !report.starts_with("NX1004"); });
+
+    EXPECT_EQ(of_check.size(), 5U);
+    EXPECT_EQ(of_check, of_build);
+    EXPECT_GT(reports(made).size(), of_build.size());
+}
+
 }  // namespace

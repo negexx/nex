@@ -182,7 +182,7 @@ endif()
 # at the path of that file in that run. named_run stays empty for every other case.
 set(named_run "")
 set(named_path "")
-if(expect_code MATCHES "^NX(010[1-3]|020[1-9]|021[012]|030[1-7]|0[4-7][0-9][0-9])$")
+if(expect_code MATCHES "^NX(010[1-3]|020[1-9]|021[012]|030[1-7]|0[4-7][0-9][0-9]|1004)$")
     if(NOT named_file IN_LIST case_files)
         message(FATAL_ERROR "${CASE}: the file '${expect_path}' that its header names is not "
             "one of its files")
