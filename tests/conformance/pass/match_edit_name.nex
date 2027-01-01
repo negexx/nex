@@ -1,0 +1,23 @@
+//! expect: ok
+//! covers: rule.match-edit
+// ADR 0056, Syntax: `edit` is a mode only where a name or `self` follows it. A value may have that
+// name, and a `Copy` value may be matched to be edited too.
+
+struct Cell {
+    slot: Option<u8>
+}
+
+fn named(edit: Option<u8>) -> u8 => match edit {
+    .some(n) => n
+    .none => 0
+}
+
+fn member(edit: Cell) -> u8 => match edit.slot {
+    .some(n) => n
+    .none => 1
+}
+
+fn both(edit edit: Option<u8>) -> u8 => match edit edit {
+    .some(n) => n
+    .none => 2
+}

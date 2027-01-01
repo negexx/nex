@@ -93,10 +93,6 @@ struct ConstDecl {
     ExprId init;
 };
 
-// The access mode of a parameter. A parameter that writes none is read, and the tree keeps that
-// apart from a written read.
-enum class AccessMode : std::uint8_t { implicit_read, read, edit, take };
-
 // A parameter: [ access_mode ] IDENT ":" type.
 struct Param {
     AccessMode mode{AccessMode::implicit_read};

@@ -496,11 +496,12 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "active",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "startedAt": "2027-01-01T03:29:13.367Z"
     },
     {
       "id": "t6-1",
@@ -1179,6 +1180,11 @@
       "action": "done",
       "key": "t5-6",
       "note": "check 611/611; full release 3612/3613 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 89/89; format-check pass; adversarial review found one storing-call hole, fixed with tests; two earlier holes fixed"
+    },
+    {
+      "at": "2027-01-01T03:29:13.369Z",
+      "action": "start",
+      "key": "t5-7"
     }
   ],
   "challengeRequired": true,

@@ -447,4 +447,112 @@ TEST(OwnershipMutability, AViewMutInALentBindingIsWrittenThroughAndNotReplaced) 
         Refused{"NX0207 `a` is lent by its pattern and holds a view, so it cannot be assigned"});
 }
 
+// ----- match edit (ADR 0056, rows 2 and 5), from source -----
+
+constexpr std::string_view kSlots{"enum Job { both(Vec<u8>, u8), idle }\n"
+                                  "struct Cell { job: Job }\n"
+                                  "struct Holder {\n    job: Job\n"
+                                  "    edit fn reset() { match edit self.job { .both(a, _) => "
+                                  "a.clear(), .idle => {} } }\n}\n"
+                                  "fn job() -> Job => job()\n"
+                                  "fn tried() -> Job throws(Bad) { throw .one }\n"
+                                  "enum Bad { one }\n"
+                                  "const fixed: Option<u8> = .some(1)\n"};
+
+[[nodiscard]] Founds found_in_match(std::string_view parameters, std::string_view before,
+                                    std::string_view match) {
+    Founds founds =
+        found_in(std::format("{}fn f({}) {{\n{}\n{}\n}}\n", kSlots, parameters, before, match));
+    for (Found& found : founds) {
+        found.line -= std::ranges::count(kSlots, '\n') + 1;
+    }
+    return founds;
+}
+
+// Whatever its arms bind, and if they bind nothing.
+TEST(OwnershipMutability, AMatchEditTakesOnlyAMutablePlace) {
+    struct Row {
+        std::string_view parameters;
+        std::string_view before;
+        std::string_view scrutinee;
+        std::string why;
+        std::string_view at{};
+    };
+
+    const std::string of_a = "`a` is lent by its pattern to be read, so it cannot be changed";
+    const std::array rows{
+        Row{"x: Job", "", "x", read_only("x")},
+        Row{"", "let x = job()", "x", fixed("x")},
+        Row{"c: Cell", "", "c.job", read_only("c")},
+        Row{"v: Vec<Job>", "", "v[0]", read_only("v")},
+        Row{"v: View<Job>", "", "v[0]", std::string{kShared}},
+        Row{"edit p: Vec<Job>", "let v: View<Job> = p", "v[0]", std::string{kShared}},
+        Row{"edit p: Vec<Job>", "var v: View<Job> = p", "v[0]", std::string{kShared}},
+        Row{"", "", "job()", std::string{kTemporary}},
+        Row{"", "", "tried() catch { return }", std::string{kTemporary}},
+    };
+    for (const Row& row : rows) {
+        for (const std::string_view arms : {".both(a, n) => {}, .idle => {}", "_ => {}",
+                                            ".both(_, n) => {}, _ => {}", ".idle => {}, _ => {}"}) {
+            SCOPED_TRACE(std::format("match edit {} {{ {} }}", row.scrutinee, arms));
+            EXPECT_EQ(found_in_match(row.parameters, row.before,
+                                     std::format("match edit {} {{ {} }}", row.scrutinee, arms)),
+                      Founds{immutable(2, row.scrutinee, row.why)});
+        }
+    }
+    // A Copy value too, and a named constant.
+    for (const std::string_view arms : {".some(n) => {}, .none => {}", "_ => {}"}) {
+        EXPECT_EQ(found_in_match("x: Option<u8>", "", std::format("match edit x {{ {} }}", arms)),
+                  Founds{immutable(2, "x", read_only("x"))});
+        EXPECT_EQ(found_in_match("", "", std::format("match edit fixed {{ {} }}", arms)),
+                  Founds{immutable(2, "fixed", kTemporary)});
+    }
+    // What another pattern lends to be read.
+    EXPECT_EQ(found_in_match("edit o: Option<Job>", "",
+                             "match o { .some(a) => match edit a { _ => {} }, .none => {} }"),
+              Founds{immutable(2, "a", of_a)});
+}
+
+TEST(OwnershipMutability, AMatchEditTakesEveryMutablePlace) {
+    struct Row {
+        std::string_view parameters;
+        std::string_view before;
+        std::string_view scrutinee;
+    };
+
+    for (const auto& [parameters, before, scrutinee] : {
+             Row{"edit x: Job", "", "x"},
+             Row{"take x: Job", "", "x"},
+             Row{"", "var x = job()", "x"},
+             Row{"edit c: Cell", "", "c.job"},
+             Row{"edit v: Vec<Job>", "", "v[0]"},
+             Row{"edit v: ViewMut<Job>", "", "v[0]"},
+             Row{"edit v: ViewMut<Cell>", "", "v[1..][0].job"},
+             Row{"edit p: Vec<Job>", "let w: ViewMut<Job> = p", "w[0]"},
+         }) {
+        for (const std::string_view use :
+             {"reset(edit a)", "a[0] = 1", "a = fresh()", "fill(a[1..])", "a.clear()",
+              "_ = replace(edit a, fresh())", "let w: ViewMut<u8> = a\nw[0] = 1"}) {
+            SCOPED_TRACE(std::format("{}: {}", scrutinee, use));
+            EXPECT_EQ(found_in_match(parameters, before,
+                                     std::format("match edit {} {{\n.both(a, _) => {{ {} }}\n"
+                                                 ".idle => {{}}\n}}",
+                                                 scrutinee, use)),
+                      Founds{});
+        }
+    }
+    // Of what a pattern lends to edit, in turn.
+    EXPECT_EQ(found_in_match("edit o: Option<Job>", "",
+                             "match edit o { .some(a) => match edit a { .both(b, _) => b.clear(), "
+                             "_ => {} }, .none => {} }"),
+              Founds{});
+}
+
+// Row 2: a Copy payload is copied, and its binding is no `var`.
+TEST(OwnershipMutability, ACopyPayloadOfAMatchEditIsNotAssigned) {
+    EXPECT_EQ(
+        found_in_match("edit x: Job", "", "match edit x {\n.both(_, n) => { n = 2 }\n_ => {}\n}"),
+        Founds{immutable(3, "n = 2", fixed("n"))});
+}
+
 }  // namespace

@@ -235,12 +235,16 @@ using ArmCodec = IdCodec<Arm>;
 using ArmKind = ListKind<ArmTag, ArmCodec>;
 using ArmListId = ListId<ArmKind>;
 
-// "match" [ "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}". No arms is an empty list.
-// take says that the contextual word was written (ADR 0056).
+// The access mode of a parameter, and of a match that writes one. A parameter that writes none is
+// read, and the tree keeps that apart from a written read.
+enum class AccessMode : std::uint8_t { implicit_read, read, edit, take };
+
+// "match" [ "edit" | "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}". No arms is an
+// empty list. mode is edit or take where the contextual word was written (ADR 0056).
 struct Match {
     ExprId scrutinee;
     ArmListId arms;
-    bool take{};
+    std::optional<AccessMode> mode = std::nullopt;
 };
 
 // The error alternative keeps its place, and the alternatives that came after the first ones are

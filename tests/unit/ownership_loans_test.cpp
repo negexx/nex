@@ -3691,8 +3691,8 @@ TEST(OwnershipLoans, AnUnpackTakesItsSource) {
 
 // ----- Lent bindings (ADR 0056) -----
 
-// Those that are lent to read are as a plain `match` lowers them. No source text lends one to edit
-// yet, so that is written into the graph.
+// As a plain `match` and a `match edit` lower them. The graph tests write them by hand, and
+// AMatchEditLowersToBindingsThatAreLentToEdit holds the two equal.
 
 constexpr std::string_view kLent{"fn made() -> Vec<u8> => made()\n"
                                  "fn size(o: Option<Vec<u8>>) -> usize => 0\n"
@@ -4591,6 +4591,185 @@ TEST(OwnershipLoans, AMatchThatOwnsItsPayloadsKeepsWhatTheyViewLent) {
                  "            w = t\n        }\n        .none => {}\n    }\n    _ = w.len\n}\n",
          .found = {{.line = 10, .at = "w.len", .code = "NX0202"}}},
     });
+}
+
+// ----- match edit (ADR 0056), from source -----
+
+// What the tests above write into a graph is what a `match edit` lowers to, but for the names of
+// its places in the source.
+TEST(OwnershipLoans, AMatchEditLowersToBindingsThatAreLentToEdit) {
+    struct Row {
+        std::string_view head;
+        std::string_view match;
+        std::vector<std::string_view> bindings;
+    };
+
+    const std::array rows{
+        Row{"edit x: Option<Vec<u8>>", "x { .some(a) => a.clear(), .none => {} }", {"a"}},
+        Row{"edit x: Job", "x { .both(a, b) => a.clear(), _ => {} }", {"a", "b"}},
+        Row{"edit x: Job", "x { .mixed(a, n, b) => resize(edit a, n), _ => {} }", {"a", "b"}},
+        Row{"edit x: Slot", "x.held { .some(a) => a.clear(), .none => {} }", {"a"}},
+        Row{"edit w: ViewMut<Option<Vec<u8>>>",
+            "w[0] { .some(a) => a.clear(), .none => {} }",
+            {"a"}},
+    };
+    for (const Row& row : rows) {
+        SCOPED_TRACE(row.match);
+        const auto graph_text = [&row](std::string_view mode, bool edit) {
+            const std::string text = std::format("{}{}fn f({}) {{\n    match {}{}\n}}\n", kHelpers,
+                                                 kLent, row.head, mode, row.match);
+            const flow_fixture::Lowered made =
+                flow_fixture::lowered({{.path = "main", .text = text}});
+            const nex::analysis::flow::Graph* written = flow_fixture::graph_of(made, "f");
+            if (written == nullptr) {
+                return std::string{};
+            }
+            const nex::analysis::flow::Graph graph =
+                edit ? flow_fixture::lent(made, "f", row.bindings, nex::AccessMode::edit)
+                     : *written;
+            return flow_fixture::text_of(made, graph, {.spans = false, .work = false});
+        };
+        const std::string written = graph_text("edit ", false);
+        EXPECT_FALSE(written.empty());
+        EXPECT_EQ(written, graph_text("", true));
+    }
+}
+
+[[nodiscard]] std::vector<std::string> codes_in(std::string_view program) {
+    std::vector<std::string> codes;
+    for (const Found& one : found_in(std::format("{}{}", kLent, program))) {
+        codes.push_back(std::format("{} {}", one.code, one.at));
+    }
+    return codes;
+}
+
+// Rows 12, 13 and 16b, by every rule at once: what is done to the scrutinee, or to what it is
+// reached by, while the binding is used.
+TEST(OwnershipLoans, AMatchEditLendsItsScrutineeToTheLastUseOfABinding) {
+    struct Row {
+        std::string_view parameters;
+        std::string_view before;
+        std::string_view scrutinee;
+        std::string_view access;
+        std::string_view code;
+        std::string_view at;
+    };
+
+    constexpr std::string_view kWindow{"let w: ViewMut<Option<Vec<u8>>> = p"};
+    for (const Row& row : {
+             Row{kEditSlot, "", "x", "x = .none", "NX0201", "x = .none"},
+             Row{kEditSlot, "", "x", "_ = drain(edit x)", "NX0201", "x"},
+             Row{kEditSlot, "", "x", "_ = size(x)", "NX0209", "x"},
+             Row{kEditSlot, "", "x", "match x { _ => {} }", "NX0209", "x"},
+             Row{kEditSlot, "", "x", "match edit x { _ => {} }", "NX0209", "x"},
+             Row{kEditSlot, "", "x", "match edit x { .some(b) => b.clear(), .none => {} }",
+                 "NX0201", "x"},
+             Row{"take x: Option<Vec<u8>>", "", "x", "_ = eat(x)", "NX0201", "x"},
+             Row{"take x: Option<Vec<u8>>", "", "x", "match take x { _ => {} }", "NX0201", "x"},
+             Row{"edit s: Slot", "", "s.held", "s.held = .none", "NX0201", "s.held = .none"},
+             Row{"edit s: Slot", "", "s.held", "_ = size(s.held)", "NX0209", "s.held"},
+             Row{"edit w: ViewMut<Option<Vec<u8>>>", "", "w[0]", "w[0] = .none", "NX0201",
+                 "w[0] = .none"},
+             Row{"edit w: ViewMut<Option<Vec<u8>>>", "", "w[0]", "_ = size(w[0])", "NX0209", "w"},
+             Row{"edit p: Vec<Option<Vec<u8>>>", "", "p[0]", "p.clear()", "NX0201", "p.clear"},
+             Row{"edit p: Vec<Option<Vec<u8>>>", kWindow, "w[0]", "p.clear()", "NX0201", "p.clear"},
+             Row{"edit p: Vec<Option<Vec<u8>>>", kWindow, "w[0]", "_ = p.len", "NX0209", "p.len"},
+         }) {
+        SCOPED_TRACE(std::format("match edit {}: {}", row.scrutinee, row.access));
+        const auto found = [&row](std::string_view arm) {
+            return codes_in(
+                std::format("fn f({}) {{\n{}\nmatch edit {} {{\n.some(a) => {{\n{}\n}}\n"
+                            ".none => {{}}\n}}\n}}\n",
+                            row.parameters, row.before, row.scrutinee, arm));
+        };
+        const Conflicts refused{std::format("{} {}", row.code, row.at)};
+        EXPECT_EQ(found(std::format("{}\na.clear()", row.access)), refused);
+        EXPECT_EQ(found(std::format("{}\na = made()", row.access)), refused);
+        EXPECT_EQ(found(std::format("let v: ViewMut<u8> = a\n{}\nv[0] = 1", row.access)), refused);
+        EXPECT_EQ(found(std::format("a.clear()\na = made()\n{}", row.access)), Conflicts{});
+        EXPECT_EQ(found(std::format("let v: ViewMut<u8> = a\nv[0] = 1\n{}", row.access)),
+                  Conflicts{});
+    }
+}
+
+// A match is a read of what is matched, and where an arm is lent a payload to edit it is an edit.
+// So one that lends nothing may stand beside a View, as a plain match does, and not beside a
+// ViewMut.
+TEST(OwnershipLoans, AMatchEditThatLendsNothingReadsItsScrutinee) {
+    const auto found = [](std::string_view view, std::string_view use, std::string_view match) {
+        return codes_in(
+            std::format("fn cell(edit o: Option<Vec<u8>>) -> ViewMut<u8> from o => cell(edit o)\n"
+                        "fn f(edit x: Option<Vec<u8>>) {{\nlet v = {}\n{}\n{}\n}}\n",
+                        view, match, use));
+    };
+    constexpr std::string_view kNone{"match edit x { .some(_) => {}, .none => {} }"};
+    constexpr std::string_view kSome{"match edit x { .some(a) => a.clear(), .none => {} }"};
+    EXPECT_EQ(found("glance(x)", "_ = v.len", kNone), Conflicts{});
+    EXPECT_EQ(found("glance(x)", "_ = v.len", kSome), Conflicts{"NX0201 x"});
+    for (const std::string_view match : {kNone, std::string_view{"match edit x { _ => {} }"},
+                                         std::string_view{"match x { _ => {} }"}}) {
+        EXPECT_EQ(found("cell(edit x)", "v[0] = 1", match), Conflicts{"NX0209 x"}) << match;
+        EXPECT_EQ(found("cell(edit x)", "", match), Conflicts{}) << match;
+    }
+    EXPECT_EQ(found("cell(edit x)", "v[0] = 1", kSome), Conflicts{"NX0201 x"});
+    const auto behind = [](std::string_view view, std::string_view use, std::string_view match) {
+        return codes_in(std::format("fn part(edit w: ViewMut<Option<u8>>) -> ViewMut<Option<u8>> "
+                                    "from w => part(edit w)\n"
+                                    "fn f(edit p: Vec<Option<u8>>) {{\n"
+                                    "let w: ViewMut<Option<u8>> = p\n{}\n{}\n{}\n}}\n",
+                                    view, match, use));
+    };
+    EXPECT_EQ(behind("", "w[0] = .none", "match edit p[0] { .some(n) => { _ = n }, _ => {} }"),
+              Conflicts{"NX0209 p"});
+    EXPECT_EQ(behind("let z = part(edit w)", "z[0] = .none",
+                     "match edit w[0] { .some(n) => { _ = n }, _ => {} }"),
+              Conflicts{"NX0209 w"});
+    EXPECT_EQ(behind("", "w[0] = .none", "match edit w[0] { .some(n) => { _ = n }, _ => {} }"),
+              Conflicts{});
+}
+
+// Rows 9, 14 and 16a, and a whole value that is moved.
+TEST(OwnershipLoans, WhatAMatchEditLendsIsNotMovedAndItsViewsGoAsFarAsThoseOfTheScrutinee) {
+    const auto in_arm = [](std::string_view arm) {
+        return codes_in(std::format("fn eat_one(take b: Vec<u8>) {{ }}\n"
+                                    "fn f(edit x: Option<Pair>) {{\nmatch edit x {{\n"
+                                    ".some(a) => {{\n{}\n}}\n.none => {{}}\n}}\n}}\n",
+                                    arm));
+    };
+    EXPECT_EQ(in_arm("let b = a"), Conflicts{"NX0211 a"});
+    EXPECT_EQ(in_arm("eat_one(a.first)"), Conflicts{"NX0210 a.first"});
+    EXPECT_EQ(in_arm("let v: View<u8> = a.first\na.first.clear()\n_ = v.len"),
+              Conflicts{"NX0201 a.first.clear"});
+    EXPECT_EQ(in_arm("let v: View<u8> = a.first\na.first = made()\n_ = v.len"),
+              Conflicts{"NX0201 a.first = made()"});
+    EXPECT_EQ(codes_in("fn f(edit x: Job) {\n    match edit x {\n"
+                       "        .both(a, b) => {\n            exchange(edit a, edit b)\n"
+                       "            let v: View<u8> = a\n            b.clear()\n"
+                       "            _ = v.len\n            a = made()\n        }\n"
+                       "        _ => {}\n    }\n    x = .idle\n}\n"),
+              Conflicts{});
+    EXPECT_EQ(codes_in("fn slice_of(edit x: Option<Vec<u8>>) -> ViewMut<u8> from x => "
+                       "slice_of(edit x)\n"
+                       "fn f(edit x: Option<Vec<u8>>) -> ViewMut<u8> from x {\n"
+                       "    match edit x {\n        .some(a) => { return a }\n"
+                       "        .none => { return slice_of(edit x) }\n    }\n}\n"),
+              Conflicts{});
+    EXPECT_EQ(codes_in("fn f(take x: Option<Vec<u8>>, edit o: Vec<u8>) -> ViewMut<u8> from o {\n"
+                       "    match edit x {\n        .some(a) => { return a }\n"
+                       "        .none => { return o }\n    }\n}\n"),
+              Conflicts{"NX0202 return a"});
+    // What an arm gives to the match is lent on.
+    const auto given = [](std::string_view after) {
+        return codes_in(std::format("fn f(edit x: Option<Vec<u8>>, edit o: Vec<u8>) {{\n"
+                                    "    let v: ViewMut<u8> = match edit x {{ .some(a) => a, "
+                                    ".none => o }}\n{}\n}}\n",
+                                    after));
+    };
+    EXPECT_EQ(given("x = .none\nv[0] = 1"), Conflicts{"NX0201 x = .none"});
+    EXPECT_EQ(given("v[0] = 1\nx = .none"), Conflicts{});
+    EXPECT_EQ(codes_in("fn f(take x: Option<Vec<u8>>) {\n    _ = eat(x)\n"
+                       "    match edit x { _ => {} }\n}\n"),
+              Conflicts{"NX0203 x"});
 }
 
 }  // namespace

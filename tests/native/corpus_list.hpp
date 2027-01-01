@@ -626,6 +626,80 @@ using ir::eval::vec;
                    {"match_lends_owner.passed"})};
 }
 
+// ----- match edit (ADR 0056): a store cleans the old payload, and the owner the last -----
+
+[[nodiscard]] inline std::vector<Case> match_edit_payloads() {
+    constexpr std::string_view kLook{"match_edit_payloads.look"};
+    const auto job = [] { return chosen(0, {file(1, "a"), file(2, "b")}); };
+    const auto store = [job](bool early) -> Arguments {
+        return [job, early] { return std::vector{lent(job()), file(3, "c"), boolean(early)}; };
+    };
+    return {
+        run_of("a store", store(false), "nothing",
+               {"match_edit_payloads.store", "cleaned 1 a", kLook}, {"case 0(file 3 c, file 2 b)"}),
+        run_of("a store, left early", store(true), "nothing",
+               {"match_edit_payloads.store", "cleaned 1 a"}, {"case 0(file 3 c, file 2 b)"}),
+        run_of("nothing to store in",
+               [] { return std::vector{lent(chosen(1)), file(3, "c"), boolean(false)}; }, "nothing",
+               {"match_edit_payloads.store", "cleaned 3 c"}, {"case 1"}),
+        run_of("one payload moves to the other",
+               [job] { return std::vector{lent(job()), file(3, "c")}; }, "nothing",
+               {"match_edit_payloads.swap", "match_edit_payloads.exchange", kLook, "cleaned 2 b"},
+               {"case 0(file 3 c, file 1 a)"}),
+        run_of("the whole after a payload", [job] { return std::vector{job(), file(3, "c")}; },
+               "nothing",
+               {"match_edit_payloads.finish", "cleaned 2 b", "cleaned 3 c", "cleaned 1 a"})};
+}
+
+[[nodiscard]] inline std::vector<Case> match_edit_places() {
+    const auto some = [](const std::vector<std::uint64_t>& of) {
+        return chosen(0, {cases::byte_vec(of)});
+    };
+    const auto one = [](const ir::eval::Value& value) -> Arguments {
+        return [value] { return std::vector{lent(value)}; };
+    };
+    return {
+        run_of("cleared", one(some({7, 8})), "nothing", {"match_edit_places.reset"},
+               {"case 0(vec [] capacity 2 provider 0)"}),
+        run_of("nothing to clear", one(chosen(1)), "nothing", {"match_edit_places.reset"},
+               {"case 1"}),
+        run_of("self",
+               [some] { return std::vector{lent(parts({some({7, 8}), number(4)})), number(9)}; },
+               "nothing", {"match_edit_places.Cell.mark"},
+               {"[case 0(vec [9, 8] capacity 2 provider 0), 5]"}),
+        run_of("each element behind a ViewMut",
+               [some] {
+                   return std::vector{
+                       ir::eval::view_of(ir::eval::store(parts({some({7}), chosen(1), some({5})}))),
+                       number(3)};
+               },
+               "nothing", {"match_edit_places.each"},
+               {"[case 0(vec [3] capacity 1 provider 0), case 1, case 0(vec [3] capacity 1 "
+                "provider 0)]"}),
+        run_of("a payload of a payload", one(chosen(0, {some({7, 8})})), "nothing",
+               {"match_edit_places.nested"}, {"case 0(case 0(vec [7, 0] capacity 2 provider 0))"}),
+        run_of("the inner case", one(chosen(0, {chosen(1)})), "nothing",
+               {"match_edit_places.nested"}, {"case 0(case 1)"}),
+        run_of("the whole", one(chosen(1)), "nothing", {"match_edit_places.nested"},
+               {"case 0(case 1)"}),
+        run_of("two beside a Copy one",
+               one(chosen(0, {cases::byte_vec({1, 2}), number(3), cases::byte_vec({4})})), "3",
+               {"match_edit_places.framed"},
+               {"case 0(vec [9, 2] capacity 2 provider 0, 3, vec [] capacity 1 provider 0)"}),
+        run_of("a view that is given back",
+               [some] { return std::vector{lent(some({7, 8})), number(6)}; }, "nothing",
+               {"match_edit_places.filled", "match_edit_places.first"},
+               {"case 0(vec [6, 8] capacity 2 provider 0)"})};
+}
+
+[[nodiscard]] inline std::vector<Case> match_edit_name() {
+    const auto some = chosen(0, {number(5)});
+    return {run_of("a value named edit", given({some}), "5", {"match_edit_name.named"}),
+            run_of("a member of it", given({parts({chosen(1)})}), "1", {"match_edit_name.member"}),
+            run_of("the mode and the name", [some] { return std::vector{lent(some)}; }, "5",
+                   {"match_edit_name.both"}, {"case 0(5)"})};
+}
+
 // ----- match take (ADR 0056): each payload is cleaned once -----
 
 [[nodiscard]] inline std::vector<Case> match_take_payloads() {
@@ -1088,6 +1162,9 @@ inline constexpr std::array kPrograms{
     built("pass/lookup_display_code.nex", lookup_display_code),
     built("pass/match_arm_returns_binding.nex", match_arm_returns_binding),
     built("pass/match_binds_temporary.nex", corpus::match_binds_temporary),
+    built("pass/match_edit_name.nex", corpus::match_edit_name),
+    built("pass/match_edit_payloads.nex", corpus::match_edit_payloads),
+    built("pass/match_edit_places.nex", corpus::match_edit_places),
     built("pass/match_lends_owner.nex", corpus::match_lends_owner),
     built("pass/match_lends_payload.nex", corpus::match_lends_payload),
     built("pass/match_take_copy_and_name.nex", corpus::match_take_copy_and_name),

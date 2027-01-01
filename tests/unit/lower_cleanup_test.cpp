@@ -1703,4 +1703,133 @@ TEST(LowerCleanup, WhatIsMatchedIsCleanedByItsOwnerAlone) {
                                  "touch", "~o", "~s", "touch", "~o", "= case 0"}));
 }
 
+// ----- match edit (ADR 0056, rows 2 and 17; ADR 0055, row 27) -----
+
+// A store to a binding cleans the payload that was there, once the new one is made, and the arm
+// cleans nothing. The owner cleans what is there last, whichever way the arm is left.
+TEST(LowerCleanup, AStoreThroughAMatchEditCleansTheOldPayloadOnce) {
+    const Made made = lowered(std::format("{}fn f(how: u8) throws(Fault) {{\n"
+                                          "    var j = job()?\n"
+                                          "    match edit j {{\n"
+                                          "        .all(a, _, c) => {{\n"
+                                          "            a = file(\"x\")?\n"
+                                          "            if how == 1 {{ return }}\n"
+                                          "            if how == 2 {{ throw .other }}\n"
+                                          "            if how == 3 {{ fail()? }}\n"
+                                          "            assert(how != 4)\n"
+                                          "            c = file(\"y\")?\n"
+                                          "            a = file(\"z\")?\n"
+                                          "        }}\n"
+                                          "        _ => {{}}\n"
+                                          "    }}\n"
+                                          "    seen(j)\n"
+                                          "}}\n"
+                                          "fn seen(j: Job) {{ }}\n",
+                                          kTaken));
+    const auto after = [](Events then) {
+        Events events = job_then({"file", "+x", "~a"});
+        events.append_range(std::move(then));
+        return events;
+    };
+    EXPECT_EQ(run(made, {number(0)}), after({"file", "+y", "~c", "file", "+z", "~x", "seen", "~y",
+                                             "~b", "~z", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}), after({"~c", "~b", "~x", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2)}), after({"~c", "~b", "~x", "= case 1"}));
+    EXPECT_EQ(run(made, {number(3)}), after({"fail", "~c", "~b", "~x", "= case 1"}));
+    const Events trapped = run(made, {number(4)});
+    ASSERT_EQ(trapped.size(), after({}).size() + 1);
+    EXPECT_TRUE(trapped.back().starts_with("trap assertion")) << trapped.back();
+    // A right side that fails leaves the payload as it was.
+    EXPECT_EQ(run(made, {number(0)}, failing_open(3)),
+              job_then({"file", "~c", "~b", "~a", "= case 1"}));
+    EXPECT_EQ(run(made, {number(0)}, failing_open(4)),
+              after({"file", "~c", "~b", "~x", "= case 1"}));
+}
+
+// Payloads of payloads, a match inside an arm, and a payload that is itself an Option, in a loop.
+TEST(LowerCleanup, AMatchEditInALoopKeepsNoStateBetweenPasses) {
+    const Made made =
+        lowered(std::format("{}fn f() throws(Fault) {{\n"
+                            "    var j = nest()?\n"
+                            "    for i in 0..3 {{\n"
+                            "        match edit j {{\n"
+                            "            .nest(.some(s), _) => {{\n"
+                            "                s = file(\"p\")?\n"
+                            "                match edit j {{\n"
+                            "                    .nest(slot, _) => {{ slot = .none }}\n"
+                            "                    _ => {{}}\n"
+                            "                }}\n"
+                            "            }}\n"
+                            "            .nest(slot, n) => {{\n"
+                            "                slot = .some(file(\"r\")?)\n"
+                            "                match edit slot {{\n"
+                            "                    .some(r) => touch(r)\n"
+                            "                    .none => {{}}\n"
+                            "                }}\n"
+                            "                n = file(\"q\")?\n"
+                            "            }}\n"
+                            "            _ => {{}}\n"
+                            "        }}\n"
+                            "    }}\n"
+                            "}}\n",
+                            kTaken));
+    EXPECT_EQ(run(made), job_then({"file", "+p", "~s", "~p", "file", "+r", "touch", "file", "+q",
+                                   "~n", "file", "+p", "~r", "~p", "~q", "= case 0"},
+                                  true));
+}
+
+// `replace` takes a payload out and cleans nothing, here and in a function that is passed the
+// binding. What it gives may go into another binding, whose old value is then cleaned.
+TEST(LowerCleanup, ReplaceOfAPayloadThatIsLentToEdit) {
+    const Made made = lowered(std::format("{}fn swap(edit slot: File, take n: File) -> File {{\n"
+                                          "    return replace(edit slot, n)\n"
+                                          "}}\n"
+                                          "fn f() throws(Fault) {{\n"
+                                          "    var j = job()?\n"
+                                          "    match edit j {{\n"
+                                          "        .all(a, b, _) => {{\n"
+                                          "            let old = replace(edit a, file(\"x\")?)\n"
+                                          "            touch(a)\n"
+                                          "            keep(swap(edit b, file(\"y\")?))\n"
+                                          "            b = old\n"
+                                          "        }}\n"
+                                          "        _ => {{}}\n"
+                                          "    }}\n"
+                                          "}}\n",
+                                          kTaken));
+    EXPECT_EQ(run(made), job_then({"file", "+x", "touch", "file", "+y", "swap", "keep", "~b", "~y",
+                                   "~c", "~a", "~x", "= case 0"}));
+}
+
+// What is matched may be a field, an `edit` parameter, or an element behind a ViewMut, and a store
+// may be to a field of the payload. Each is seen after the match, by the one who owns it.
+TEST(LowerCleanup, AMatchEditReachesAFieldAnElementAndAParameter) {
+    const Made made =
+        lowered(std::format("{}struct Shelf {{ pair: Option<Two>, n: u8 }}\n"
+                            "fn change(edit s: Shelf, edit w: ViewMut<Option<File>>)"
+                            " throws(Fault) {{\n"
+                            "    match edit s.pair {{\n"
+                            "        .some(t) => {{\n"
+                            "            t.x = file(\"x2\")?\n"
+                            "            s.n = 1\n"
+                            "        }}\n"
+                            "        .none => {{}}\n"
+                            "    }}\n"
+                            "    match edit w[1] {{\n"
+                            "        .some(g) => {{ g = file(\"g2\")? }}\n"
+                            "        .none => {{}}\n"
+                            "    }}\n"
+                            "}}\n"
+                            "fn f() throws(Fault) {{\n"
+                            "    var s = Shelf {{ pair: .some(Two {{ x: file(\"x\")?, "
+                            "y: file(\"y\")? }}), n: 0 }}\n"
+                            "    var w: [Option<File>; 2] = [.none, .some(file(\"g\")?)]\n"
+                            "    change(edit s, edit w)?\n"
+                            "    assert(s.n == 1)\n"
+                            "}}\n",
+                            kTaken));
+    EXPECT_EQ(run(made), (Events{"file", "+x", "file", "+y", "file", "+g", "change", "file", "+x2",
+                                 "~x", "file", "+g2", "~g", "~g2", "~y", "~x2", "= case 0"}));
+}
+
 }  // namespace

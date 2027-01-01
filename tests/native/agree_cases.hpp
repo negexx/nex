@@ -2025,6 +2025,144 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                kDone)}}};
 }
 
+// Of LowerCleanup, match edit (ADR 0056): a store through a binding cleans the old payload once,
+// and the owner cleans the last one.
+[[nodiscard]] inline std::vector<FileProgram> match_edit_programs() {
+    constexpr std::string_view kJobs{
+        "enum Job { all(File, File, File), nest(Option<File>, File), tagged(u8, File), done }\n"
+        "fn file(name: str) -> File throws(Fault) {\n"
+        "    return File.open(name) catch |e| { throw .other }\n"
+        "}\n"
+        "fn job() -> Job throws(Fault) {\n"
+        "    return .all(file(\"a\")?, file(\"b\")?, file(\"c\")?)\n"
+        "}\n"
+        "fn nest() -> Job throws(Fault) { return .nest(.some(file(\"s\")?), file(\"n\")?) }\n"
+        "fn fail() throws(Fault) { throw .other }\n"};
+    constexpr std::string_view kOther{"case 1(case 1)"};
+    const auto exit = [](std::string_view name, std::uint64_t value,
+                         const std::vector<std::string_view>& then, std::string_view end) {
+        std::vector<std::string_view> words{"job",        "file", "opened 0 a", "file",
+                                            "opened 1 b", "file", "opened 2 c", "file"};
+        words.append_range(then);
+        return file_run(name, given({number(value)}), words, end);
+    };
+    return {
+        {.program = std::format("{}fn f(how: u8) throws(Fault) {{\n"
+                                "    var j = job()?\n"
+                                "    match edit j {{\n"
+                                "        .all(a, _, c) => {{\n"
+                                "            a = file(\"x\")?\n"
+                                "            if how == 1 {{ return }}\n"
+                                "            if how == 2 {{ throw .other }}\n"
+                                "            if how == 3 {{ fail()? }}\n"
+                                "            assert(how != 4)\n"
+                                "            c = file(\"y\")?\n"
+                                "            a = file(\"z\")?\n"
+                                "        }}\n"
+                                "        _ => {{}}\n"
+                                "    }}\n"
+                                "    seen(j)\n"
+                                "}}\n"
+                                "fn seen(j: Job) {{ }}\n",
+                                kJobs),
+         .runs = {exit("a store through a binding", 0,
+                       {"opened 3 x", "~0 a", "file", "opened 4 y", "~2 c", "file", "opened 5 z",
+                        "~3 x", "seen", "~4 y", "~1 b", "~5 z"},
+                       kDone),
+                  exit("a return after a store", 1, {"opened 3 x", "~0 a", "~2 c", "~1 b", "~3 x"},
+                       kDone),
+                  exit("a throw after a store", 2, {"opened 3 x", "~0 a", "~2 c", "~1 b", "~3 x"},
+                       kOther),
+                  exit("a failing ? after a store", 3,
+                       {"opened 3 x", "~0 a", "fail", "~2 c", "~1 b", "~3 x"}, kOther),
+                  exit("a trap after a store", 4, {"opened 3 x", "~0 a"},
+                       "trap assertion at main.nex:29:13-29:29"),
+                  failing_opens(
+                      {3}, exit("a right side that fails", 0, {"~2 c", "~1 b", "~0 a"}, kOther)),
+                  failing_opens({4}, exit("the next right side that fails", 0,
+                                          {"opened 3 x", "~0 a", "file", "~2 c", "~1 b", "~3 x"},
+                                          kOther))}},
+        {.program = std::format("{}fn f() throws(Fault) {{\n"
+                                "    var j = nest()?\n"
+                                "    for i in 0..3 {{\n"
+                                "        match edit j {{\n"
+                                "            .nest(.some(s), _) => {{\n"
+                                "                s = file(\"p\")?\n"
+                                "                match edit j {{\n"
+                                "                    .nest(slot, _) => {{ slot = .none }}\n"
+                                "                    _ => {{}}\n"
+                                "                }}\n"
+                                "            }}\n"
+                                "            .nest(slot, n) => {{\n"
+                                "                slot = .some(file(\"r\")?)\n"
+                                "                match edit slot {{\n"
+                                "                    .some(r) => touch(r)\n"
+                                "                    .none => {{}}\n"
+                                "                }}\n"
+                                "                n = file(\"q\")?\n"
+                                "            }}\n"
+                                "            _ => {{}}\n"
+                                "        }}\n"
+                                "    }}\n"
+                                "}}\n",
+                                kJobs),
+         .runs = {file_run("stores in a loop", given({}),
+                           {"nest",       "file",       "opened 0 s", "file",       "opened 1 n",
+                            "file",       "opened 2 p", "~0 s",       "~2 p",       "file",
+                            "opened 3 r", "touch",      "file",       "opened 4 q", "~1 n",
+                            "file",       "opened 5 p", "~3 r",       "~5 p",       "~4 q"},
+                           kDone)}},
+        {.program = std::format("{}fn swap(edit slot: File, take n: File) -> File {{\n"
+                                "    return replace(edit slot, n)\n"
+                                "}}\n"
+                                "fn f() throws(Fault) {{\n"
+                                "    var j = job()?\n"
+                                "    match edit j {{\n"
+                                "        .all(a, b, _) => {{\n"
+                                "            let old = replace(edit a, file(\"x\")?)\n"
+                                "            touch(a)\n"
+                                "            keep(swap(edit b, file(\"y\")?))\n"
+                                "            b = old\n"
+                                "        }}\n"
+                                "        _ => {{}}\n"
+                                "    }}\n"
+                                "}}\n",
+                                kJobs),
+         .runs = {file_run("replace of a payload", given({}),
+                           {"job", "file", "opened 0 a", "file", "opened 1 b", "file", "opened 2 c",
+                            "file", "opened 3 x", "touch", "file", "opened 4 y", "swap", "keep",
+                            "~1 b", "~4 y", "~2 c", "~0 a", "~3 x"},
+                           kDone)}},
+        {.program = std::format("{}struct Shelf {{ pair: Option<Two>, n: u8 }}\n"
+                                "fn change(edit s: Shelf, edit w: ViewMut<Option<File>>)"
+                                " throws(Fault) {{\n"
+                                "    match edit s.pair {{\n"
+                                "        .some(t) => {{\n"
+                                "            t.x = file(\"x2\")?\n"
+                                "            s.n = 1\n"
+                                "        }}\n"
+                                "        .none => {{}}\n"
+                                "    }}\n"
+                                "    match edit w[1] {{\n"
+                                "        .some(g) => {{ g = file(\"g2\")? }}\n"
+                                "        .none => {{}}\n"
+                                "    }}\n"
+                                "}}\n"
+                                "fn f() throws(Fault) {{\n"
+                                "    var s = Shelf {{ pair: .some(Two {{ x: file(\"x\")?, "
+                                "y: file(\"y\")? }}), n: 0 }}\n"
+                                "    var w: [Option<File>; 2] = [.none, .some(file(\"g\")?)]\n"
+                                "    change(edit s, edit w)?\n"
+                                "    assert(s.n == 1)\n"
+                                "}}\n",
+                                kJobs),
+         .runs = {file_run("a field, an element and a parameter", given({}),
+                           {"file", "opened 0 x", "file", "opened 1 y", "file", "opened 2 g",
+                            "change", "file", "opened 3 x2", "~0 x", "file", "opened 4 g2", "~2 g",
+                            "~4 g2", "~1 y", "~3 x2"},
+                           kDone)}}};
+}
+
 // Of LowerCleanup, match take (ADR 0056): each payload is cleaned once by every exit.
 [[nodiscard]] inline std::vector<FileProgram> match_take_programs() {
     struct Shape {

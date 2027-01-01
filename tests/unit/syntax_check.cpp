@@ -1924,9 +1924,11 @@ void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Match& match,
                  std::vector<Work>& stack) {
     const std::span<const nex::Arm> arms = tree.list(match.arms);
-    // The bit above the count says `take`, so any other match digests as it did before there was
-    // it.
-    hash.number(arms.size() | (match.take ? std::uint64_t{1} << 32U : 0U));
+    // The bits above the count say `take` and `edit`, so a match with neither digests as it did
+    // before there were modes.
+    const std::uint64_t take = match.mode == nex::AccessMode::take ? 1U : 0U;
+    const std::uint64_t edit = match.mode == nex::AccessMode::edit ? 2U : 0U;
+    hash.number(arms.size() | ((take | edit) << 32U));
     for (const nex::Arm arm : std::views::reverse(arms)) {
         stack.emplace_back(arm.body);
         stack.emplace_back(arm.pattern);

@@ -305,9 +305,10 @@ unpacked(Lowered& lowered, std::string_view name, const std::vector<std::string_
 }
 
 // The graph of that name, each of whose named pattern bindings is lent. With mode read it is as it
-// was lowered. With mode edit they are lent to edit, as is what the pattern is tested on: what a
-// `match edit` is to lower to (ADR 0056, row 24), which no source text makes yet. The names are of
-// one local each. It must still verify.
+// was lowered. With mode edit they are lent to edit, as is what the pattern is tested on: what the
+// `match edit` in the place of that `match` lowers to (ADR 0056, row 24), as
+// OwnershipLoans.AMatchEditLowersToBindingsThatAreLentToEdit shows. So a program that is a list of
+// cases for both modes is written once. The names are of one local each. It must still verify.
 [[nodiscard]] inline nex::analysis::flow::Graph lent(const Lowered& lowered, std::string_view name,
                                                      const std::vector<std::string_view>& bindings,
                                                      nex::AccessMode mode) {
@@ -331,6 +332,7 @@ unpacked(Lowered& lowered, std::string_view name, const std::vector<std::string_
         return graph;
     }
     std::vector<flow::TempId> loans;
+    std::vector<flow::TempId> matched;
     for (const flow::Block& block : graph.blocks) {
         for (const flow::Instruction& instruction : block.instructions) {
             const auto* init = std::get_if<flow::Init>(&instruction.data);
@@ -348,9 +350,13 @@ unpacked(Lowered& lowered, std::string_view name, const std::vector<std::string_
                 continue;
             }
             read->access = flow::Access::borrow_edit;
+            read->matched = std::ranges::contains(matched, read->result);
             if (const auto* root = std::get_if<flow::TempId>(&read->place.root);
                 root != nullptr && graph.temps[root->index].kind == flow::TempKind::loan) {
                 loans.push_back(*root);
+                if (read->pattern) {
+                    matched.push_back(*root);
+                }
             }
         }
     }

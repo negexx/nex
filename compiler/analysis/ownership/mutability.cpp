@@ -364,6 +364,8 @@ private:
         } else if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
             if (read->access == Access::view_edit) {
                 refuse(instruction.span, formable(read->place));
+            } else if (read->matched) {
+                refuse(instruction.span, editable(read->result));
             }
         } else if (const auto* range = std::get_if<flow::Subview>(&instruction.data);
                    range != nullptr && kind_of(temp(range->result).type) == TypeKind::view_mut &&

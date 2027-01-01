@@ -289,7 +289,25 @@ void Scan::note_range_read(const flow::Read& read, TempId range, Point point) {
     }
 }
 
+void Scan::note_matched(const flow::Read& read, Point point) {
+    each_hold(read.result, [this, &read, point](const Hold& hold) {
+        // A call that gave it was the edit.
+        if (!hold.edited) {
+            reads_.push_back({.point = point,
+                              .root = hold.root,
+                              .kind = AccessKind::read,
+                              .span = hold.formed,
+                              .by = read.result,
+                              .path = hold.path});
+        }
+    });
+}
+
 void Scan::note_read(const flow::Read& read, Span span, Point point) {
+    if (read.matched) {
+        note_matched(read, point);
+        return;
+    }
     if (const auto* temp = std::get_if<TempId>(&read.place.root)) {
         note_range_read(read, *temp, point);
         return;

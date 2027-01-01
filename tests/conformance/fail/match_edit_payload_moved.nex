@@ -1,0 +1,12 @@
+//! expect: NX0211 line 9
+//! covers: rule.match-edit-rejected
+// ADR 0056 row 9: a payload that is lent for changes cannot be moved out.
+
+fn consume(take packet: Vec<u8>) { }
+
+fn f(take slot: Option<Vec<u8>>) {
+    match edit slot {
+        .some(bytes) => consume(bytes)
+        .none => {}
+    }
+}

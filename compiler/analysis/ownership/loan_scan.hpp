@@ -115,6 +115,10 @@ private:
     // Any other read of a temporary is of what was read, or borrowed to edit, as it was made.
     void note_read(const flow::Read& read, Span span, Point point);
 
+    // What a `match edit` borrows is read by its tests. Where an arm is lent a payload of it, that
+    // is an edit of its own (form).
+    void note_matched(const flow::Read& read, Point point);
+
     // A binding or a result that is given a ViewMut of an owner edits it, where the ViewMut is
     // formed. One that a call gives was formed for the call, which is the edit. A binding that is
     // lent to edit does so too, where what is matched is read.

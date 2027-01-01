@@ -365,8 +365,9 @@ private:
     // Defined in detail/parser_patterns.hpp.
     [[nodiscard]] Parsed<ExprId> parse_match();
     [[nodiscard]] bool take_arm_separator();
-    [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee, bool take,
-                                      std::span<const Arm> arms);
+    [[nodiscard]] std::optional<AccessMode> take_match_mode(const Token& word);
+    [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee,
+                                      std::optional<AccessMode> mode, std::span<const Arm> arms);
     [[nodiscard]] Parsed<Arm> parse_arm();
     [[nodiscard]] Parsed<PatternId> parse_pattern();
     [[nodiscard]] Parsed<PatternId> parse_leaf_pattern(const Token& first);

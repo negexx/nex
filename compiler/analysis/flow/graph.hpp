@@ -110,6 +110,7 @@ struct Read {
     TempId result{};
     Access access{};
     bool pattern{};  // a match pattern made it
+    bool matched{};  // it lends a `match edit` what it matches, which must be a mutable place
     Place place{};
 };
 

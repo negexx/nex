@@ -1386,7 +1386,7 @@ void ResultReader::read_match(const Match& match, std::optional<std::uint32_t> i
     const Context& context = context_;
     const SyntaxTree& syntax = *syntax_;
     const auto before = static_cast<std::uint32_t>(variables_.size());
-    const bool owns = match.take || is_temporary(match.scrutinee);
+    const bool owns = match.mode == AccessMode::take || is_temporary(match.scrutinee);
     then(match.scrutinee);
     then(FlowKind::fork);
     for (const Arm arm : syntax.list(match.arms)) {

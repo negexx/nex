@@ -696,8 +696,8 @@ private:
     // The scrutinee, then the arms: each arm's pattern and body are children under the label arms.
     void describe(const nex::Match& match, Entry& entry) const {
         // Listed only where it is written, so that any other match reads as it did.
-        if (match.take && shown("mode")) {
-            entry.line += " mode=take";
+        if (match.mode && shown("mode")) {
+            entry.line += match.mode == nex::AccessMode::edit ? " mode=edit" : " mode=take";
         }
         child(entry, "scrutinee", match.scrutinee);
         if (!shown("arms")) {

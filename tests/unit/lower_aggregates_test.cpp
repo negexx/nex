@@ -893,6 +893,41 @@ TEST(LowerAggregates, ACallThatStoresNoViewOfAnOmittedDefaultIsLowered) {
     EXPECT_EQ(reports(made), Strings{});
 }
 
+// A binding that a `match edit` lends may be given such a constant, which is made in it, and may be
+// viewed. One that is a ViewMut of views may not store a view of the constant.
+TEST(LowerAggregates, AConstantWithAnOmittedDefaultAndAMatchEdit) {
+    constexpr std::string_view kShared{
+        "struct S { n: u8, items: [u8; 2] = [7, 8], o: Option<[u8; 2]> = .some([7, 8]) }\n"
+        "const c = S { n: 1 }\n"
+        "fn slots(edit w: ViewMut<View<u8>>) -> Option<ViewMut<View<u8>>> => slots(edit w)\n"
+        "fn put(edit w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"};
+    const Made stored = made_one(std::format(
+        "{}fn all(edit o: Option<S>) -> View<u8> from o {{\n"
+        "    match edit o {{\n        .some(a) => {{\n            a = c\n"
+        "            return a.items[..]\n        }}\n        .none => {{ return [] }}\n    }}\n}}\n"
+        "fn f() -> u8 {{\n    var o: Option<S> = .some(S {{ n: 2, items: [1, 2] }})\n"
+        "    let v = all(edit o)\n    return v[0] * 10 + v[1]\n}}\n",
+        kShared));
+    EXPECT_EQ(reports(stored), Strings{});
+    EXPECT_EQ(end_of(stored, run(stored, "main.f", {})), "78");
+
+    const Made viewed = made_one(
+        std::format("{}fn call(edit w: ViewMut<View<u8>>) {{\n    var m = slots(edit w)\n"
+                    "    match edit m {{ .some(v) => put(edit v, c.items), .none => {{}} }}\n}}\n"
+                    "fn write(edit w: ViewMut<View<u8>>) {{\n    var m = slots(edit w)\n"
+                    "    match edit m {{ .some(v) => {{ v[0] = c.items[..] }}, .none => {{}} }}\n"
+                    "}}\n"
+                    "fn both(edit w: ViewMut<View<u8>>) {{\n    var m = slots(edit w)\n"
+                    "    match edit m {{\n        .some(v) => {{\n            match c.o {{\n"
+                    "                .some(a) => put(edit v, a)\n                .none => {{}}\n"
+                    "            }}\n        }}\n        .none => {{}}\n    }}\n}}\n",
+                    kShared));
+    constexpr std::string_view kWhat{"a view of a constant that leaves out the default of a field"};
+    EXPECT_EQ(reports(viewed),
+              (Strings{left_out("put(edit v, c.items)", kWhat), left_out("c.items[..]", kWhat),
+                       left_out("put(edit v, a)", kWhat)}));
+}
+
 // ----- Types -----
 
 TEST(LowerAggregates, TheTypesAreInSourceOrder) {

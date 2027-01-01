@@ -1108,7 +1108,25 @@ inline constexpr std::string_view kRows{
                    "const g = S { n: 1, o: .some(.some([5, 6])) }\n"
                    "fn given() -> View<u8> => match g.o { .some(.some(a)) => a[..], _ => [] }\n"
                    "fn read() -> u8 => match c.o { .some(.some(a)) => a[1], _ => 0 }\n",
-         .runs = {on("main.read", none, "8", {"S.o"}), on("main.given", none, "view [5, 6]")}}};
+         .runs = {on("main.read", none, "8", {"S.o"}), on("main.given", none, "view [5, 6]")}},
+        {.test = "LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchEdit",
+         .source = "struct S { n: u8, items: [u8; 2] = [7, 8] }\n"
+                   "const c = S { n: 1 }\n"
+                   "fn all(edit o: Option<S>) -> View<u8> from o {\n"
+                   "    match edit o {\n"
+                   "        .some(a) => {\n"
+                   "            a = c\n"
+                   "            return a.items[..]\n"
+                   "        }\n"
+                   "        .none => { return [] }\n"
+                   "    }\n"
+                   "}\n"
+                   "fn f() -> u8 {\n"
+                   "    var o: Option<S> = .some(S { n: 2, items: [1, 2] })\n"
+                   "    let v = all(edit o)\n"
+                   "    return v[0] * 10 + v[1]\n"
+                   "}\n",
+         .runs = {on("main.f", none, "78", {"all", "S.items"})}}};
 }
 
 // ----- Of lower_builtins_test.cpp -----
@@ -1762,6 +1780,8 @@ inline constexpr std::string_view kByHand{
                "default_programs", kNoIr),
         copied("LowerAggregates.AViewOfAPayloadOfAnOmittedDefaultIsNotLowered", "default_programs",
                kNoIr),
+        copied("LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchEdit", "default_programs",
+               kNoIr),
         copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs"),
         copied("LowerAggregates.PartsOfVoid", "aggregate_programs", kNoIr)};
     all.append_range(left_out("LowerAggregates", kTestBlock,
@@ -1982,6 +2002,17 @@ inline constexpr std::string_view kByHand{
                           {"a lent payload in a loop"}));
     all.push_back(cleanup("WhatIsMatchedIsCleanedByItsOwnerAlone", "match_lend_programs",
                           {"a lent field and a part of a temporary"}));
+    all.push_back(
+        cleanup("AStoreThroughAMatchEditCleansTheOldPayloadOnce", "match_edit_programs",
+                {"a store through a binding", "a return after a store", "a throw after a store",
+                 "a failing ? after a store", "a trap after a store", "a right side that fails",
+                 "the next right side that fails"}));
+    all.push_back(cleanup("AMatchEditInALoopKeepsNoStateBetweenPasses", "match_edit_programs",
+                          {"stores in a loop"}));
+    all.push_back(cleanup("ReplaceOfAPayloadThatIsLentToEdit", "match_edit_programs",
+                          {"replace of a payload"}));
+    all.push_back(cleanup("AMatchEditReachesAFieldAnElementAndAParameter", "match_edit_programs",
+                          {"a field, an element and a parameter"}));
     return all;
 }
 

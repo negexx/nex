@@ -20,6 +20,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <format>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -1052,27 +1054,42 @@ TEST(ExpressionEdit, AMarkerIsOnlyAtTheStartOfACallArgument) {
 
 // ----- The mode of a match (ADR 0056) -----
 
-TEST(ExpressionMatchTake, TakeIsTheModeOnlyBeforeANameOrSelf) {
+TEST(ExpressionMatchMode, AModeIsOneOnlyBeforeANameOrSelf) {
     struct Mode {
-        std::string_view expression;
-        bool take;
+        std::string_view scrutinee;
+        bool written;
     };
 
     const std::array rows{
-        Mode{.expression = "match take x { _ => 1 }", .take = true},
-        Mode{.expression = "match take self { _ => 1 }", .take = true},
-        Mode{.expression = "match take take { _ => 1 }", .take = true},
-        Mode{.expression = "match take a.b { _ => 1 }", .take = true},
-        Mode{.expression = "match take { _ => 1 }", .take = false},
-        Mode{.expression = "match take(x) { _ => 1 }", .take = false},
-        Mode{.expression = "match take.f { _ => 1 }", .take = false},
-        Mode{.expression = "match x { _ => 1 }", .take = false},
+        Mode{.scrutinee = "MODE x", .written = true},
+        Mode{.scrutinee = "MODE self", .written = true},
+        Mode{.scrutinee = "MODE MODE", .written = true},
+        Mode{.scrutinee = "MODE a.b", .written = true},
+        Mode{.scrutinee = "MODE", .written = false},
+        Mode{.scrutinee = "MODE(x)", .written = false},
+        Mode{.scrutinee = "MODE.f", .written = false},
+        Mode{.scrutinee = "x", .written = false},
     };
-    for (const Mode& row : rows) {
-        SCOPED_TRACE(row.expression);
-        const ParsedExpression parsed = nex_test::parse_expression_text(row.expression);
-        EXPECT_TRUE(parsed.parsed.result.diagnostics.empty());
-        EXPECT_EQ(std::get<nex::Match>(root_node(parsed).data).take, row.take);
+    for (const auto& [word, mode] : {std::pair{std::string_view{"take"}, nex::AccessMode::take},
+                                     std::pair{std::string_view{"edit"}, nex::AccessMode::edit}}) {
+        for (const Mode& row : rows) {
+            std::string text = std::format("match {} {{ _ => 1 }}", row.scrutinee);
+            for (std::size_t at = text.find("MODE"); at != std::string::npos;
+                 at = text.find("MODE")) {
+                text.replace(at, 4, word);
+            }
+            SCOPED_TRACE(text);
+            const ParsedExpression parsed = nex_test::parse_expression_text(text);
+            EXPECT_TRUE(parsed.parsed.result.diagnostics.empty());
+            EXPECT_EQ(std::get<nex::Match>(root_node(parsed).data).mode,
+                      row.written ? std::optional{mode} : std::nullopt);
+        }
+    }
+    // One is written once.
+    for (const std::string_view twice :
+         {"match edit take x { _ => 1 }", "match edit edit x { _ => 1 }"}) {
+        EXPECT_EQ(nex_test::parse_expression_text(twice).parsed.result.diagnostics.size(), 1U)
+            << twice;
     }
 }
 
