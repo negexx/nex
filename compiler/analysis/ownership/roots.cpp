@@ -180,6 +180,13 @@ std::optional<TempId> Roots::viewed_by(const Place& place) const {
 // NX0602).
 bool Roots::has_view(TypeRef type) const { return is_view(unwrapped_kind_of(type)); }
 
+bool Roots::only_holds_view_mut(TypeRef type) const {
+    while (kind_of(type) == TypeKind::option) {
+        type = analysis_.get().types.argument(type, 0);
+    }
+    return kind_of(type) == TypeKind::view_mut;
+}
+
 // ----- What each instruction makes -----
 
 void Roots::note(const flow::Instruction& instruction) {
@@ -242,7 +249,7 @@ Held Roots::read(const flow::Read& read, Span at) {
                 const HoldSet views = storage_at(read.place, to_edit, at);
                 const std::optional<TempId> through = viewed_by(read.place);
                 source.formed = through ? held_[through->index].lends : views;
-                source.carried = through.has_value();
+                source.carried = through.has_value() || source.of_lent;
                 return {.views = views, .lends = {}};
             }
             break;
@@ -256,13 +263,15 @@ Held Roots::read(const flow::Read& read, Span at) {
     // what it views is formed through it.
     const TypeKind from = kind_at(read.place).value_or(kind_of(type));
     const bool edits = read.access == Access::borrow_edit || read.access == Access::view_edit;
+    const HoldSet lends = is_shared_view(from) ? HoldSet{} : storage_at(read.place, edits, at);
     return {.views = has_view(type) ? views_at(read.place, to_edit, at) : HoldSet{},
-            .lends = is_shared_view(from) ? HoldSet{} : storage_at(read.place, edits, at)};
+            .lends = only_holds_view_mut(type) ? marked(lends, &Hold::reborrowed) : lends};
 }
 
 Held Roots::range(const flow::Subview& range, Span at) {
     const flow::Temp& base = graph_.get().temps[range.base.index];
     Source& source = sources_[range.result.index];
+    source.of_lent = sources_[range.base.index].of_lent;
     if (is_view(kind_of(base.type))) {
         source.carried = true;
         return held_[range.base.index];
@@ -270,6 +279,7 @@ Held Roots::range(const flow::Subview& range, Span at) {
     const bool to_edit = kind_of(graph_.get().temps[range.result.index].type) == TypeKind::view_mut;
     source.formed = storage_at({.root = range.base, .projections = {}}, to_edit, at);
     source.through = sources_[range.base.index].through;
+    source.carried = source.of_lent;
     return {.views = source.formed, .lends = {}};
 }
 
@@ -282,8 +292,8 @@ std::optional<HoldSet> Roots::lent_by(TempId argument) {
         return std::nullopt;
     }
     // An Option or a Result of a view passes on what that views, and not the storage that it is in:
-    // no pattern borrows a payload. The elements of a ViewMut can be owners, so its binding goes
-    // on.
+    // it is of a View or a str, which a pattern copies out of it, as no parameter is one of a
+    // ViewMut (NX0208). The elements of a ViewMut can be owners, so its binding goes on.
     const bool wraps_view = has_view(type) && !is_view(kind_of(type));
     return wraps_view ? HoldSet{} : held_[argument.index].lends;
 }
@@ -349,17 +359,20 @@ Held Roots::call(const flow::CallInstr& call, TempId result) {
     source.formed = *formed;
     const HoldSet views = unite({held_[origin.index].views, source.formed});
     const bool edits = call.arguments[*call.origin].mode == flow::ArgumentMode::edit;
-    return {.views = edits ? edited(views) : views, .lends = {}};
+    return {.views = edits ? marked(views, &Hold::edited) : views, .lends = {}};
 }
 
 HoldSet Roots::storage_at(const Place& place, bool exclusive, Span at) {
     const flow::Graph& graph = graph_.get();
     const bool reborrowed = kind_at(place) == TypeKind::view_mut;
     if (const auto* local = std::get_if<LocalId>(&place.root)) {
+        // The slot of a lent binding is a reference, so the end of the binding ends nothing that is
+        // viewed. What may outlive what is the question of the scrutinee, which the view has too.
+        const bool refers = graph.locals[local->index].kind == flow::LocalKind::lent;
         return add({.root = storage(*local),
                     .path = path_of(place),
                     .exclusive = exclusive,
-                    .reborrowed = reborrowed,
+                    .reborrowed = reborrowed || refers,
                     .formed = at});
     }
     const TempId id = std::get<TempId>(place.root);
@@ -404,13 +417,13 @@ HoldSet Roots::last_set() const noexcept {
     return {.index = static_cast<std::uint32_t>(sets_.size() - 1)};
 }
 
-HoldSet Roots::edited(HoldSet set) {
-    if (std::ranges::all_of(sets_[set.index], &Hold::edited)) {
+HoldSet Roots::marked(HoldSet set, bool Hold::* mark) {
+    if (std::ranges::all_of(sets_[set.index], mark)) {
         return set;
     }
     sets_.add_copy_of(set.index);
     for (Hold& hold : sets_[sets_.size() - 1]) {
-        hold.edited = true;
+        hold.*mark = true;
     }
     return last_set();
 }

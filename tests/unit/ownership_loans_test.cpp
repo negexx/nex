@@ -3700,14 +3700,25 @@ constexpr std::string_view kLent{"fn made() -> Vec<u8> => made()\n"
                                  "fn glance(o: Option<Vec<u8>>) -> View<u8> from o => glance(o)\n"
                                  "fn mixed(a: Vec<u8>, o: Option<Vec<u8>>) { }\n"
                                  "fn set_n(edit a: Vec<u8>, n: usize) { }\n"
-                                 "fn two_n(n: usize, m: usize) { }\n"};
+                                 "fn two_n(n: usize, m: usize) { }\n"
+                                 "fn boxed() -> Option<Vec<u8>> => boxed()\n"
+                                 "fn drain_all(edit o: Option<Vec<Vec<u8>>>) -> usize => 0\n"
+                                 "struct Slot { held: Option<Vec<u8>> }\n"
+                                 "fn slotted() -> Slot => slotted()\n"
+                                 "fn slot_of(edit w: ViewMut<Option<Vec<u8>>>) -> View<u8> from w"
+                                 " => slot_of(edit w)\n"
+                                 "enum Job {\n    both(Vec<u8>, Vec<u8>),\n"
+                                 "    mixed(Vec<u8>, usize, Vec<u8>),\n    one(Vec<u8>),\n"
+                                 "    idle,\n}\n"
+                                 "fn glance_job(j: Job) -> View<u8> from j => glance_job(j)\n"};
 
-// What the loans of f say, whose pattern binding a is lent: each report, explained, as said_of
-// gives it with its code first.
-[[nodiscard]] Saids said_of_lent(std::string_view program, nex::AccessMode mode) {
+// What the loans of f say, whose pattern bindings of those names are lent: each report, explained,
+// as said_of gives it with its code first.
+[[nodiscard]] Saids said_of_lent(std::string_view program, nex::AccessMode mode,
+                                 const std::vector<std::string_view>& bindings = {"a"}) {
     const std::string text = std::format("{}{}{}", kHelpers, kLent, program);
     const flow_fixture::Lowered made = flow_fixture::lowered({{.path = "main", .text = text}});
-    const nex::analysis::flow::Graph graph = flow_fixture::lent(made, "f", {"a"}, mode);
+    const nex::analysis::flow::Graph graph = flow_fixture::lent(made, "f", bindings, mode);
     const ownership::detail::GraphFacts facts = ownership::detail::facts_of(graph);
     ownership::detail::Loans loans{graph,
                                    made.typed.analysis,
@@ -3730,20 +3741,26 @@ constexpr std::string_view kLent{"fn made() -> Vec<u8> => made()\n"
     return said;
 }
 
-// The codes and places alone, of an f that matches x and does that with its payload a.
+// The codes and places alone.
 [[nodiscard]] std::vector<std::string>
-conflicts_of_lent(std::string_view parameters, std::string_view arm, nex::AccessMode mode) {
+codes_of_lent(std::string_view program, nex::AccessMode mode,
+              const std::vector<std::string_view>& bindings = {"a"}) {
     std::vector<std::string> found;
-    for (const Said& said :
-         said_of_lent(std::format("fn f({}) {{\n    match x {{\n        .some(a) => {{\n{}\n"
-                                  "        }}\n        .none => {{}}\n    }}\n}}\n",
-                                  parameters, arm),
-                      mode)) {
+    for (const Said& said : said_of_lent(program, mode, bindings)) {
         if (said.message.starts_with("NX")) {
             found.push_back(std::format("{} {}", said.message.substr(0, 6), said.at));
         }
     }
     return found;
+}
+
+// The same, of an f that matches x and does that with its payload a.
+[[nodiscard]] std::vector<std::string>
+conflicts_of_lent(std::string_view parameters, std::string_view arm, nex::AccessMode mode) {
+    return codes_of_lent(std::format("fn f({}) {{\n    match x {{\n        .some(a) => {{\n{}\n"
+                                     "        }}\n        .none => {{}}\n    }}\n}}\n",
+                                     parameters, arm),
+                         mode);
 }
 
 constexpr std::string_view kEditSlot{"edit x: Option<Vec<u8>>"};
@@ -3887,6 +3904,421 @@ TEST(OwnershipLoans, AChangeBesideALentPayloadIsConservative) {
         EXPECT_EQ(found.front().code.text(), "NX0201");
         EXPECT_EQ(found.front().conservative, conservative) << changed;
     }
+}
+
+// Row 14: a view that is made from the binding is one of the scrutinee too.
+TEST(OwnershipLoans, AViewOfALentBindingKeepsTheScrutineeLent) {
+    constexpr std::string_view kAll{"edit x: Option<Vec<Vec<u8>>>"};
+
+    struct Made {
+        std::string_view parameters;
+        std::string_view view;
+    };
+
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        for (const auto& [parameters, view] : std::vector<Made>{
+                 {.parameters = kEditSlot, .view = "let v: View<u8> = a"},
+                 {.parameters = kEditSlot, .view = "let v: View<u8> = a[1..]"},
+                 {.parameters = kEditSlot, .view = "let v: View<u8> = a[1..][1..]"},
+                 {.parameters = kEditSlot, .view = "let v = head(a)"},
+                 {.parameters = kEditSlot, .view = "let v = head(a[1..])"},
+                 {.parameters = kEditSlot, .view = "let v = whole(a)"},
+                 {.parameters = kEditSlot, .view = "let v = head(whole(a))"},
+                 {.parameters = "edit x: Option<Pair>", .view = "let v: View<u8> = a.first"},
+                 {.parameters = kAll, .view = "let v: View<u8> = a[0]"},
+                 {.parameters = kAll, .view = "let v: View<u8> = a[0..][0]"},
+                 {.parameters = kAll, .view = "let v = whole(a[0..][0])"},
+             }) {
+            EXPECT_EQ(
+                conflicts_of_lent(parameters, std::format("{}\nx = .none\n_ = v.len", view), mode),
+                Conflicts{"NX0201 x = .none"})
+                << view;
+            EXPECT_EQ(
+                conflicts_of_lent(parameters, std::format("{}\n_ = v.len\nx = .none", view), mode),
+                Conflicts{})
+                << view;
+        }
+    }
+    for (const std::string_view view :
+         {"let m: ViewMut<u8> = a", "let m: ViewMut<u8> = a[1..]", "let m = whole_mut(edit a)"}) {
+        EXPECT_EQ(conflicts_of_lent(kEditSlot, std::format("{}\n_ = size(x)\nm[0] = 1", view),
+                                    nex::AccessMode::edit),
+                  Conflicts{"NX0209 x"})
+            << view;
+        EXPECT_EQ(conflicts_of_lent(kEditSlot, std::format("{}\nm[0] = 1\n_ = size(x)", view),
+                                    nex::AccessMode::edit),
+                  Conflicts{})
+            << view;
+    }
+}
+
+// Without a name too, until the call that takes it.
+TEST(OwnershipLoans, AViewArgumentOfALentBindingKeepsTheScrutineeLent) {
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        for (const std::string_view view : {"a", "a[1..]", "head(a)", "whole(a)"}) {
+            EXPECT_EQ(
+                conflicts_of_lent(kEditSlot, std::format("view_n({}, drain(edit x))", view), mode),
+                Conflicts{"NX0201 x"})
+                << view;
+            EXPECT_EQ(
+                conflicts_of_lent(kEditSlot, std::format("n_view(drain(edit x), {})", view), mode),
+                Conflicts{"NX0201 x"})
+                << view;
+            EXPECT_EQ(
+                conflicts_of_lent(kEditSlot, std::format("view_n({}, 1)\nx = .none", view), mode),
+                Conflicts{})
+                << view;
+        }
+        EXPECT_EQ(conflicts_of_lent("edit x: Option<Vec<Vec<u8>>>",
+                                    "read_n(a[0..][0], drain_all(edit x))", mode),
+                  Conflicts{"NX0201 x"});
+        EXPECT_EQ(conflicts_of_lent("edit x: Option<Vec<Vec<u8>>>",
+                                    "two_n(a[0..][0].len, drain_all(edit x))", mode),
+                  Conflicts{});
+        EXPECT_EQ(conflicts_of_lent(kEditSlot, "_ = a[drain(edit x)]", mode),
+                  Conflicts{"NX0201 x"});
+    }
+}
+
+// The report names the view and not the binding that it is made from.
+TEST(OwnershipLoans, AViewOfALentBindingIsNamed) {
+    EXPECT_EQ(
+        said_of_lent("fn f(edit x: Option<Vec<u8>>) {\n    match x {\n"
+                     "        .some(a) => {\n            let v: View<u8> = a\n"
+                     "            x = .none\n            _ = v.len\n        }\n"
+                     "        .none => {}\n    }\n}\n",
+                     nex::AccessMode::read),
+        (Saids{{.at = "x = .none", .message = "NX0201 `x` is edited while `v` holds a view of it"},
+               {.at = "a", .message = "the view starts here"},
+               {.at = "v.len", .message = "`v` is last used here"}}));
+}
+
+// A change through the binding is one of what its views are of.
+TEST(OwnershipLoans, AChangeThroughALentBindingIsRefusedUnderAViewOfIt) {
+    for (const std::string_view view :
+         {"let v: View<u8> = a", "let v: View<u8> = a[1..]", "let v = whole(a)"}) {
+        for (const auto& [change, at] :
+             {std::pair{"a.clear()", "NX0201 a.clear"}, std::pair{"a[0] = 1", "NX0201 a[0] = 1"},
+              std::pair{"a = made()", "NX0201 a = made()"}}) {
+            EXPECT_EQ(conflicts_of_lent(kEditSlot, std::format("{}\n{}\n_ = v.len", view, change),
+                                        nex::AccessMode::edit),
+                      Conflicts{at})
+                << view;
+            EXPECT_EQ(conflicts_of_lent(kEditSlot, std::format("{}\n_ = v.len\n{}", view, change),
+                                        nex::AccessMode::edit),
+                      Conflicts{})
+                << view;
+        }
+    }
+}
+
+// Row 14: its origin is that of the scrutinee, so it goes where a view of that may go.
+TEST(OwnershipLoans, AViewOfALentBindingHasTheOriginOfTheScrutinee) {
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        for (const std::string_view view : {"a", "a[1..]", "head(a)", "whole(a)"}) {
+            const auto returned = [view, mode](std::string_view head, std::string_view start) {
+                return codes_of_lent(
+                    std::format("fn f({} {{\n{}    match x {{\n"
+                                "        .some(a) => {{ return {} }}\n"
+                                "        .none => {{}}\n    }}\n    return []\n}}\n",
+                                head, start, view),
+                    mode);
+            };
+            const std::string refused = std::format("return {}", view);
+            EXPECT_EQ(returned("edit x: Option<Vec<u8>>) -> View<u8> from x", ""), Conflicts{})
+                << view;
+            EXPECT_EQ(returned("edit x: Option<Vec<u8>>, o: Vec<u8>) -> View<u8> from o", ""),
+                      Conflicts{"NX0205 " + refused})
+                << view;
+            EXPECT_EQ(returned("take x: Option<Vec<u8>>, o: Vec<u8>) -> View<u8> from o", ""),
+                      Conflicts{"NX0202 " + refused})
+                << view;
+            EXPECT_EQ(returned("o: Vec<u8>) -> View<u8> from o", "var x = boxed()\n"),
+                      Conflicts{"NX0202 " + refused})
+                << view;
+        }
+    }
+}
+
+// The binding ends with its arm, and what it refers to does not.
+TEST(OwnershipLoans, AViewOfALentBindingOutlivesTheArmAndNotTheOwner) {
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        for (const std::string_view view : {"a", "a[1..]", "head(a)", "whole(a)"}) {
+            const std::string match =
+                std::format("match x {{ .some(a) => {}, .none => [] }}", view);
+            EXPECT_EQ(codes_of_lent(std::format("fn f(edit x: Option<Vec<u8>>) {{\n"
+                                                "    let r: View<u8> = {}\n    _ = r.len\n"
+                                                "    x = .none\n}}\n",
+                                                match),
+                                    mode),
+                      Conflicts{})
+                << view;
+            EXPECT_EQ(codes_of_lent(std::format("fn f(edit x: Option<Vec<u8>>) {{\n"
+                                                "    let r: View<u8> = {}\n    x = .none\n"
+                                                "    _ = r.len\n}}\n",
+                                                match),
+                                    mode),
+                      Conflicts{"NX0201 x = .none"})
+                << view;
+            EXPECT_EQ(codes_of_lent(std::format("fn f() {{\n    var r: View<u8> = []\n"
+                                                "    if true {{\n        var x = boxed()\n"
+                                                "        let s: View<u8> = {}\n        r = s\n"
+                                                "    }}\n    _ = r.len\n}}\n",
+                                                match),
+                                    mode),
+                      Conflicts{"NX0202 r.len"})
+                << view;
+        }
+    }
+}
+
+// A view that is stored through a ViewMut is held until the function is left.
+TEST(OwnershipLoans, AStoredViewOfALentBindingKeepsBothLent) {
+    constexpr std::string_view kStore{"edit x: Option<Vec<u8>>, edit w: ViewMut<View<u8>>"};
+    for (const std::string_view stored :
+         {"w[0] = a[..]", "store(edit w, a)", "store_all(edit w, a)"}) {
+        for (const auto& [change, at] : {std::pair{"x = .none", "NX0201 x = .none"},
+                                         std::pair{"a = made()", "NX0201 a = made()"}}) {
+            EXPECT_EQ(conflicts_of_lent(kStore, std::format("{}\n{}", stored, change),
+                                        nex::AccessMode::edit),
+                      Conflicts{at})
+                << stored;
+            EXPECT_EQ(conflicts_of_lent(kStore, std::format("{}\n{}", change, stored),
+                                        nex::AccessMode::edit),
+                      change == std::string_view{"x = .none"} ? Conflicts{at} : Conflicts{})
+                << stored;
+        }
+        EXPECT_EQ(conflicts_of_lent("take x: Option<Vec<u8>>, edit w: ViewMut<View<u8>>", stored,
+                                    nex::AccessMode::read),
+                  Conflicts{std::format("NX0202 {}", stored)})
+            << stored;
+        EXPECT_EQ(conflicts_of_lent("x: Option<Vec<u8>>, edit w: ViewMut<View<u8>>", stored,
+                                    nex::AccessMode::read),
+                  Conflicts{})
+            << stored;
+    }
+}
+
+// What is matched may be a part of a temporary, which ends with its statement.
+TEST(OwnershipLoans, AViewOfALentBindingDoesNotOutliveAMatchedTemporary) {
+    const auto program = [](std::string_view view) {
+        return std::format("fn f() {{\n    let r: View<u8> = match slotted().held {{\n"
+                           "        .some(a) => {},\n        .none => [],\n    }}\n"
+                           "    _ = r.len\n}}\n",
+                           view);
+    };
+    for (const std::string_view view : {"a[1..]", "head(a)", "whole(a)"}) {
+        const std::vector<std::string> found = codes_of_lent(program(view), nex::AccessMode::read);
+        ASSERT_EQ(found.size(), 1U) << view;
+        EXPECT_TRUE(found.front().starts_with("NX0202 let r")) << found.front();
+    }
+    EXPECT_EQ(codes_of_lent("fn f() {\n    let n = match slotted().held {\n"
+                            "        .some(a) => head(a).len,\n        .none => 0,\n    }\n"
+                            "    _ = n\n}\n",
+                            nex::AccessMode::read),
+              Conflicts{});
+}
+
+// Row 16a: the bindings of one pattern are separate parts of the scrutinee.
+TEST(OwnershipLoans, TheLentBindingsOfOnePatternDoNotConflict) {
+    const auto found = [](std::string_view pattern, std::string_view arm) {
+        return codes_of_lent(std::format("fn f(edit x: Job) {{\n    match x {{\n"
+                                         "        {} => {{\n{}\n        }}\n        _ => {{}}\n"
+                                         "    }}\n}}\n",
+                                         pattern, arm),
+                             nex::AccessMode::edit, {"a", "b"});
+    };
+    // One that is lent beside what is copied of the scrutinee after it.
+    EXPECT_EQ(codes_of_lent("fn f(edit x: Job) {\n    match x {\n"
+                            "        .mixed(a, n, _) => resize(edit a, n),\n"
+                            "        _ => {}\n    }\n}\n",
+                            nex::AccessMode::edit),
+              Conflicts{});
+    for (const std::string_view pattern : {".both(a, b)", ".mixed(a, _, b)", ".mixed(a, n, b)"}) {
+        EXPECT_EQ(found(pattern, "b.clear()\na.clear()\nb.clear()"), Conflicts{}) << pattern;
+        EXPECT_EQ(found(pattern, "exchange(edit a, edit b)"), Conflicts{}) << pattern;
+        EXPECT_EQ(found(pattern, "let v: View<u8> = a\nb.clear()\n_ = v.len"), Conflicts{})
+            << pattern;
+        EXPECT_EQ(found(pattern, "let v: View<u8> = b\na = made()\n_ = v.len"), Conflicts{})
+            << pattern;
+        // Each conflicts with the scrutinee, and a view of it with a change through it.
+        EXPECT_EQ(found(pattern, "x = .idle\na.clear()"), Conflicts{"NX0201 x = .idle"}) << pattern;
+        EXPECT_EQ(found(pattern, "x = .idle\nb.clear()"), Conflicts{"NX0201 x = .idle"}) << pattern;
+        EXPECT_EQ(found(pattern, "let v: View<u8> = b\nb.clear()\n_ = v.len"),
+                  Conflicts{"NX0201 b.clear"})
+            << pattern;
+        EXPECT_EQ(found(pattern, "let v: View<u8> = b\nx = .idle\n_ = v.len"),
+                  Conflicts{"NX0201 x = .idle"})
+            << pattern;
+    }
+}
+
+// They conflict with what was there before the match, in each arm, and with those of another
+// pattern, which may name the same part.
+TEST(OwnershipLoans, TheLentBindingsOfEachPatternEditTheScrutinee) {
+    const auto viewed = [](std::string_view both, std::string_view one) {
+        return codes_of_lent(std::format("fn f(edit x: Job) {{\n    let v = glance_job(x)\n"
+                                         "    match x {{\n        .both(a, b) => {{ {} }}\n"
+                                         "        .one(c) => {{ {} }}\n        _ => {{}}\n"
+                                         "    }}\n}}\n",
+                                         both, one),
+                             nex::AccessMode::edit, {"a", "b", "c"});
+    };
+    EXPECT_EQ(viewed("_ = v.len", ""), Conflicts{"NX0201 x"});
+    EXPECT_EQ(viewed("", "_ = v.len"), Conflicts{"NX0201 x"});
+    EXPECT_EQ(viewed("exchange(edit a, edit b)", "c.clear()"), Conflicts{});
+    // An argument that waits for the match is there before it too.
+    EXPECT_EQ(codes_of_lent("fn job_n(j: Job, n: usize) { }\nfn f(edit x: Job) {\n"
+                            "    job_n(x, match x { .both(a, b) => a.len + b.len, _ => 0 })\n}\n",
+                            nex::AccessMode::edit, {"a", "b"}),
+              Conflicts{"NX0204 match x { .both(a, b) => a.len + b.len, _ => 0 }"});
+    const auto nested = [](std::string_view arm) {
+        return codes_of_lent(std::format("fn f(edit x: Job) {{\n    match x {{\n"
+                                         "        .both(a, _) => {{\n            match x {{\n"
+                                         "                .both(_, b) => {{ {} }}\n"
+                                         "                _ => {{}}\n            }}\n"
+                                         "        }}\n        _ => {{}}\n    }}\n}}\n",
+                                         arm),
+                             nex::AccessMode::edit, {"a", "b"});
+    };
+    EXPECT_EQ(nested("b.clear()\na.clear()"), Conflicts{"NX0201 x"});
+    EXPECT_EQ(nested("b.clear()"), Conflicts{});
+}
+
+// Row 16b: a binding holds the name that the scrutinee is reached by, and all that this one views.
+TEST(OwnershipLoans, AScrutineeBehindAViewMutIsLentWithItsOwner) {
+    constexpr std::string_view kOwned{"edit p: Vec<Option<Vec<u8>>>"};
+    constexpr std::string_view kGiven{"edit w: ViewMut<Option<Vec<u8>>>"};
+    constexpr std::string_view kFormed{"let w: ViewMut<Option<Vec<u8>>> = p\n"};
+    const auto found = [](std::string_view parameters, std::string_view start, std::string_view arm,
+                          std::string_view end, nex::AccessMode mode) {
+        return codes_of_lent(std::format("fn f({}) {{\n{}match w[0] {{\n.some(a) => {{\n{}\n}}\n"
+                                         ".none => {{}}\n}}\n{}\n}}\n",
+                                         parameters, start, arm, end),
+                             mode);
+    };
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        EXPECT_EQ(found(kOwned, kFormed, "p.clear()\n_ = a.len", "", mode),
+                  Conflicts{"NX0201 p.clear"});
+        EXPECT_EQ(found(kOwned, kFormed, "let v: View<u8> = a\np.clear()\n_ = v.len", "", mode),
+                  Conflicts{"NX0201 p.clear"});
+        EXPECT_EQ(found(kOwned, kFormed, "_ = a.len\np.clear()", "", mode), Conflicts{});
+        for (const auto& [parameters, start] :
+             {std::pair{kOwned, kFormed}, std::pair{kGiven, std::string_view{}}}) {
+            EXPECT_EQ(found(parameters, start, "w[0] = .none\n_ = a.len", "", mode),
+                      Conflicts{"NX0201 w[0] = .none"});
+            EXPECT_EQ(found(parameters, start, "_ = a.len\nw[0] = .none", "", mode), Conflicts{});
+        }
+    }
+    // A view that is older than the match.
+    for (const auto& [parameters, start] :
+         {std::pair{kOwned, kFormed}, std::pair{kGiven, std::string_view{}}}) {
+        const std::string before = std::format("{}let v = slot_of(edit w)\n", start);
+        EXPECT_EQ(found(parameters, before, "a.clear()", "_ = v.len", nex::AccessMode::edit),
+                  Conflicts{"NX0201 w"});
+        EXPECT_EQ(found(parameters, before, "_ = v.len\na.clear()", "", nex::AccessMode::edit),
+                  Conflicts{"NX0201 w"});
+        EXPECT_EQ(found(parameters, before, "a.clear()", "", nex::AccessMode::edit), Conflicts{});
+        EXPECT_EQ(found(parameters, before, "_ = a.len", "_ = v.len", nex::AccessMode::read),
+                  Conflicts{});
+    }
+}
+
+// Through a View the origin is that of the View, and no local owner is left behind.
+TEST(OwnershipLoans, AViewOfAPayloadBehindAViewHasTheOriginOfThat) {
+    const auto found = [](std::string_view head, std::string_view start) {
+        return codes_of_lent(std::format("fn f({} {{\n{}    match w[0] {{\n"
+                                         "        .some(a) => {{ return a[1..] }}\n"
+                                         "        .none => {{}}\n    }}\n    return []\n}}\n",
+                                         head, start),
+                             nex::AccessMode::read);
+    };
+    EXPECT_EQ(found("w: View<Option<Vec<u8>>>) -> View<u8> from w", ""), Conflicts{});
+    EXPECT_EQ(found("edit w: ViewMut<Option<Vec<u8>>>) -> View<u8> from w", ""), Conflicts{});
+    EXPECT_EQ(found("w: View<Option<Vec<u8>>>, o: Vec<u8>) -> View<u8> from o", ""),
+              Conflicts{"NX0205 return a[1..]"});
+    EXPECT_EQ(found("take p: Vec<Option<Vec<u8>>>, o: Vec<u8>) -> View<u8> from o",
+                    "let w: ViewMut<Option<Vec<u8>>> = p\n"),
+              Conflicts{"NX0202 return a[1..]"});
+}
+
+// Row 16b for a lent binding that is matched itself.
+TEST(OwnershipLoans, ANestedMatchLendsTheOuterBindingAndTheScrutinee) {
+    const auto found = [](std::string_view head, std::string_view arm, nex::AccessMode mode) {
+        return codes_of_lent(std::format("fn f({} {{\n    match x {{\n        .some(a) => {{\n"
+                                         "            match a {{\n"
+                                         "                .some(b) => {{\n{}\n}}\n"
+                                         "                .none => {{}}\n            }}\n"
+                                         "        }}\n        .none => {{}}\n    }}\n{}}}\n",
+                                         head, arm, head.contains("->") ? "return []\n" : ""),
+                             mode, {"a", "b"});
+    };
+    constexpr std::string_view kDeep{"edit x: Option<Option<Vec<u8>>>)"};
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        for (const std::string_view change : {"x = .none", "a = .none"}) {
+            // A binding that is lent to be read is not assigned, which another rule refuses.
+            for (const std::string_view use : {"_ = b.len", "let v: View<u8> = b\n_ = v.len"}) {
+                EXPECT_EQ(found(kDeep, std::format("{}\n{}", change, use), mode),
+                          Conflicts{std::format("NX0201 {}", change)})
+                    << use;
+                EXPECT_EQ(found(kDeep, std::format("{}\n{}", use, change), mode), Conflicts{})
+                    << use;
+            }
+        }
+        EXPECT_EQ(found(kDeep, "let v: View<u8> = b\nx = .none\n_ = v.len", mode),
+                  Conflicts{"NX0201 x = .none"});
+        EXPECT_EQ(
+            found("edit x: Option<Option<Vec<u8>>>) -> View<u8> from x", "return b[1..]", mode),
+            Conflicts{});
+        EXPECT_EQ(found("take x: Option<Option<Vec<u8>>>, o: Vec<u8>) -> View<u8> from o",
+                        "return b[1..]", mode),
+                  Conflicts{"NX0202 return b[1..]"});
+    }
+    // Under `match edit` the outer binding is not used while the inner one is live.
+    EXPECT_EQ(found(kDeep, "_ = size(a)\nb.clear()", nex::AccessMode::edit), Conflicts{"NX0209 a"});
+    EXPECT_EQ(found(kDeep, "b.clear()\n_ = size(a)", nex::AccessMode::edit), Conflicts{});
+    EXPECT_EQ(found(kDeep, "_ = size(a)\n_ = b.len", nex::AccessMode::read), Conflicts{});
+}
+
+// What a payload that is a ViewMut views is in another owner than what is matched, and a view of it
+// may outlive the one and not the other.
+TEST(OwnershipLoans, AViewThroughALentViewMutOutlivesWhatIsMatched) {
+    const auto found = [](std::string_view head, std::string_view start, std::string_view pattern,
+                          std::string_view arm) {
+        return codes_of_lent(std::format("struct Bad {{ text: Vec<u8> }}\n"
+                                         "fn split(edit b: Vec<u8>) -> ViewMut<u8> throws(Bad)"
+                                         " {{ return b }}\n"
+                                         "fn seen(edit w: ViewMut<u8>) -> View<u8> from w => []\n"
+                                         "fn f({}) -> View<u8> from b {{\n{}match x {{\n"
+                                         "{} => {{\n{}\n}}\n_ => {{}}\n}}\nreturn []\n}}\n",
+                                         head, start, pattern, arm),
+                             nex::AccessMode::edit);
+    };
+    constexpr std::string_view kSome{"var x = maybe_mut(edit b)\n"};
+    constexpr std::string_view kTried{"var x = split(edit b)\n"};
+    for (const std::string_view view :
+         {"seen(edit a)", "seen(edit a[1..])", "seen(edit cells(edit a))"}) {
+        const std::string returned = std::format("return {}", view);
+        EXPECT_EQ(found("edit b: Vec<u8>", kSome, ".some(a)", returned), Conflicts{}) << view;
+        EXPECT_EQ(found("edit b: Vec<u8>", kTried, ".ok(a)", returned), Conflicts{}) << view;
+        EXPECT_EQ(found("b: Vec<u8>", "var p = made()\nvar x = maybe_mut(edit p)\n", ".some(a)",
+                        returned),
+                  Conflicts{"NX0202 " + returned})
+            << view;
+    }
+    // The error is a part of what is matched itself.
+    EXPECT_EQ(found("edit b: Vec<u8>", kTried, ".err(a)", "return a.text[1..]"),
+              Conflicts{"NX0202 return a.text[1..]"});
+    // It is lent to the view all the same.
+    EXPECT_EQ(
+        found("edit b: Vec<u8>", kSome, ".some(a)", "let v = seen(edit a)\nx = .none\n_ = v.len"),
+        Conflicts{"NX0201 x = .none"});
+    EXPECT_EQ(
+        found("edit b: Vec<u8>", kSome, ".some(a)", "let v = seen(edit a)\nb.clear()\n_ = v.len"),
+        Conflicts{"NX0201 b.clear"});
+    EXPECT_EQ(
+        found("edit b: Vec<u8>", kSome, ".some(a)", "let v = seen(edit a)\n_ = v.len\nx = .none"),
+        Conflicts{});
 }
 
 TEST(OwnershipLoans, TwoFieldMovesDoNotConflict) {

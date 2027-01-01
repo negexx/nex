@@ -134,13 +134,47 @@ void Scan::note_made(std::uint32_t block) {
 
 void Scan::read(std::uint32_t block) {
     Point point{.block = block, .at = 0};
+    std::optional<TempId> lent_to_edit;  // what a pattern is binding, once it did so to edit
     for (const Instruction& instruction : graph_.get().blocks[block].instructions) {
-        for (const TempId lent : lent_to(instruction)) {
-            lend(lent, point);
+        const std::optional<TempId> matched = matched_by(instruction);
+        const bool beside = matched && matched == lent_to_edit;
+        const bool edits = lends_to_edit(instruction);
+        if (!beside) {
+            for (const TempId lent : lent_to(instruction)) {
+                lend(lent, point);
+            }
         }
-        note_access(instruction, point);
+        if (!beside || !edits) {
+            note_access(instruction, point);
+        }
+        if (edits) {
+            lent_to_edit = matched;
+        } else if (!beside && !std::holds_alternative<flow::Begin>(instruction.data)) {
+            lent_to_edit.reset();
+        }
         ++point.at;
     }
+}
+
+bool Scan::lends_to_edit(const Instruction& instruction) const {
+    const auto* init = std::get_if<flow::Init>(&instruction.data);
+    if (init == nullptr) {
+        return false;
+    }
+    const flow::Local& local = graph_.get().locals[init->local.index];
+    return local.kind == flow::LocalKind::lent && local.mode == AccessMode::edit;
+}
+
+std::optional<TempId> Scan::matched_by(const Instruction& instruction) const {
+    const auto* read = std::get_if<flow::Read>(&instruction.data);
+    if (const auto* init = std::get_if<flow::Init>(&instruction.data);
+        init != nullptr && init->value) {
+        read = std::get_if<flow::Read>(&instruction_at(graph_, made_at(*init->value)).data);
+    }
+    const auto* matched = read != nullptr ? std::get_if<TempId>(&read->place.root) : nullptr;
+    const bool payload = matched != nullptr && !read->place.projections.empty() &&
+                         read->place.projections.front().kind == flow::ProjectionKind::payload;
+    return payload ? std::optional{*matched} : std::nullopt;
 }
 
 template <class Visit> void Scan::each_hold(TempId temp, Visit visit) const {

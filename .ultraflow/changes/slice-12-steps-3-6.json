@@ -430,11 +430,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ba0f0760-b012-407e-a7b2-dea97e76eacf",
+      "evidence": "check Ownership pass (308); full release 3586/3587 (only the accepted PowerShell failure); format-check pass; adversarial soundness review passed, minor test gaps carried into 5.6"
     },
     {
       "id": "t5-6",
@@ -1131,6 +1135,23 @@
       "action": "done",
       "key": "t5-5a",
       "note": "check Ownership|Flow pass (579); full release 3572/3573 (only the accepted PowerShell failure); format-check pass; adversarial review passed, later-task findings recorded in the plan"
+    },
+    {
+      "at": "2027-01-01T02:10:07.319Z",
+      "action": "start",
+      "key": "t5-5b"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T02:29:32.471Z",
+      "key": "t5-5b",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T02:33:18.337Z",
+      "action": "done",
+      "key": "t5-5b",
+      "note": "check Ownership pass (308); full release 3586/3587 (only the accepted PowerShell failure); format-check pass; adversarial soundness review passed, minor test gaps carried into 5.6"
     }
   ],
   "challengeRequired": true,

@@ -84,7 +84,18 @@ public:
 private:
     void note_made(std::uint32_t block);
 
+    // The bindings of one pattern name separate parts of what is matched, and nothing else is done
+    // between the first and the last of them. So the first that is lent to edit stands for all: the
+    // others edit nothing more, and what is matched is not lent to the reads of their payloads
+    // (ADR 0056, row 16a).
     void read(std::uint32_t block);
+
+    // Whether it gives a binding its loan to edit.
+    [[nodiscard]] bool lends_to_edit(const flow::Instruction& instruction) const;
+
+    // The loan of what is matched, of a payload that the instruction reads, or gives to a binding.
+    [[nodiscard]] std::optional<flow::TempId>
+    matched_by(const flow::Instruction& instruction) const;
 
     // What the temporary holds, less what a named view supplies.
     template <class Visit> void each_hold(flow::TempId temp, Visit visit) const;
