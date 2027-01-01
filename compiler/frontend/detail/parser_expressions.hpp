@@ -283,6 +283,9 @@ inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
         if (!argument) {
             return stop();
         }
+        if (!CallArg::holds(*argument)) {
+            return report(Problem::too_many_expressions, first);
+        }
         arguments.push(CallArg{*argument, marker});
         if (!take_comma()) {
             break;
@@ -475,6 +478,10 @@ inline Parsed<ExprId> Parser::parse_struct_literal(std::uint32_t begin, const Pa
         const Parsed<ExprId> value = parse_expression(StructLiterals::allowed);
         if (!value) {
             return stop();
+        }
+        // The analysis passes a field's value to a constructor as a CallArg.
+        if (!CallArg::holds(*value)) {
+            return report(Problem::too_many_expressions, *name);
         }
         fields.push(FieldInit{.name = token_span(*name), .value = *value});
         if (!take_list_separator()) {

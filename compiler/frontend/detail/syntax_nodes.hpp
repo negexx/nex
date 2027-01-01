@@ -98,14 +98,19 @@ enum class ArgMarker : std::uint8_t { none, edit, take };
 
 // [ "edit" | "take" ] expr. marker() says which contextual word was written (ADR 0054, ADR 0058);
 // the span of the expression excludes it. The marker is the top two bits of the stored ID, so that
-// it costs no byte in a tree: an argument's ID is below 2^30, which a source under 1 GiB cannot
-// pass. Nothing checks a larger one.
+// it costs no byte in a tree: an argument's ID is below 2^30, as is a struct field's, which the
+// analysis also packs. Only a source of 1 GiB or more can pass that, and the parser reports it
+// where holds() says no.
 class CallArg {
 public:
     constexpr CallArg() noexcept = default;
 
     explicit constexpr CallArg(ExprId value, ArgMarker marker = ArgMarker::none) noexcept
         : bits_{value.index | (static_cast<std::uint32_t>(marker) << kShift)} {}
+
+    [[nodiscard]] static constexpr bool holds(ExprId value) noexcept {
+        return value.index <= kValue;
+    }
 
     [[nodiscard]] constexpr ExprId value() const noexcept { return {.index = bits_ & kValue}; }
 
