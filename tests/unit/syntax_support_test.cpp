@@ -2107,12 +2107,12 @@ TEST(SyntaxSupportControlFlow, AnArmListBeyondItsPoolIsReported) {
 }
 
 TEST(SyntaxTree, ACallArgumentRefusesAnIdItsMarkerBitsWouldCut) {
-    constexpr nex::ExprId last{.index = (std::uint32_t{1} << 30U) - 1U};
-    constexpr nex::ExprId past{.index = std::uint32_t{1} << 30U};
+    constexpr nex::ExprId kLast{.index = (std::uint32_t{1} << 30U) - 1U};
+    constexpr nex::ExprId kPast{.index = std::uint32_t{1} << 30U};
 
-    static_assert(nex::CallArg::holds(last));
-    static_assert(!nex::CallArg::holds(past));
-    EXPECT_EQ(nex::CallArg(last, nex::ArgMarker::take).value().index, last.index);
+    static_assert(nex::CallArg::holds(kLast));
+    static_assert(!nex::CallArg::holds(kPast));
+    EXPECT_EQ(nex::CallArg(kLast, nex::ArgMarker::take).value().index, kLast.index);
 }
 
 }  // namespace

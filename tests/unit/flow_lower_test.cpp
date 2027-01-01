@@ -2,7 +2,9 @@
 // lowered graph verifies (flow_fixture::lowered).
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis_fixture.hpp"
 #include "flow_fixture.hpp"
+#include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
 

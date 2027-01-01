@@ -206,9 +206,13 @@ private:
         out.emplace_back(call.callee);
         for (const nex::CallArg argument : tree_.get().list(call.args)) {
             const nex::ArgMarker marker = argument.marker();
-            out.emplace_back(marker == nex::ArgMarker::edit   ? " (edit "
-                             : marker == nex::ArgMarker::take ? " (take "
-                                                              : " ");
+            if (marker == nex::ArgMarker::edit) {
+                out.emplace_back(" (edit ");
+            } else if (marker == nex::ArgMarker::take) {
+                out.emplace_back(" (take ");
+            } else {
+                out.emplace_back(" ");
+            }
             out.emplace_back(argument.value());
             if (marker != nex::ArgMarker::none) {
                 out.emplace_back(")");

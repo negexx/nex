@@ -627,9 +627,13 @@ private:
         std::string marks;
         for (const nex::CallArg argument : arguments) {
             marks += marks.empty() ? "" : ",";
-            marks += argument.marker() == nex::ArgMarker::edit   ? "edit"
-                     : argument.marker() == nex::ArgMarker::take ? "take"
-                                                                 : "value";
+            if (argument.marker() == nex::ArgMarker::edit) {
+                marks += "edit";
+            } else if (argument.marker() == nex::ArgMarker::take) {
+                marks += "take";
+            } else {
+                marks += "value";
+            }
             entry.children.emplace_back(argument.value());
         }
         // Listed only where an argument is marked, so that any other call reads as it did.
