@@ -31,7 +31,7 @@ fn from_parameter(take pair: Pair) -> File {
 
 fn from_let(take a: File, take b: File) {
     let pair = Pair { first: a, second: b, count: 0 }
-    keep(pair.first)
+    keep(take pair.first)
     look(pair.second)
 }
 
@@ -47,14 +47,14 @@ fn raise(take pair: Pair) throws(Pair) {
 }
 
 fn from_capture(take pair: Pair) {
-    raise(pair) catch |caught| {
-        keep(caught.first)
+    raise(take pair) catch |caught| {
+        keep(take caught.first)
     }
 }
 
 fn both_and_a_copy(take pair: Pair) -> u8 {
-    keep(pair.first)
-    keep(pair.second)
+    keep(take pair.first)
+    keep(take pair.second)
     let count = pair.count
     return count + pair.count
 }
@@ -68,7 +68,7 @@ fn arm_value(take pair: Pair, pick: Option<u8>) {
 }
 
 fn fallback(take pair: Pair, take file: File, ok: bool) {
-    let chosen = maybe(file, ok) catch pair.first
+    let chosen = maybe(take file, ok) catch pair.first
     look(chosen)
 }
 

@@ -14,5 +14,5 @@ fn f(take job: Job) {
         .one(_) => {}
         .idle => {}
     }
-    eat(job)
+    eat(take job)
 }

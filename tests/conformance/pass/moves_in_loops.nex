@@ -24,7 +24,7 @@ fn each(n: usize) throws(IoError) {
 
 fn first_only(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(packet)
+        consume(take packet)
         return
     }
     peek(packet)

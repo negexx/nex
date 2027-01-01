@@ -10,5 +10,5 @@ struct Pair {
 fn keep(take bytes: Vec<u8>) { }
 
 fn f(edit pair: Pair) {
-    keep(pair.first)
+    keep(take pair.first)
 }

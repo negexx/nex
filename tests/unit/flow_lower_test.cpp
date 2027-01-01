@@ -33,7 +33,7 @@ using flow_fixture::trace;
 
 constexpr std::string_view kAdd{"fn add(a: u8, take b: Vec<u8>) -> u8 {\n"
                                 "    let c = a + 1\n"
-                                "    consume(b)\n"
+                                "    consume(take b)\n"
                                 "    return c\n"
                                 "}\n"
                                 "fn consume(take b: Vec<u8>) { }\n"};
@@ -179,7 +179,7 @@ TEST(FlowLower, ReadAndEditArgumentsAreToldApart) {
                      "fn mix(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, read d: Vec<u8>) {}\n"
                      "fn f(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, d: Vec<u8>,\n"
                      "     edit x: Counter, take y: Counter) {\n"
-                     "    mix(a, b, c, d)\n"
+                     "    mix(a, b, take c, d)\n"
                      "    let v = x.get()\n"
                      "    x.bump()\n"
                      "    y.finish()\n"
@@ -505,7 +505,7 @@ TEST(FlowLower, AConstraintCallUsesEditAndTakeModes) {
                                       "    edit fn put(take b: Vec<u8>)\n"
                                       "}\n"
                                       "fn fill<T: Sink>(edit x: T, take b: Vec<u8>) {\n"
-                                      "    x.put(b)\n"
+                                      "    x.put(take b)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "fill"), "fn main.fill\n"
                                      "  param edit x: T\n"
@@ -1091,7 +1091,7 @@ TEST(FlowLower, AParenthesizedBindingIsBorrowedWhereItsSiteBorrows) {
                                       "fn edits(edit x: Vec<u8>) { grow(((x))) }\n"
                                       "fn clears(edit x: Vec<u8>) { (x).clear() }\n"
                                       "fn reborrows(edit w: ViewMut<u8>) { fill((w)) }\n"
-                                      "fn takes(take x: Vec<u8>) { eat((x)) }\n");
+                                      "fn takes(take x: Vec<u8>) { eat(take (x)) }\n");
     EXPECT_EQ(first_block(made, "reads"),
               (Lines{"begin x", "%1: Vec<u8> = borrow read x", "call main.peek(%1)", "jump c2"}));
     EXPECT_EQ(first_block(made, "edits"),
@@ -1298,7 +1298,7 @@ TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
                                       "     take item: Vec<u8>) {\n"
                                       "    _ = a.get(0)\n"
                                       "    _ = v.get(0)\n"
-                                      "    _ = b.push(item)\n"
+                                      "    _ = b.push(take item)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
                                   "  param a: [u8; 2]\n"

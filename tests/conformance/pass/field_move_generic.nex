@@ -13,10 +13,10 @@ fn keep(take file: File) { }
 
 fn generic_struct(take a: File, take b: File) {
     let shelf = Shelf { item: a, other: b }
-    keep(shelf.item)
+    keep(take shelf.item)
 }
 
 fn generic_field_beside(take a: File) {
     let shelf: Shelf<u8> = Shelf { item: 7, other: a }
-    keep(shelf.other)
+    keep(take shelf.other)
 }

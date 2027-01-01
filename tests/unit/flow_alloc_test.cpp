@@ -291,7 +291,7 @@ constexpr std::size_t kUnits = 40;
                      "fn make(take b: Vec<u8>) -> Vec<u8> throws(E) { return b }\n"};
     for (std::size_t k = 0; k < kUnits; ++k) {
         text += std::format("fn m{}(take b: Vec<u8>) -> Vec<u8> throws(E) {{\n"
-                            "    let made = make(b)?\n    return made\n}}\n",
+                            "    let made = make(take b)?\n    return made\n}}\n",
                             k);
     }
     return text;

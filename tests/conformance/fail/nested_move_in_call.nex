@@ -9,5 +9,5 @@ fn consume_len(take packet: Vec<u8>) -> usize {
 }
 
 fn nested(take first: Vec<u8>) {
-    resize(first, consume_len(first))
+    resize(first, consume_len(take first))
 }

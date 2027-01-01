@@ -30,7 +30,7 @@ fn field(take holder: Holder) {
 fn bound(take held: Option<Two>) {
     match take held {
         .some(two) => {
-            keep(two.x)
+            keep(take two.x)
             look(two.y)
         }
         .none => {}

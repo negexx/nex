@@ -875,10 +875,10 @@ inline constexpr std::string_view kReturns{
                    "fn look(x: File, y: File) { }\n"
                    "fn wrap(take p: File, take q: File) throws(Outer) {\n"
                    "    let x = open(\"x\")?\n"
-                   "    look(open(\"a\")?, lose(p)?)\n"
+                   "    look(open(\"a\")?, lose(take p)?)\n"
                    "}\n"
                    "fn f(take p: File, take q: File) {\n"
-                   "    wrap(p, q) catch |e| { return }\n"
+                   "    wrap(take p, take q) catch |e| { return }\n"
                    "}\n",
          .runs = {on("main.f", given({file(0, "p"), file(1, "q")}), "nothing",
                      {"wrap", "open", "opened 2 x", "open", "opened 3 a", "lose", "cleaned 3 a",
@@ -1226,9 +1226,9 @@ inline constexpr std::string_view kRows{
          .source = "import std.fs.{File}\n"
                    "fn made(take a: File, take b: File, take c: File) throws(AllocError) {\n"
                    "    var files: Vec<File> = Vec.new()\n"
-                   "    files.push(a)?\n"
-                   "    files.push(b)?\n"
-                   "    files.push(c)?\n"
+                   "    files.push(take a)?\n"
+                   "    files.push(take b)?\n"
+                   "    files.push(take c)?\n"
                    "    _ = files.remove(0)\n"
                    "    _ = files.pop()\n"
                    "}\n",
@@ -1306,7 +1306,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.AnInsertTakesItsValueAlsoWhereItFails",
          .source = with_helpers("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
                                 " throws(AllocError) {\n"
-                                "    files.insert(i, a)?\n"
+                                "    files.insert(i, take a)?\n"
                                 "    touch(b)\n"
                                 "}\n"
                                 "fn g(edit files: Vec<File>, i: usize) -> File {\n"
@@ -1346,8 +1346,8 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.APushTakesItsValueAlsoWhereItFails",
          .source = with_helpers("fn f(edit files: Vec<File>, take first: File, take second: File)"
                                 " throws(AllocError) {\n"
-                                "    files.push(first)?\n"
-                                "    files.push(second)?\n"
+                                "    files.push(take first)?\n"
+                                "    files.push(take second)?\n"
                                 "}\n"),
          .runs = {on("main.f", two, std::string{cases::kDone},
                      {kFirst, "allocated 1 provider 0 size 16 align 8",
@@ -1411,8 +1411,8 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
          .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File)"
                                 " throws(AllocError) {\n"
                                 "    files.reserve(2)?\n"
-                                "    files.push_reserved(a)\n"
-                                "    files.push_reserved(b)\n"
+                                "    files.push_reserved(take a)\n"
+                                "    files.push_reserved(take b)\n"
                                 "}\n"),
          .runs = {failing_allocation(0, on("main.f", two, std::string{kNoMemory},
                                            {"cleaned 2 b", "cleaned 1 a"}, {std::string{kEmpty}})),
@@ -1430,7 +1430,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.APushReservedWithoutCapacityTraps",
          .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File) {\n"
                                 "    let held = b\n"
-                                "    files.push_reserved(a)\n"
+                                "    files.push_reserved(take a)\n"
                                 "    touch(held)\n"
                                 "}\n"),
          .runs = {on("main.f", with_spare(0), "trap no capacity at 'files.push_reserved(a)'"),
@@ -1441,7 +1441,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.AClearCleansTheElementsFromTheLastAndKeepsTheRoom",
          .source = with_helpers("fn f(edit pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
                                 "    pairs.clear()\n"
-                                "    pairs.push(next)?\n"
+                                "    pairs.push(take next)?\n"
                                 "}\n"),
          .runs = {on("main.f",
                      [] {
@@ -1487,7 +1487,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.AVecIsCleanedAfterItsElementsFromTheLast",
          .source = with_helpers("fn f(take rows: Vec<Vec<File>>, take file: File)"
                                 " throws(AllocError) {\n"
-                                "    rows[0].push(file)?\n"
+                                "    rows[0].push(take file)?\n"
                                 "}\n"),
          .runs = {
              on("main.f", rows, std::string{cases::kDone},
@@ -1581,12 +1581,12 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerCorpus.StoreWithEachPushFailingInTurn",
          .source = "import std.fs.{File}\n"
                    "fn store(edit files: Vec<File>, take file: File) throws(AllocError) {\n"
-                   "    files.push(file)?\n"
+                   "    files.push(take file)?\n"
                    "}\n"
                    "fn store_two(edit files: Vec<File>, take first: File, take second: File)"
                    " throws(AllocError) {\n"
-                   "    files.push(first)?\n"
-                   "    files.push(second)?\n"
+                   "    files.push(take first)?\n"
+                   "    files.push(take second)?\n"
                    "}\n",
          .runs = {
              on("main.store", [] { return std::vector{lent(ir::eval::vec(0)), file(1, "a")}; },

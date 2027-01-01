@@ -26,13 +26,13 @@ fn check(how: u8) -> u8 throws(Stopped) {
 
 fn one_branch(take three: Three, how: u8) {
     if how == 1 {
-        keep(three.b)
+        keep(take three.b)
     }
 }
 
 fn exits(take three: Three, take spare: File, how: u8, pick: Option<u8>) throws(Stopped) {
     var t = three
-    keep(t.b)
+    keep(take t.b)
     if how == 1 {
         return
     }
@@ -52,14 +52,14 @@ fn exits(take three: Three, take spare: File, how: u8, pick: Option<u8>) throws(
 fn loop_refills(take three: Three, rounds: u8) throws(IoError) {
     var t = three
     for _ in 0..rounds {
-        keep(t.b)
+        keep(take t.b)
         t.b = File.open("again")?
     }
 }
 
 fn refill_then_move(take three: Three, take spare: File, rounds: u8) {
     var t = three
-    keep(t.a)
+    keep(take t.a)
     t.a = spare
     for _ in 0..rounds {
         look(t.a)
@@ -68,9 +68,9 @@ fn refill_then_move(take three: Three, take spare: File, rounds: u8) {
 
 fn whole_or_field(take three: Three, how: u8) {
     if how == 1 {
-        keep(three.b)
+        keep(take three.b)
     } else if how == 2 {
-        eat(three)
+        eat(take three)
     }
 }
 

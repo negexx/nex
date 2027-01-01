@@ -6,7 +6,7 @@ fn eat(take bytes: Vec<u8>) { }
 
 fn f(take held: Vec<u8>, take fresh: Vec<u8>, early: bool) {
     if early {
-        eat(held)
+        eat(take held)
     }
-    _ = replace(edit held, fresh)
+    _ = replace(edit held, take fresh)
 }

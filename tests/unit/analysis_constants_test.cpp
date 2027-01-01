@@ -1151,13 +1151,13 @@ TEST(AnalysisConstants, AnArrayOfALengthThroughAGenericFieldIsCheckedAsAnyArrayI
     // Two lengths that are the same, and two that are not.
     check("fn f(a: [u8; open.n], c: [u8; open.n + 1]) {\n var x = a\n x = [1, 2]\n"
           " let y: [u8; 2] = a\n let z: [u8; open.n] = y\n same(a, y)\n _ = [a, y]\n"
-          " let n: u8 = head(a) }",
+          " let n: u8 = head(take a) }",
           {});
     check("fn f(a: [u8; open.n], c: [u8; open.n + 1]) { _ = [a, c] }", {"NX0401"});
     check("fn f(a: [u8; open.n]) { let y: [u8; 3] = a }", {"NX0401"});
     check("fn f(a: [u8; open.n]) { let y: [i8; 2] = a }", {"NX0401"});
     check("fn f(a: [u8; open.n], y: [i8; 2]) { same(a, y) }", {"NX0401"});
-    check("fn f(a: [u8; open.n]) { let x: bool = head(a) }", {"NX0401"});
+    check("fn f(a: [u8; open.n]) { let x: bool = head(take a) }", {"NX0401"});
     check("fn head2<T>(x: [T; open.n], y: T) {}\nfn f(a: [u8; 2]) { head2(a, true) }", {"NX0401"});
     check("fn head2<T>(x: [T; open.n], y: T) {}\nfn f(a: [u8; 2]) { head2(a, 1) }", {});
     // In constants, len and what counts from the end are evaluated, and so is a bound.

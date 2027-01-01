@@ -14,6 +14,6 @@ fn discard(take frame: Frame) {}
 
 fn kind_len(take frame: Frame) -> usize {
     let kind = frame.kind()
-    discard(frame)
+    discard(take frame)
     return kind.len
 }

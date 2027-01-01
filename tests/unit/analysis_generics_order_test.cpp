@@ -91,7 +91,7 @@ fn use_all(g: Grid<u8>, q: Sq<i16>, take d: Disc, s: Slot<Pair<u8, bool>>) -> u3
     let e = Slot.full(r)
     let x: u16 = 1
     wide(x, n, x, n, x, n, x, n, x, n, x, n, x, n, x, n, x, true)
-    return total(q) + total(d)
+    return total(take q) + total(take d)
 }
 )"};
 

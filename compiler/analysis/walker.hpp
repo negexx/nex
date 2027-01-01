@@ -619,11 +619,19 @@ private:
     void begin_expect_call(const ExprWork& work, const Call& call, names::SymbolId method);
     void begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
                             std::string_view name);
-    // Reports each marked argument whose parameter is not `edit`. The modes are those of the
-    // parameters, none for a callee that has no parameter with a mode, and the name is that of the
+    // Reports each marked argument whose parameter does not have the mode of the word. The modes
+    // are those of the parameters, none for a callee that has no parameter with a mode, and the name is that of the
     // callee, empty for a conversion. Only for a call with the right number of arguments.
     void check_markers(const ExprWork& work, const Call& call, std::span<const AccessMode> modes,
                        std::string_view name);
+    // Of the arguments of `take` parameters: reports a `take` that is missing before a named
+    // value that is not Copy, and one before any other value (ADR 0058). Once the arguments are
+    // typed, so that their types are known. The modes are as for check_markers.
+    void check_take_markers(ExprId call, std::span<const AccessMode> modes,
+                            std::span<const CallArg> arguments);
+    // Whether the expression is a place: a local, a parameter, `self` or a field of it, then any
+    // fields and indexes.
+    [[nodiscard]] bool is_named_place(ExprId expr);
     // The name of a parameter of the function that the call names, where one is declared.
     [[nodiscard]] std::optional<Span> parameter_name(ExprId call, std::size_t at);
     // A call with nothing to check the arguments against: each is typed with that type, which

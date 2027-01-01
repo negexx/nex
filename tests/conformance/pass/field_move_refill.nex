@@ -15,14 +15,14 @@ fn look(file: File) { }
 
 fn field_again(take a: File, take b: File, take c: File) {
     var pair = Pair { first: a, second: b }
-    keep(pair.first)
+    keep(take pair.first)
     pair.first = c
     look(pair.first)
 }
 
 fn whole_again(take a: File, take b: File, take c: File, take d: File) {
     var pair = Pair { first: a, second: b }
-    keep(pair.first)
+    keep(take pair.first)
     pair = Pair { first: c, second: d }
     look(pair.first)
 }
@@ -47,7 +47,7 @@ fn swapped(take a: File, take b: File) {
 fn held_field(take a: File, take b: File, take c: File, how: u8) {
     var pair = Pair { first: a, second: b }
     if how == 1 {
-        keep(pair.first)
+        keep(take pair.first)
     }
     pair.first = c
 }

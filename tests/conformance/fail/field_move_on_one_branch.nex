@@ -11,7 +11,7 @@ fn keep(take bytes: Vec<u8>) { }
 
 fn f(take pair: Pair, early: bool) {
     if early {
-        keep(pair.first)
+        keep(take pair.first)
     }
-    keep(pair.first)
+    keep(take pair.first)
 }

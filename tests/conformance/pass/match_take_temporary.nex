@@ -15,14 +15,14 @@ fn make(take a: File, take b: File) -> Job => .pair(a, b)
 fn look(file: File) { }
 
 fn temporary(take a: File, take b: File) {
-    match make(a, b) {
+    match make(take a, take b) {
         .pair(_, second) => look(second)
         .done => {}
     }
 }
 
 fn worded(take a: File, take b: File) {
-    match take make(a, b) {
+    match take make(take a, take b) {
         .pair(first, _) => look(first)
         .done => {}
     }

@@ -11,6 +11,6 @@ fn keep(take bytes: Vec<u8>) { }
 
 fn f(take pair: Pair) -> usize {
     let view: View<u8> = pair.second
-    keep(pair.first)
+    keep(take pair.first)
     return view.len
 }

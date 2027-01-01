@@ -10,7 +10,7 @@ fn make() -> Option<Vec<u8>> {
 
 fn bind() {
     match make() {
-        s => consume(s),
+        s => consume(take s),
     }
 }
 
@@ -18,5 +18,5 @@ fn ignore(take r: Option<Vec<u8>>) {
     match r {
         _ => { }
     }
-    consume(r)
+    consume(take r)
 }

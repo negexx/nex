@@ -243,8 +243,8 @@ TEST(AnalysisConstraints, CopyHoldsForTheCopyTypesOfTheReference) {
               std::vector<Reported>{});
     EXPECT_EQ(type_errors(keep + "fn f(p: P, h: Held, a: [u8; 2], s: String, o: Option<P>) {\n"
                                  "    keep(p)\n"
-                                 "    keep(h)\n"
-                                 "    keep(a)\n"
+                                 "    keep(take h)\n"
+                                 "    keep(take a)\n"
                                  "    keep(s)\n"
                                  "    keep(o)\n"
                                  "}\n"),
@@ -437,7 +437,7 @@ TEST(AnalysisConstraints, AMethodOnAReceiverChecksItsOwnParametersOnly) {
                                    "}\n"};
     EXPECT_EQ(type_errors(declarations + "fn f(b: Box<u8>, s: String) {\n"
                                          "    _ = b.with(1)\n"
-                                         "    _ = b.with(s)\n"
+                                         "    _ = b.with(take s)\n"
                                          "}\n"),
               (std::vector<Reported>{{"NX0601", "main", 7}}));
     // A static call infers the struct's parameters itself.
@@ -483,15 +483,15 @@ TEST(AnalysisConstraints, AnArgumentInErrorIsNotCheckedAgain) {
 
 TEST(AnalysisConstraints, ATypeParameterSatisfiesWhatItDeclares) {
     EXPECT_EQ(type_errors("fn g<U: Copy>(take u: U) {}\n"
-                          "fn h<T: Ordered>(take t: T) { g(t) }\n"
+                          "fn h<T: Ordered>(take t: T) { g(take t) }\n"
                           "fn k<T: Copy + Ordered>(take t: T) { g(t) }\n"),
               (std::vector<Reported>{{"NX0601", "main", 2}}));
     EXPECT_EQ(type_errors("interface I { fn m() -> u8 }\n"
                           "interface J { fn n() -> u8 }\n"
                           "fn g<U: I>(take u: U) {}\n"
-                          "fn h<T: J>(take t: T) { g(t) }\n"
-                          "fn k<T: J + I>(take t: T) { g(t) }\n"
-                          "fn l<T: Ordered>(take t: T) { g(t) }\n"),
+                          "fn h<T: J>(take t: T) { g(take t) }\n"
+                          "fn k<T: J + I>(take t: T) { g(take t) }\n"
+                          "fn l<T: Ordered>(take t: T) { g(take t) }\n"),
               (std::vector<Reported>{{"NX0601", "main", 4}, {"NX0601", "main", 6}}));
     // A type parameter written as the argument of a constrained struct needs the same.
     EXPECT_EQ(type_errors("struct Box<T: Ordered> { v: T }\n"
@@ -524,7 +524,7 @@ TEST(AnalysisConstraints, ACallThroughAConstraintChecksTheSignaturesConstraints)
     EXPECT_EQ(checked_reports("fn f<T: I>(x: T, take s: String) {\n"
                               "    x.ordered(true)\n"
                               "    T.ordered_of(1.5)\n"
-                              "    x.copied(s)\n"
+                              "    x.copied(take s)\n"
                               "    x.joined(1)\n"
                               "}\n"),
               (std::vector<Reported>{{"NX0601", "main", 13},
@@ -538,7 +538,7 @@ TEST(AnalysisConstraints, ACallThroughAConstraintChecksTheSignaturesConstraints)
                               "    T.ordered_of(2)\n"
                               "    x.copied(true)\n"
                               "    x.joined(p)\n"
-                              "    x.any(p, 1.5)\n"
+                              "    x.any(take p, 1.5)\n"
                               "}\n"),
               std::vector<Reported>{});
 }
@@ -619,7 +619,7 @@ TEST(AnalysisConstraints, AGenericWithNoConstraintAcceptsWhatItIsGiven) {
                           "struct P {}\n"
                           "fn f(a: f64, p: P, c: bool) {\n"
                           "    _ = id(a)\n"
-                          "    _ = id(p)\n"
+                          "    _ = id(take p)\n"
                           "    _ = Box { v: c }\n"
                           "    let b: Box<f64> = Box { v: 1.5 }\n"
                           "}\n"),

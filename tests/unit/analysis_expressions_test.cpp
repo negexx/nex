@@ -221,7 +221,7 @@ TEST(AnalysisExpressions, AnAllocatorIsCopiedAndNeitherPrintedNorCompared) {
     EXPECT_EQ(type_errors("fn f(a: Allocator) -> bool {\n    return a == a\n}\n"),
               one_in_main("NX0404", 2));
     EXPECT_EQ(type_errors("fn g(take a: Allocator) {}\n"
-                          "fn f(a: Allocator) {\n    g(a)\n    g(a)\n}\n"),
+                          "fn f(a: Allocator) {\n    g(take a)\n    g(take a)\n}\n"),
               std::vector<names_fixture::Reported>{});
 }
 

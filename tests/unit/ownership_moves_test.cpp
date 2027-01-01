@@ -49,7 +49,7 @@ constexpr std::string_view kHelpers{"import std.fs.{File, IoError}\n"
                                     "fn resize(edit packet: Vec<u8>, n: usize) { }\n"
                                     "fn fresh() -> Vec<u8> => fresh()\n"
                                     "fn accepts(take packet: Vec<u8>) -> bool => true\n"
-                                    "fn first_of(take pair: Pair) -> Vec<u8> => first_of(pair)\n"};
+                                    "fn first_of(take pair: Pair) -> Vec<u8> => first_of(take pair)\n"};
 
 // One diagnostic: its line in the program after the helpers, its message, and the place that
 // explains it. The note about what was not reported has no such place, and so line 0.
@@ -152,10 +152,10 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
 })"},
         {.name = "Implicit transfer sites, pass_on", .text = R"(fn pass_on(take packet: Vec<u8>) {
     let moved = packet
-    consume(moved)
+    consume(take moved)
 })"},
         {.name = "Implicit transfer sites, sizes", .text = R"(fn sizes(take packet: Vec<u8>) {
-    sized(packet.len, packet)
+    sized(packet.len, take packet)
 })"},
         {.name = "Implicit transfer sites, unwrap",
          .text = R"(fn unwrap(take r: Result<File, IoError>) throws(IoError) {
@@ -172,14 +172,14 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
         {.name = "Use after move",
          .text = R"(fn restart(take first: Vec<u8>, take second: Vec<u8>) {
     var current = first
-    consume(current)
+    consume(take current)
     current = second
     peek(current)
 })"},
         {.name = "Moves across branches, route",
          .text = R"(fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
-        consume(packet)
+        consume(take packet)
         return
     }
     peek(packet)
@@ -188,7 +188,7 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
          .text = R"(fn swap_in(take packet: Vec<u8>, take other: Vec<u8>, flag: bool) {
     var current = packet
     if flag {
-        consume(current)
+        consume(take current)
         current = other
     }
     peek(current)
@@ -210,7 +210,7 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
         {.name = "Moves in loops, first_only",
          .text = R"(fn first_only(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(packet)
+        consume(take packet)
         return
     }
     peek(packet)
@@ -235,7 +235,7 @@ fn read_after_last_use(edit packet: Vec<u8>) {
 })"},
         {.name = "Take arguments of failing calls",
          .text = R"(fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
-    files.push(file)?
+    files.push(take file)?
 })"},
     };
     for (const auto& [name, text] : programs) {
@@ -248,7 +248,7 @@ TEST(OwnershipMoves, AValueMovedOnlyInALeavingArmStaysUsable) {
         {.name = "return", .text = R"(fn f(take a: Vec<u8>, o: Option<u8>) {
     let n = match o {
         .some(v) => v,
-        .none => { consume(a)
+        .none => { consume(take a)
             return },
     }
     peek(a)
@@ -256,7 +256,7 @@ TEST(OwnershipMoves, AValueMovedOnlyInALeavingArmStaysUsable) {
         {.name = "throw", .text = R"(fn f(take a: Vec<u8>, o: Option<u8>) throws(DecodeError) {
     let n = match o {
         .some(v) => v,
-        .none => { consume(a)
+        .none => { consume(take a)
             throw DecodeError.truncated },
     }
     peek(a)
@@ -264,7 +264,7 @@ TEST(OwnershipMoves, AValueMovedOnlyInALeavingArmStaysUsable) {
         {.name = "a dead arm inside", .text = R"(fn f(take a: Vec<u8>, o: Option<u8>) {
     let n = match o {
         .some(v) => v,
-        .none => { consume(a)
+        .none => { consume(take a)
             match o {
                 _ => { return },
                 .none => {},
@@ -291,7 +291,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved = "moved here, into `copy`"}},
         {.name = "Implicit transfer sites, twice",
          .text = R"(fn twice(take packet: Vec<u8>) {
-    both(packet, packet)
+    both(take packet, packet)
 })",
          .found = {.line = 2,
                    .message = "`packet` is used after it was moved",
@@ -343,7 +343,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved = "moved here, into `w2`"}},
         {.name = "Use after move",
          .text = R"(fn twice(take packet: Vec<u8>) {
-    consume(packet)
+    consume(take packet)
     peek(packet)
 })",
          .found = {.line = 3,
@@ -353,7 +353,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
         {.name = "Moves across branches, route",
          .text = R"(fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
-        consume(packet)
+        consume(take packet)
     }
     peek(packet)
 })",
@@ -377,7 +377,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
         {.name = "Moves in loops, drain",
          .text = R"(fn drain(take packet: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(packet)
+        consume(take packet)
     }
 })",
          .found = {.line = 3,
@@ -387,7 +387,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                             "of the loop"}},
         {.name = "Edit exclusivity, take_first",
          .text = R"(fn take_first(take packet: Vec<u8>) {
-    take_view(packet, packet)
+    take_view(take packet, packet)
 })",
          .found = {.line = 2,
                    .message = "`packet` is used after it was moved",
@@ -405,7 +405,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved = "moved here: `close` takes its receiver"}},
         {.name = "Take arguments of failing calls, store",
          .text = R"(fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
-    files.push(file)?
+    files.push(take file)?
     touch(file)
 })",
          .found = {.line = 3,
@@ -414,7 +414,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved = "moved here: the parameter of `push` is `take`"}},
         {.name = "Take arguments of failing calls, store_match",
          .text = R"(fn store_match(edit files: Vec<File>, take file: File) {
-    match files.push(file) {
+    match files.push(take file) {
         .ok()   => { }
         .err(_) => touch(file)
     }
@@ -440,7 +440,7 @@ fn step() -> u8 throws(Held) => step()?
 fn run(take p: Vec<u8>) -> u8 throws(Wider) {
     let a = step()?
     let b = step()?
-    consume(p)
+    consume(take p)
     return a + b
 })"),
               Founds{});
@@ -479,7 +479,7 @@ TEST(OwnershipMoves, TheFallbackOfACatchMovesOnThePathThatEvaluatesIt) {
 
 TEST(OwnershipMoves, TheRightOperandOfAnAndIsABranch) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, flag: bool) {
-    if flag && accepts(p) { }
+    if flag && accepts(take p) { }
     peek(p)
 })"),
               (Founds{{.line = 3,
@@ -493,7 +493,7 @@ TEST(OwnershipMoves, TheRightOperandOfAnAndIsABranch) {
 TEST(OwnershipMoves, AValueRestoredOnOneBranchOnlyIsMovedAfterTheJoin) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, take other: Vec<u8>, flag: bool) {
     var current = p
-    consume(current)
+    consume(take current)
     if flag {
         current = other
     }
@@ -507,18 +507,18 @@ TEST(OwnershipMoves, AValueRestoredOnOneBranchOnlyIsMovedAfterTheJoin) {
 
 TEST(OwnershipMoves, CodeThatIsNotReachedIsSilent) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>) {
-    consume(p)
+    consume(take p)
     return
     peek(p)
-    consume(p)
-    consume(p)
+    consume(take p)
+    consume(take p)
 })"),
               Founds{});
 }
 
 TEST(OwnershipMoves, OneMoveIsReportedOnceAtItsFirstUse) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, flag: bool) {
-    consume(p)
+    consume(take p)
     if flag {
         peek(p)
     } else {
@@ -535,9 +535,9 @@ TEST(OwnershipMoves, OneMoveIsReportedOnceAtItsFirstUse) {
 TEST(OwnershipMoves, MovesThatShareTheirFirstUseGiveOneReport) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, flag: bool) {
     if flag {
-        consume(p)
+        consume(take p)
     } else {
-        consume(p)
+        consume(take p)
     }
     peek(p)
 })"),
@@ -553,7 +553,7 @@ TEST(OwnershipMoves, AMoveThatTheNextPassRepeatsIsReportedAtTheMove) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         peek(p)
-        consume(p)
+        consume(take p)
     }
 })"),
               (Founds{{.line = 4,
@@ -566,7 +566,7 @@ TEST(OwnershipMoves, AMoveThatTheNextPassRepeatsIsReportedAtTheMove) {
     for _ in 0..n {
         peek(p)
         for _ in 0..n { }
-        consume(p)
+        consume(take p)
     }
 })"),
               (Founds{{.line = 5,
@@ -587,7 +587,7 @@ TEST(OwnershipMoves, AMoveBetweenTwoUsesInALoopIsReportedAtTheMove) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         peek(p)
-        consume(p)
+        consume(take p)
         peek(p)
     }
 })"),
@@ -596,7 +596,7 @@ TEST(OwnershipMoves, AMoveBetweenTwoUsesInALoopIsReportedAtTheMove) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
         peek(p)
-        consume(p)
+        consume(take p)
         for _ in 0..n { }
         peek(p)
     }
@@ -608,7 +608,7 @@ TEST(OwnershipMoves, AMoveBetweenTwoUsesInALoopIsReportedAtTheMove) {
 TEST(OwnershipMoves, AMoveBeforeTheOnlyOtherUseOfItsLoopIsReportedAtTheMove) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(p)
+        consume(take p)
         peek(p)
     }
 })"),
@@ -622,8 +622,8 @@ TEST(OwnershipMoves, AMoveBeforeTheOnlyOtherUseOfItsLoopIsReportedAtTheMove) {
 TEST(OwnershipMoves, TwoMovesInALoopGiveOneReportAtTheSecond) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>, n: usize) {
     for _ in 0..n {
-        consume(p)
-        consume(p)
+        consume(take p)
+        consume(take p)
     }
 })"),
               (Founds{{.line = 4,
@@ -639,7 +639,7 @@ TEST(OwnershipMoves, AUseBeforeTheRestoringWriteOfTheNextPassIsReportedAtTheUse)
     for _ in 0..n {
         peek(p)
         p = fresh()
-        consume(p)
+        consume(take p)
     }
 })"),
               (Founds{{.line = 4,
@@ -656,13 +656,13 @@ TEST(OwnershipMoves, AMoveInALoopIsAlsoSeenAfterTheLoop) {
         }
     }
     for _ in 0..n {
-        consume(p)
+        consume(take p)
         p = fresh()
     }
     peek(p)
     for _ in 0..n {
         p = fresh()
-        consume(p)
+        consume(take p)
     }
     peek(p)
 })"),
@@ -676,7 +676,7 @@ TEST(OwnershipMoves, AMoveInALoopIsAlsoSeenAfterTheLoop) {
 TEST(OwnershipMoves, AFieldOfAMovedValueIsNotWritten) {
     EXPECT_EQ(found_in(R"(fn f(take given: Pair) {
     var holder = given
-    holder.first = first_of(holder)
+    holder.first = first_of(take holder)
 })"),
               (Founds{{.line = 3,
                        .message = "`holder` is used after it was moved",
@@ -684,7 +684,7 @@ TEST(OwnershipMoves, AFieldOfAMovedValueIsNotWritten) {
                        .moved = "moved here: the parameter of `first_of` is `take`"}}));
     EXPECT_EQ(found_in(R"(fn f(take given: Pair) {
     var holder = given
-    holder = Pair { first: first_of(holder), second: fresh() }
+    holder = Pair { first: first_of(take holder), second: fresh() }
     peek(holder.first)
 })"),
               Founds{});
@@ -695,12 +695,12 @@ TEST(OwnershipMoves, AFieldOfAMovedValueIsNotWritten) {
 TEST(OwnershipMoves, AValueOfATypeParameterMoves) {
     EXPECT_EQ(found_in(R"(fn keep<T>(take value: T) { }
 fn f<T>(take value: T) {
-    keep(value)
-    keep(value)
+    keep(take value)
+    keep(take value)
 }
 fn g<T: Copy>(take value: T) {
-    keep(value)
-    keep(value)
+    keep(take value)
+    keep(take value)
 })"),
               (Founds{{.line = 4,
                        .message = "`value` is used after it was moved",
@@ -710,7 +710,7 @@ fn g<T: Copy>(take value: T) {
 
 TEST(OwnershipMoves, TheBodyOfACalleeChangesNothingForItsCaller) {
     constexpr std::string_view kCaller{R"(fn caller(take p: Vec<u8>) {
-    let got = callee(p)
+    let got = callee(take p)
     peek(p)
 }
 )"};
@@ -761,13 +761,13 @@ TEST(OwnershipMoves, ManyValuesAreToldApart) {
 }
 
 constexpr std::string_view kThreeBad{R"(fn f(take a: Vec<u8>, take b: Vec<u8>) {
-    consume(b)
-    consume(a)
+    consume(take b)
+    consume(take a)
     peek(a)
     peek(b)
 }
 fn g(take c: Vec<u8>) {
-    consume(c)
+    consume(take c)
     peek(c)
 })"};
 
@@ -797,9 +797,9 @@ TEST(OwnershipMoves, TheLimitKeepsTheFirstErrorsAndCountsTheRest) {
 
 TEST(OwnershipMoves, TheLimitHoldsForTheErrorsOfOneValueToo) {
     EXPECT_EQ(found_in(R"(fn f(take p: Vec<u8>) {
-    consume(p)
-    consume(p)
-    consume(p)
+    consume(take p)
+    consume(take p)
+    consume(take p)
 })",
                        1),
               (Founds{{.line = 3,
@@ -1070,10 +1070,10 @@ constexpr std::string_view kByConsume{"moved here: the parameter of `consume` is
 
 TEST(OwnershipMoves, AMovedFieldCannotBeUsed) {
     for (const std::string_view use :
-         {"peek(pair.first)", "consume(pair.first)", "let n = pair.first.len", "pair.first.clear()",
+         {"peek(pair.first)", "consume(take pair.first)", "let n = pair.first.len", "pair.first.clear()",
           "let b = pair.first[0]"}) {
         EXPECT_EQ(found_with_fields(std::format(
-                      "fn f(take pair: Pair) {{\n    consume(pair.first)\n    {}\n}}\n", use)),
+                      "fn f(take pair: Pair) {{\n    consume(take pair.first)\n    {}\n}}\n", use)),
                   moved_then_used("pair.first"))
             << use;
     }
@@ -1081,9 +1081,9 @@ TEST(OwnershipMoves, AMovedFieldCannotBeUsed) {
 
 TEST(OwnershipMoves, AWholeUseNamesTheMovedField) {
     for (const std::string_view use :
-         {"let other = pair", "let n = first_of(pair)", "look(pair)"}) {
+         {"let other = pair", "let n = first_of(take pair)", "look(pair)"}) {
         EXPECT_EQ(found_with_fields(std::format("fn f(take pair: Pair) {{\n"
-                                                "    consume(pair.first)\n"
+                                                "    consume(take pair.first)\n"
                                                 "    {}\n"
                                                 "}}\n"
                                                 "fn look(pair: Pair) {{}}\n",
@@ -1097,8 +1097,8 @@ TEST(OwnershipMoves, AWholeUseNamesTheMovedField) {
 TEST(OwnershipMoves, AWholeUseWithTwoMovedFieldsIsReportedOnce) {
     for (const std::string_view use : {"let other = pair", "look(pair)"}) {
         EXPECT_EQ(found_with_fields(std::format("fn f(take pair: Pair) {{\n"
-                                                "    consume(pair.first)\n"
-                                                "    consume(pair.second)\n"
+                                                "    consume(take pair.first)\n"
+                                                "    consume(take pair.second)\n"
                                                 "    {}\n"
                                                 "}}\n"
                                                 "fn look(pair: Pair) {{}}\n",
@@ -1111,11 +1111,11 @@ TEST(OwnershipMoves, AWholeUseWithTwoMovedFieldsIsReportedOnce) {
     }
     // A report that was dropped takes no room of the limit, and each value keeps its own.
     EXPECT_EQ(found_with_fields("fn f(take pair: Pair, take a: Vec<u8>) {\n"
-                                "    consume(pair.first)\n"
-                                "    consume(pair.second)\n"
+                                "    consume(take pair.first)\n"
+                                "    consume(take pair.second)\n"
                                 "    let other = pair\n"
-                                "    consume(a)\n"
-                                "    consume(a)\n"
+                                "    consume(take a)\n"
+                                "    consume(take a)\n"
                                 "}\n",
                                 2),
               (Founds{{.line = 4,
@@ -1130,9 +1130,9 @@ TEST(OwnershipMoves, AWholeUseWithTwoMovedFieldsIsReportedOnce) {
 
 TEST(OwnershipMoves, AnotherFieldStaysUsableAndMayBeMoved) {
     EXPECT_EQ(found_with_fields("fn f(take pair: Pair) {\n"
-                                "    consume(pair.first)\n"
+                                "    consume(take pair.first)\n"
                                 "    peek(pair.second)\n"
-                                "    consume(pair.second)\n"
+                                "    consume(take pair.second)\n"
                                 "}\n"),
               Founds{});
 }
@@ -1142,8 +1142,8 @@ TEST(OwnershipMoves, AStoreFillsAFieldOrTheWholeAgain) {
          {"pair.first = fresh()", "pair = Pair { first: fresh(), second: fresh() }"}) {
         EXPECT_EQ(found_with_fields(std::format("fn f(take pair: Pair) {{\n"
                                                 "    var own = pair\n"
-                                                "    consume(own.first)\n"
-                                                "    consume(own.second)\n"
+                                                "    consume(take own.first)\n"
+                                                "    consume(take own.second)\n"
                                                 "    own{}\n"
                                                 "    peek(own.first)\n"
                                                 "}}\n",
@@ -1156,8 +1156,8 @@ TEST(OwnershipMoves, AStoreFillsAFieldOrTheWholeAgain) {
 TEST(OwnershipMoves, AStoreFillsOnlyItsOwnField) {
     EXPECT_EQ(found_with_fields("fn f() {\n"
                                 "    var pair = Pair { first: fresh(), second: fresh() }\n"
-                                "    consume(pair.first)\n"
-                                "    consume(pair.second)\n"
+                                "    consume(take pair.first)\n"
+                                "    consume(take pair.second)\n"
                                 "    pair.first = fresh()\n"
                                 "    let other = pair\n"
                                 "}\n"),
@@ -1171,7 +1171,7 @@ TEST(OwnershipMoves, AStoreToAPartOfAMovedFieldDoesNotFillIt) {
     EXPECT_EQ(found_with_fields("struct Inner { n: usize, bytes: Vec<u8> }\n"
                                 "struct Outer { inner: Inner }\n"
                                 "fn f(take outer: Outer) { var own = outer\n"
-                                "    eat(own.inner)\n"
+                                "    eat(take own.inner)\n"
                                 "    own.inner.n = 1\n"
                                 "}\n"
                                 "fn eat(take inner: Inner) {}\n"),
@@ -1196,7 +1196,7 @@ TEST(OwnershipMoves, AFieldOfAMovedValueStaysMoved) {
 TEST(OwnershipMoves, AFieldMovedOnABranchIsMovedAfterTheJoin) {
     EXPECT_EQ(found_with_fields("fn f(take pair: Pair, c: bool) {\n"
                                 "    if c {\n"
-                                "        consume(pair.first)\n"
+                                "        consume(take pair.first)\n"
                                 "    }\n"
                                 "    peek(pair.first)\n"
                                 "}\n"),
@@ -1207,7 +1207,7 @@ TEST(OwnershipMoves, AFieldMovedOnABranchIsMovedAfterTheJoin) {
     // A branch that leaves takes no part in the merge.
     EXPECT_EQ(found_with_fields("fn f(take pair: Pair, c: bool) {\n"
                                 "    if c {\n"
-                                "        consume(pair.first)\n"
+                                "        consume(take pair.first)\n"
                                 "        return\n"
                                 "    }\n"
                                 "    peek(pair.first)\n"
@@ -1218,7 +1218,7 @@ TEST(OwnershipMoves, AFieldMovedOnABranchIsMovedAfterTheJoin) {
 TEST(OwnershipMoves, AFieldMovedInALoopMustBeFilledAgain) {
     EXPECT_EQ(found_with_fields("fn f(take pair: Pair, n: usize) {\n"
                                 "    for _ in 0..n {\n"
-                                "        consume(pair.first)\n"
+                                "        consume(take pair.first)\n"
                                 "    }\n"
                                 "}\n"),
               (Founds{{.line = 3,
@@ -1228,7 +1228,7 @@ TEST(OwnershipMoves, AFieldMovedInALoopMustBeFilledAgain) {
     EXPECT_EQ(found_with_fields("fn f(take pair: Pair, n: usize) {\n"
                                 "    var own = pair\n"
                                 "    for _ in 0..n {\n"
-                                "        consume(own.first)\n"
+                                "        consume(take own.first)\n"
                                 "        own.first = fresh()\n"
                                 "    }\n"
                                 "    peek(own.first)\n"
@@ -1254,8 +1254,8 @@ TEST(OwnershipMoves, ATakeMethodMovesAFieldOfSelf) {
 
 TEST(OwnershipMoves, AFieldOfAGenericStructIsFollowed) {
     EXPECT_EQ(found_with_fields("struct Shelf<T> { items: Vec<T> }\n"
-                                "fn f<T>(take shelf: Shelf<T>) { keep(shelf.items)\n"
-                                "    keep(shelf.items) }\n"
+                                "fn f<T>(take shelf: Shelf<T>) { keep(take shelf.items)\n"
+                                "    keep(take shelf.items) }\n"
                                 "fn keep<T>(take value: T) { }\n"),
               (Founds{{.line = 3,
                        .message = "`shelf.items` is used after it was moved",

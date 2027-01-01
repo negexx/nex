@@ -12,7 +12,7 @@ enum Job {
 
 fn look(file: File) { }
 
-fn exchange(edit first: File, take second: File) -> File => replace(edit first, second)
+fn exchange(edit first: File, take second: File) -> File => replace(edit first, take second)
 
 fn store(edit job: Job, take fresh: File, early: bool) {
     match edit job {
@@ -30,7 +30,7 @@ fn store(edit job: Job, take fresh: File, early: bool) {
 fn swap(edit job: Job, take fresh: File) {
     match edit job {
         .pair(first, second) => {
-            let old = exchange(edit first, fresh)
+            let old = exchange(edit first, take fresh)
             look(first)
             second = old
         }

@@ -15,6 +15,6 @@ fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {
 
 fn keep(input: View<u8>, take packet: Vec<u8>) -> usize {
     let v = payload(input) catch packet[..]
-    consume(packet)
+    consume(take packet)
     return v.len
 }

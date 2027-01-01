@@ -129,8 +129,8 @@ constexpr std::string_view kHelpers{
 TEST(LowerBuiltins, APushTakesItsValueAlsoWhereItFails) {
     const Made made = lowered("fn f(edit files: Vec<File>, take first: File, take second: File)"
                               " throws(AllocError) {\n"
-                              "    files.push(first)?\n"
-                              "    files.push(second)?\n"
+                              "    files.push(take first)?\n"
+                              "    files.push(take second)?\n"
                               "}\n");
 
     struct Row {
@@ -169,8 +169,8 @@ TEST(LowerBuiltins, APushTakesItsValueAlsoWhereItFails) {
 
 TEST(LowerBuiltins, TheResultOfAPushIsHandledInEveryWay) {
     for (const std::string_view push :
-         {"files.push(file) catch { }", "_ = files.push(file)",
-          "match files.push(file) { .ok() => { }, .err(_) => { } }"}) {
+         {"files.push(take file) catch { }", "_ = files.push(take file)",
+          "match files.push(take file) { .ok() => { }, .err(_) => { } }"}) {
         const Made made =
             lowered(std::format("fn f(edit files: Vec<File>, take file: File, "
                                 "take other: File) {{\n    {}\n    touch(other)\n}}\n",
@@ -226,8 +226,8 @@ TEST(LowerBuiltins, AReserveMakesRoomForPushesThatCannotFail) {
     const Made made = lowered("fn f(edit files: Vec<File>, take a: File, take b: File)"
                               " throws(AllocError) {\n"
                               "    files.reserve(2)?\n"
-                              "    files.push_reserved(a)\n"
-                              "    files.push_reserved(b)\n"
+                              "    files.push_reserved(take a)\n"
+                              "    files.push_reserved(take b)\n"
                               "}\n");
     const std::shared_ptr<Storage> files = store(vec(0));
     const auto arguments = [&files] {
@@ -247,7 +247,7 @@ TEST(LowerBuiltins, AReserveMakesRoomForPushesThatCannotFail) {
 TEST(LowerBuiltins, APushReservedWithoutCapacityTraps) {
     const Made made = lowered("fn f(edit files: Vec<File>, take a: File, take b: File) {\n"
                               "    let held = b\n"
-                              "    files.push_reserved(a)\n"
+                              "    files.push_reserved(take a)\n"
                               "    touch(held)\n"
                               "}\n");
     const auto run_with = [&made](std::uint64_t spare) {
@@ -265,7 +265,7 @@ TEST(LowerBuiltins, APushReservedWithoutCapacityTraps) {
 TEST(LowerBuiltins, AClearCleansTheElementsFromTheLastAndKeepsTheRoom) {
     const Made made = lowered("fn f(edit pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
                               "    pairs.clear()\n"
-                              "    pairs.push(next)?\n"
+                              "    pairs.push(take next)?\n"
                               "}\n");
     const std::shared_ptr<Storage> pairs =
         store(vec(0, {parts({file(1, "a"), file(2, "b")}), parts({file(3, "c"), file(4, "d")})}));
@@ -299,7 +299,7 @@ TEST(LowerBuiltins, AVecThatIsAPartIsClearedWhereItIs) {
 TEST(LowerBuiltins, AVecIsCleanedAfterItsElementsFromTheLast) {
     const Made made = lowered("fn f(take rows: Vec<Vec<File>>, take file: File)"
                               " throws(AllocError) {\n"
-                              "    rows[0].push(file)?\n"
+                              "    rows[0].push(take file)?\n"
                               "}\n");
     const auto arguments = [] {
         return std::vector{vec(0, {vec(1, {file(2, "a")}), vec(3, {file(4, "b")})}), file(5, "c")};
@@ -385,7 +385,7 @@ TEST(LowerBuiltins, InsertRemoveAndPopMoveTheElements) {
 TEST(LowerBuiltins, AnInsertTakesItsValueAlsoWhereItFails) {
     const Made made = lowered("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
                               " throws(AllocError) {\n"
-                              "    files.insert(i, a)?\n"
+                              "    files.insert(i, take a)?\n"
                               "    touch(b)\n"
                               "}\n"
                               "fn g(edit files: Vec<File>, i: usize) -> File {\n"

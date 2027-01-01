@@ -15,5 +15,5 @@ fn resize(edit bytes: Vec<u8>, size: usize) { }
 
 fn f(take pair: Pair) {
     var own = pair
-    resize(edit own.second, length(own.first))
+    resize(edit own.second, length(take own.first))
 }

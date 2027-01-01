@@ -5,5 +5,5 @@
 fn both(take a: Vec<u8>, b: Vec<u8>) { }
 
 fn twice(take packet: Vec<u8>) {
-    both(packet, packet)
+    both(take packet, packet)
 }

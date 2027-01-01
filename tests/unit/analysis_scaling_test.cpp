@@ -1157,7 +1157,7 @@ TEST(AnalysisScaling, ManyInstancesWithManyArguments) {
         std::format("struct Many<{0}> {{\n    f: A0\n}}\n"
                     "type W = Many<{1}>\n"
                     "fn set0<{2}, X>(take m: Many<{2}>, take x: X) -> Many<X{3}> {{\n"
-                    "    return set0(m, x)\n"
+                    "    return set0(take m, x)\n"
                     "}}\n",
                     numbered("A", ""), bytes, parameters, rest);
     for (std::size_t at = 0; at < kInstances; ++at) {

@@ -130,7 +130,7 @@ TEST(OwnershipScaling, LoopsNestedToTheDepthLimit) {
 // One report, at the first use in the source.
 TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
     constexpr std::size_t kUses = 50'000;
-    std::string text = "fn g(flag: bool, take p: Vec<u8>) {\n    consume(p)\n";
+    std::string text = "fn g(flag: bool, take p: Vec<u8>) {\n    consume(take p)\n";
     for (std::size_t at = 0; at < kUses; ++at) {
         text += "    if flag {\n        peek(p)\n    }\n";
     }
@@ -143,9 +143,9 @@ TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
 // Every arm moves, and all the moves reach the one use: one report, there.
 TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
     constexpr std::size_t kArms = 50'000;
-    std::string text = "fn g(n: u32, take p: Vec<u8>) {\n    if n == 0 {\n        consume(p)\n";
+    std::string text = "fn g(n: u32, take p: Vec<u8>) {\n    if n == 0 {\n        consume(take p)\n";
     for (std::size_t at = 1; at < kArms; ++at) {
-        std::format_to(std::back_inserter(text), "    }} else if n == {} {{\n        consume(p)\n",
+        std::format_to(std::back_inserter(text), "    }} else if n == {} {{\n        consume(take p)\n",
                        at);
     }
     text += "    }\n    peek(p)\n}\n";
@@ -664,7 +664,7 @@ TEST(OwnershipScaling, ViewsGivenToEachOtherInALoop) {
         std::format_to(std::back_inserter(text), "        look(v{0})\n        v{0} = v{1}[..]\n",
                        at, (at + 1) % kViewCount);
     }
-    text += "    }\n    consume(p)\n}\n";
+    text += "    }\n    consume(take p)\n}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
 }
 

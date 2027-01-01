@@ -192,7 +192,7 @@ TEST(AnalysisGenericBodies, AReturnedMatchThatOwnsWhatItYieldsIsAccepted) {
                           "}\n"
                           "fn local<T>(take x: T, take y: T, c: C) -> T {\n"
                           "    let kept: T = y\n"
-                          "    return match c { .a => taken(x, kept, c), .b => kept }\n"
+                          "    return match c { .a => taken(take x, take kept, c), .b => kept }\n"
                           "}\n"),
               std::vector<Reported>{});
     // An arm that is in error is said where it is, and not again.
@@ -316,7 +316,7 @@ TEST(AnalysisGenericBodies, ASpreadOfElementsSolvedLaterNeedsCopy) {
                                              "fn options<T>(take a: [Option<T>; 1], take x: T) {}\n"
                                              "fn two<T>(take a: [T; 2], take x: T) {}\n"};
     for (const std::string_view call :
-         {"arrays([..same()], x)", "arrays([..[one()]], x)", "options([..[.none]], x)",
+         {"arrays([..same()], take x)", "arrays([..[one()]], x)", "options([..[.none]], x)",
           "options([..[Option.some(one())]], x)", "two([x, ..same()], x)",
           "two([..same(), ..same()], x)"}) {
         SCOPED_TRACE(call);

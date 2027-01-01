@@ -92,11 +92,11 @@ TEST(AnalysisInstances, AnUnusedGenericAndAProgramWithNoGenericsHaveNone) {
 TEST(AnalysisInstances, ABodyThatIsOnlyReachedByAnInstanceIsListedWithIt) {
     // helper is called only by a generic that nothing calls.
     EXPECT_EQ(listed("fn helper<T>(take x: T) {\n}\n"
-                     "fn never<U>(take y: U) {\n    helper(y)\n}\n"
+                     "fn never<U>(take y: U) {\n    helper(take y)\n}\n"
                      "fn f() {\n}\n"),
               "");
     EXPECT_EQ(listed("fn helper<T>(take x: T) {\n}\n"
-                     "fn once<U>(take y: U) {\n    helper(y)\n}\n"
+                     "fn once<U>(take y: U) {\n    helper(take y)\n}\n"
                      "fn f(a: u8) {\n    once(a)\n}\n"),
               "fn main.helper<u8>\nfn main.once<u8>\n");
 }
@@ -104,7 +104,7 @@ TEST(AnalysisInstances, ABodyThatIsOnlyReachedByAnInstanceIsListedWithIt) {
 TEST(AnalysisInstances, CallsInsideInstancesAndThroughConstraintsAreFollowed) {
     EXPECT_EQ(listed("interface Shape { fn area() -> u32 }\n"
                      "fn outer<T: Shape>(take t: T) -> u32 {\n"
-                     "    return inner(t)\n"
+                     "    return inner(take t)\n"
                      "}\n"
                      "fn inner<U: Shape>(take u: U) -> u32 {\n"
                      "    return u.area()\n"
@@ -116,7 +116,7 @@ TEST(AnalysisInstances, CallsInsideInstancesAndThroughConstraintsAreFollowed) {
                      "}\n"
                      "fn f() -> u32 {\n"
                      "    let s: Sq<u8> = Sq {}\n"
-                     "    return outer(s)\n"
+                     "    return outer(take s)\n"
                      "}\n"),
               "fn main.inner<main.Sq<u8>>\n"
               "fn main.outer<main.Sq<u8>>\n"
@@ -137,7 +137,7 @@ TEST(AnalysisInstances, AConstraintCallOfAnImplMethodOfAnExactTypeIsNoInstance) 
                      "    return t.area()\n"
                      "}\n"
                      "fn f(take p: P) -> u32 {\n"
-                     "    return call(p)\n"
+                     "    return call(take p)\n"
                      "}\n"),
               "fn main.call<main.P>\n");
 }
@@ -169,7 +169,7 @@ TEST(AnalysisInstances, AnErrorElsewhereMeansNoInstances) {
     const Typed typed =
         type_check({{.path = "main",
                      .text = "fn id<T>(take x: T) {\n}\n"
-                             "fn f(a: u8) -> u8 {\n    id(a)\n    return true\n}\n"}});
+                             "fn f(a: u8) -> u8 {\n    id(take a)\n    return true\n}\n"}});
     ASSERT_EQ(typed.analysis.diagnostics.size(), 1U);
     EXPECT_EQ(typed.analysis.instances.size(), 0U);
     EXPECT_EQ(listed(typed), "");
@@ -189,13 +189,13 @@ TEST(AnalysisInstances, AGenericMethodOfAnImplForABuiltInIsReachedThroughAConstr
 TEST(AnalysisInstances, AnAliasAndWhatItStandsForAreOneInstance) {
     EXPECT_EQ(listed("type A = Option<u8>\n"
                      "fn id<T>(take x: T) {\n}\n"
-                     "fn f(a: A, b: Option<u8>) {\n    id(a)\n    id(b)\n}\n"),
+                     "fn f(a: A, b: Option<u8>) {\n    id(take a)\n    id(take b)\n}\n"),
               "fn main.id<Option<u8>>\n");
 }
 
 TEST(AnalysisInstances, MutualRecursionWithOneTypeEnds) {
-    EXPECT_EQ(listed("fn even<T>(take x: T) {\n    odd(x)\n}\n"
-                     "fn odd<U>(take y: U) {\n    even(y)\n}\n"
+    EXPECT_EQ(listed("fn even<T>(take x: T) {\n    odd(take x)\n}\n"
+                     "fn odd<U>(take y: U) {\n    even(take y)\n}\n"
                      "fn f(a: u8) {\n    even(a)\n}\n"),
               "fn main.even<u8>\nfn main.odd<u8>\n");
 }
@@ -203,7 +203,7 @@ TEST(AnalysisInstances, MutualRecursionWithOneTypeEnds) {
 // Nothing but the result of h writes or makes a Box.
 TEST(AnalysisInstances, ATypeInTheSignatureOfAReachedFunctionIsReached) {
     EXPECT_EQ(listed("struct Box<T> {\n    v: T\n}\n"
-                     "fn h<T>(take x: T) -> Box<T> {\n    return h(x)\n}\n"
+                     "fn h<T>(take x: T) -> Box<T> {\n    return h(take x)\n}\n"
                      "fn f(a: u8) {\n    _ = h(a)\n}\n"),
               "fn main.h<u8>\ntype main.Box<u8>\n");
 }
@@ -324,8 +324,8 @@ TEST(AnalysisInstances, LongLinesAreCutAndNumbered) {
                                      .text = std::format("struct Big<{0}> {{\n}}\n"
                                                          "fn id<T>(take x: T) {{\n}}\n"
                                                          "fn f(a: Big<{1}>, b: Big<{2}>) {{\n"
-                                                         "    id(a)\n"
-                                                         "    id(b)\n"
+                                                         "    id(take a)\n"
+                                                         "    id(take b)\n"
                                                          "}}\n",
                                                          big.parameters, big.same, big.other)}});
     ASSERT_EQ(typed.analysis.diagnostics.size(), 0U);

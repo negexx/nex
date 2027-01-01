@@ -10,6 +10,6 @@ struct Pair {
 fn keep(take bytes: Vec<u8>) { }
 
 fn f(take pair: Pair) -> usize {
-    keep(pair.first)
+    keep(take pair.first)
     return pair.first.len
 }
