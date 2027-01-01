@@ -115,6 +115,14 @@ private:
 
     [[nodiscard]] bool is_shared(TypeRef type) const { return is_shared_view(kind_of(type)); }
 
+    // Whether it is a view, or an Option or a Result of one at any depth.
+    [[nodiscard]] bool may_view(TypeRef type) const {
+        while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result) {
+            type = analysis_.get().types.argument(type, 0);
+        }
+        return is_shared(type) || kind_of(type) == TypeKind::view_mut;
+    }
+
     // The read that made a loan.
     [[nodiscard]] const flow::Read* loan(TempId id) const {
         return temp(id).kind == TempKind::loan ? reads_[id.index] : nullptr;
@@ -174,6 +182,12 @@ private:
                     return std::nullopt;
                 }
                 return std::format("`{}` is a `read` parameter, so it cannot be changed", at.name);
+            case LocalKind::lent:
+                if (at.mode == AccessMode::edit) {
+                    return std::nullopt;
+                }
+                return std::format(
+                    "`{}` is lent by its pattern to be read, so it cannot be changed", at.name);
             case LocalKind::join:
             case LocalKind::counter:
             case LocalKind::scrutinee:
@@ -366,6 +380,13 @@ private:
         }
         if (root != nullptr && store.place.projections.empty()) {
             const flow::Local& to = local(*root);
+            // What is matched would hold a view that nothing gave it by name.
+            if (to.kind == LocalKind::lent && to.mode == AccessMode::edit && may_view(to.type)) {
+                refuse(at, std::format("`{}` is lent by its pattern and holds a view, so it cannot "
+                                       "be assigned",
+                                       to.name));
+                return;
+            }
             // What the caller lent is written through, not replaced.
             if (to.mode == AccessMode::edit && kind_of(to.type) == TypeKind::view_mut) {
                 refuse(at, std::format("`{}` is lent to this function, so it cannot be assigned",

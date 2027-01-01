@@ -403,11 +403,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "extreme",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "9c7433ee-e869-4ab0-83a8-9209448fd164",
+      "evidence": "check Ownership|Flow pass (579); full release 3572/3573 (only the accepted PowerShell failure); format-check pass; adversarial review passed, later-task findings recorded in the plan"
     },
     {
       "id": "t5-5b",
@@ -1110,6 +1114,23 @@
       "action": "done",
       "key": "t5-4",
       "note": "check 108/108; full release 3556/3557 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 88/88; format-check pass; adversarial review passed, its five test-only findings fixed"
+    },
+    {
+      "at": "2027-01-01T01:43:21.633Z",
+      "action": "start",
+      "key": "t5-5a"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T02:06:24.663Z",
+      "key": "t5-5a",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T02:10:06.372Z",
+      "action": "done",
+      "key": "t5-5a",
+      "note": "check Ownership|Flow pass (579); full release 3572/3573 (only the accepted PowerShell failure); format-check pass; adversarial review passed, later-task findings recorded in the plan"
     }
   ],
   "challengeRequired": true,

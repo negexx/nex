@@ -105,8 +105,9 @@ private:
     void note_read(const flow::Read& read, Span span, Point point);
 
     // A binding or a result that is given a ViewMut of an owner edits it, where the ViewMut is
-    // formed. One that a call gives was formed for the call, which is the edit.
-    void form(flow::TempId value, Point point);
+    // formed. One that a call gives was formed for the call, which is the edit. A binding that is
+    // lent to edit does so too, where what is matched is read.
+    void form(flow::TempId value, HoldSet of, Point point);
 
     void edit(flow::TempId temp, Point point, Span span);
 

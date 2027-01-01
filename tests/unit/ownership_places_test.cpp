@@ -693,4 +693,59 @@ TEST(OwnershipPlaces, NoFieldMovesOutOfAStructWithADropBlock) {
                   "NX0210 a field cannot be moved out of a struct with a `drop` block"});
 }
 
+// ----- Lent bindings (ADR 0056), written into a lowered graph -----
+
+// What is refused in f, whose pattern binding a is lent.
+[[nodiscard]] std::vector<ownership::detail::Violation> refused_of_lent(std::string_view program,
+                                                                        nex::AccessMode mode) {
+    const flow_fixture::Lowered made =
+        flow_fixture::lowered({{.path = "main", .text = std::format("{}{}", kHelpers, program)}});
+    const flow::Graph graph = flow_fixture::lent(made, "f", {"a"}, mode);
+    std::vector<ownership::detail::Violation> kept =
+        ownership::detail::check_moves(graph, made.typed.checked.resolution,
+                                       nex::kDefaultMaxDiagnostics, {.with_drop_block = {}})
+            .kept;
+    for (ownership::detail::Violation& violation : kept) {
+        violation.replaceable = nullptr;  // it is of the graph, which ends here
+    }
+    return kept;
+}
+
+TEST(OwnershipPlaces, ALentBindingIsNotMoved) {
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        // That the function owns x changes nothing: the arm does not.
+        for (const std::string_view program : {
+                 "fn f(x: Option<Vec<u8>>) {\n"
+                 "    match x {\n        .some(a) => keep(a)\n        .none => {}\n    }\n}\n",
+                 "fn f(take x: Option<Vec<u8>>) {\n"
+                 "    match x {\n        .some(a) => keep(a)\n        .none => {}\n    }\n}\n",
+             }) {
+            const auto refused = refused_of_lent(program, mode);
+            ASSERT_EQ(refused.size(), 1U) << program;
+            EXPECT_EQ(refused.front().code.text(), "NX0211");
+            EXPECT_EQ(refused.front().message, "`a` is lent by its pattern, so it cannot be moved");
+            EXPECT_EQ(refused.front().help, "`match take` gives the arm the value itself");
+        }
+        const auto field = refused_of_lent(
+            "fn f(take x: Option<Pair>) {\n"
+            "    match x {\n        .some(a) => keep(a.first)\n        .none => {}\n    }\n}\n",
+            mode);
+        ASSERT_EQ(field.size(), 1U);
+        EXPECT_EQ(field.front().code.text(), "NX0210");
+        EXPECT_EQ(field.front().message, kField);
+        // A whole value that is borrowed of it is no more its own.
+        const auto whole = refused_of_lent(
+            "fn f(take x: Option<Search>) {\n    match x {\n"
+            "        .some(a) => match a { s => keep(s) }\n        .none => {}\n    }\n}\n",
+            mode);
+        ASSERT_EQ(whole.size(), 1U);
+        EXPECT_EQ(whole.front().code.text(), "NX0211");
+        EXPECT_EQ(whole.front().message, kBorrowed);
+        EXPECT_TRUE(refused_of_lent("fn f(x: Option<Vec<u8>>) {\n    match x {\n"
+                                    "        .some(a) => peek(a)\n        .none => {}\n    }\n}\n",
+                                    mode)
+                        .empty());
+    }
+}
+
 }  // namespace

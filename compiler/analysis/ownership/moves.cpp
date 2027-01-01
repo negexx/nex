@@ -370,6 +370,7 @@ private:
                 return {.span = move, .message = "moved here, by `match take`"};
             case LocalKind::parameter:
             case LocalKind::self:
+            case LocalKind::lent:  // it is given a loan, which is no move
             case LocalKind::counter:
                 break;
         }

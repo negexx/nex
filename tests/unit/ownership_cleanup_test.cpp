@@ -194,7 +194,15 @@ private:
         }
     }
 
+    [[nodiscard]] bool is_lent(const flow::Item& item) const {
+        const auto* local = std::get_if<flow::LocalId>(&item);
+        return local != nullptr && graph_.get().locals[local->index].kind == flow::LocalKind::lent;
+    }
+
     void ended(const flow::Item& item) {
+        if (is_lent(item)) {
+            release(item);
+        }
         release_emptied(item);
         EXPECT_FALSE(held_.contains(item)) << named(item) << " is lost";
     }
@@ -344,6 +352,11 @@ private:
     }
 
     void perform(const flow::Init& init, const std::optional<std::string>& taken, Point /*at*/) {
+        const flow::Local& local = graph_.get().locals[init.local.index];
+        // What it is lent to edit is there all the time, and is cleaned by who lends it.
+        if (is_lent(init.local) && local.mode == nex::AccessMode::edit) {
+            hold(init.local, std::string{local.name});
+        }
         if (taken) {
             hold(init.local, *taken);
         }
@@ -1111,6 +1124,50 @@ TEST(OwnershipCleanup, AnUnpackedBindingIsDroppedInTheOrderOfItsMaking) {
                               "}\n",
                               {true}),
               (Events{"one", "held", "~a", "~one"}));
+}
+
+// ----- Lent bindings (ADR 0056), written into a lowered graph -----
+
+// The events of f, whose pattern binding a is lent, on the path.
+[[nodiscard]] Events lent_events(std::string_view program, nex::AccessMode mode,
+                                 const std::vector<bool>& outcomes) {
+    const Lowered made = lowered(program);
+    const flow::Graph graph = flow_fixture::lent(made, "f", {"a"}, mode);
+    ownership::CleanupTypes types{made.typed.checked.resolution, made.typed.analysis};
+    const ownership::CleanupPlan plan =
+        ownership::plan_cleanup(graph, types, {.with_drop_block = {}});
+    EXPECT_TRUE(plan.flagged().empty());
+    return Walk{graph, made.typed.checked.resolution, types, plan}.run(outcomes);
+}
+
+// It is never cleaned by the arm, however that is left, and a store to one that is lent to edit
+// drops the old value (row 17).
+TEST(OwnershipCleanup, ALentBindingIsCleanedOnlyWhereItIsStoredTo) {
+    constexpr std::string_view kTouched{"fn f(take x: Option<File>, c: bool) {\n"
+                                        "    match x {\n"
+                                        "        .some(a) => {\n"
+                                        "            touch(a)\n"
+                                        "            if c { return }\n"
+                                        "        }\n"
+                                        "        .none => {}\n"
+                                        "    }\n"
+                                        "}\n"};
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+        for (const bool leaves : {false, true}) {
+            EXPECT_EQ(lent_events(kTouched, mode, {true, leaves}), (Events{"touch", "~x"}));
+        }
+    }
+    EXPECT_EQ(lent_events("fn f(take x: Option<File>) {\n"
+                          "    match x {\n"
+                          "        .some(a) => {\n"
+                          "            a = one()\n"
+                          "            a = two()\n"
+                          "        }\n"
+                          "        .none => {}\n"
+                          "    }\n"
+                          "}\n",
+                          nex::AccessMode::edit, {true}),
+              (Events{"one", "~a", "two", "~one", "~x"}));
 }
 
 // No program jumps back to the entry, but a graph that does still enters it with nothing held.

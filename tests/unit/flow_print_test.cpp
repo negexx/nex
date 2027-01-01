@@ -859,6 +859,27 @@ TEST(FlowPrint, AnUnpackListsWhatItBindsAndCleans) {
               "  return\n");
 }
 
+// A lent binding has its name, and its mode tells it from one that owns its value (ADR 0056).
+TEST(FlowPrint, ALentBindingHasItsNameAndItsMode) {
+    const Checked checked = check_one("fn f() {}\n");
+    TypeTable types;
+    const TypeRef u8 = types.of(TypeKind::u8);
+    Draft draft;
+    static_cast<void>(draft.add_local(LocalKind::binding, "a", u8));
+    static_cast<void>(draft.add_local(LocalKind::lent, "a", u8));
+    draft.graph().locals.back().mode = nex::AccessMode::read;
+    static_cast<void>(draft.add_local(LocalKind::lent, "b", u8));
+    draft.graph().locals.back().mode = nex::AccessMode::edit;
+    draft.end(draft.add_block(), ReturnTerminator{});
+    EXPECT_EQ(print(draft.take(), checked.map, checked.resolution, types, kBare),
+              "fn ?\n"
+              "  local a: u8\n"
+              "  local read a#2: u8\n"
+              "  local edit b: u8\n"
+              "b0:\n"
+              "  return\n");
+}
+
 TEST(FlowPrint, TheSameGraphPrintsTheSameBytes) {
     const Checked checked = check_one("fn f() {}\n");
     TypeTable types;

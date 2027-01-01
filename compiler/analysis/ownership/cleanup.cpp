@@ -49,8 +49,10 @@ using flow::TempId;
 
 // How a value takes part in the plan.
 enum class Role : std::uint8_t {
-    ignored,    // no cleanup, a loan, or dropped by nobody here: a read parameter, $ret
-    lent,       // an edit parameter: always held, and dropped only where it is stored to
+    ignored,    // no cleanup, a loan, or dropped by nobody here: a read parameter, a binding that
+                // is lent to read, $ret
+    lent,       // an edit parameter, or a binding that is lent to edit: always held, and dropped
+                // only where it is stored to
     taken,      // a take parameter: held once it begins
     binding,    // held once it is initialized
     statement,  // the same, for a temporary or a hidden local, which ends with its statement
@@ -80,6 +82,8 @@ enum class Role : std::uint8_t {
         case LocalKind::join:
         case LocalKind::scrutinee:
             return Role::statement;
+        case LocalKind::lent:
+            return local.mode == AccessMode::edit ? Role::lent : Role::ignored;
         case LocalKind::counter:
         case LocalKind::result:
             return Role::ignored;
@@ -435,8 +439,13 @@ private:
                 if (is_entered(point)) {
                     walk_run(point);
                 }
-            } else if (const std::uint32_t slot = items_.get().slot(end->item);
-                       items_.get().role(slot) != Role::ignored) {
+                continue;
+            }
+            // The scope of a lent binding is that of a reference, and whoever lends the value
+            // cleans it.
+            const std::uint32_t slot = items_.get().slot(end->item);
+            const Role role = items_.get().role(slot);
+            if (role != Role::ignored && role != Role::lent) {
                 end_binding(point, slot);
             }
         }

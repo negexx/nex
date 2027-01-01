@@ -2,9 +2,15 @@
 // (reference, Access modes and call sites, and Forming a ViewMut; ADR 0017; ADR 0019). Each
 // expected place and text is written from them by hand.
 #include "analysis/analysis.hpp"
+#include "analysis/flow/graph.hpp"
+#include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/mutability.hpp"
 #include "analysis/ownership/ownership.hpp"
+#include "analysis/ownership/walk.hpp"
 #include "analysis_fixture.hpp"
+#include "flow_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
+#include "frontend/syntax.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -384,6 +390,61 @@ TEST(OwnershipMutability, ACatchBindingIsNotMutable) {
 
 TEST(OwnershipMutability, CodeThatIsNotReachedIsSilent) {
     expect_clean({"fn f(a: Vec<u8>) {\n    return\n    a[0] = 1\n    fill(a)\n}\n"});
+}
+
+// ----- Lent bindings (ADR 0056), written into a lowered graph -----
+
+// What is refused in f, whose pattern binding a is lent.
+[[nodiscard]] std::vector<std::string> refused_of_lent(std::string_view program,
+                                                       nex::AccessMode mode) {
+    const flow_fixture::Lowered made =
+        flow_fixture::lowered({{.path = "main", .text = std::format("{}{}", kHelpers, program)}});
+    const nex::analysis::flow::Graph graph = flow_fixture::lent(made, "f", {"a"}, mode);
+    std::vector<std::string> refused;
+    for (const ownership::detail::Violation& violation : ownership::detail::check_mutability(
+             graph, made.typed.analysis, ownership::detail::facts_of(graph))) {
+        refused.push_back(std::format("{} {}", violation.code.text(), violation.message));
+    }
+    return refused;
+}
+
+using Refused = std::vector<std::string>;
+
+TEST(OwnershipMutability, ALentBindingIsMutableWhenItIsLentToEdit) {
+    for (const std::string_view use :
+         {"reset(a.first)", "a.first[0] = 1", "a.total = 1", "a = pair()", "fill(a.first[1..])"}) {
+        // Neither that x is a take parameter nor that no var names the binding matters.
+        const std::string program =
+            std::format("fn f(take x: Option<Pair>) {{\n    match x {{\n        .some(a) => {{\n"
+                        "            {}\n        }}\n        .none => {{}}\n    }}\n}}\n",
+                        use);
+        EXPECT_EQ(refused_of_lent(program, nex::AccessMode::edit), Refused{}) << use;
+        EXPECT_EQ(refused_of_lent(program, nex::AccessMode::read),
+                  Refused{"NX0207 `a` is lent by its pattern to be read, so it cannot be changed"})
+            << use;
+    }
+}
+
+// A ViewMut in it is as that of a parameter: written through where it is lent to edit, and never
+// replaced, as what is matched would then hold a view that it was not given.
+TEST(OwnershipMutability, AViewMutInALentBindingIsWrittenThroughAndNotReplaced) {
+    const auto program = [](std::string_view use) {
+        return std::format("fn maybe_mut(edit p: Vec<u8>) -> Option<ViewMut<u8>> => maybe_mut(p)\n"
+                           "fn f(edit p: Vec<u8>, edit q: Vec<u8>) {{\n"
+                           "    let w: ViewMut<u8> = q\n    var m = maybe_mut(p)\n    match m {{\n"
+                           "        .some(a) => {{\n            {}\n        }}\n"
+                           "        .none => {{}}\n    }}\n}}\n",
+                           use);
+    };
+    for (const std::string_view use : {"a[0] = 1", "fill(a)"}) {
+        EXPECT_EQ(refused_of_lent(program(use), nex::AccessMode::edit), Refused{}) << use;
+        EXPECT_EQ(refused_of_lent(program(use), nex::AccessMode::read),
+                  Refused{"NX0207 `a` is lent by its pattern to be read, so it cannot be changed"})
+            << use;
+    }
+    EXPECT_EQ(
+        refused_of_lent(program("a = w"), nex::AccessMode::edit),
+        Refused{"NX0207 `a` is lent by its pattern and holds a view, so it cannot be assigned"});
 }
 
 }  // namespace

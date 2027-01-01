@@ -63,6 +63,7 @@ using nex::analysis::flow::Root;
 using nex::analysis::flow::Rule;
 using nex::analysis::flow::Store;
 using nex::analysis::flow::TempId;
+using nex::analysis::flow::TempKind;
 using nex::analysis::flow::UnaryInstr;
 using nex::analysis::flow::Unpack;
 using nex::analysis::flow::Unpacked;
@@ -963,6 +964,83 @@ TEST(FlowVerify, AnUnpackUsesItsLocals) {
         EXPECT_EQ(unpacked_without_a_test(std::move(made), {{.path = {}, .binding = a}}),
                   Found{"scopes b0"});
     }
+}
+
+// A lent binding holds a loan of a payload (ADR 0056, row 24).
+
+// The loan %1 of a parameter, which b0 tests for some. The edge in b1 or b2 borrows the payload of
+// taken in %2, which it gives to the binding a.
+struct Lending {
+    std::optional<nex::AccessMode> mode = nex::AccessMode::read;
+    Access access = Access::borrow_read;
+    std::string_view taken = "some";
+    bool on_match = true;
+    TempKind given = TempKind::loan;
+    bool has_value = true;
+    Wrap wrap = Wrap::none;
+};
+
+[[nodiscard]] Found lending(const Lending& lending) {
+    Draft draft;
+    const LocalId x = draft.add_local(LocalKind::parameter, "x");
+    const LocalId a = draft.add_local(LocalKind::lent, "a");
+    draft.graph().locals[a.index].mode = lending.mode;
+    draft.graph().parameters.push_back(x);
+    const TempId whole = draft.add_temp({}, false);
+    const TempId payload = draft.add_temp({}, false);
+    draft.graph().temps[whole.index].kind = TempKind::loan;
+    draft.graph().temps[payload.index].kind = lending.given;
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    draft.emit(b0, Read{.result = whole, .access = lending.access, .place = bare(x)});
+    draft.end(b0, is_case(draft, bare(whole), "some", b1, b2));
+    const BlockId arm = lending.on_match ? b1 : b2;
+    draft.emit(arm, Read{.result = payload,
+                         .access = lending.access,
+                         .pattern = true,
+                         .place = inside(whole, {step(lending.taken)})});
+    draft.emit(arm, Init{.local = a, .wrap = lending.wrap});
+    if (lending.has_value) {
+        std::get<Init>(draft.graph().blocks[arm.index].instructions.back().data).value = payload;
+    }
+    draft.end(b1, ReturnTerminator{});
+    draft.end(b2, ReturnTerminator{});
+    return problems(draft.take(), one_type());
+}
+
+TEST(FlowVerify, ALentPayloadNeedsTheTestOfItsEdge) {
+    for (const Access access : {Access::borrow_read, Access::borrow_edit}) {
+        const nex::AccessMode mode =
+            access == Access::borrow_read ? nex::AccessMode::read : nex::AccessMode::edit;
+        EXPECT_EQ(lending({.mode = mode, .access = access}), Found{});
+        EXPECT_EQ(lending({.mode = mode, .access = access, .taken = "other"}),
+                  Found{"consumption b1"});
+        EXPECT_EQ(lending({.mode = mode, .access = access, .on_match = false}),
+                  Found{"consumption b2"});
+    }
+}
+
+TEST(FlowVerify, ALentBindingIsGivenALoan) {
+    EXPECT_EQ(lending({.given = TempKind::value}), Found{"structure b1"});
+    EXPECT_EQ(lending({.given = TempKind::static_view}), Found{"structure b1"});
+    EXPECT_EQ(lending({.has_value = false}), Found{"structure b1"});
+    EXPECT_EQ(lending({.wrap = Wrap::ok}), Found{"structure b1"});
+}
+
+TEST(FlowVerify, ALentBindingIsReadOrEdit) {
+    EXPECT_EQ(lending({.mode = std::nullopt}), Found{"structure graph"});
+    EXPECT_EQ(lending({.mode = nex::AccessMode::implicit_read}), Found{"structure graph"});
+    EXPECT_EQ(lending({.mode = nex::AccessMode::take}), Found{"structure graph"});
+}
+
+TEST(FlowVerify, AnUnpackOwnsWhatItBinds) {
+    Scrutinee lent = scrutinee();
+    const LocalId a = lent.a;
+    lent.draft.graph().locals[a.index].kind = LocalKind::lent;
+    lent.draft.graph().locals[a.index].mode = nex::AccessMode::read;
+    EXPECT_EQ(unpacked_without_a_test(std::move(lent), {{.path = {}, .binding = a}}),
+              Found{"structure b0"});
 }
 
 // Rule 5.

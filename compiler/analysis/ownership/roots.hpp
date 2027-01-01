@@ -112,6 +112,8 @@ struct Source {
     bool carried{};
     // The view that leads to the place, where that is inside an element of one.
     CompactOptional<flow::TempId> through = std::nullopt;
+    // Whether the place is in a lent binding, whose scrutinee it keeps lent.
+    bool of_lent{};
 };
 
 // What a call may store of one of its arguments, or in it: after the call, each edit argument that

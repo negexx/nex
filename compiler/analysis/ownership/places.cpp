@@ -125,6 +125,13 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
     }
     if (is_lent(root)) {
         const flow::Local& local = graph_.get().locals[std::get<LocalId>(root).index];
+        if (local.kind == flow::LocalKind::lent) {
+            Violation lent = violation(
+                kMoveOfBorrowed, at,
+                std::format("`{}` is lent by its pattern, so it cannot be moved", local.name));
+            lent.help = "`match take` gives the arm the value itself";
+            return lent;
+        }
         return violation(
             kMoveOfBorrowed, read, at,
             std::format("`{}` is lent to this function, so it cannot be moved", local.name));
@@ -147,8 +154,9 @@ bool MoveRules::is_lent(const flow::Root& root) const {
         return false;
     }
     const flow::Local& local = graph_.get().locals[id->index];
-    return (local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
-           local.mode != AccessMode::take;
+    return local.kind == flow::LocalKind::lent ||
+           ((local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
+            local.mode != AccessMode::take);
 }
 
 // A loan is defined before it is borrowed from, so this ends.

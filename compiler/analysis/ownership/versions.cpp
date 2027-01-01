@@ -8,6 +8,7 @@
 #include "analysis/ownership/liveness.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
+#include "frontend/syntax.hpp"
 #include "support/compact_optional.hpp"
 #include "support/rows.hpp"
 
@@ -86,8 +87,10 @@ public:
           meeting_(graph.blocks.size()) {
         for (std::size_t at = 0; at < graph.locals.size(); ++at) {
             const flow::Local& local = graph.locals[at];
-            followed_[at] = local.kind != LocalKind::counter && local.kind != LocalKind::result &&
-                            roots.has_view(local.type);
+            // A lent binding is a view of what is matched, whatever its payload is.
+            followed_[at] = local.kind == LocalKind::lent ||
+                            (local.kind != LocalKind::counter && local.kind != LocalKind::result &&
+                             roots.has_view(local.type));
         }
         // With no local that holds a view there is no named one, and nothing outlives an owner.
         if (std::ranges::contains(followed_, true) ||
@@ -160,10 +163,21 @@ private:
         return roots_.get().held(temp).views != HoldSet{};
     }
 
-    // Whether it holds no view, and an element of a view, or what one leads to, is lent by it.
+    // Whether it holds no view, and an element of a view, or what one leads to, is lent by it. A
+    // lent binding counts as such a view.
     [[nodiscard]] bool is_borrowed_of_view(TempId temp) const {
+        const Source source = roots_.get().source(temp);
         return !holds_views(temp) && roots_.get().held(temp).lends != HoldSet{} &&
-               roots_.get().source(temp).through.has_value();
+               (source.through.has_value() || source.of_lent);
+    }
+
+    // The lent binding that the instruction stores to, whole or in part. That writes through its
+    // reference, so it is a use of the binding and gives it no new value.
+    [[nodiscard]] std::optional<LocalId> written_through(const Instruction& instruction) const {
+        const auto* store = std::get_if<flow::Store>(&instruction.data);
+        const auto* id = store != nullptr ? std::get_if<LocalId>(&store->place.root) : nullptr;
+        return id != nullptr && local(*id).kind == LocalKind::lent ? std::optional{*id}
+                                                                   : std::nullopt;
     }
 
     [[nodiscard]] std::optional<LocalId> followed(const flow::Root& root) const {
@@ -177,10 +191,10 @@ private:
             return Change{.local = init->local, .value = init->value};
         }
         const auto* store = std::get_if<flow::Store>(&instruction.data);
-        if (store == nullptr) {
+        if (store == nullptr || written_through(instruction)) {
             return std::nullopt;
         }
-        // A local that may hold views has no field, so this replaces its value.
+        // Another local that may hold views has no field, so this replaces its value.
         const std::optional<LocalId> stored = followed(store->place.root);
         return stored ? std::optional{Change{.local = *stored, .value = store->value}}
                       : std::nullopt;
@@ -274,6 +288,9 @@ private:
             const auto* read = std::get_if<flow::Read>(&instruction.data);
             if (const auto used = read != nullptr ? followed(read->place.root) : std::nullopt) {
                 noted.uses.emplace_back(used->index, point);
+            }
+            if (const std::optional<LocalId> written = written_through(instruction)) {
+                noted.uses.emplace_back(written->index, point);
             }
             if (const std::optional<Change> change = change_of(instruction)) {
                 noted.changed.emplace_back(change->local.index, BlockId{.index = block});
@@ -424,6 +441,9 @@ private:
                 gather(*call);
             }
             make(instruction, point);
+            if (const std::optional<LocalId> written = written_through(instruction)) {
+                read_from(*written, point);
+            }
             if (const std::optional<Change> change = change_of(instruction)) {
                 apply(*change, point, std::holds_alternative<flow::Store>(instruction.data));
             }
@@ -466,7 +486,7 @@ private:
 
     // The holder of what is read. A read of any part of a binding uses the version that it has. The
     // uses of a temporary, and of a local that passes a value on, are noted already.
-    [[nodiscard]] std::optional<std::uint32_t> read_from(const flow::Root& root, Point point) {
+    std::optional<std::uint32_t> read_from(const flow::Root& root, Point point) {
         if (const auto* temp = std::get_if<TempId>(&root)) {
             return of_temp_[temp->index];
         }
@@ -544,6 +564,9 @@ private:
         if (value) {
             link(into, *value);
         }
+        if (change.value && local(change.local).kind == LocalKind::lent) {
+            link(into, lend(*change.value, local(change.local).mode == AccessMode::edit));
+        }
         if (passing) {
             return;
         }
@@ -553,6 +576,16 @@ private:
         }
         defined_.emplace_back(into, point);
         set_current(change.local, into);
+    }
+
+    // What a lent binding has of what is matched: a View of what the loan of its payload is
+    // borrowed of, or a ViewMut. It is apart from the loan, which as an operand is no view.
+    std::uint32_t lend(TempId payload, bool exclusive) {
+        const std::uint32_t lent = add(flow::Root{payload});
+        holders_[lent].shared = !exclusive;
+        holders_[lent].exclusive = exclusive;
+        holders_[lent].formed = roots_.get().held(payload).lends;
+        return lent;
     }
 
     // A binding has a version of its own, which has what the source holds.

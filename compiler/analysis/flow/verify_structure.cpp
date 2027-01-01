@@ -3,6 +3,7 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/verify.hpp"
+#include "frontend/syntax.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -41,8 +42,9 @@ public:
 private:
     void check_tables() {
         const Graph& graph = graph_.get();
-        for (const Local& local : graph.locals) {
-            check_type(local.type);
+        for (std::uint32_t at = 0; at < graph.locals.size(); ++at) {
+            check_type(graph.locals[at].type);
+            check_mode(LocalId{.index = at});
         }
         for (const Temp& temp : graph.temps) {
             check_type(temp.type);
@@ -60,6 +62,17 @@ private:
         if (local.index >= graph_.get().locals.size()) {
             findings_.get().add(Rule::structure,
                                 std::format("{} is not a local", local_text(local)));
+        }
+    }
+
+    // What a lent binding allows is its mode, which no other mode than these can say.
+    void check_mode(LocalId id) {
+        const Local& local = graph_.get().locals[id.index];
+        if (local.kind == LocalKind::lent && local.mode != AccessMode::read &&
+            local.mode != AccessMode::edit) {
+            findings_.get().add(
+                Rule::structure,
+                std::format("{} is lent neither to read nor to edit", local_text(id)));
         }
     }
 
@@ -143,7 +156,20 @@ private:
 
     static void check_data(const OpenValue& /*made*/, Position /*where*/) {}
 
-    static void check_data(const Init& /*init*/, Position /*where*/) {}
+    // The slot of a lent binding is a reference, so what it is given is a loan.
+    void check_data(const Init& init, Position where) {
+        if (kind_of(init.local) != LocalKind::lent) {
+            return;
+        }
+        const std::vector<Temp>& temps = graph_.get().temps;
+        const bool loan = init.value && init.wrap == Wrap::none &&
+                          (init.value->index >= temps.size() ||  // which check_named reports
+                           temps[init.value->index].kind == TempKind::loan);
+        if (!loan) {
+            findings_.get().add(Rule::structure, where,
+                                std::format("{} is given no loan", local_text(init.local)));
+        }
+    }
 
     void check_data(const Store& store, Position where) { check_place(store.place, where); }
 

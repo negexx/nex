@@ -6,6 +6,7 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis_fixture.hpp"
+#include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
 #include "support/source_map.hpp"
 
@@ -297,6 +298,76 @@ unpacked(Lowered& lowered, std::string_view name, const std::vector<std::string_
     nex::analysis::flow::Graph graph = with_unpack(*from, names, lowered.typed.analysis.types);
     for (const nex::analysis::flow::Problem& problem : nex::analysis::flow::verify(
              graph, lowered.typed.analysis.types, nex::analysis::flow::VerifyMode::resolved)) {
+        ADD_FAILURE() << problem.message << "\n"
+                      << text_of(lowered, graph, {.spans = false, .work = false});
+    }
+    return graph;
+}
+
+// The graph of that name, with each of the named pattern bindings lent to read or to edit, and not
+// given its payload: what a plain `match` and a `match edit` of a place are to lower to (ADR 0056,
+// row 24). No source text lowers to one yet. The names are of one local each. It must still verify.
+[[nodiscard]] inline nex::analysis::flow::Graph lent(const Lowered& lowered, std::string_view name,
+                                                     const std::vector<std::string_view>& bindings,
+                                                     nex::AccessMode mode) {
+    namespace flow = nex::analysis::flow;
+    const flow::Graph* from = graph_of(lowered, name);
+    if (from == nullptr) {
+        return {};
+    }
+    flow::Graph graph = *from;
+    const flow::Access access =
+        mode == nex::AccessMode::edit ? flow::Access::borrow_edit : flow::Access::borrow_read;
+    for (const std::string_view binding : bindings) {
+        const auto local = std::ranges::find(graph.locals, binding, &flow::Local::name);
+        if (local == graph.locals.end()) {
+            ADD_FAILURE() << "no local " << binding;
+            return graph;
+        }
+        local->kind = flow::LocalKind::lent;
+        local->mode = mode;
+    }
+    std::vector<flow::TempId> payloads;
+    for (const flow::Block& block : graph.blocks) {
+        for (const flow::Instruction& instruction : block.instructions) {
+            const auto* init = std::get_if<flow::Init>(&instruction.data);
+            if (init != nullptr && init->value &&
+                graph.locals[init->local.index].kind == flow::LocalKind::lent) {
+                payloads.push_back(*init->value);
+                graph.temps[init->value->index].kind = flow::TempKind::loan;
+                graph.temps[init->value->index].owned = false;
+            }
+        }
+    }
+    EXPECT_EQ(payloads.size(), bindings.size());
+    // What the pattern is tested on is lent as the payload is. Each loan is made after the one that
+    // it is borrowed of.
+    std::vector<flow::TempId> loans = payloads;
+    for (flow::Block& block : graph.blocks | std::views::reverse) {
+        // A loan is no value, and has no scope of its own.
+        std::erase_if(block.instructions, [&payloads](const flow::Instruction& instruction) {
+            const auto* begin = std::get_if<flow::Begin>(&instruction.data);
+            const auto* end = std::get_if<flow::EndScope>(&instruction.data);
+            const flow::Item* item = begin != nullptr ? &begin->item
+                                     : end != nullptr ? &end->item
+                                                      : nullptr;
+            const auto* temp = item != nullptr ? std::get_if<flow::TempId>(item) : nullptr;
+            return temp != nullptr && std::ranges::contains(payloads, *temp);
+        });
+        for (flow::Instruction& instruction : block.instructions | std::views::reverse) {
+            auto* read = std::get_if<flow::Read>(&instruction.data);
+            if (read == nullptr || !std::ranges::contains(loans, read->result)) {
+                continue;
+            }
+            read->access = access;
+            if (const auto* root = std::get_if<flow::TempId>(&read->place.root);
+                root != nullptr && graph.temps[root->index].kind == flow::TempKind::loan) {
+                loans.push_back(*root);
+            }
+        }
+    }
+    for (const flow::Problem& problem :
+         flow::verify(graph, lowered.typed.analysis.types, flow::VerifyMode::resolved)) {
         ADD_FAILURE() << problem.message << "\n"
                       << text_of(lowered, graph, {.spans = false, .work = false});
     }

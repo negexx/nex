@@ -7,6 +7,7 @@
 #include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
+#include "frontend/syntax.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -212,7 +213,17 @@ void Scan::note_access(const Instruction& instruction, Point point) {
     } else if (const auto* init = std::get_if<flow::Init>(&instruction.data);
                init != nullptr && init->value &&
                !is_passing(graph_.get().locals[init->local.index].kind)) {
-        form(*init->value, point);
+        if (const flow::Local& local = graph_.get().locals[init->local.index];
+            local.kind == flow::LocalKind::lent) {
+            if (local.mode == AccessMode::edit) {
+                form(*init->value, roots_.get().held(*init->value).lends, point);
+            }
+            return;  // its value is a loan, which hands nothing over
+        }
+        if (roots_.get().kind_of(graph_.get().temps[init->value->index].type) ==
+            TypeKind::view_mut) {
+            form(*init->value, roots_.get().held(*init->value).views, point);
+        }
         const bool returned =
             graph_.get().locals[init->local.index].kind == flow::LocalKind::result;
         hand_over(*init->value, returned ? std::nullopt : std::optional{init->local}, point,
@@ -285,11 +296,8 @@ void Scan::note_read(const flow::Read& read, Span span, Point point) {
     }
 }
 
-void Scan::form(TempId value, Point point) {
-    if (roots_.get().kind_of(graph_.get().temps[value.index].type) != TypeKind::view_mut) {
-        return;
-    }
-    for (const Hold& hold : roots_.get().holds(roots_.get().held(value).views)) {
+void Scan::form(TempId value, HoldSet of, Point point) {
+    for (const Hold& hold : roots_.get().holds(of)) {
         if (!hold.named && !hold.edited) {
             accesses_.push_back({.point = point,
                                  .root = hold.root,

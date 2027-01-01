@@ -224,6 +224,10 @@ Held Roots::read(const flow::Read& read, Span at) {
     if (const auto* temp = std::get_if<TempId>(&read.place.root)) {
         const std::optional<TempId> through = viewed_by(read.place);
         source.through = through ? through : std::optional<TempId>{sources_[temp->index].through};
+        source.of_lent = sources_[temp->index].of_lent;
+    } else {
+        const LocalId local = std::get<LocalId>(read.place.root);
+        source.of_lent = graph_.get().locals[local.index].kind == flow::LocalKind::lent;
     }
     switch (read.access) {
         case Access::copy:
