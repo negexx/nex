@@ -479,6 +479,10 @@ inline Parsed<ExprId> Parser::parse_struct_literal(std::uint32_t begin, const Pa
         if (!value) {
             return stop();
         }
+        // The analysis passes a field's value to a constructor as a CallArg.
+        if (!CallArg::holds(*value)) {
+            return report(Problem::too_many_expressions, *name);
+        }
         fields.push(FieldInit{.name = token_span(*name), .value = *value});
         if (!take_list_separator()) {
             break;

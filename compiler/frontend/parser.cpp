@@ -150,7 +150,7 @@ inline Diagnostic Parser::syntax_diagnostic(Problem problem, const Token& token,
             message = std::format("nesting too deep: more than {} levels", kMaxDepth);
             break;
         case Problem::too_many_expressions:
-            message = "too many expressions in one file for a call argument";
+            message = "too many expressions in one file for a call argument or a field";
             break;
         case Problem::expression_statement:
             code = kExpressionStatement;
