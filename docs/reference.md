@@ -950,7 +950,7 @@ fn rebind_view(input: View<u8>, other: View<u8>) -> usize {
 - `edit` may be written before an argument of an `edit` parameter, is required by `replace`, and is rejected elsewhere.
 - A marker is rejected on an argument of a case, a conversion, `print`, `assert`, `expect.equal` and `expect.error`.
 
-Each of these is NX0212, and the message says what to type. A marker changes nothing that is emitted, and does not stand in for the move rules: `destroy(take x)` with a `read` parameter `x` is NX0211. A `take fn` receiver and the other [implicit transfer sites](#implicit-transfer-sites) are not marked, so `file.close()` and `destroy(r?)` end `file` and `r` with no word.
+Each of these is NX0212, and the message says what to type. A marker changes nothing that is emitted, and does not stand in for the move rules. Where an argument can never be moved, the move is what is reported, with or without `take`: `destroy(x)` and `destroy(take x)` with a `read` parameter `x` are both NX0211, and a field of a struct with a `drop` block is NX0210. A `take fn` receiver and the other [implicit transfer sites](#implicit-transfer-sites) are not marked, so `file.close()` and `destroy(r?)` end `file` and `r` with no word.
 
 ```nex
 fn destroy(take data: Vec<u8>) { }

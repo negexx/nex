@@ -651,6 +651,16 @@ private:
     // Whether the expression is a place: a local, a parameter, `self` or a field of it, then any
     // fields and indexes.
     [[nodiscard]] bool is_named_place(ExprId expr);
+    // Whether no word makes a move out of that place legal: an element, a field of a field or of a
+    // struct with a drop block, and what is lent or a field of it. Each is refused by MoveRules
+    // (NX0210, NX0211), which must hold for whatever this accepts: nothing else is reported.
+    [[nodiscard]] bool is_never_movable(ExprId place);
+    // Whether the name, or self, that such a place starts at is lent to this body or by a pattern.
+    [[nodiscard]] bool is_lent_name(ExprId named);
+    // The bindings of the module of this body that a match lends a payload to (ADR 0056). Looked
+    // for once, when a marker is missing: a program without that mistake does not pay for it.
+    [[nodiscard]] const std::set<names::SymbolId>& lent_bindings();
+    [[nodiscard]] bool has_drop_block(TypeRef type);
     // The name of a parameter of the function that the call names, where one is declared.
     [[nodiscard]] std::optional<Span> parameter_name(ExprId call, std::size_t at);
     // A call with nothing to check the arguments against: each is typed with that type, which
@@ -1034,6 +1044,8 @@ private:
     std::map<std::pair<names::SymbolId, std::size_t>, Agreement> assigned_;
     // Of said_of, by module and expression: where it is not the recorded type.
     std::map<std::pair<std::uint32_t, std::uint32_t>, TypeRef> said_;
+    // Of lent_bindings, by module. No map before it is asked for, since an empty one allocates.
+    std::optional<std::map<names::ModuleId, std::set<names::SymbolId>>> lent_;
     TypedParts typed_parts_;  // of typed_as
     // The span of the throw of each call of a case that is thrown, by module and ExprId.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;

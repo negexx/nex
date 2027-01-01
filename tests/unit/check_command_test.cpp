@@ -1045,6 +1045,109 @@ TEST(CheckCommand, AMarkedValueThatCannotBeMovedIsStillNx0211) {
     EXPECT_TRUE(found.front().starts_with("NX0211")) << found.front();
 }
 
+// Writing the word would not help, so the move rule is what is reported, with and without it
+// (ADR 0058, ruling 7 as amended).
+TEST(CheckCommand, AnArgumentThatCanNeverBeMovedIsAMoveErrorWithOrWithoutTake) {
+    struct Row {
+        std::string_view before;
+        std::string_view after;  // `take ` or nothing stands between the two
+        std::string_view found;
+    };
+
+    for (const Row& row : {
+             Row{.before = "struct S { log: Vec<u8>\n    drop { destroy(",
+                 .after = "self.log) } }\n",
+                 .found = "NX0210 self.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { destroy(",
+                 .after = "log) } }\n",
+                 .found = "NX0210 log"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { end(",
+                 .after = "self) } }\nfn end(take s: S) { }\n",
+                 .found = "NX0211 self"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { } }\nfn f(take s: S) { destroy(",
+                 .after = "s.log) }\n",
+                 .found = "NX0210 s.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { }\n    take fn m() { destroy(",
+                 .after = "log) } }\n",
+                 .found = "NX0210 log"},
+             Row{.before = "struct S<T> { log: T\n    drop { } }\n"
+                           "fn f(take a: S<Vec<u8>>) { let s = a\n    destroy(",
+                 .after = "s.log) }\n",
+                 .found = "NX0210 s.log"},
+             Row{.before = "fn f(a: Vec<u8>) { destroy(", .after = "a) }\n", .found = "NX0211 a"},
+             Row{.before = "fn f(edit a: Vec<u8>) { destroy(",
+                 .after = "a) }\n",
+                 .found = "NX0211 a"},
+             Row{.before = "struct S { log: Vec<u8> }\nfn f(s: S) { destroy(",
+                 .after = "s.log) }\n",
+                 .found = "NX0210 s.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    fn m() { destroy(",
+                 .after = "self.log) } }\n",
+                 .found = "NX0210 self.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    edit fn m() { end(",
+                 .after = "self) } }\nfn end(take s: S) { }\n",
+                 .found = "NX0211 self"},
+             Row{.before = "fn f(take a: Option<Vec<u8>>) { match a { .some(x) => destroy(",
+                 .after = "x), .none => { } } }\n",
+                 .found = "NX0211 x"},
+             Row{.before = "fn f(edit a: Option<Vec<u8>>) { match edit a { .some(x) => destroy(",
+                 .after = "x), .none => { } } }\n",
+                 .found = "NX0211 x"},
+             Row{.before = "fn f(take a: Vec<Vec<u8>>) { destroy(",
+                 .after = "a[0]) }\n",
+                 .found = "NX0211 a[0]"},
+             Row{.before = "struct S { log: Vec<u8> }\nfn f(take a: Vec<S>) { destroy(",
+                 .after = "a[0].log) }\n",
+                 .found = "NX0210 a[0].log"},
+             Row{.before = "struct I { v: Vec<u8> }\nstruct O { i: I }\n"
+                           "fn f(take o: O) { destroy(",
+                 .after = "o.i.v) }\n",
+                 .found = "NX0210 o.i.v"},
+             Row{.before = "fn keep<T>(take x: T) { }\nfn f<T>(a: T) { keep(",
+                 .after = "a) }\n",
+                 .found = "NX0211 a"},
+         }) {
+        for (const std::string_view word : {"", "take "}) {
+            const std::string body = std::format("{}{}{}", row.before, word, row.after);
+            EXPECT_EQ(take_findings(body), std::vector<std::string>{std::string{row.found}})
+                << body;
+        }
+    }
+}
+
+// A match edit lends whatever it is given, a temporary too, which is a mistake of its own.
+TEST(CheckCommand, WhatAMatchEditLendsGetsNoAdviceToTakeIt) {
+    for (const std::string_view word : {"", "take "}) {
+        EXPECT_EQ(take_findings(std::format("fn make() -> Option<Vec<u8>> {{ return .none }}\n"
+                                            "fn f() {{ match edit make() {{ "
+                                            ".some(x) => destroy({}x), .none => {{ }} }} }}\n",
+                                            word)),
+                  (std::vector<std::string>{"NX0207 make(", "NX0211 x"}));
+    }
+}
+
+// What the arm or the function owns can be moved, so the word is still what is missing.
+TEST(CheckCommand, AnArgumentThatCanBeMovedStillNeedsTake) {
+    for (
+        const std::string_view body : {
+            "fn f(take a: Option<Vec<u8>>) { match take a { .some(x) => destroy(x), "
+            ".none => { } } }\n",
+            "fn make() -> Option<Vec<u8>> { return .none }\n"
+            "fn f() { match make() { .some(x) => destroy(x), .none => { } } }\n",
+            "fn f(take a: Vec<u8>) { let x = a\n    destroy(x) }\n",
+            "struct D { n: u32\n    drop { } }\nfn end(take d: D) { }\nfn f(take x: D) { end(x) }\n",
+        }) {
+        EXPECT_EQ(take_findings(body), std::vector<std::string>{"NX0212 x"}) << body;
+    }
+}
+
+// The ownership rules run on a program with no type error, so the move is reported once the other
+// mistake is gone. No advice that cannot work is given meanwhile.
+TEST(CheckCommand, AnArgumentThatCanNeverBeMovedGivesNoAdviceBesideATypeError) {
+    EXPECT_EQ(take_findings("fn f(a: Vec<u8>) { let n: u32 = true\n    destroy(a) }\n"),
+              std::vector<std::string>{"NX0401 true"});
+}
+
 TEST(CheckCommand, ATakeMarkerStartsAnArgumentAndNothingElse) {
     const std::vector<std::string> found =
         take_findings("fn f(take b: Vec<u8>) { destroy((take b)) }\n");
@@ -1098,7 +1201,7 @@ TEST(CheckCommand, ATakeMarkerIsCheckedWhereverANameIsPassed) {
             "fn f(edit v: Vec<Vec<u8>>, take marked: Vec<u8>) throws(AllocError) "
             "{ v.insert(0, marked)? }\n",
             "fn f(edit v: Vec<Vec<u8>>, take marked: Vec<u8>) { v.push_reserved(marked) }\n",
-            "fn f(take held: Option<Vec<u8>>) { match held { .some(marked) => destroy(marked), "
+            "fn f(take held: Option<Vec<u8>>) { match take held { .some(marked) => destroy(marked), "
             ".none => { } } }\n",
             "fn f(edit v: Vec<Vec<u8>>) { for marked in u32(0)..u32(1) { pair(take marked, 1) } }\n",
             "struct S { marked: Vec<u8>\n    take fn m() { destroy(marked) } }\n",

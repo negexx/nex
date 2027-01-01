@@ -3,6 +3,7 @@
 - Status: accepted by the owner on 1 January 2027 ("Accept option A"), with the recommended answer to every open question. Implemented
 - Date: 2027-01-01
 - Amends: [ADR 0021](0021-feature-audit-rulings.md), ruling 1, for `take` arguments only; [ADR 0003](0003-language-surface.md), row "Passing an owner", in the same point; ADR 0054 (on `claude/slice-12-steps-3-6`), its syntax and the meaning of NX0212
+- Amended: on 2 January 2027 by the owner ("Report the move error"), ruling 7. See [Amendment](#amendment-2-january-2027-ruling-7)
 - Leaves unchanged: [ADR 0009](0009-ownership-rulings.md). The marker changes no move, loan or evaluation order
 
 ## Context
@@ -59,7 +60,7 @@ arg  = [ "edit" | "take" ] expr
 | 4 | `take` where the parameter is `read` or `edit` | Rejected | |
 | 5 | No parameter with a mode | Rejected: case constructors, conversions, `print`, `assert`, `expect.equal`, `expect.error`, as for `edit` | |
 | 6 | Generic code | A `T` without `T: Copy` counts as not `Copy` in the body that passes it, whatever the instances are | Deciding per instance, which would make one body need and reject the marker |
-| 7 | A place that cannot be moved from, such as a `read` parameter | Write the marker, and NX0211 (or NX0210) still applies | A second message in place of the move rule |
+| 7 | A place that can never be moved from, such as a `read` parameter | NX0211 (or NX0210) is reported, with or without the marker, and NX0212 is not. Amended on 2 January 2027 | The earlier ruling: write the marker, and only then get the move error |
 | 8 | Stage and code | Type check, once the callee and the argument type are known, and silent if either is not. NX0212 widens to "a call marker is wrong or missing" | A new code for each marker |
 
 The compile error says what to type:
@@ -167,8 +168,28 @@ fn run(take a: Vec<u8>, take b: Vec<u8>) {
 | `peek(take packet)` on a `read` parameter, `Option.some(take packet)`, `print(take n)` | NX0212 |
 | `destroy(make())`, `destroy(r?)`, `pair(n, n)` | Accepted |
 | `destroy(take pair.first)` where the move is allowed | Accepted |
-| `destroy(take packet)` on a `read` parameter `packet` | NX0211 |
+| `destroy(packet)` and `destroy(take packet)` on a `read` parameter `packet` | NX0211, and nothing else |
 | `keep(take value)` with `value: T` and no `T: Copy` | Accepted |
 | `file.close()?` | Accepted, unmarked |
 | A function, a local and a field named `take` in argument position | Accepted, unchanged |
 | `--emit=cfg` and `--emit=ir` with and without markers | The same but for source positions |
+
+## Amendment, 2 January 2027: ruling 7
+
+This replaces the ruling 7 that was accepted on 1 January 2027: "Write the marker, and NX0211 (or NX0210) still applies". Under it, `destroy(packet)` on a `read` parameter said "write `take packet`", and following that gave NX0211. The advice could never work.
+
+Now a missing `take` is not reported where no marker could make the move legal. The call gets the error of the move itself, the same one as with the marker:
+
+| Argument | Code |
+|---|---|
+| A `read` or `edit` parameter, or `self` in a method that does not take it or in a `drop` block | NX0211 |
+| A binding that a `match` or a `match edit` lends a payload to | NX0211 |
+| An element, `a[0]` | NX0211 |
+| A field of any of these | NX0210 |
+| A field of a field, `o.i.v` | NX0210 |
+| A field of a struct with a `drop` block | NX0210 |
+
+- What the place is decides, not what happened to it: a local that was already moved can be moved from in general, so a missing marker on it is still NX0212.
+- The move rules run only on a program with no type error. Beside one, such a call says nothing until that error is fixed, as a marked one does.
+- The move rules report nothing in code that is never reached, so neither spelling is reported there.
+- A marker that is written where it does not belong (rulings 2 to 5) is still NX0212.

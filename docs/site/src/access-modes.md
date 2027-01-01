@@ -30,7 +30,7 @@ Two kinds of binding matter. An owning binding holds a non-view type, such as a 
 | `NX0209` | An owner is read while a `ViewMut` of it is live |
 | `NX0210` | A field is moved out where it may not be |
 | `NX0211` | A value is moved out of an element or out of a lent binding |
-| `NX0212` | An `edit` marker at a call is wrong or missing |
+| `NX0212` | An `edit` or `take` marker at a call is wrong or missing |
 
 ## When one mistake breaks two rules
 
@@ -706,7 +706,7 @@ f(edit x)
 ```
 A call may write `edit` before an argument that the callee can change.
 
-The marker changes no meaning and may be left out, except on the first argument of `replace` ([ADR 0054](https://github.com/negexx/nex/blob/main/docs/decisions/0054-call-site-edit.md)). Nothing is written for a `read` argument, a method receiver or a `take` argument. [ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md), ruling 1, decides that the marker will be required everywhere; that is not built.
+The marker changes no meaning and may be left out, except on the first argument of `replace` ([ADR 0054](https://github.com/negexx/nex/blob/main/docs/decisions/0054-call-site-edit.md)). Nothing is written for a `read` argument or a method receiver. A `take` parameter has its own marker, `take`, which a named non-`Copy` argument needs ([ADR 0058](https://github.com/negexx/nex/blob/main/docs/decisions/0058-call-site-take.md)). [ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md), ruling 1, decides that `edit` will be required everywhere; that is not built.
 
 ### Errors
 - `NX0212`: the parameter of a marked argument is not `edit`.

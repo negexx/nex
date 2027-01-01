@@ -15,12 +15,14 @@
 #include <algorithm>
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <expected>
 #include <format>
 #include <functional>
 #include <initializer_list>
 #include <optional>
 #include <ranges>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -672,6 +674,112 @@ bool Walker::is_named_place(ExprId expr) {
            kind == SymbolKind::self_value;
 }
 
+const std::set<names::SymbolId>& Walker::lent_bindings() {
+    if (!lent_) {
+        lent_.emplace();
+    }
+    const auto [at, added] = lent_->try_emplace(body_.module);
+    if (!added) {
+        return at->second;
+    }
+    const Context& context = context_;
+    std::vector<PatternId> left;
+    for (std::uint32_t index = 0; index < syntax().expr_count(); ++index) {
+        const auto* match = std::get_if<Match>(&syntax().expr({.index = index}).data);
+        // What a temporary holds goes to the arm, as what a match take is given does.
+        if (match == nullptr || match->mode == AccessMode::take ||
+            (match->mode != AccessMode::edit && !is_named_place(match->scrutinee))) {
+            continue;
+        }
+        const auto add_payload = [this, &left](PatternId pattern) {
+            if (const auto* named = std::get_if<CasePattern>(&syntax().pattern(pattern).data)) {
+                left.append_range(syntax().list(named->payload));
+            }
+        };
+        // A binding of the whole value is not lent it, but moves it (ADR 0056, row 11).
+        for (const Arm arm : syntax().list(match->arms)) {
+            add_payload(arm.pattern);
+        }
+        while (!left.empty()) {
+            const PatternId pattern = left.back();
+            left.pop_back();
+            add_payload(pattern);
+            if (const auto local =
+                    context.queries.declared(body_.module, SymbolKind::local, pattern)) {
+                at->second.insert(*local);
+            }
+        }
+    }
+    return at->second;
+}
+
+bool Walker::is_lent_name(ExprId named) {
+    const ExprData& data = syntax().expr(named).data;
+    if (std::holds_alternative<SelfExpr>(data)) {
+        // Only a drop block has a self and no function, and it is lent to it.
+        return !body_.function || is_borrowed_name(named);
+    }
+    const std::optional<names::SymbolId> root =
+        resolved(syntax().list(std::get<PathExpr>(data).path.segments).front());
+    if (!root) {
+        return false;
+    }
+    const Context& context = context_;
+    const names::Symbol& symbol = names::symbol(context.resolution, *root);
+    if (std::holds_alternative<PatternId>(symbol.site)) {
+        return lent_bindings().contains(*root);
+    }
+    return (symbol.kind == SymbolKind::field && !body_.function) || is_borrowed_name(named);
+}
+
+bool Walker::has_drop_block(TypeRef type) {
+    const Context& context = context_;
+    const TypeData& data = data_of(type);
+    if (data.kind != TypeKind::structure || !data.symbol) {
+        return false;
+    }
+    const names::Symbol& named = names::symbol(context.resolution, *data.symbol);
+    const auto* id = std::get_if<StructId>(&named.site);
+    if (!named.module || id == nullptr) {
+        return false;
+    }
+    const SyntaxTree& declaring = tree(context, *named.module);
+    return std::ranges::any_of(
+        declaring.list(declaring.struct_decl(*id).members), [&declaring](MemberId member) {
+            return std::holds_alternative<DropBlock>(declaring.member(member).data);
+        });
+}
+
+bool Walker::is_never_movable(ExprId place) {
+    std::size_t fields = 0;
+    for (;;) {
+        const ExprData& data = syntax().expr(place).data;
+        if (const auto* paren = std::get_if<Paren>(&data)) {
+            place = paren->inner;
+        } else if (const auto* member = std::get_if<Member>(&data)) {
+            place = member->base;
+            ++fields;
+        } else if (std::holds_alternative<Index>(data)) {
+            return true;  // an element, or a field of one
+        } else {
+            break;
+        }
+    }
+    const Context& context = context_;
+    std::optional<TypeRef> owner = body_.self_type;  // of the value that the one field is in
+    if (const auto* path = std::get_if<PathExpr>(&syntax().expr(place).data)) {
+        const auto segments = syntax().list(path->path.segments);
+        fields += segments.size() - 1;
+        const std::optional<names::SymbolId> root = resolved(segments.front());
+        if (root && names::symbol(context.resolution, *root).kind == SymbolKind::field) {
+            ++fields;  // a bare field is a part of self
+        } else if (root) {
+            owner = declared_type(context, *root);
+        }
+    }
+    return fields > 1 || is_lent_name(place) || (fields == 1 && owner && has_drop_block(*owner));
+}
+
 void Walker::check_take_markers(ExprId call, std::span<const AccessMode> modes,
                                 std::span<const CallArg> arguments) {
     for (std::size_t at = 0; at < arguments.size() && at < modes.size(); ++at) {
@@ -698,7 +806,10 @@ void Walker::check_take_marker(ExprId call, std::size_t at, CallArg argument) {
     const Span written = span_of(value);
     const std::string_view text = spelling(context, written);
     if (!marked) {
-        report_marker(written, missing_take(call, at, value));
+        // Where the ownership rules refuse the move, the word would not help.
+        if (!is_never_movable(value)) {
+            report_marker(written, missing_take(call, at, value));
+        }
     } else if (named) {
         report_marker(written, std::format("remove `take`: `{}` is `{}`, which is copied, so "
                                            "`{}` stays usable",
