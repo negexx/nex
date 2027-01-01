@@ -728,8 +728,7 @@ TEST(NativeCodegen, EachTypeIsCleanedByOneInternalFunction) {
 TEST(NativeCodegen, TheDropOfAStructCallsItsBlockBeforeItsFields) {
     const std::string ir = emitted(made_one("import std.fs.{File}\n"
                                             "struct Guard { file: File\n drop { } }\n"
-                                            "fn f(take g: Guard) { }\n",
-                                            {.drop_blocks = true}),
+                                            "fn f(take g: Guard) { }\n"),
                                    options_for(Form::llvm_ir));
     const std::size_t begin = ir.find("\ndefine internal void @\"drop$");
     ASSERT_NE(begin, std::string::npos) << ir;

@@ -582,6 +582,10 @@ struct Module {
     std::vector<Export> exports;
 };
 
+// The types that a value of the type holds by value, each of which is cleaned up with it. A view
+// and a reference own nothing, and what a Vec owns is not in the value.
+[[nodiscard]] std::vector<TypeId> held_by(const Module& module, const Type& type);
+
 // Whether a value of a type has something to clean up: a Vec, String or File, a struct with a drop
 // function, or a type that holds one by field, payload or element. It remembers its answers, so the
 // types of the module must not change while it lives.

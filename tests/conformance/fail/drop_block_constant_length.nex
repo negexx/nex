@@ -1,0 +1,12 @@
+//! expect: NX0701 line 10
+//! covers: rule.drop-block-rejected, rule.const-compile-time
+// ADR 0057 row 32: an array length is evaluated while the program is checked.
+
+struct Guard {
+    n: usize,
+    drop { }
+}
+
+fn first(bytes: [u8; Guard { n: 2 }.n]) -> u8 {
+    return bytes[0]
+}

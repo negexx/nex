@@ -57,6 +57,8 @@ private:
     [[nodiscard]] bool is_lent(const flow::Root& root) const;
     // The code for the whole of what a loan borrows.
     [[nodiscard]] DiagnosticCode code_of_loan(flow::Root root) const;
+    // Whether the loan is of the self of a drop block or of a field in it, and of no element.
+    [[nodiscard]] bool borrows_dropped_self(flow::Root root) const;
 
     std::reference_wrapper<const flow::Graph> graph_;
     FieldMoves fields_;

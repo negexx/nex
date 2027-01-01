@@ -505,6 +505,55 @@ using ir::eval::vec;
                     "cleaned 3 c"})};
 }
 
+// No function of these programs cleans a value, so the block itself is run, on a value that stays.
+[[nodiscard]] inline std::vector<Case> drop_block_fields() {
+    constexpr std::string_view kBlock{"drop_block_fields.Guard.{drop}"};
+    constexpr std::string_view kLower{"drop_block_fields.Inner.lower"};
+    const auto active = [] {
+        return std::vector{lent(parts({byte_vec({5}, 1), chosen(0, {ir::eval::vec(1, {number(7)})}),
+                                       parts({number(3)}), boolean(true)}))};
+    };
+    const auto idle = [] {
+        return std::vector{
+            lent(parts({byte_vec({5}), chosen(1), parts({number(3)}), boolean(false)}))};
+    };
+    return {run_of("every field changed", active, "nothing",
+                   {kBlock, kLower, "released 0 provider 0 size 2 align 1"},
+                   {"[vec [] capacity 1 provider 0, case 1, [0], false]"}),
+            run_of("nothing to clear", idle, "nothing", {kBlock, kLower},
+                   {"[vec [5] capacity 1 provider 0, case 1, [0], false]"})};
+}
+
+[[nodiscard]] inline std::vector<Case> drop_block_names() {
+    const auto both = [] {
+        return std::vector{lent(parts({number(9)})), lent(parts({boolean(true)}))};
+    };
+    return {run_of("a block beside a field drop",
+                   [] { return std::vector{lent(parts({boolean(true)}))}; }, "nothing",
+                   {"drop_block_names.Flagged.{drop}"}, {"[false]"}),
+            run_of("a function and a method drop", both, "true",
+                   {"drop_block_names.drop", "drop_block_names.Named.drop"}, {"[0]", "[true]"})};
+}
+
+[[nodiscard]] inline std::vector<Case> drop_block_reads_self() {
+    return {run_of("self read twice",
+                   [] { return std::vector{lent(parts({number(0), boolean(false)}))}; }, "nothing",
+                   {"drop_block_reads_self.Guard.{drop}", "drop_block_reads_self.Guard.is_empty",
+                    "drop_block_reads_self.look"},
+                   {"[0, true]"})};
+}
+
+[[nodiscard]] inline std::vector<Case> drop_block_return() {
+    constexpr std::string_view kBlock{"drop_block_return.Guard.{drop}"};
+    const auto guard = [](bool active) -> Arguments {
+        return [active] { return std::vector{lent(parts({byte_vec({5}), boolean(active)}))}; };
+    };
+    return {run_of("to the end", guard(true), "nothing", {kBlock},
+                   {"[vec [] capacity 1 provider 0, false]"}),
+            run_of("an early return", guard(false), "nothing", {kBlock},
+                   {"[vec [5] capacity 1 provider 0, false]"})};
+}
+
 [[nodiscard]] inline std::vector<Case> field_move_exits() {
     constexpr std::string_view kKeep{"field_move_exits.keep"};
     constexpr std::string_view kLook{"field_move_exits.look"};
@@ -1136,11 +1185,11 @@ inline constexpr std::array kPrograms{
     built("pass/copy_take_argument.nex", copy_take_argument),
     built("pass/counter_main.nex", counter_main),
     built("pass/discard_with_underscore.nex", discard_with_underscore),
-    out_of_scope("pass/drop_block_fields.nex", kNotLowered),
+    built("pass/drop_block_fields.nex", corpus::drop_block_fields),
     out_of_scope("pass/drop_block_generic.nex", kNotLowered),
-    out_of_scope("pass/drop_block_names.nex", kNotLowered),
-    out_of_scope("pass/drop_block_reads_self.nex", kNotLowered),
-    out_of_scope("pass/drop_block_return.nex", kNotLowered),
+    built("pass/drop_block_names.nex", corpus::drop_block_names),
+    built("pass/drop_block_reads_self.nex", corpus::drop_block_reads_self),
+    built("pass/drop_block_return.nex", corpus::drop_block_return),
     built("pass/edit_markers.nex", corpus::edit_markers),
     built("pass/error_type_across_modules", error_type_across_modules),
     built_only(

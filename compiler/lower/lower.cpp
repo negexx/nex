@@ -68,6 +68,63 @@ namespace {
     return std::format("the IR of {} does not verify: {}", where, first.message);
 }
 
+// The type of the value that the instruction cleans up, or may clean up.
+[[nodiscard]] std::optional<ir::TypeId> cleaned_by(const ir::Module& module,
+                                                   const ir::Function& function,
+                                                   const ir::InstructionData& instruction) {
+    if (const auto* drop = std::get_if<ir::Drop>(&instruction)) {
+        const auto type = ir::type_of(module, function, drop->place);
+        return type ? std::optional{*type} : std::nullopt;
+    }
+    if (const auto* failed = std::get_if<ir::FailTest>(&instruction)) {
+        return failed->error.transform(
+            [&function](ir::SlotId error) { return function.slots[error.index].type; });
+    }
+    const auto* call = std::get_if<ir::CallBuiltin>(&instruction);
+    if (call == nullptr ||
+        (call->builtin != ir::Builtin::vec_clear && call->builtin != ir::Builtin::vec_push &&
+         call->builtin != ir::Builtin::vec_insert)) {
+        return std::nullopt;
+    }
+    const ir::TypeId lent = function.slots[call->arguments.front().index].type;
+    return module.types.get(module.types.get(lent).element).element;
+}
+
+// What each function may run: a node for each function and then one for each type, which stands for
+// the cleanup of a value of it.
+[[nodiscard]] analysis::detail::Graph runs_of(const ir::Module& module) {
+    const auto functions = static_cast<std::uint32_t>(module.functions.size());
+    analysis::detail::Graph runs(functions + module.types.size());
+    for (const auto& [function, run] : std::views::zip(module.functions, runs)) {
+        for (const ir::Block& block : function.blocks) {
+            for (const ir::Instruction& instruction : block.instructions) {
+                if (const auto* call = std::get_if<ir::Call>(&instruction.data)) {
+                    run.push_back(call->callee.index);
+                } else if (const std::optional<ir::TypeId> cleaned =
+                               cleaned_by(module, function, instruction.data)) {
+                    run.push_back(functions + cleaned->index);
+                }
+            }
+        }
+    }
+    for (std::uint32_t at = 0; at < module.types.size(); ++at) {
+        const ir::Type& type = module.types.get({.index = at});
+        std::vector<std::uint32_t>& run = runs[functions + at];
+        for (const ir::TypeId part : ir::held_by(module, type)) {
+            run.push_back(functions + part.index);
+        }
+        if (type.kind == ir::TypeKind::vec) {
+            run.push_back(functions + type.element.index);
+        }
+        if (type.kind == ir::TypeKind::structure) {
+            if (const auto block = module.structs[type.structure.index].drop) {
+                run.push_back(block->index);
+            }
+        }
+    }
+    return runs;
+}
+
 // Whether each block is on the way out of more than one exit. An exit jumps into a chain of blocks
 // that end the scopes it leaves, and a chain block jumps to one that was made before it.
 [[nodiscard]] std::vector<bool> shared_exits(const flow::Graph& graph,
@@ -116,7 +173,7 @@ Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const Options& options)
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
       queries_{map, package, resolution}, cleanup_types_{resolution, analysis},
-      for_build_{options.for_build}, drop_blocks_{options.drop_blocks} {
+      for_build_{options.for_build} {
     for (std::uint32_t index = 0; index < resolution.symbols.size(); ++index) {
         const names::Symbol& symbol = resolution.symbols[index];
         if (symbol.parent && symbol.module &&
@@ -338,22 +395,13 @@ void Lowerer::leave_out_cycles() {
     if (omitted_calls_.empty()) {
         return;
     }
-    analysis::detail::Graph calls(module_.functions.size());
-    for (const auto& [function, callees] : std::views::zip(module_.functions, calls)) {
-        for (const ir::Block& block : function.blocks) {
-            for (const ir::Instruction& instruction : block.instructions) {
-                if (const auto* call = std::get_if<ir::Call>(&instruction.data)) {
-                    callees.push_back(call->callee.index);
-                }
-            }
-        }
-    }
+    const analysis::detail::Graph runs = runs_of(module_);
     // A default is called here, so two functions of one component are on a cycle.
-    std::vector<std::size_t> component_of(calls.size());
-    const analysis::detail::Components components = analysis::detail::strongly_connected(calls);
+    std::vector<std::size_t> component_of(runs.size());
+    const analysis::detail::Components components = analysis::detail::strongly_connected(runs);
     for (std::size_t at = 0; at < components.size(); ++at) {
-        for (const std::uint32_t function : components[at]) {
-            component_of[function] = at;
+        for (const std::uint32_t node : components[at]) {
+            component_of[node] = at;
         }
     }
     for (const OmittedCall& call : omitted_calls_) {

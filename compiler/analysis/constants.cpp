@@ -154,6 +154,7 @@ std::optional<ValueId> Evaluator::evaluate(names::ModuleId module, ExprId expr, 
     if (!run(Frame{.module = module, .expr = expr})) {
         return std::nullopt;
     }
+    evaluated_.emplace_back(module, expr);
     const ValueId value = results_.back();
     return is_of(value, expected) ? std::optional{value} : std::nullopt;
 }
@@ -1114,6 +1115,9 @@ void Evaluator::finish(const Frame& frame, ValueId value, std::size_t children) 
             kept.reset();  // a mistake that typing reports
         }
         slot = Slot{.value = kept, .state = State::done};
+        if (names_constant(*frame.defines)) {
+            evaluated_.emplace_back(frame.module, frame.expr);
+        }
         return;
     }
     results_.push_back(value);

@@ -316,6 +316,9 @@ public:
     // The values of the constants, once all are checked.
     [[nodiscard]] ConstantTable constants() const { return evaluator_.table(); }
 
+    // What has evaluated them, and the lengths and conditions.
+    [[nodiscard]] const Evaluator& evaluator() const noexcept { return evaluator_; }
+
 private:
     // The bodies (walker.cpp).
     void check_item(names::ModuleId module, DeclId id);

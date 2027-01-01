@@ -26,6 +26,8 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <tuple>
+#include <utility>
 #include <vector>
 
 namespace {
@@ -104,10 +106,12 @@ using Founds = std::vector<Found>;
 
 // What the checker says of the program, which must have no other error.
 [[nodiscard]] Founds found_in(std::string_view program,
-                              std::size_t limit = nex::kDefaultMaxDiagnostics) {
+                              std::size_t limit = nex::kDefaultMaxDiagnostics,
+                              const std::vector<names_fixture::Module>& others = {}) {
     const std::string text = std::format("{}{}", kHelpers, program);
-    const analysis_fixture::Typed typed =
-        analysis_fixture::type_check({{.path = "main", .text = text}});
+    std::vector<names_fixture::Module> modules{{.path = "main", .text = text}};
+    modules.append_range(others);
+    const analysis_fixture::Typed typed = analysis_fixture::type_check(std::move(modules));
     if (!typed.checked.resolution.diagnostics.empty() || !typed.analysis.diagnostics.empty()) {
         ADD_FAILURE() << "the program has another error\n" << program;
         for (const nex::Diagnostic& diagnostic : typed.analysis.diagnostics) {
@@ -822,6 +826,34 @@ TEST(OwnershipPlaces, NoFieldMovesOutOfAnInstanceOfAGenericStructWithADropBlock)
         ASSERT_EQ(found.size(), 1U) << function;
         EXPECT_EQ(found.front().at, at);
         EXPECT_EQ(found.front().message, kBlocked);
+    }
+}
+
+// The module that declares it has the block, and no body in this one shows it.
+TEST(OwnershipPlaces, NoFieldMovesOutOfAStructOfAnotherModuleWithADropBlock) {
+    const std::vector<names_fixture::Module> others{
+        {.path = "guards",
+         .text = "pub struct Guard { pub log: Vec<u8>, drop { } }\n"
+                 "pub struct Plain { pub log: Vec<u8> }\n"}};
+    EXPECT_EQ(found_in("import guards.{Guard, Plain}\n"
+                       "fn f(take g: Guard) { keep(g.log) }\n"
+                       "fn g(take p: Plain) { keep(p.log) }\n"
+                       "fn h(take g: Guard) { keep(g) }\n",
+                       nex::kDefaultMaxDiagnostics, others),
+              (Founds{partial(2, "g.log", kBlocked)}));
+}
+
+// ADR 0057 row 15: never Copy, whatever its fields are.
+TEST(OwnershipPlaces, AValueWithADropBlockIsNotCopied) {
+    for (const auto& [function, at, name] : {
+             std::tuple{"fn f(take c: Count) { keep(c)\n keep(c) }\n", "c", "c"},
+             std::tuple{"fn f() { let c = Count { n: 1 }\n let d = c\n peek_at(c) }\n", "c", "c"},
+             std::tuple{"fn f(take o: Option<Count>) { keep(o)\n keep(o) }\n", "o", "o"},
+         }) {
+        const Founds found = found_in(std::format(
+            "struct Count {{ n: usize, drop {{ }} }}\nfn peek_at(c: Count) {{ }}\n{}", function));
+        ASSERT_EQ(found.size(), 1U) << function;
+        EXPECT_EQ(found.front(), used(found.front().line, at, name)) << function;
     }
 }
 

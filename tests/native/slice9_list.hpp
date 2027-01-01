@@ -1639,6 +1639,7 @@ inline constexpr std::string_view kTooLarge{"a value that has no room in the nat
 inline constexpr std::string_view kTestBlock{"a test block, which nex build leaves out"};
 inline constexpr std::string_view kNoIr{"a function that has no IR yet (NX1001)"};
 inline constexpr std::string_view kNoRun{"the test runs no program"};
+inline constexpr std::string_view kTwoModules{"a case here has one module"};
 inline constexpr std::string_view kByHand{
     "a graph that the test writes by hand, which has no source"};
 
@@ -1969,7 +1970,8 @@ inline constexpr std::string_view kByHand{
         {"AMovedFieldOfAGenericStructIsNotLowered", "AStructWithOnlyADropBlockIsDropped",
          "AStructWithOnlyADropBlockHasAFlagWhereItMayBeMoved",
          "AStructNamesTheFunctionOfItsDropBlock", "TheAnalysisAndTheIrAgreeOnWhatADropBlockCleans",
-         "AConstantWithADropBlockIsNotLowered"}));
+         "AConstantWhoseTypeHoldsADropBlockIsNotLowered",
+         "ADefaultThatNeedsItselfThroughADropBlockIsNotLowered"}));
     all.push_back(cleanup("ADropBlockRunsOnceForEachValue", "drop_block_programs",
                           {"a block for each value", "a block at the last owner"}));
     all.push_back(
@@ -1985,6 +1987,19 @@ inline constexpr std::string_view kByHand{
         cleanup("ATrapInADropBlockEndsTheRun", "drop_block_programs", {"a trap in a block"}));
     all.push_back(cleanup("ADropBlockMayMakeAValueOfItsOwnType", "drop_block_programs",
                           {"a block that makes its own type"}));
+    std::vector<std::string> places;
+    for (const drop_block_matrix::Run& run : drop_block_matrix::runs()) {
+        places.push_back(run.name);
+    }
+    all.push_back(cleanup("ADropBlockRunsOnceInEachPlaceByEachExit", "drop_block_matrix_cases",
+                          {places.begin(), places.end()}));
+    all.push_back(cleanup("AnErrorWithADropBlockIsCleanedWhereItIsHandled",
+                          "drop_block_error_programs",
+                          {"an error that is passed on", "an error that a handler drops",
+                           "an error that a handler binds", "an error that is discarded"}));
+    all.append_range(
+        left_out("LowerCleanup", kTestBlock, {"AFailedTestRunsTheDropBlockOfItsError"}));
+    all.append_range(left_out("LowerCleanup", kTwoModules, {"ADropBlockOfAnotherModuleRuns"}));
     all.append_range(
         left_out("LowerCleanup", kByHand,
                  {"AnUnpackCleansWhatItDoesNotBindAndTheArmCleansTheRest",

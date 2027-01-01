@@ -1,0 +1,10 @@
+//! expect: NX0701 line 10
+//! covers: rule.drop-block-rejected, rule.const-compile-time
+// ADR 0057 row 32: a constant has no end at which the block could run.
+
+struct Guard {
+    count: u8,
+    drop { }
+}
+
+const guard: Guard = Guard { count: 1 }

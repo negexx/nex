@@ -43,6 +43,13 @@ constexpr std::string_view kOfDropBlock{
     return made;
 }
 
+// The self of a drop block cannot give a field, nor the payload of one.
+[[nodiscard]] Violation out_of_dropped_self(Span at) {
+    Violation moved = violation(kPartialMove, at, std::string{kOfDropBlock});
+    moved.help = "keep the value in an `Option` field, and take it out with `replace`";
+    return moved;
+}
+
 }  // namespace
 
 MoveRules::MoveRules(const flow::Graph& graph, FieldMoves fields)
@@ -105,10 +112,7 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
             case ProjectionKind::field:
             case ProjectionKind::open_field:
                 if (is_dropped_self(graph_, root)) {
-                    Violation moved = violation(kPartialMove, at, std::string{kOfDropBlock});
-                    moved.help =
-                        "keep the value in an `Option` field, and take it out with `replace`";
-                    return moved;
+                    return out_of_dropped_self(at);
                 }
                 if (const std::optional<MovedField> moved = owned_field(read)) {
                     if (!has_drop_block(moved->local)) {
@@ -128,6 +132,9 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
                              "a pattern cannot move out a payload that is not `Copy`");
         }
         if (is_loan(root)) {
+            if (borrows_dropped_self(root)) {
+                return out_of_dropped_self(at);
+            }
             return violation(kPartialMove, at,
                              "a payload cannot be moved out of a value that is only borrowed here");
         }
@@ -168,6 +175,19 @@ bool MoveRules::is_lent(const flow::Root& root) const {
     return local.kind == flow::LocalKind::lent ||
            ((local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
             local.mode != AccessMode::take);
+}
+
+// As code_of_loan, this ends.
+bool MoveRules::borrows_dropped_self(flow::Root root) const {
+    while (const auto* temp = std::get_if<TempId>(&root)) {
+        const auto& place = borrowed_[temp->index];
+        if (!place || std::ranges::contains(place->get().projections, ProjectionKind::element,
+                                            &flow::Projection::kind)) {
+            return false;
+        }
+        root = place->get().root;
+    }
+    return is_dropped_self(graph_, root);
 }
 
 // A loan is defined before it is borrowed from, so this ends.

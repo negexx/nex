@@ -412,7 +412,6 @@ private:
     names::Queries queries_;
     analysis::ownership::CleanupTypes cleanup_types_;
     bool for_build_;
-    bool drop_blocks_;  // Options::drop_blocks
 
     ir::Module module_;
     std::map<std::pair<names::ModuleId, flow::GraphSite>, Declared> declared_;

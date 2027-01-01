@@ -1940,6 +1940,17 @@ TEST(CheckCommand, AMoveInADropBlockSaysHowToTakeTheValueOut) {
         << field.err;
     EXPECT_TRUE(field.err.contains(kHelp)) << field.err;
 
+    // The operand of `catch` is moved too.
+    const nex::CheckRun caught = check_source("struct S {\n"
+                                              "    a: Result<Vec<u8>, bool>\n"
+                                              "    drop { let b = a catch { return } }\n"
+                                              "}\n",
+                                              false);
+    EXPECT_TRUE(caught.err.starts_with("error[NX0210]: a field cannot be moved out of a struct "
+                                       "with a `drop` block\n"))
+        << caught.err;
+    EXPECT_TRUE(caught.err.contains(kHelp)) << caught.err;
+
     // self cannot be replaced, so that is not suggested.
     const nex::CheckRun whole =
         check_source("struct S {\n    a: Vec<u8>\n    drop { _ = self }\n}\n", false);

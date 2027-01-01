@@ -4,6 +4,7 @@
 // tests, which were written by hand too, so they are no second derivation.
 #pragma once
 
+#include "drop_block_matrix.hpp"
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"
 #include "native/harness.hpp"
@@ -2665,6 +2666,49 @@ inline constexpr std::string_view kMarks{
                         "fn f(take a: Again) { }\n",
              .runs = {file_run("a block that makes its own type", given({parts({number(2)})}),
                                {"Again.{drop}", "Again.{drop}", "Again.{drop}"}, "nothing")}}};
+}
+
+// An error with a drop block, by the way that it is handled.
+[[nodiscard]] inline std::vector<FileProgram> drop_block_error_programs() {
+    const auto of = [](std::string_view name, std::uint64_t how,
+                       const std::vector<std::string_view>& words, std::string_view end) {
+        return file_run(name, given({number(how)}), words, end);
+    };
+    return {{.program = "struct Refused {\n"
+                        "    id: usize\n"
+                        "    drop { let m = open(\"refused\") catch { return } }\n"
+                        "}\n"
+                        "fn ask() throws(Refused) { throw Refused { id: 1 } }\n"
+                        "fn pass_on() throws(Refused) { ask()? }\n"
+                        "fn f(how: u8) throws(Refused) {\n"
+                        "    if how == 0 { pass_on()? }\n"
+                        "    if how == 1 { ask() catch { } }\n"
+                        "    if how == 2 { ask() catch |e| { return } }\n"
+                        "    if how == 3 { _ = ask() }\n"
+                        "}\n",
+             .runs = {of("an error that is passed on", 0, {"pass_on", "ask"}, "case 1([1])"),
+                      of("an error that a handler drops", 1,
+                         {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone),
+                      of("an error that a handler binds", 2,
+                         {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone),
+                      of("an error that is discarded", 3,
+                         {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone)}}};
+}
+
+// Each place where a value with a drop block is cleaned, by each way out.
+[[nodiscard]] inline std::vector<Case> drop_block_matrix_cases() {
+    std::vector<Case> all;
+    for (const drop_block_matrix::Run& run : drop_block_matrix::runs()) {
+        all.push_back({.name = run.name,
+                       .source = std::format("{}{}", kFileHelpers, run.program),
+                       .function = "main.f",
+                       .arguments = given({number(run.how)}),
+                       .script = {.failing_allocations = run.failing_allocations},
+                       .expected_end = std::string{run.end},
+                       .expected_events = run.events,
+                       .expected_storage = {}});
+    }
+    return all;
 }
 
 // The blocks of two Vec, which are released where their owners end: old, then v.

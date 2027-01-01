@@ -7,6 +7,7 @@
 #include "analysis/ownership/cleanup.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis_fixture.hpp"
+#include "drop_block_matrix.hpp"
 #include "flow_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "ir/eval.hpp"
@@ -1580,8 +1581,7 @@ TEST(LowerCleanup, AProgramsOwnReplaceIsAnOrdinaryCall) {
 // The programs that are lowered with their blocks.
 [[nodiscard]] Made with_blocks(std::string_view program) {
     return made_one(
-        std::format("struct Guard {{\n    n: u8\n    drop {{ n = 0 }}\n}}\n{}", program),
-        {.drop_blocks = true});
+        std::format("struct Guard {{\n    n: u8\n    drop {{ n = 0 }}\n}}\n{}", program));
 }
 
 // The block is the only cleanup that Guard has: none of its fields needs any.
@@ -1626,8 +1626,7 @@ TEST(LowerCleanup, AStructNamesTheFunctionOfItsDropBlock) {
                                "    drop: bool = true\n"
                                "    drop { drop = false }\n"
                                "}\n"
-                               "struct Plain { n: u8 }\n",
-                               {.drop_blocks = true});
+                               "struct Plain { n: u8 }\n");
     EXPECT_EQ(reports(made), Events{});
     const std::string text = nex::ir::print(made.lowered.module);
     EXPECT_TRUE(text.starts_with("struct main.Flagged { drop: bool } drop main.Flagged.{drop}\n"
@@ -1674,12 +1673,14 @@ TEST(LowerCleanup, TheAnalysisAndTheIrAgreeOnWhatADropBlockCleans) {
     EXPECT_EQ(asked, 12U);
 }
 
-// Row 17: each use would be a value of its own, whose block would run.
-TEST(LowerCleanup, AConstantWithADropBlockIsNotLowered) {
-    const Made made = with_blocks("const G: Guard = Guard { n: 1 }\nfn f() -> u8 => G.n\n");
+// Row 17: a constant builds no struct with a block, but its type may hold one.
+TEST(LowerCleanup, AConstantWhoseTypeHoldsADropBlockIsNotLowered) {
+    const Made made = with_blocks("const none: Option<Guard> = .none\n"
+                                  "fn peek(g: Option<Guard>) { }\n"
+                                  "fn f() { peek(none) }\n");
     EXPECT_EQ(reports(made),
-              Events{"NX1001 'G.n': a constant of type Guard is not lowered yet: a limit of this "
-                     "compiler, not a rule of the language"});
+              Events{"NX1001 'none': a constant of type Option<Guard> is not lowered yet: a limit "
+                     "of this compiler, not a rule of the language"});
 }
 
 // ----- The drop block of a struct, run (ADR 0057, rows 19 to 21 and 23 to 25) -----
@@ -1693,7 +1694,7 @@ constexpr std::string_view kMarks{
     "}\n"};
 
 [[nodiscard]] Made with_marks(std::string_view program) {
-    Made made = made_one(std::format("{}{}{}", kHelpers, kMarks, program), {.drop_blocks = true});
+    Made made = made_one(std::format("{}{}{}", kHelpers, kMarks, program));
     EXPECT_EQ(reports(made), Events{});
     return made;
 }
@@ -1786,6 +1787,126 @@ TEST(LowerCleanup, ATrapInADropBlockEndsTheRun) {
     Events trapped = marked({1});
     trapped.append_range(Events{"{drop}", "trap overflow at 'n - 1'"});
     EXPECT_EQ(run(made, {parts({file(0, "a"), number(0)})}), trapped);
+}
+
+// A default that cleans a value runs its block, whatever cleans it. Where the block uses a constant
+// that leaves out that default, it would never end.
+TEST(LowerCleanup, ADefaultThatNeedsItselfThroughADropBlockIsNotLowered) {
+    constexpr std::string_view kProgram{"struct C { a: u8, n: u8 = helper() }\n"
+                                        "const k = C { a: 1 }\n"
+                                        "struct Guard {\n"
+                                        "    n: u8\n"
+                                        "    drop { n = k.n }\n"
+                                        "}\n"
+                                        "struct Plain { n: u8 }\n"
+                                        "struct Holder { one: Plain, two: Option<[Guard; 1]> }\n"};
+    // No value of spin is cleaned where a scope ends.
+    constexpr std::string_view kSpin{"fn helper() -> u8 { return spin(Vec.new()) }\n"
+                                     "fn spin(take v: Vec<Guard>) -> u8 {\n"
+                                     "    var w = v\n"};
+    for (const std::string_view rest : {
+             "fn helper() -> u8 {\n    let g = Guard { n: 1 }\n    return 2\n}\n",
+             "fn helper() -> u8 {\n    _ = made()\n    return 2\n}\n"
+             "fn made() -> Holder { return Holder { one: Plain { n: 1 }, two: .none } }\n",
+             "fn helper() -> u8 {\n    let v: Vec<Holder> = Vec.new()\n    return 2\n}\n",
+             "    w.clear()\n    return spin(w)\n}\n",
+             "    w.push(Guard { n: 1 }) catch { }\n    return spin(w)\n}\n",
+             "    w.insert(0, Guard { n: 1 }) catch { }\n    return spin(w)\n}\n",
+         }) {
+        const Made made =
+            made_one(std::format("{}{}{}", kProgram, rest.starts_with("fn") ? "" : kSpin, rest));
+        EXPECT_EQ(reports(made),
+                  Events{"NX1001 'k.n': a constant whose omitted default uses the same constant is "
+                         "not lowered yet: a limit of this compiler, not a rule of the language"})
+            << rest;
+    }
+    // One that cleans only what has no such block is called from it.
+    for (const std::string_view rest : {
+             "fn helper() -> u8 {\n    let p = Plain { n: 1 }\n    return 2\n}\n",
+             "fn helper() -> u8 {\n    let v: Vec<Plain> = Vec.new()\n    return 2\n}\n",
+             "struct Other { drop { } }\n"
+             "fn helper() -> u8 {\n    let o = Other { }\n    return 2\n}\n",
+         }) {
+        EXPECT_EQ(reports(made_one(std::format("{}{}", kProgram, rest))), Events{}) << rest;
+    }
+}
+
+// Each place where a value is cleaned, by each way out (ADR 0057, rows 20 to 23): one run of the
+// block of each value, by its last owner. NativeAgree runs the same list.
+TEST(LowerCleanup, ADropBlockRunsOnceInEachPlaceByEachExit) {
+    const std::vector<drop_block_matrix::Run> runs = drop_block_matrix::runs();
+    Made made;
+    std::string_view lowered_program;
+    for (const drop_block_matrix::Run& one : runs) {
+        if (one.program != lowered_program) {
+            made = lowered(one.program);
+            lowered_program = one.program;
+        }
+        const Outcome outcome = lower_fixture::run(
+            made, "main.f", {number(one.how)}, {.failing_allocations = one.failing_allocations});
+        Events events;
+        for (const Event& event : outcome.events) {
+            if (event.kind != EventKind::vec_cleaned) {
+                events.push_back(nex::ir::eval::to_string(event));
+            }
+        }
+        EXPECT_EQ(events, one.events) << one.name;
+        const auto* end = std::get_if<Value>(&outcome.end);
+        ASSERT_NE(end, nullptr) << one.name << ": " << lower_fixture::end_of(made, outcome);
+        EXPECT_EQ(*end, one.end == drop_block_matrix::kDone ? chosen(kResultOk)
+                                                            : chosen(kResultErr, {chosen(1)}))
+            << one.name;
+    }
+    EXPECT_EQ(runs.size(), 303U);
+}
+
+// An error is a value like any other: the block runs where it is handled, and not where it is
+// passed on.
+TEST(LowerCleanup, AnErrorWithADropBlockIsCleanedWhereItIsHandled) {
+    const Made made = lowered("struct Refused {\n"
+                              "    id: usize\n"
+                              "    drop { let m = open(\"refused\") catch { return } }\n"
+                              "}\n"
+                              "fn ask() throws(Refused) { throw Refused { id: 1 } }\n"
+                              "fn pass_on() throws(Refused) { ask()? }\n"
+                              "fn f(how: u8) throws(Refused) {\n"
+                              "    if how == 0 { pass_on()? }\n"
+                              "    if how == 1 { ask() catch { } }\n"
+                              "    if how == 2 { ask() catch |e| { return } }\n"
+                              "    if how == 3 { _ = ask() }\n"
+                              "}\n");
+    EXPECT_EQ(run(made, {number(0)}), (Events{"pass_on", "ask", "= case 1"}));
+    for (const std::uint64_t how : {1U, 2U, 3U}) {
+        EXPECT_EQ(run(made, {number(how)}),
+                  (Events{"ask", "{drop}", "+refused", "~refused", "= case 0"}))
+            << how;
+    }
+}
+
+// The failure of a test takes the error, whose block runs before the failure is recorded.
+TEST(LowerCleanup, AFailedTestRunsTheDropBlockOfItsError) {
+    const Made made = with_marks("fn refuse() throws(Mark) { throw Mark { id: 1 } }\n"
+                                 "test \"t\" { refuse()? }\n");
+    const Outcome outcome = lower_fixture::run(made, "\"t\"", {});
+    EXPECT_EQ(events_of(made, outcome),
+              (Events{"\"t\"", "refuse", "{drop}", "+m1", "~m1", "failed"}));
+}
+
+TEST(LowerCleanup, ADropBlockOfAnotherModuleRuns) {
+    const Made made =
+        lower_fixture::made({{.path = "main",
+                              .text = "import guards.{Guard, make}\n"
+                                      "struct Holder { guard: Guard }\n"
+                                      "fn f() {\n"
+                                      "    let g = make()\n"
+                                      "    let h = Holder { guard: make() }\n"
+                                      "}\n"},
+                             {.path = "guards",
+                              .text = "pub struct Guard { n: u8, drop { ran() } }\n"
+                                      "pub fn make() -> Guard { return Guard { n: 1 } }\n"
+                                      "fn ran() { }\n"}});
+    EXPECT_EQ(reports(made), Events{});
+    EXPECT_EQ(run(made), (Events{"make", "make", "{drop}", "ran", "{drop}", "ran"}));
 }
 
 TEST(LowerCleanup, ADropBlockMayMakeAValueOfItsOwnType) {

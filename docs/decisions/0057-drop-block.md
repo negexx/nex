@@ -50,7 +50,7 @@ Rows 12 and 13 hold for `self` only. Another value of the same type is an ordina
 | 14 | Cleanup | A struct with a block has cleanup, even if its fields need none and even if it has none. So has every type that holds one |
 | 15 | `Copy` | Never. No struct is `Copy` today |
 | 16 | Field moves | NX0210 anywhere, also in its own `take fn`. No word gives up the block |
-| 17 | Constants | `nex check` accepts one as today. `nex build` says NX1001, as for every constant of a type with cleanup (`compiler/lower/scope.cpp:78-85`) |
+| 17 | Constants | Superseded by the [amendment of 1 January 2027](#amendment-constants-1-january-2027): nothing that is evaluated at compile time builds a struct with a block. It was: `nex check` accepts one as today, and `nex build` says NX1001, as for every constant of a type with cleanup |
 | 18 | Checked interface | "Has a `drop` block" is a fact of the struct, private structs included, since it decides what a caller may move and what is cleaned |
 
 ### When it runs
@@ -63,7 +63,7 @@ Rows 12 and 13 hold for `self` only. Another value of the same type is an ordina
 | 22 | Exits | `return`, `throw`, `?` and leaving arms, through the plan of ADR 0024. A value perhaps moved is guarded by its flag |
 | 23 | Count | Once for each fully built value on every path that does not trap |
 | 24 | A trap, also inside a block | The process ends. No more blocks run and no more fields are cleaned |
-| 25 | A block that makes a value of its own type | Accepted. It recurses, and may overflow the stack, as deep nesting already can |
+| 25 | A block that makes a value of its own type | Accepted. It recurses, and may overflow the stack, as deep nesting already can. Without an end, a release build may also hang, where the optimizer makes a loop of the recursion (suspected, not seen) |
 
 ### Graph, IR and backends
 
@@ -75,6 +75,19 @@ Rows 12 and 13 hold for `self` only. Another value of the same type is an ordina
 | 29 | Both cleanup answers | `CleanupTypes::needs` and `ir::CleanupMemo::needs` say yes for such a struct. They must agree | |
 | 30 | Interpreter | Cleanup follows value and type together. Each block runs in its own frame, on the value in place, and its fields wait until it returns. Work that a built-in starts, such as `clear`, does the same. The checks for a value overwritten or left at return count such a struct as an owner | Looking for resources only, which does not see a lost block |
 | 31 | Native | The internal drop function of the struct calls the block first, then does what it does now (`compiler/llvm/cleanup.cpp:86-96`). Elements of size zero still get one call each | |
+
+### Amendment: constants, 1 January 2027
+
+Ruled by the owner, in place of row 17. A constant has no end at which a block could run, and `const n: u8 = Guard { n: 1 }.n` builds a struct that no value of the program holds, so its block would never run and nothing would say so.
+
+| # | Question | Ruling | Code |
+|---|---|---|---|
+| 32 | A constant, a const of a body, an array length or a `comptime assert` that builds a struct with a block | Rejected by `nex check`, at the struct literal. The form is no constant expression, as a call of a function is none | NX0701 |
+| 33 | One that builds it as a part: a field, an element, a payload, an instance of a generic struct, or the side of `&&` or `\|\|` that is not evaluated | Rejected likewise | NX0701 |
+| 34 | One whose literal leaves out a field with a default that builds it, read or not | Rejected, at the literal that leaves it out. A default that is no constant expression, such as a call, is not followed: it is judged by its result type, and rejected where that may hold such a struct. A value with a block that the called function builds and cleans itself is not seen | NX0701 |
+| 35 | A constant whose type may hold one and whose value does not, such as `.none` of an `Option<Guard>` | Accepted. `nex build` says NX1001, as for every constant of a type with cleanup | |
+
+The default of a field may still build one. It runs where a function builds the value, which then has an owner.
 
 ## Reasons
 

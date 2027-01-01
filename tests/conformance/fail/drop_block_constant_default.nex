@@ -1,0 +1,16 @@
+//! expect: NX0701 line 16
+//! covers: rule.drop-block-rejected, rule.const-compile-time
+// ADR 0057 row 34: the default of a field that the literal leaves out is a part of the value, also
+// where nothing reads it.
+
+struct Guard {
+    n: u8 = 1,
+    drop { }
+}
+
+struct Holder {
+    guard: Guard = Guard { },
+    size: u8,
+}
+
+const size: u8 = Holder { size: 2 }.size
