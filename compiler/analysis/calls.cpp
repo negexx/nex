@@ -22,6 +22,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <string>
 #include <string_view>
 #include <variant>
 #include <vector>
@@ -33,6 +34,7 @@ namespace {
 using names::SymbolKind;
 
 constexpr std::string_view kPrint{"print"};
+constexpr std::string_view kReplace{"replace"};
 // The built-in type of the test context.
 constexpr std::string_view kExpect{"expect"};
 
@@ -431,8 +433,8 @@ void Walker::begin_expect_call(const ExprWork& work, const Call& call, names::Sy
     const bool equal = built_in->name == "equal";
     // At the first step nothing is recorded yet, so the call can be begun again.
     if (equal && syntax().list(call.args).size() == 2 &&
-        awaits_sources(Work{work}, std::array{syntax().list(call.args).front(),
-                                              syntax().list(call.args).back()})) {
+        awaits_sources(Work{work}, std::array{syntax().list(call.args).front().value(),
+                                              syntax().list(call.args).back().value()})) {
         return;
     }
     name_callee(work, call,
@@ -452,50 +454,53 @@ void Walker::begin_expect_call(const ExprWork& work, const Call& call, names::Sy
         set_type(work.expr, callee.result);
         return;
     }
+    check_markers(work, call, {}, equal ? "expect.equal" : "expect.error");
     set_type(work.expr, callee.result);
     calls_.push_back(callee);
     resume(work);
     if (!equal) {
-        push(arguments.front());
+        push(arguments.front().value());
         return;
     }
     // As for an operator: the argument that has a type of its own is typed first.
-    const bool right_first = !synthesizes(arguments.front()) && synthesizes(arguments.back());
-    push(right_first ? arguments.back() : arguments.front(),
-         shared_expected(arguments.front(), arguments.back(), std::nullopt));
+    const bool right_first =
+        !synthesizes(arguments.front().value()) && synthesizes(arguments.back().value());
+    push(right_first ? arguments.back().value() : arguments.front().value(),
+         shared_expected(arguments.front().value(), arguments.back().value(), std::nullopt));
 }
 
 void Walker::continue_expect(const ExprWork& work, const Call& call, CallForm form) {
     const auto arguments = syntax().list(call.args);
     if (form == CallForm::expect_equal) {
-        const bool right_first = !synthesizes(arguments.front()) && synthesizes(arguments.back());
-        const ExprId first = right_first ? arguments.back() : arguments.front();
+        const bool right_first =
+            !synthesizes(arguments.front().value()) && synthesizes(arguments.back().value());
+        const ExprId first = right_first ? arguments.back().value() : arguments.front().value();
         resume(work);
-        push(right_first ? arguments.front() : arguments.back(), type_of(first));
+        push(right_first ? arguments.front().value() : arguments.back().value(), type_of(first));
         return;
     }
-    const TypeRef actual = type_of(arguments.front());
+    const TypeRef actual = type_of(arguments.front().value());
     const TypeKind kind = kind_of(actual);
     TypeRef expected = actual;  // error or handed_off
     if (kind == TypeKind::result) {
         expected = type_table().argument(actual, 1);
     } else if (kind != TypeKind::error && kind != TypeKind::handed_off) {
-        report(kTypeMismatch, span_of(arguments.front()),
+        report(kTypeMismatch, span_of(arguments.front().value()),
                std::format("`expect.error` takes a result, not `{}`", spell(actual)));
         expected = of(TypeKind::error);
     }
     resume(work);
-    push(arguments.back(), expected);
+    push(arguments.back().value(), expected);
 }
 
 // expect.equal takes two integers or two bool values, of one type.
 void Walker::finish_expect(const Call& call, CallForm form) {
     const auto arguments = syntax().list(call.args);
-    const TypeRef first = type_of(arguments.front());
-    const TypeRef second = type_of(arguments.back());
+    const TypeRef first = type_of(arguments.front().value());
+    const TypeRef second = type_of(arguments.back().value());
     if (form == CallForm::expect_error) {
         if (kind_of(first) == TypeKind::result) {
-            require(second, type_table().argument(first, 1), span_of(arguments.back()),
+            require(second, type_table().argument(first, 1), span_of(arguments.back().value()),
                     kTypeMismatch);
         }
         return;
@@ -508,7 +513,7 @@ void Walker::finish_expect(const Call& call, CallForm form) {
     }
     const bool takes = is_integer(kind_of(first)) || kind_of(first) == TypeKind::boolean;
     if (!takes || first != second) {
-        report(kTypeMismatch, span_of(takes ? arguments.back() : arguments.front()),
+        report(kTypeMismatch, span_of(takes ? arguments.back().value() : arguments.front().value()),
                std::format("`expect.equal` takes two integers or two `bool` values, not `{}` and "
                            "`{}`",
                            spell(first), spell(second)));
@@ -549,6 +554,14 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
                std::format("`{}` takes {} argument{}, not {}", name, arity_of(callee),
                            arity_of(callee) == 1 ? "" : "s", arguments.size()));
     }
+    if (counted) {
+        check_markers(work, call, callee.modes, name);
+        // The one call that must show what it changes (ADR 0054, row 9).
+        if (callee.generic && callee.generic->get().replaces && !arguments.front().edit()) {
+            report(kBadMarker, span_of(arguments.front().value()),
+                   "write `edit` before the place that `replace` changes");
+        }
+    }
     if (counted && callee.generic) {
         begin_generic_call(work, arguments, callee, callee.generic->get());
         return;
@@ -581,14 +594,64 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
                    context_.get().result.types.is_untyped(*work.expected)) {
             expected = work.expected;  // of a constant made of literals
         }
-        push(arguments[at], expected, site);
+        push(arguments[at].value(), expected, site);
     }
+}
+
+void Walker::check_markers(const ExprWork& work, const Call& call,
+                           std::span<const AccessMode> modes, std::string_view name) {
+    const auto arguments = syntax().list(call.args);
+    for (std::size_t at = 0; at < arguments.size(); ++at) {
+        const bool has_mode = at < modes.size();
+        if (!arguments[at].edit() || (has_mode && modes[at] == AccessMode::edit)) {
+            continue;
+        }
+        const Context& context = context_;
+        const Span written = span_of(arguments[at].value());
+        std::string why;
+        if (!has_mode) {
+            why = std::format("{} takes no `edit` argument",
+                              name.empty() ? "a conversion" : std::format("`{}`", name));
+        } else {
+            const std::optional<Span> declared = parameter_name(work.expr, at);
+            why = std::format("parameter {} of `{}` is `{}`",
+                              declared ? std::format("`{}`", spelling(context, *declared))
+                                       : std::format("{}", at + 1),
+                              name, modes[at] == AccessMode::take ? "take" : "read");
+        }
+        report(
+            kBadMarker, written,
+            std::format("`{}` is not lent for change here: {}", spelling(context, written), why));
+    }
+}
+
+std::optional<Span> Walker::parameter_name(ExprId call, std::size_t at) {
+    const std::optional<Target>& target = tables().targets[call.index];
+    if (!target || !target->symbol) {
+        return std::nullopt;
+    }
+    const Context& context = context_;
+    const names::Symbol& callee = names::symbol(context.resolution, *target->symbol);
+    if (!callee.module) {
+        return std::nullopt;
+    }
+    const SyntaxTree& declaring = tree(context, *callee.module);
+    if (const auto* fn = std::get_if<FnId>(&callee.site)) {
+        return declaring.list(declaring.fn(*fn).signature.params)[static_cast<std::ptrdiff_t>(at)]
+            .name;
+    }
+    if (const auto* signature = std::get_if<SigId>(&callee.site)) {
+        return declaring
+            .list(declaring.sig(*signature).data.signature.params)[static_cast<std::ptrdiff_t>(at)]
+            .name;
+    }
+    return std::nullopt;
 }
 
 void Walker::skip_call(const ExprWork& work, const Call& call, TypeRef type) {
     set_type(work.expr, type);
-    for (const ExprId argument : syntax().list(call.args) | std::views::reverse) {
-        push(argument, type);
+    for (const CallArg argument : syntax().list(call.args) | std::views::reverse) {
+        push(argument.value(), type);
     }
 }
 
@@ -623,7 +686,7 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
                 break;
             }
             for (std::size_t at = 0; at < arguments.size(); ++at) {
-                const ExprId argument = arguments[at];
+                const ExprId argument = arguments[at].value();
                 require_at(argument, callee.params[at], parameter_site(callee.modes, at),
                            span_of(argument), kTypeMismatch);
             }
@@ -631,14 +694,14 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
             break;
         case CallForm::print:
             // No constraint justifies printing a type parameter (NX0404).
-            if (!printable(type_of(arguments.front()))) {
-                report(kind_of(type_of(arguments.front())) == TypeKind::generic_param
+            if (!printable(type_of(arguments.front().value()))) {
+                report(kind_of(type_of(arguments.front().value())) == TypeKind::generic_param
                            ? kBadOperand
                            : kTypeMismatch,
-                       span_of(arguments.front()),
+                       span_of(arguments.front().value()),
                        std::format(
                            "`print` takes an integer, `bool`, `str` or payload-free enum, not `{}`",
-                           spell(type_of(arguments.front()))));
+                           spell(type_of(arguments.front().value()))));
             }
             break;
         case CallForm::wraps:
@@ -653,7 +716,7 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
 
 // Option.some, ok and err can take their type from what is expected, which may leave an open length
 // (none is made since slice 6) where the value knows it.
-void Walker::join_case_lengths(ExprId call, std::span<const ExprId> arguments) {
+void Walker::join_case_lengths(ExprId call, std::span<const CallArg> arguments) {
     const std::optional<Target>& target = tables().targets[call.index];
     const TypeRef type = type_of(call);
     const TypeKind kind = kind_of(type);
@@ -667,7 +730,7 @@ void Walker::join_case_lengths(ExprId call, std::span<const ExprId> arguments) {
     const bool is_error = names::symbol(context.resolution, *target->symbol).name == "err";
     const std::size_t at = is_error ? 1 : 0;
     TypeRef payload = type_table().argument(type, at);
-    join_lengths(payload, type_of(arguments.front()));
+    join_lengths(payload, type_of(arguments.front().value()));
     std::vector<TypeRef> types = type_table().arguments(type);
     types.at(at) = payload;
     TypeData joined = data_of(type);
@@ -679,7 +742,7 @@ void Walker::join_case_lengths(ExprId call, std::span<const ExprId> arguments) {
 
 // Option.some(x) with no T to take: T is the type of x.
 void Walker::finish_wraps(const ExprWork& work, const Call& call) {
-    TypeRef type = type_of(syntax().list(call.args).front());
+    TypeRef type = type_of(syntax().list(call.args).front().value());
     if (kind_of(type) != TypeKind::error && kind_of(type) != TypeKind::handed_off) {
         Context& context = context_;
         type = context.result.types.intern(
@@ -706,10 +769,12 @@ void Walker::begin_conversion(const ExprWork& work, const Call& call, TypeRef ta
     if (!counted) {
         report(kBadConversion, span_of(work.expr),
                std::format("a conversion takes 1 argument, not {}", arguments.size()));
+    } else {
+        check_markers(work, call, {}, {});
     }
     resume(work);
-    for (const ExprId argument : arguments | std::views::reverse) {
-        push(argument, counted ? target : of(TypeKind::error));
+    for (const CallArg argument : arguments | std::views::reverse) {
+        push(argument.value(), counted ? target : of(TypeKind::error));
     }
 }
 
@@ -719,7 +784,7 @@ void Walker::finish_conversion(const ExprWork& work, const Call& call, TypeRef t
     if (arguments.size() != 1) {
         return;
     }
-    const TypeRef source = type_of(arguments.front());
+    const TypeRef source = type_of(arguments.front().value());
     const TypeKind kind = kind_of(source);
     if (kind == TypeKind::generic_param) {
         report(kBadOperand, span_of(work.expr),
@@ -758,6 +823,20 @@ void Walker::not_a_function(const ExprWork& work, const Call& call) {
 std::optional<Callee> Walker::callee_of(names::SymbolId function) {
     const Context& context = context_;
     const names::Symbol& named = names::symbol(context.resolution, function);
+    if (!named.module && named.name == kReplace) {
+        const auto signature = generic_signatures_.of(function);
+        const auto built_in =
+            std::ranges::find(names::builtin_functions(), kReplace, &names::BuiltinFunction::name);
+        if (!signature || built_in == names::builtin_functions().end()) {
+            return std::nullopt;
+        }
+        replaced_.fill(signature->get().own.front());
+        return Callee{.form = CallForm::parameters,
+                      .params = replaced_,
+                      .modes = built_in->modes,
+                      .result = replaced_.front(),
+                      .generic = signature};
+    }
     if (!named.module) {
         // print, whose argument has a rule of its own, and assert.
         const bool is_print = named.name == kPrint;

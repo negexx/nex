@@ -1,0 +1,19 @@
+//! expect: NX0203 line 18
+//! covers: rule.field-move-state
+// ADR 0055 row 17: a field move nested in a later argument while its owner is lent.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn length(take bytes: Vec<u8>) -> usize => 0
+
+fn resize(edit bytes: Vec<u8>, size: usize) { }
+
+fn f(take pair: Pair) {
+    var own = pair
+    resize(edit own.second, length(own.first))
+}

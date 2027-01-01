@@ -93,14 +93,34 @@ struct Binary {
     ExprId rhs;
 };
 
-// The arguments of a call: expressions, which are IDs. A kind of its own although another kind of
-// list also holds ExprId: the tags differ, so the handles do (see tree_storage.hpp).
+// [ "edit" ] expr. edit() says that the contextual word was written (ADR 0054); the span of the
+// expression excludes it. The mark is the top bit of the stored ID, so that a marker costs no byte
+// in a tree: an argument's ID is below 2^31, which a source under 2 GiB cannot pass.
+class CallArg {
+public:
+    constexpr CallArg() noexcept = default;
+
+    explicit constexpr CallArg(ExprId value, bool edit = false) noexcept
+        : bits_{value.index | (edit ? kEdit : 0U)} {}
+
+    [[nodiscard]] constexpr ExprId value() const noexcept { return {.index = bits_ & ~kEdit}; }
+
+    [[nodiscard]] constexpr bool edit() const noexcept { return (bits_ & kEdit) != 0; }
+
+private:
+    static constexpr std::uint32_t kEdit{std::uint32_t{1} << 31U};
+
+    std::uint32_t bits_{};
+};
+
+static_assert(sizeof(CallArg) == sizeof(ExprId));
+
 struct CallArgTag;
-using ExprIdCodec = IdCodec<ExprId>;
-using CallArgKind = ListKind<CallArgTag, ExprIdCodec>;
+using CallArgCodec = IdCodec<CallArg>;
+using CallArgKind = ListKind<CallArgTag, CallArgCodec>;
 using CallArgListId = ListId<CallArgKind>;
 
-// callee "(" [ expr { "," expr } [ "," ] ] ")". No arguments is an empty list.
+// callee "(" [ arg { "," arg } [ "," ] ] ")". No arguments is an empty list.
 struct Call {
     ExprId callee;
     CallArgListId args;
@@ -215,10 +235,16 @@ using ArmCodec = IdCodec<Arm>;
 using ArmKind = ListKind<ArmTag, ArmCodec>;
 using ArmListId = ListId<ArmKind>;
 
-// "match" expr "{" [ arm { list_sep arm } [ list_sep ] ] "}". No arms is an empty list.
+// The access mode of a parameter, and of a match that writes one. A parameter that writes none is
+// read, and the tree keeps that apart from a written read.
+enum class AccessMode : std::uint8_t { implicit_read, read, edit, take };
+
+// "match" [ "edit" | "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}". No arms is an
+// empty list. mode is edit or take where the contextual word was written (ADR 0056).
 struct Match {
     ExprId scrutinee;
     ArmListId arms;
+    std::optional<AccessMode> mode = std::nullopt;
 };
 
 // The error alternative keeps its place, and the alternatives that came after the first ones are

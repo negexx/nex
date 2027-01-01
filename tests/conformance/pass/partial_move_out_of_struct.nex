@@ -1,0 +1,13 @@
+//! expect: ok
+//! covers: rule.partial-moves
+// Reference: Partial moves (a Vec field is moved out of a struct), with ADR 0021
+// ruling 13 and ADR 0055 row 1: the other field is cleaned once.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn split(take pair: Pair) -> Vec<u8> {
+    return pair.first
+}

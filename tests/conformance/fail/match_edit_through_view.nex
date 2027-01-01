@@ -1,0 +1,11 @@
+//! expect: NX0207 line 7
+//! covers: rule.match-edit-rejected
+// ADR 0056 row 5: nothing is edited through a `View`, whoever holds it.
+
+fn f(edit slots: Vec<Option<Vec<u8>>>) {
+    var window: View<Option<Vec<u8>>> = slots
+    match edit window[0] {
+        .some(bytes) => bytes.clear()
+        .none => {}
+    }
+}

@@ -648,13 +648,13 @@ void Walker::begin_literal(const ExprWork& work, const StructLiteral& literal) {
 void Walker::infer_literal(const ExprWork& work, SymbolId structure, const FieldInitList& fields,
                            std::span<const std::optional<SymbolId>> initialized, bool complete) {
     std::vector<SymbolId> given;
-    std::vector<ExprId> values;
+    std::vector<CallArg> values;  // as the arguments of the constructor, none marked
     std::vector<ExprId> unknown;
     for (std::size_t index = 0; index < fields.size(); ++index) {
         const ExprId value = fields[static_cast<std::ptrdiff_t>(index)].value;
         if (const std::optional<SymbolId> target = initialized[index]) {
             given.push_back(*target);
-            values.push_back(value);
+            values.push_back(CallArg{value});
         } else {
             unknown.push_back(value);
         }

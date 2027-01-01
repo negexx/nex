@@ -38,14 +38,27 @@ struct LocalId {
 };
 
 // scrutinee: holds what a match moved out of a temporary, for its arms.
-enum class LocalKind : std::uint8_t { parameter, self, binding, join, counter, scrutinee, result };
+// lent: a pattern binding whose slot is a reference to a payload of what is matched, and not the
+// payload itself (ADR 0056, row 24). Its one Init gives it the loan, and a store to it writes
+// through the reference.
+enum class LocalKind : std::uint8_t {
+    parameter,
+    self,
+    binding,
+    lent,
+    join,
+    counter,
+    scrutinee,
+    result,
+};
 
 struct Local {
     LocalKind kind{};
     std::string_view name;  // views the source map; empty for join, counter, scrutinee and result
     TypeRef type{};
     Span span{};
-    // Of a parameter or self only. implicit_read prints nothing, read prints "read".
+    // Of a parameter or self, and of a lent binding, where it is read or edit. implicit_read prints
+    // nothing, read prints "read".
     std::optional<AccessMode> mode = std::nullopt;
     bool marked{};        // it has begin and end-scope markers
     bool reassignable{};  // a var binding
@@ -97,6 +110,7 @@ struct Read {
     TempId result{};
     Access access{};
     bool pattern{};  // a match pattern made it
+    bool matched{};  // it lends a `match edit` what it matches, which must be a mutable place
     Place place{};
 };
 
@@ -233,6 +247,23 @@ struct Store {
     TempId value{};
 };
 
+// One part of the value that an Unpack takes apart.
+struct Unpacked {
+    // Payload steps from the source to the part; none for the whole value, as under `_ =>`.
+    std::vector<Projection> path;
+    CompactOptional<LocalId> binding = std::nullopt;  // none: the part is cleaned
+
+    friend bool operator==(const Unpacked&, const Unpacked&) = default;
+};
+
+// An arm that takes payloads (ADR 0056, row 25). It consumes the source, a scrutinee or join local,
+// once: it initializes each binding and lists the parts that it cleans, both in the order of the
+// pattern. No two parts overlap.
+struct Unpack {
+    LocalId source{};
+    std::vector<Unpacked> parts;
+};
+
 // The failure of a test, which takes the error value.
 struct FailTest {
     TempId error{};
@@ -252,8 +283,8 @@ struct EndScope {
 
 using InstructionData =
     std::variant<Read, Const, Static, UnaryInstr, BinaryInstr, Convert, Len, CheckIndex, CheckRange,
-                 Subview, CallInstr, Aggregate, DefaultValue, OpenValue, Init, Store, FailTest,
-                 Begin, EndScope>;
+                 Subview, CallInstr, Aggregate, DefaultValue, OpenValue, Init, Store, Unpack,
+                 FailTest, Begin, EndScope>;
 
 struct Instruction {
     InstructionData data;

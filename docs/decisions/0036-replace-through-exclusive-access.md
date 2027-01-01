@@ -2,6 +2,7 @@
 
 - Status: accepted by the owner on 29 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md).
 - Date: 2026-12-29
+- Amended by [ADR 0055](0055-field-moves-and-replace.md): a move of the place nested in the second argument is NX0203, not NX0204. Not implemented.
 
 ## Context
 

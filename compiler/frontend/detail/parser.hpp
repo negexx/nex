@@ -339,7 +339,8 @@ private:
     [[nodiscard]] Parsed<ExprId> parse_suffix(std::uint32_t begin, ExprId base);
     [[nodiscard]] Parsed<ExprId> parse_call(std::uint32_t begin, ExprId callee);
     [[nodiscard]] Parsed<ExprId> finish_call(std::uint32_t begin, ExprId callee,
-                                             std::span<const ExprId> arguments);
+                                             std::span<const CallArg> arguments);
+    [[nodiscard]] bool take_mode_marker(const Token& word, AccessMode mode);
     [[nodiscard]] Parsed<ExprId> parse_index(std::uint32_t begin, ExprId base);
     [[nodiscard]] Parsed<Subscript> parse_subscript();
     [[nodiscard]] Parsed<SubscriptBound> parse_bound();
@@ -364,8 +365,9 @@ private:
     // Defined in detail/parser_patterns.hpp.
     [[nodiscard]] Parsed<ExprId> parse_match();
     [[nodiscard]] bool take_arm_separator();
+    [[nodiscard]] std::optional<AccessMode> take_match_mode(const Token& word);
     [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee,
-                                      std::span<const Arm> arms);
+                                      std::optional<AccessMode> mode, std::span<const Arm> arms);
     [[nodiscard]] Parsed<Arm> parse_arm();
     [[nodiscard]] Parsed<PatternId> parse_pattern();
     [[nodiscard]] Parsed<PatternId> parse_leaf_pattern(const Token& first);
@@ -426,6 +428,7 @@ private:
     std::vector<TypeId> scratch_types_;
     std::vector<ImportItem> scratch_items_;
     std::vector<ExprId> scratch_exprs_;
+    std::vector<CallArg> scratch_call_args_;
     std::vector<ArrayElement> scratch_elements_;
     std::vector<FieldInit> scratch_fields_;
     std::vector<Param> scratch_params_;

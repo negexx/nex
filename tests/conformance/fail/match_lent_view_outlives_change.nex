@@ -1,0 +1,16 @@
+//! expect: NX0201 line 11
+//! covers: rule.match-lends-rejected
+// ADR 0056 row 14: a view made from a lent binding is a view of what is matched.
+
+fn peek(bytes: View<u8>) { }
+
+fn f(edit slot: Option<Vec<u8>>) {
+    match slot {
+        .some(bytes) => {
+            let all: View<u8> = bytes
+            slot = .none
+            peek(all)
+        }
+        .none => {}
+    }
+}

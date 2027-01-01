@@ -25,6 +25,7 @@
 #include <functional>
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -63,6 +64,8 @@ using Scalar = std::variant<ir::Integer, bool, std::string>;
 
 // Whether the callee is the built-in assert, which is a check in the IR and not a call.
 [[nodiscard]] bool is_assert(const flow::Callee& callee) noexcept;
+// Whether the callee is the replace of the prelude, which is two moves in the IR.
+[[nodiscard]] bool is_replace(const flow::Callee& callee) noexcept;
 // The built-in of the IR that the callee is; none for a function of the package and for a built-in
 // that has no IR yet.
 [[nodiscard]] std::optional<ir::Builtin> builtin_of(const flow::Callee& callee) noexcept;
@@ -72,7 +75,7 @@ class Lowerer {
 public:
     Lowerer(const SourceMap& map, const names::Package& package,
             const names::Resolution& resolution, const analysis::Analysis& analysis,
-            bool for_build);
+            const Options& options);
 
     // Every function in module and then source order, before any body, so that a call finds its
     // callee.
@@ -167,10 +170,23 @@ private:
     outside_scope(const flow::Graph& graph, const flow::InstructionData& instruction);
     [[nodiscard]] std::optional<std::string> outside_scope(const flow::Graph& graph,
                                                            const flow::CallInstr& call);
-    // A view of a constant that is made where it is used, and so is not static data. made has, by
-    // TempId, whether what a temporary is read for is such a constant, or it is a loan of one.
-    [[nodiscard]] std::optional<std::string> view_of_made(const flow::InstructionData& instruction,
-                                                          std::vector<bool>& made);
+
+    // Whether what a temporary is read for is a constant that is made where it is used, or it is a
+    // loan of one, by TempId; and whether a binding is lent a payload of one, by LocalId.
+    struct MadeConstants {
+        std::vector<bool> temps;
+        std::vector<bool> lent;
+    };
+
+    // A view of such a constant, which is not static data.
+    [[nodiscard]] std::optional<std::string> view_of_made(const flow::Graph& graph,
+                                                          const flow::InstructionData& instruction,
+                                                          MadeConstants& made);
+    // Whether the callee may store a view of such a constant: another argument is an `edit` ViewMut
+    // of views (reference, Calls that can store a view). No other parameter can be stored in, as
+    // NX0208 refuses it. An argument that can lend no view counts too.
+    [[nodiscard]] bool may_store_made(const flow::Graph& graph, const flow::CallInstr& call,
+                                      const MadeConstants& made) const;
 
     // ----- Types (types.cpp) -----
 
@@ -227,6 +243,7 @@ private:
     void convert(const flow::Convert& convert);
     void length(const flow::Len& len);
     void subview(const flow::Subview& cut);
+    void unpack(const flow::Unpack& unpack);
     void call(const flow::CallInstr& call, Point point);
 
     // Whether the temporary is of void, which has no slot and is never read or written.
@@ -252,6 +269,7 @@ private:
     // ----- Built-ins (builtins.cpp) -----
 
     void builtin(const flow::CallInstr& call, Point point);
+    void replace(const flow::CallInstr& call, Point point);
     // The slot that the built-in takes the argument at this place from, the receiver being the
     // first: the value, a reference to it or a view of it.
     [[nodiscard]] ir::SlotId builtin_argument(ir::Builtin builtin, std::size_t at,
@@ -268,12 +286,20 @@ private:
     void plan_drops(const flow::Graph& graph);
     // The drops before the scope end at the point.
     void emit_drops(Point point);
-    // Drops the value in the place, after a test of its flag where it is held on some paths only.
-    void drop(const analysis::ownership::PlannedDrop& planned, ir::Place place);
+    // Each drop of the plan, in its order.
+    void drop_all(std::span<const analysis::ownership::PlannedDrop> drops);
+    // The drops of one value, whose place is given: of it as one, or of its fields. It is tested
+    // first by its flag where it is held on some paths only, and then each such field.
+    void drop(std::span<const analysis::ownership::PlannedDrop> drops, const ir::Place& whole);
+    // Where the value is held on some paths only, goes on in a block that its flag leads to. The
+    // block that join() then continues in is returned.
+    [[nodiscard]] std::optional<ir::BlockId> guard(analysis::ownership::Held held,
+                                                   const analysis::ownership::Flagged& of);
+    void join(std::optional<ir::BlockId> after);
     // Drops what the place holds and then moves the new value there.
     void store(const flow::Store& store, Point point);
-    // Nothing where the item has no flag.
-    void set_flag(flow::Item item, bool held);
+    // Nothing where the value or field has no flag.
+    void set_flag(const analysis::ownership::Flagged& of, bool held);
     // What the instruction at the point does to the values that have a flag, after its IR.
     void update_flags(Point point);
 
@@ -432,9 +458,10 @@ private:
     std::vector<std::optional<Span>> lengths_;      // by TempId: the span of a len
     std::optional<flow::TempId> returned_;          // the last one that was built in the result
     analysis::ownership::CleanupPlan plan_;
-    std::map<flow::Item, ir::SlotId> flags_;
-    // By block and place in it: the items that are held after the instruction, or no longer.
-    std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::pair<flow::Item, bool>>>
+    std::map<analysis::ownership::Flagged, ir::SlotId> flags_;
+    // By block and place in it: what is held after the instruction, or no longer.
+    std::map<std::pair<std::uint32_t, std::uint32_t>,
+             std::vector<std::pair<analysis::ownership::Flagged, bool>>>
         flag_changes_;
 };
 

@@ -3,6 +3,7 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/verify.hpp"
+#include "frontend/syntax.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -11,9 +12,12 @@
 #include <format>
 #include <functional>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
+#include <vector>
 
 namespace nex::analysis::flow::detail {
 namespace {
@@ -38,8 +42,9 @@ public:
 private:
     void check_tables() {
         const Graph& graph = graph_.get();
-        for (const Local& local : graph.locals) {
-            check_type(local.type);
+        for (std::uint32_t at = 0; at < graph.locals.size(); ++at) {
+            check_type(graph.locals[at].type);
+            check_lent(LocalId{.index = at});
         }
         for (const Temp& temp : graph.temps) {
             check_type(temp.type);
@@ -58,6 +63,56 @@ private:
             findings_.get().add(Rule::structure,
                                 std::format("{} is not a local", local_text(local)));
         }
+    }
+
+    // What a lent binding allows is its mode, which no other mode than these can say. A payload
+    // that is Copy is copied: a loan of it would lend the scrutinee for what the copy views.
+    void check_lent(LocalId id) {
+        const Local& local = graph_.get().locals[id.index];
+        if (local.kind != LocalKind::lent) {
+            return;
+        }
+        if (local.type.index < types_.get().size() && is_copy(local.type)) {
+            findings_.get().add(Rule::structure,
+                                std::format("{} is lent what is Copy", local_text(id)));
+        }
+        if (local.mode != AccessMode::read && local.mode != AccessMode::edit) {
+            findings_.get().add(
+                Rule::structure,
+                std::format("{} is lent neither to read nor to edit", local_text(id)));
+        }
+    }
+
+    // Whether its kinds alone say that the type is Copy. Those of an enum and of a generic
+    // parameter do not.
+    [[nodiscard]] bool is_copy(TypeRef type) const {
+        std::vector<TypeRef> waiting{type};
+        while (!waiting.empty()) {
+            const TypeRef at = waiting.back();
+            waiting.pop_back();
+            switch (types_.get().get(at).kind) {
+                case TypeKind::option:
+                case TypeKind::result:
+                    for (std::size_t part = 0; part < types_.get().arity(at); ++part) {
+                        waiting.push_back(types_.get().argument(at, part));
+                    }
+                    break;
+                case TypeKind::error:
+                case TypeKind::handed_off:
+                case TypeKind::string:
+                case TypeKind::view_mut:
+                case TypeKind::vec:
+                case TypeKind::array:
+                case TypeKind::file:
+                case TypeKind::structure:
+                case TypeKind::enumeration:
+                case TypeKind::generic_param:
+                    return false;
+                default:
+                    break;  // the scalars, the shared views, the error types and the allocator
+            }
+        }
+        return true;
     }
 
     void check_type(TypeRef type) {
@@ -140,15 +195,120 @@ private:
 
     static void check_data(const OpenValue& /*made*/, Position /*where*/) {}
 
-    static void check_data(const Init& /*init*/, Position /*where*/) {}
+    // The slot of a lent binding is a reference, so what it is given is a loan.
+    void check_data(const Init& init, Position where) {
+        if (kind_of(init.local) != LocalKind::lent) {
+            return;
+        }
+        const std::vector<Temp>& temps = graph_.get().temps;
+        const bool loan = init.value && init.wrap == Wrap::none &&
+                          (init.value->index >= temps.size() ||  // which check_named reports
+                           temps[init.value->index].kind == TempKind::loan);
+        if (!loan) {
+            findings_.get().add(Rule::structure, where,
+                                std::format("{} is given no loan", local_text(init.local)));
+        } else if (!lends_payload(init, where)) {
+            findings_.get().add(Rule::structure, where,
+                                std::format("{} is not given the loan of a payload, in its mode, "
+                                            "right after that is made",
+                                            local_text(init.local)));
+        }
+    }
+
+    // Whether the instruction before it borrows a payload of what is matched, in the mode of the
+    // binding, for it. Nothing stands between the two, which the loans of sibling bindings rely on.
+    [[nodiscard]] bool lends_payload(const Init& init, Position where) const {
+        const std::vector<Instruction>& all = graph_.get().blocks[where.block.index].instructions;
+        const std::size_t at = where.at - 1;  // a position counts from 1
+        const auto* read = at > 0 ? std::get_if<Read>(&all[at - 1].data) : nullptr;
+        const Access access = graph_.get().locals[init.local.index].mode == AccessMode::edit
+                                  ? Access::borrow_edit
+                                  : Access::borrow_read;
+        return read != nullptr && read->result == init.value && read->access == access &&
+               std::holds_alternative<TempId>(read->place.root) &&
+               !read->place.projections.empty() &&
+               std::ranges::all_of(read->place.projections, [](const Projection& step) {
+                   return step.kind == ProjectionKind::payload;
+               });
+    }
 
     void check_data(const Store& store, Position where) { check_place(store.place, where); }
+
+    void check_data(const Unpack& unpack, Position where) {
+        const std::optional<LocalKind> source = kind_of(unpack.source);
+        if (source && *source != LocalKind::scrutinee && *source != LocalKind::join) {
+            findings_.get().add(
+                Rule::structure, where,
+                std::format("{} is not a scrutinee or a join", local_text(unpack.source)));
+        }
+        check_bindings(unpack, where);
+        check_parts(unpack, where);
+    }
 
     static void check_data(const FailTest& /*test*/, Position /*where*/) {}
 
     void check_data(const Begin& begin, Position where) { check_item(begin.item, where); }
 
     void check_data(const EndScope& end, Position where) { check_item(end.item, where); }
+
+    // None for a local that is not there, which check_named reports.
+    [[nodiscard]] std::optional<LocalKind> kind_of(LocalId local) const {
+        if (local.index >= graph_.get().locals.size()) {
+            return std::nullopt;
+        }
+        return graph_.get().locals[local.index].kind;
+    }
+
+    void check_bindings(const Unpack& unpack, Position where) {
+        std::vector<std::uint32_t> bound;
+        bound.reserve(unpack.parts.size());
+        for (const Unpacked& part : unpack.parts) {
+            if (!part.binding) {
+                continue;
+            }
+            bound.push_back(part.binding->index);
+            const std::optional<LocalKind> kind = kind_of(*part.binding);
+            if (kind && *kind != LocalKind::binding) {
+                findings_.get().add(Rule::structure, where,
+                                    std::format("{} is not a binding", local_text(*part.binding)));
+            }
+        }
+        std::ranges::sort(bound);
+        if (const auto twice = std::ranges::adjacent_find(bound); twice != bound.end()) {
+            findings_.get().add(
+                Rule::structure, where,
+                std::format("{} is bound twice", local_text(LocalId{.index = *twice})));
+        }
+    }
+
+    // The parts of an Unpack are payloads, and none is another or lies in another.
+    void check_parts(const Unpack& unpack, Position where) {
+        std::vector<std::span<const Projection>> ways;
+        ways.reserve(unpack.parts.size());
+        for (const Unpacked& part : unpack.parts) {
+            if (std::ranges::any_of(part.path, [](const Projection& step) {
+                    return step.kind != ProjectionKind::payload;
+                })) {
+                findings_.get().add(Rule::structure, where, "a part of an unpack is not a payload");
+                return;
+            }
+            ways.emplace_back(part.path);
+        }
+        // Sorted, a way that begins another stands right before one that it begins.
+        constexpr auto key = [](const Projection& step) {
+            return std::pair{step.name, step.position};
+        };
+        std::ranges::sort(ways, [key](auto left, auto right) {
+            return std::ranges::lexicographical_compare(left, right, {}, key, key);
+        });
+        const auto begins = [key](auto first, auto second) {
+            return first.size() <= second.size() &&
+                   std::ranges::equal(first, second.first(first.size()), {}, key, key);
+        };
+        if (std::ranges::adjacent_find(ways, begins) != ways.end()) {
+            findings_.get().add(Rule::structure, where, "an unpack takes a part twice");
+        }
+    }
 
     // An element step names the temporary that holds its index.
     void check_place(const Place& place, Position where) {
@@ -323,6 +483,10 @@ using Mark = std::optional<std::string_view>;
     if (has_open_field(store.place)) {
         return "a field is open";
     }
+    return std::nullopt;
+}
+
+[[nodiscard]] Mark mark_of(const Graph& /*graph*/, const Unpack& /*unpack*/) {
     return std::nullopt;
 }
 

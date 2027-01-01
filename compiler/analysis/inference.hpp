@@ -79,7 +79,7 @@ struct Inference {
     bool mismatched{};                                           // a pending argument does not fit
     // Of a struct literal: the values of its known fields, which are the arguments.
     // NOLINTNEXTLINE(readability-redundant-member-init): -Wmissing-designated-field-initializers
-    std::vector<ExprId> values{};
+    std::vector<CallArg> values{};
     // Of a literal with a missing, unknown or repeated field, which is its mistake: nothing is
     // then reported as unfixed.
     bool incomplete{};
@@ -108,8 +108,8 @@ struct Filling {
 struct Suspended {
     Inference inference;
     Callee callee;
-    std::span<const ExprId> arguments;  // of the syntax tree, or of the inference
-    TypeRef expected;                   // what it was typed with, which has what is not solved
+    std::span<const CallArg> arguments;  // of the syntax tree, or of the inference
+    TypeRef expected;                    // what it was typed with, which has what is not solved
 };
 
 // A catch with a name for the error, typed inside a use whose failure type is not solved yet. Its

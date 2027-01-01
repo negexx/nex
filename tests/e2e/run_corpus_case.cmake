@@ -16,7 +16,7 @@
 # directory case is one run of its directory, or, when it has rev1/, one run of <CASE>/rev1 and one
 # of <CASE>/rev2.
 # The reported codes are those that a case can require of nex check: the syntax codes NX0101 to
-# NX0103, the ownership codes NX0201 to NX0211, the name codes NX0301 to NX0307 and the
+# NX0103, the ownership codes NX0201 to NX0212, the name codes NX0301 to NX0307 and the
 # type, result, generic and constant codes NX04xx, NX05xx, NX06xx and NX07xx (NX0104, NX0408 and
 # NX0605 are limits of this compiler, not rules of the language, so no corpus program expects
 # them). A case that expects one gives, in the run that holds the named file, exactly one
@@ -38,7 +38,7 @@
 #
 # Run as: cmake -DNEX=... -DVALIDATOR=... -DDUMP=... -DSCHEMA=... -DCASE=... -DWORK_DIR=...
 #                -P run_corpus_case.cmake
-#     or: cmake -DCORPUS=... -DEXPECT_CASES=193 -DEXPECT_FILES=209 -P run_corpus_case.cmake
+#     or: cmake -DCORPUS=... -DEXPECT_CASES=267 -DEXPECT_FILES=283 -P run_corpus_case.cmake
 # Any mismatch stops with FATAL_ERROR. CMakeLists.txt registers one test per case.
 cmake_minimum_required(VERSION 3.28)
 
@@ -182,7 +182,7 @@ endif()
 # at the path of that file in that run. named_run stays empty for every other case.
 set(named_run "")
 set(named_path "")
-if(expect_code MATCHES "^NX(010[1-3]|020[1-9]|021[01]|030[1-7]|0[4-7][0-9][0-9])$")
+if(expect_code MATCHES "^NX(010[1-3]|020[1-9]|021[012]|030[1-7]|0[4-7][0-9][0-9])$")
     if(NOT named_file IN_LIST case_files)
         message(FATAL_ERROR "${CASE}: the file '${expect_path}' that its header names is not "
             "one of its files")

@@ -138,6 +138,18 @@ template <class Value, class Leaf, class Join>
                      .origin = receiver ? std::optional{Origin{.self = true}} : std::nullopt};
 }
 
+// Of a built-in function, by name: the table lists modes only where they are not one read.
+[[nodiscard]] CallModes function_modes(std::string_view name) {
+    const auto found =
+        std::ranges::find(names::builtin_functions(), name, &names::BuiltinFunction::name);
+    if (found == names::builtin_functions().end() || found->modes.empty()) {
+        return CallModes{.receiver = std::nullopt, .params = {ParamMode::read}};
+    }
+    return CallModes{.receiver = std::nullopt,
+                     .params = found->modes | std::views::transform(param_mode) |
+                               std::ranges::to<std::vector>()};
+}
+
 }  // namespace
 
 std::vector<ParamMode> builtin_params(std::string_view owner, std::string_view name,
@@ -212,8 +224,7 @@ bool Modes::holds_view(TypeRef type) {
 
 std::optional<CallModes> Modes::call_modes(const Target& target, std::string_view owner) const {
     if (target.kind == TargetKind::builtin_function) {
-        // print and assert, the two that there are.
-        return CallModes{.receiver = std::nullopt, .params = {ParamMode::read}};
+        return function_modes(names::symbol(resolution_.get(), *target.symbol).name);
     }
     if (target.kind == TargetKind::builtin_member) {
         return builtin_modes(owner, target.builtin_member);

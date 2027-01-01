@@ -294,13 +294,48 @@ Place Lowerer::tested(const Value& value, ExprId operand) {
             .projections = {}};
 }
 
+// The place is borrowed even where the value is Copy or a temporary: what may be changed is asked
+// of the loan (mutability.cpp).
+Place Lowerer::matched_to_edit(const Value& value, ExprId operand) {
+    const auto* place = std::get_if<Place>(&value);
+    Place from = place != nullptr
+                     ? *place
+                     : Place{.root = needed(temp_of(value), operand), .projections = {}};
+    const Span span = value_span(operand);
+    const TempId lent = temporary(info(operand).type, span, TempKind::loan);
+    state_.builder.emit(Read{.result = lent,
+                             .access = Access::borrow_edit,
+                             .matched = true,
+                             .place = std::move(from)},
+                        span);
+    return {.root = lent, .projections = {}};
+}
+
 LocalId Lowerer::bind(names::SymbolSite site, TypeRef type, Span name, const Place& place,
                       bool pattern) {
-    const LocalId local = state_.builder.local(
-        {.kind = LocalKind::binding, .name = spelled(name), .type = type, .span = name});
-    state_.builder.begin(local, name);
+    const LocalId local = begin_binding(site, type, name);
     state_.builder.emit(
         Init{.local = local, .value = take(place, type, Site::transfer, name, pattern)}, name);
+    return local;
+}
+
+LocalId Lowerer::lend(names::SymbolSite site, TypeRef type, Span name, const Place& payload,
+                      AccessMode mode) {
+    const LocalId local = begin_binding(site, type, name, mode);
+    const Access access = mode == AccessMode::edit ? Access::borrow_edit : Access::borrow_read;
+    state_.builder.emit(Init{.local = local, .value = read(access, payload, type, name, true)},
+                        name);
+    return local;
+}
+
+LocalId Lowerer::begin_binding(names::SymbolSite site, TypeRef type, Span name,
+                               std::optional<AccessMode> lent) {
+    const LocalId local = state_.builder.local({.kind = lent ? LocalKind::lent : LocalKind::binding,
+                                                .name = spelled(name),
+                                                .type = type,
+                                                .span = name,
+                                                .mode = lent});
+    state_.builder.begin(local, name);
     keep_local(given(queries_.declared(state_.module, names::SymbolKind::local, site)), local);
     return local;
 }
@@ -326,11 +361,26 @@ void Lowerer::expression(const ExprFrame& frame, const BlockExpr& block) {
 void Lowerer::expression(const ExprFrame& frame, const Match& match) {
     if (frame.step == 0) {
         state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
-        state_.work.emplace_back(ExprFrame{.expr = match.scrutinee, .site = std::nullopt});
+        const Site use = match.mode == AccessMode::edit ? Site::edit : Site::read;
+        state_.work.emplace_back(
+            ExprFrame{.expr = match.scrutinee, .site = std::nullopt, .use = use});
         return;
     }
     const Span span = span_of(frame.expr);
-    Place scrutinee = tested(pop(), match.scrutinee);
+    Value value = pop();
+    // `match take` transfers a place into a value of its own (ADR 0056, rows 6 to 10). What a
+    // hidden local holds is one already.
+    if (const auto* place = std::get_if<Place>(&value);
+        match.mode == AccessMode::take && place != nullptr) {
+        const auto* local = std::get_if<LocalId>(&place->root);
+        if (local == nullptr || !place->projections.empty() ||
+            state_.graph.locals[local->index].kind != LocalKind::join) {
+            value = given(take(value, info(match.scrutinee).type, Site::transfer,
+                               value_span(match.scrutinee)));
+        }
+    }
+    Place scrutinee = match.mode == AccessMode::edit ? matched_to_edit(value, match.scrutinee)
+                                                     : tested(value, match.scrutinee);
     // An owned temporary moves into a local, so that an arm that binds the whole value does not
     // consume what the other arms read.
     if (const auto* temp = std::get_if<TempId>(&scrutinee.root);
@@ -342,6 +392,12 @@ void Lowerer::expression(const ExprFrame& frame, const Match& match) {
         state_.builder.emit(Init{.local = local, .value = *temp}, held.span);
         scrutinee = {.root = local, .projections = {}};
     }
+    // An arm owns what it takes of a value that a hidden local holds and that is not Copy.
+    const auto* hidden = std::get_if<LocalId>(&scrutinee.root);
+    const bool unpacks = hidden != nullptr && scrutinee.projections.empty() &&
+                         (state_.graph.locals[hidden->index].kind == LocalKind::scrutinee ||
+                          state_.graph.locals[hidden->index].kind == LocalKind::join) &&
+                         modes_.copyness(state_.graph.locals[hidden->index].type) != Copyness::yes;
     std::optional<LocalId> result;
     const TypeRef type = info(frame.expr).type;
     if (analysis_.get().types.get(type).kind != TypeKind::void_type) {
@@ -358,7 +414,8 @@ void Lowerer::expression(const ExprFrame& frame, const Match& match) {
                                         .join = state_.builder.new_block(span),
                                         .result = result,
                                         .tests = fork,
-                                        .bindings = {}});
+                                        .bindings = {},
+                                        .unpacks = unpacks});
 }
 
 void Lowerer::step(MatchFrame& frame) {
@@ -399,6 +456,7 @@ void Lowerer::start_arm(MatchFrame& frame, const Arm& arm) {
             frame.tests.reset();
         }
     }
+    state_.unpacking = frame.unpacks;
     PatternFrame whole{.pattern = arm.pattern, .place = frame.scrutinee, .on_other = on_other};
     state_.work.emplace_back(std::move(frame));
     state_.work.emplace_back(std::move(whole));
@@ -409,13 +467,14 @@ void Lowerer::start_arm(MatchFrame& frame, const Arm& arm) {
 void Lowerer::step(const PatternFrame& frame) {
     ++state_.graph.work.nodes;
     const PatternNode& pattern = tree().pattern(frame.pattern);
-    if (std::holds_alternative<BindingPattern>(pattern.data)) {
+    if (std::holds_alternative<BindingPattern>(pattern.data) ||
+        (state_.unpacking && std::holds_alternative<WildcardPattern>(pattern.data))) {
         state_.bound.push_back(frame);
         return;
     }
     const auto* named = std::get_if<CasePattern>(&pattern.data);
     if (named == nullptr) {
-        return;  // a wildcard
+        return;
     }
     // A built-in case, and one that the tables leave open, is known by its name alone.
     const std::optional<Target>& target = tables().patterns[frame.pattern.index];
@@ -442,11 +501,21 @@ void Lowerer::step(const PatternFrame& frame) {
 void Lowerer::lower_arm(MatchFrame& frame, const Arm& arm) {
     frame.step = 2;
     frame.bindings.clear();
-    for (const PatternFrame& bound : state_.bound) {
-        const Span name =
-            tree().span(std::get<BindingPattern>(tree().pattern(bound.pattern).data).name);
-        frame.bindings.push_back(
-            bind(bound.pattern, tables().bindings.at(bound.pattern), name, bound.place, true));
+    if (frame.unpacks) {
+        unpack_arm(frame, arm);
+    } else {
+        const bool edits = std::get<Match>(tree().expr(frame.expr).data).mode == AccessMode::edit;
+        const AccessMode mode = edits ? AccessMode::edit : AccessMode::read;
+        for (const PatternFrame& bound : state_.bound) {
+            const Span name =
+                tree().span(std::get<BindingPattern>(tree().pattern(bound.pattern).data).name);
+            const TypeRef type = tables().bindings.at(bound.pattern);
+            // A binding of the whole value is not lent it, but moves it (ADR 0056, row 11).
+            const bool lends =
+                !bound.place.projections.empty() && modes_.copyness(type) == Copyness::no;
+            frame.bindings.push_back(lends ? lend(bound.pattern, type, name, bound.place, mode)
+                                           : bind(bound.pattern, type, name, bound.place, true));
+        }
     }
     state_.bound.clear();
     const ExprFrame body{
@@ -455,6 +524,26 @@ void Lowerer::lower_arm(MatchFrame& frame, const Arm& arm) {
     };
     state_.work.emplace_back(std::move(frame));
     state_.work.emplace_back(body);
+}
+
+// The bindings begin, and one instruction then takes the value apart: it moves each payload that a
+// binding names, and cleans each that has none (ADR 0056, rows 18, 19 and 25). Nothing of the
+// program runs between the tests of the arm and it.
+void Lowerer::unpack_arm(MatchFrame& frame, const Arm& arm) {
+    Unpack unpack{.source = std::get<LocalId>(frame.scrutinee.root), .parts = {}};
+    unpack.parts.reserve(state_.bound.size());
+    for (PatternFrame& bound : state_.bound) {
+        Unpacked part{.path = std::move(bound.place.projections)};
+        if (const auto* binding =
+                std::get_if<BindingPattern>(&tree().pattern(bound.pattern).data)) {
+            const LocalId local = begin_binding(bound.pattern, tables().bindings.at(bound.pattern),
+                                                tree().span(binding->name));
+            part.binding = local;
+            frame.bindings.push_back(local);
+        }
+        unpack.parts.push_back(std::move(part));
+    }
+    state_.builder.emit(std::move(unpack), tree().span(tree().pattern(arm.pattern).span));
 }
 
 void Lowerer::finish_arm(MatchFrame& frame, const Arm& arm) {

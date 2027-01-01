@@ -1,0 +1,1207 @@
+{
+  "schema": 1,
+  "id": "slice-12-steps-3-6",
+  "title": "Slice 12 steps 3 to 6: edit marker, field moves, payload modes, drop block",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "marker",
+      "text": "edit at a call: accepted on an edit argument, NX0212 when wrong or missing on replace",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"nex_corpus\""
+    },
+    {
+      "id": "moves",
+      "text": "Every row of the field-move table has a corpus case; accepted rows count cleanup",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"nex_corpus\""
+    },
+    {
+      "id": "replace",
+      "text": "replace works in check and build on the five places and drops nothing itself",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval\""
+    },
+    {
+      "id": "payload",
+      "text": "match edit changes a payload, match take cleans each payload once, a lent scrutinee cannot change",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"nex_corpus\""
+    },
+    {
+      "id": "drop",
+      "text": "A drop block runs exactly once for each fully built value, before the fields",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval\""
+    },
+    {
+      "id": "final",
+      "text": "Full suite and format-check pass, tidy runs once, documents match",
+      "check": "ctest --preset clang-cl-release -j 3"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "t3-1",
+      "title": "3.1 Parse edit on an argument",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Expression|SyntaxSupport|FieldSensitivity|FlowLower|AnalysisGenerics|AnalysisHandling\"",
+      "after": [],
+      "covers": [
+        "marker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/names",
+        "compiler/analysis",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "50d194af-32ed-4875-9f6b-714af0e60576",
+      "evidence": "Check 100% passed; corpus 197/197 and format-check clean (implementer run); reviewer: no code change required."
+    },
+    {
+      "id": "t3-2",
+      "title": "3.2 NX0212 for a wrong marker",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"CheckCommand|FlowLower|LowerCorpus\"",
+      "after": [
+        "t3-1"
+      ],
+      "covers": [
+        "marker"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "compiler/frontend",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3d990349-9902-40e2-b83a-24800cea08a1",
+      "evidence": "Check passed; corpus, lexer recovery, native corpus and format-check passed after the review's two blockers were fixed."
+    },
+    {
+      "id": "t4-1",
+      "title": "4.1 Field state in the events",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|LowerCleanup\"",
+      "after": [
+        "t3-2"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "019eda4c-bc5e-4e0b-8877-85c772132069",
+      "evidence": "Check passed (one timing test failed once under load, 2.0 ratio alone); corpus and format-check clean; reviewer: pass, three minors carried to 4.3 and 6.2."
+    },
+    {
+      "id": "t4-2",
+      "title": "4.2 Cleanup plan per field and lowering",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"OwnershipCleanup|LowerCleanup|LowerCorpus|IrVerify\"",
+      "after": [
+        "t4-1"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "51708123-aee3-44f8-accb-ab3045a4bbd6",
+      "evidence": "Check 137/137; corpus and format-check clean; reviewer: pass, minors carried to 4.3."
+    },
+    {
+      "id": "t4-3",
+      "title": "4.3 Open field moves",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|LowerCorpus|IrEval\"",
+      "after": [
+        "t4-2"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "cffc53aa-b6a6-45b6-99d4-f3fb6324aca1",
+      "evidence": "Check passed; corpus and native corpus agree; adversarial review found no wrong acceptance; generic struct build stops with NX1001."
+    },
+    {
+      "id": "t4-4",
+      "title": "4.4 Type and check replace",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"NamesBuiltins|AnalysisGenerics|AnalysisHandling|FlowLower\"",
+      "after": [
+        "t3-2"
+      ],
+      "covers": [
+        "replace"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/names",
+        "compiler/analysis",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "2efbe9e7-15dc-480a-ba33-b2fd3bac678c",
+      "evidence": "Check 130/130; implementer run 772/772 and format-check; reviewer: pass, minors carried to 4.5."
+    },
+    {
+      "id": "t4-5",
+      "title": "4.5 Lower replace",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval|IrVerify|OwnershipMoves\"",
+      "after": [
+        "t4-3",
+        "t4-4"
+      ],
+      "covers": [
+        "replace"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower",
+        "compiler/analysis/ownership",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "3dccc2e7-4def-4fe9-bbc6-28b1bdbabd4e",
+      "evidence": "971/971 release, 87/87 native corpus and agree, format-check; reviewer: pass, its void-value crash fixed with a test."
+    },
+    {
+      "id": "t4-6",
+      "title": "4.6 Work bounds for field state",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"OwnershipScaling|FlowScaling\"",
+      "after": [
+        "t4-3"
+      ],
+      "covers": [
+        "moves"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/unit/ownership_scaling_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4f6b646b-df67-4c79-8c08-057362a7d40b",
+      "evidence": "Recorded check passed, 45/45 scaling tests; reviewer: no behaviour change."
+    },
+    {
+      "id": "t5-1",
+      "title": "5.1 Unpack in the graph",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"FlowGraph|FlowVerify|FlowPrint\"",
+      "after": [
+        "t4-3"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "d0be79db-d526-45e5-ba17-1c46a87a4e8f",
+      "evidence": "Check 71/71; reviewer: pass, one message wording carried to 5.4."
+    },
+    {
+      "id": "t5-2",
+      "title": "5.2 Interpreter keeps the root on a payload move",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"IrEval|LowerCorpus\"",
+      "after": [
+        "t4-5"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/ir",
+        "tests/unit/ir_eval_test.cpp"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "49bf3bdf-622c-4702-a9d5-3e74fd5e10e7",
+      "evidence": "Check passed; 4 new tests; test-interpreter only, reviewed together with 5.3."
+    },
+    {
+      "id": "t5-3",
+      "title": "5.3 Ownership and lowering read Unpack",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|LowerCleanup\"",
+      "after": [
+        "t5-1",
+        "t5-2"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4204324d-a94b-4232-9a9d-546cadb14ff1",
+      "evidence": "Check passed; implementer run 801/801 and format-check; reviewer: pass for 5.2 and 5.3, notes carried to 5.4."
+    },
+    {
+      "id": "t5-4",
+      "title": "5.4 match take with Result handling",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"AnalysisMatch|AnalysisHandling|FlowControl|LowerCorpus|FieldSensitivity\"",
+      "after": [
+        "t5-3"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/analysis",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "7bb9cf19-3f00-4c14-b30c-12eb0ec371e8",
+      "evidence": "check 108/108; full release 3556/3557 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 88/88; format-check pass; adversarial review passed, its five test-only findings fixed"
+    },
+    {
+      "id": "t5-5a",
+      "title": "5.5a Lent bindings: kind, roots, versions, loans",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|Flow\"",
+      "after": [
+        "t5-4"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "compiler/analysis/ownership",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "extreme",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "9c7433ee-e869-4ab0-83a8-9209448fd164",
+      "evidence": "check Ownership|Flow pass (579); full release 3572/3573 (only the accepted PowerShell failure); format-check pass; adversarial review passed, later-task findings recorded in the plan"
+    },
+    {
+      "id": "t5-5b",
+      "title": "5.5b Loan rows 14 to 16b",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership\"",
+      "after": [
+        "t5-5a"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/ownership",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ba0f0760-b012-407e-a7b2-dea97e76eacf",
+      "evidence": "check Ownership pass (308); full release 3586/3587 (only the accepted PowerShell failure); format-check pass; adversarial soundness review passed, minor test gaps carried into 5.6"
+    },
+    {
+      "id": "t5-6",
+      "title": "5.6 Open plain match on owned payloads",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|Flow|LowerCorpus\"",
+      "after": [
+        "t5-5b"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/flow",
+        "compiler/analysis/ownership",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "26929ca4-b8e6-4920-9713-9a65141dd436",
+      "evidence": "check 611/611; full release 3612/3613 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 89/89; format-check pass; adversarial review found one storing-call hole, fixed with tests; two earlier holes fixed"
+    },
+    {
+      "id": "t5-7",
+      "title": "5.7 match edit",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|Flow|LowerCorpus\"",
+      "after": [
+        "t5-6"
+      ],
+      "covers": [
+        "payload"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/analysis",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "done",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4445869d-eea6-44f2-a71f-95671c250cbb",
+      "evidence": "check passed; full release 3642/3642; native 3984/3985 before test-data fix and Native 325/326 after, only NativeLink.ALibraryHoldsTheObjectOnly failing, fixed on main by 48fdb71; format-check pass; adversarial review found no soundness bug, its four missing tests added and the NX0209 wording fixed"
+    },
+    {
+      "id": "t6-1",
+      "title": "6.1 drop block syntax, names and typing",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"FieldSensitivity|CheckCommand|SyntaxSupport|GrammarGenerated|GrammarHarness|FlowLower|Declaration\"",
+      "after": [
+        "t5-7"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/frontend",
+        "compiler/names",
+        "compiler/analysis",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "medium"
+    },
+    {
+      "id": "t6-2",
+      "title": "6.2 drop block ownership rules",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"Ownership|FlowLower\"",
+      "after": [
+        "t6-1"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis",
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-3",
+      "title": "6.3 IR names the drop function",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"IrPrint|IrVerify|LowerCleanup\"",
+      "after": [
+        "t6-2"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/ir",
+        "compiler/lower",
+        "compiler/analysis/ownership",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-4",
+      "title": "6.4 Interpreter runs drop blocks",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"IrEval|LowerCorpus\"",
+      "after": [
+        "t6-3"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "tests/ir",
+        "tests/unit/ir_eval_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "hard",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-5",
+      "title": "6.5 Native drop function calls the block",
+      "check": "ctest --preset clang-cl-native -j 3 -R \"Native\"",
+      "after": [
+        "t6-3"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/llvm",
+        "tests/native/codegen_test.cpp"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t6-6",
+      "title": "6.6 Checked interface shows drop",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"CheckCommand|Interface\"",
+      "after": [
+        "t6-1"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/analysis/checked_interface.cpp",
+        "tests/unit"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "easy",
+      "failureCost": "low"
+    },
+    {
+      "id": "t6-7",
+      "title": "6.7 Open drop blocks in both backends",
+      "check": "ctest --preset clang-cl-release -j 3 -R \"LowerCorpus|IrEval\"",
+      "after": [
+        "t6-4",
+        "t6-5",
+        "t6-6"
+      ],
+      "covers": [
+        "drop"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler/lower",
+        "tests/unit",
+        "tests/conformance",
+        "tests/e2e",
+        "docs/contracts.md",
+        "tests/native"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    },
+    {
+      "id": "t7",
+      "title": "7 Reference, contracts, architecture, site",
+      "check": "python -I docs/site/build.py",
+      "after": [
+        "t4-6",
+        "t6-7"
+      ],
+      "covers": [
+        "final"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs",
+        "tests/conformance/coverage.txt"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "low"
+    },
+    {
+      "id": "t8",
+      "title": "8 Full gate and independent review",
+      "check": "ctest --preset clang-cl-release -j 3",
+      "after": [
+        "t7"
+      ],
+      "covers": [
+        "final"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "docs/plans"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "high"
+    }
+  ],
+  "events": [
+    {
+      "at": "2026-12-31T18:31:31.958Z",
+      "action": "new"
+    },
+    {
+      "at": "2026-12-31T18:31:31.968Z",
+      "action": "criterion",
+      "key": "marker"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "moves"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "replace"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "payload"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "drop"
+    },
+    {
+      "at": "2026-12-31T18:31:31.969Z",
+      "action": "criterion",
+      "key": "final"
+    },
+    {
+      "at": "2026-12-31T18:31:31.972Z",
+      "action": "task",
+      "key": "t3-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.972Z",
+      "action": "task",
+      "key": "t3-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.973Z",
+      "action": "task",
+      "key": "t4-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.973Z",
+      "action": "task",
+      "key": "t4-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.973Z",
+      "action": "task",
+      "key": "t4-3"
+    },
+    {
+      "at": "2026-12-31T18:31:31.974Z",
+      "action": "task",
+      "key": "t4-4"
+    },
+    {
+      "at": "2026-12-31T18:31:31.975Z",
+      "action": "task",
+      "key": "t4-5"
+    },
+    {
+      "at": "2026-12-31T18:31:31.975Z",
+      "action": "task",
+      "key": "t4-6"
+    },
+    {
+      "at": "2026-12-31T18:31:31.976Z",
+      "action": "task",
+      "key": "t5-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.976Z",
+      "action": "task",
+      "key": "t5-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.977Z",
+      "action": "task",
+      "key": "t5-3"
+    },
+    {
+      "at": "2026-12-31T18:31:31.978Z",
+      "action": "task",
+      "key": "t5-4"
+    },
+    {
+      "at": "2026-12-31T18:31:31.978Z",
+      "action": "task",
+      "key": "t5-5a"
+    },
+    {
+      "at": "2026-12-31T18:31:31.979Z",
+      "action": "task",
+      "key": "t5-5b"
+    },
+    {
+      "at": "2026-12-31T18:31:31.979Z",
+      "action": "task",
+      "key": "t5-6"
+    },
+    {
+      "at": "2026-12-31T18:31:31.980Z",
+      "action": "task",
+      "key": "t5-7"
+    },
+    {
+      "at": "2026-12-31T18:31:31.981Z",
+      "action": "task",
+      "key": "t6-1"
+    },
+    {
+      "at": "2026-12-31T18:31:31.981Z",
+      "action": "task",
+      "key": "t6-2"
+    },
+    {
+      "at": "2026-12-31T18:31:31.982Z",
+      "action": "task",
+      "key": "t6-3"
+    },
+    {
+      "at": "2026-12-31T18:31:31.983Z",
+      "action": "task",
+      "key": "t6-4"
+    },
+    {
+      "at": "2026-12-31T18:31:31.983Z",
+      "action": "task",
+      "key": "t6-5"
+    },
+    {
+      "at": "2026-12-31T18:31:31.984Z",
+      "action": "task",
+      "key": "t6-6"
+    },
+    {
+      "at": "2026-12-31T18:31:31.985Z",
+      "action": "task",
+      "key": "t6-7"
+    },
+    {
+      "at": "2026-12-31T18:31:31.985Z",
+      "action": "task",
+      "key": "t7"
+    },
+    {
+      "at": "2026-12-31T18:31:31.986Z",
+      "action": "task",
+      "key": "t8"
+    },
+    {
+      "at": "2026-12-31T18:31:32.268Z",
+      "action": "approve",
+      "note": "Owner, 31 December 2026: 'Approve the plan' (docs/plans/2026-12-31-slice-12-steps-3-6.md at 3491745)"
+    },
+    {
+      "at": "2026-12-31T18:47:22.499Z",
+      "action": "start",
+      "key": "t3-1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T19:08:25.285Z",
+      "key": "t3-1",
+      "note": "failed (ENOENT)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T19:08:36.983Z",
+      "key": "t3-1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T19:09:38.438Z",
+      "action": "done",
+      "key": "t3-1",
+      "note": "Check 100% passed; corpus 197/197 and format-check clean (implementer run); reviewer: no code change required."
+    },
+    {
+      "at": "2026-12-31T19:09:39.408Z",
+      "action": "start",
+      "key": "t3-2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T19:46:38.397Z",
+      "key": "t3-2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T19:52:12.969Z",
+      "action": "done",
+      "key": "t3-2",
+      "note": "Check passed; corpus, lexer recovery, native corpus and format-check passed after the review's two blockers were fixed."
+    },
+    {
+      "at": "2026-12-31T19:52:14.238Z",
+      "action": "start",
+      "key": "t4-1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T20:07:29.989Z",
+      "key": "t4-1",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T20:08:37.201Z",
+      "key": "t4-1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T20:10:16.499Z",
+      "action": "done",
+      "key": "t4-1",
+      "note": "Check passed (one timing test failed once under load, 2.0 ratio alone); corpus and format-check clean; reviewer: pass, three minors carried to 4.3 and 6.2."
+    },
+    {
+      "at": "2026-12-31T20:10:17.324Z",
+      "action": "start",
+      "key": "t4-2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T20:24:01.840Z",
+      "key": "t4-2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T20:26:29.837Z",
+      "action": "done",
+      "key": "t4-2",
+      "note": "Check 137/137; corpus and format-check clean; reviewer: pass, minors carried to 4.3."
+    },
+    {
+      "at": "2026-12-31T20:26:30.612Z",
+      "action": "start",
+      "key": "t4-3"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T21:13:54.697Z",
+      "key": "t4-3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T21:23:09.998Z",
+      "key": "t4-3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T21:23:10.302Z",
+      "action": "done",
+      "key": "t4-3",
+      "note": "Check passed; corpus and native corpus agree; adversarial review found no wrong acceptance; generic struct build stops with NX1001."
+    },
+    {
+      "at": "2026-12-31T21:23:11.995Z",
+      "action": "start",
+      "key": "t4-4"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T21:41:17.637Z",
+      "key": "t4-4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T21:43:21.486Z",
+      "action": "done",
+      "key": "t4-4",
+      "note": "Check 130/130; implementer run 772/772 and format-check; reviewer: pass, minors carried to 4.5."
+    },
+    {
+      "at": "2026-12-31T21:43:22.387Z",
+      "action": "start",
+      "key": "t4-5"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T22:09:48.611Z",
+      "key": "t4-5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T22:18:58.957Z",
+      "key": "t4-5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T22:20:26.324Z",
+      "action": "done",
+      "key": "t4-5",
+      "note": "971/971 release, 87/87 native corpus and agree, format-check; reviewer: pass, its void-value crash fixed with a test."
+    },
+    {
+      "at": "2026-12-31T22:20:28.049Z",
+      "action": "start",
+      "key": "t4-6"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T22:37:29.069Z",
+      "key": "t4-6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T22:37:35.190Z",
+      "action": "done",
+      "key": "t4-6",
+      "note": "Recorded check passed, 45/45 scaling tests; reviewer: no behaviour change."
+    },
+    {
+      "at": "2026-12-31T23:26:33.462Z",
+      "action": "start",
+      "key": "t5-1"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T23:35:21.647Z",
+      "key": "t5-1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T23:36:33.920Z",
+      "action": "done",
+      "key": "t5-1",
+      "note": "Check 71/71; reviewer: pass, one message wording carried to 5.4."
+    },
+    {
+      "at": "2026-12-31T23:36:34.717Z",
+      "action": "start",
+      "key": "t5-2"
+    },
+    {
+      "action": "check",
+      "at": "2026-12-31T23:40:36.909Z",
+      "key": "t5-2",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2026-12-31T23:40:37.137Z",
+      "action": "done",
+      "key": "t5-2",
+      "note": "Check passed; 4 new tests; test-interpreter only, reviewed together with 5.3."
+    },
+    {
+      "at": "2026-12-31T23:40:37.886Z",
+      "action": "start",
+      "key": "t5-3"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T00:04:26.010Z",
+      "key": "t5-3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T00:07:48.597Z",
+      "action": "done",
+      "key": "t5-3",
+      "note": "Check passed; implementer run 801/801 and format-check; reviewer: pass for 5.2 and 5.3, notes carried to 5.4."
+    },
+    {
+      "at": "2027-01-01T00:07:49.473Z",
+      "action": "start",
+      "key": "t5-4"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T01:23:55.141Z",
+      "key": "t5-4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T01:43:12.487Z",
+      "action": "done",
+      "key": "t5-4",
+      "note": "check 108/108; full release 3556/3557 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 88/88; format-check pass; adversarial review passed, its five test-only findings fixed"
+    },
+    {
+      "at": "2027-01-01T01:43:21.633Z",
+      "action": "start",
+      "key": "t5-5a"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T02:06:24.663Z",
+      "key": "t5-5a",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T02:10:06.372Z",
+      "action": "done",
+      "key": "t5-5a",
+      "note": "check Ownership|Flow pass (579); full release 3572/3573 (only the accepted PowerShell failure); format-check pass; adversarial review passed, later-task findings recorded in the plan"
+    },
+    {
+      "at": "2027-01-01T02:10:07.319Z",
+      "action": "start",
+      "key": "t5-5b"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T02:29:32.471Z",
+      "key": "t5-5b",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T02:33:18.337Z",
+      "action": "done",
+      "key": "t5-5b",
+      "note": "check Ownership pass (308); full release 3586/3587 (only the accepted PowerShell failure); format-check pass; adversarial soundness review passed, minor test gaps carried into 5.6"
+    },
+    {
+      "at": "2027-01-01T02:33:19.213Z",
+      "action": "start",
+      "key": "t5-6"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T03:11:28.621Z",
+      "key": "t5-6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T03:29:11.704Z",
+      "key": "t5-6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T03:29:11.941Z",
+      "action": "done",
+      "key": "t5-6",
+      "note": "check 611/611; full release 3612/3613 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 89/89; format-check pass; adversarial review found one storing-call hole, fixed with tests; two earlier holes fixed"
+    },
+    {
+      "at": "2027-01-01T03:29:13.369Z",
+      "action": "start",
+      "key": "t5-7"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T16:14:50.895Z",
+      "key": "t5-7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T16:14:51.042Z",
+      "action": "done",
+      "key": "t5-7",
+      "note": "check passed; full release 3642/3642; native 3984/3985 before test-data fix and Native 325/326 after, only NativeLink.ALibraryHoldsTheObjectOnly failing, fixed on main by 48fdb71; format-check pass; adversarial review found no soundness bug, its four missing tests added and the NX0209 wording fixed"
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "Owner, 31 December 2026: 'Approve the plan' (docs/plans/2026-12-31-slice-12-steps-3-6.md at 3491745)"
+}

@@ -113,10 +113,10 @@ Diagnostic not_lowered(const Unlowered& found) {
 
 Lowerer::Lowerer(const SourceMap& map, const names::Package& package,
                  const names::Resolution& resolution, const analysis::Analysis& analysis,
-                 bool for_build)
+                 const Options& options)
     : map_{map}, package_{package}, resolution_{resolution}, analysis_{analysis},
       queries_{map, package, resolution}, cleanup_types_{resolution, analysis},
-      for_build_{for_build} {
+      for_build_{options.for_build} {
     for (std::uint32_t index = 0; index < resolution.symbols.size(); ++index) {
         const names::Symbol& symbol = resolution.symbols[index];
         if (symbol.parent && symbol.module &&
@@ -451,9 +451,11 @@ void Lowerer::start_body(const flow::Graph& graph, const ir::Function& declared)
         }
     }
     for (std::size_t at = 0; at < graph.locals.size(); ++at) {
-        const std::optional<ir::TypeId> type = slot_type(graph.locals[at].type);
+        const flow::Local& local = graph.locals[at];
+        const std::optional<ir::TypeId> type = slot_type(local.type);
         if (type && !placed[at]) {
-            locals_[at] = new_slot(*type, std::string{graph.locals[at].name});
+            locals_[at] = new_slot(local.kind == flow::LocalKind::lent ? lent(*type) : *type,
+                                   std::string{local.name});
         }
     }
     for (const flow::Temp& temp : graph.temps) {
@@ -525,7 +527,7 @@ std::expected<Lowered, std::string> lower(const SourceMap& map, const names::Pac
                                           const names::Resolution& resolution,
                                           const analysis::Analysis& analysis,
                                           const Options& options) {
-    detail::Lowerer lowerer{map, package, resolution, analysis, options.for_build};
+    detail::Lowerer lowerer{map, package, resolution, analysis, options};
     lowerer.declare_functions();
     if (options.for_build) {
         lowerer.find_exports();

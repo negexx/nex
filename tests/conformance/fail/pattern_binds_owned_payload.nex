@@ -1,6 +1,6 @@
-//! expect: NX0210 line 9
-//! covers: rule.partial-moves
-// Reference: Implicit transfer sites (a pattern cannot move out a payload that is not Copy).
+//! expect: NX0211 line 9
+//! covers: rule.match-lends-rejected
+// ADR 0056 rows 1 and 9: a plain `match` lends the payload, so the binding cannot be moved, whoever owns the scrutinee.
 
 fn consume(take packet: Vec<u8>) { }
 

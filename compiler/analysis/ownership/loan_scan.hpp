@@ -54,7 +54,8 @@ struct Passed {
 
 class Scan {
 public:
-    Scan(const flow::Graph& graph, Roots& roots, const std::vector<bool>& reached);
+    Scan(const flow::Graph& graph, Roots& roots, const std::vector<bool>& reached,
+         FieldMoves fields);
 
     // The edits and the moves, by block, and in order in each.
     [[nodiscard]] std::span<const Access> accesses() const noexcept { return accesses_; }
@@ -83,7 +84,18 @@ public:
 private:
     void note_made(std::uint32_t block);
 
+    // The bindings of one pattern name separate parts of what is matched, and nothing else is done
+    // between the first and the last of them. So the first that is lent to edit stands for all: the
+    // others edit nothing more, and what is matched is not lent to the reads of their payloads
+    // (ADR 0056, row 16a).
     void read(std::uint32_t block);
+
+    // Whether it gives a binding its loan to edit.
+    [[nodiscard]] bool lends_to_edit(const flow::Instruction& instruction) const;
+
+    // The loan of what is matched, of a payload that the instruction reads, or gives to a binding.
+    [[nodiscard]] std::optional<flow::TempId>
+    matched_by(const flow::Instruction& instruction) const;
 
     // What the temporary holds, less what a named view supplies.
     template <class Visit> void each_hold(flow::TempId temp, Visit visit) const;
@@ -103,9 +115,14 @@ private:
     // Any other read of a temporary is of what was read, or borrowed to edit, as it was made.
     void note_read(const flow::Read& read, Span span, Point point);
 
+    // What a `match edit` borrows is read by its tests. Where an arm is lent a payload of it, that
+    // is an edit of its own (form).
+    void note_matched(const flow::Read& read, Point point);
+
     // A binding or a result that is given a ViewMut of an owner edits it, where the ViewMut is
-    // formed. One that a call gives was formed for the call, which is the edit.
-    void form(flow::TempId value, Point point);
+    // formed. One that a call gives was formed for the call, which is the edit. A binding that is
+    // lent to edit does so too, where what is matched is read.
+    void form(flow::TempId value, HoldSet of, Point point);
 
     void edit(flow::TempId temp, Point point, Span span);
 

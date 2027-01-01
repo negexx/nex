@@ -140,6 +140,7 @@ struct MatchFrame {
     std::uint32_t arm{};
     std::uint32_t step{};
     std::vector<LocalId> bindings;  // of the arm in hand
+    bool unpacks{};                 // each arm takes the scrutinee apart (ADR 0056, row 25)
 };
 
 // A catch whose handler is lowered, which then joins the way on which there was no error.
@@ -164,7 +165,9 @@ struct BodyState {
     std::vector<Frame> work;  // run leaves it empty, so clear passes it by
     std::vector<Value> values;
     std::vector<PatternFrame> bound;  // the binding patterns of the arm in hand
-    FlatMap<1, LocalId> locals;       // by symbol, each declared once
+    // Whether the arm in hand takes its scrutinee apart, and so its wildcards are in bound too.
+    bool unpacking{};
+    FlatMap<1, LocalId> locals;  // by symbol, each declared once
     // Of the blocks that are open, in the order they began. Only the innermost block takes one, so
     // those of each lie together.
     std::vector<LocalId> bindings;
@@ -287,6 +290,7 @@ private:
     void expression(const ExprFrame& frame, const BlockExpr& block);
     void start_arm(MatchFrame& frame, const Arm& arm);
     void lower_arm(MatchFrame& frame, const Arm& arm);
+    void unpack_arm(MatchFrame& frame, const Arm& arm);
     void finish_arm(MatchFrame& frame, const Arm& arm);
     void close_match(const MatchFrame& frame);
     void finish_propagate(const ExprFrame& frame, ExprId operand);
@@ -296,6 +300,17 @@ private:
     // The place that case tests read, for the value of an operand that was lowered unread: a
     // temporary and the local of a match or a catch as they are, any other place by a read of it.
     [[nodiscard]] Place tested(const Value& value, ExprId operand);
+    // The same for a `match edit`, which borrows the place to edit, whatever is bound (ADR 0056,
+    // row 5).
+    [[nodiscard]] Place matched_to_edit(const Value& value, ExprId operand);
+    // The local of a binding of a pattern or of a catch, begun and known by its symbol. With a mode
+    // it is lent in that.
+    [[nodiscard]] LocalId begin_binding(names::SymbolSite site, TypeRef type, Span name,
+                                        std::optional<AccessMode> lent = std::nullopt);
+    // Begins a binding of a pattern that is lent the payload in that mode. Nothing stands between
+    // its begin, its loan and its init, so that the bindings of one pattern do not conflict.
+    [[nodiscard]] LocalId lend(names::SymbolSite site, TypeRef type, Span name,
+                               const Place& payload, AccessMode mode);
     // Begins a binding of a pattern or of a catch, and transfers the place into it. A match pattern
     // passes true, so that its read is marked.
     [[nodiscard]] LocalId bind(names::SymbolSite site, TypeRef type, Span name, const Place& place,

@@ -1,0 +1,7 @@
+//! expect: NX0212 line 6
+//! covers: rule.edit-marker
+// ADR 0054 row 7: a conversion has no parameter with a mode.
+
+fn widen(value: u8) -> u32 {
+    return u32(edit value)
+}

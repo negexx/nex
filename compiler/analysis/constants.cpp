@@ -585,7 +585,8 @@ bool Evaluator::is_constant_form(names::ModuleId module, ExprId expr,
         parts.push_back(access->base);
         return !target || is_constant_member(*target);
     } else if (const auto* called = std::get_if<Call>(&data)) {
-        std::ranges::copy(tree_of.list(called->args), std::back_inserter(parts));
+        std::ranges::transform(tree_of.list(called->args), std::back_inserter(parts),
+                               &CallArg::value);
         // A function or a method is called, whatever its type, known or not.
         return target
                    ? target->kind == TargetKind::conversion || target->kind == TargetKind::enum_case
@@ -911,9 +912,11 @@ void Evaluator::call(const Frame& frame, const Call& node) {
         not_constant();
         return;
     }
-    const std::span<const ExprId> arguments = syntax(frame.module).list(node.args);
+    const std::span<const CallArg> arguments = syntax(frame.module).list(node.args);
     if (frame.step == 0) {
-        await(arguments);
+        std::vector<ExprId> values;
+        std::ranges::transform(arguments, std::back_inserter(values), &CallArg::value);
+        await(values);
         return;
     }
     if (conversion) {

@@ -51,6 +51,10 @@ bool is_assert(const flow::Callee& callee) noexcept {
     return !callee.symbol && callee.owner.empty() && callee.name == "assert";
 }
 
+bool is_replace(const flow::Callee& callee) noexcept {
+    return !callee.symbol && callee.owner.empty() && callee.name == "replace";
+}
+
 std::optional<ir::Builtin> builtin_of(const flow::Callee& callee) noexcept {
     const auto found = std::ranges::find_if(kMembers, [&callee](const Member& member) {
         return member.owner == callee.owner && member.name == callee.name;
@@ -62,6 +66,10 @@ void Lowerer::builtin(const flow::CallInstr& call, Point point) {
     const flow::Callee& callee = graph_->callees[call.callee.index];
     if (is_assert(callee)) {
         emit(ir::CheckAssert{.condition = operand(call.arguments.front().value)});
+        return;
+    }
+    if (is_replace(callee)) {
+        replace(call, point);
         return;
     }
     const std::optional<ir::Builtin> known = builtin_of(callee);
@@ -85,6 +93,23 @@ void Lowerer::builtin(const flow::CallInstr& call, Point point) {
         made.dst = destination(*call.result, point);
     }
     emit(std::move(made));
+}
+
+// Two moves through the reference: the old value is the result, then the new one goes into the
+// place (ADR 0055, row 33). The place is lent and both arguments are made before the call, so
+// nothing between the two can trap or call, and neither drops: the place is held before and after.
+void Lowerer::replace(const flow::CallInstr& call, Point point) {
+    // A void value has nothing to move. Its arguments were evaluated before the call.
+    if (!call.result || is_void(*call.result)) {
+        return;
+    }
+    if (call.arguments.size() != 2) {
+        fault(std::format("{} has a replace without its two values", body_.name));
+        return;
+    }
+    const ir::Place held = behind(operand(call.arguments.front().value));
+    emit(ir::Move{.dst = destination(*call.result, point), .source = held});
+    put(held, call.arguments.back().value);
 }
 
 // An Allocator is a Copy value that a read parameter lends, so a built-in loads it.

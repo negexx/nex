@@ -1,0 +1,7 @@
+//! expect: NX0207 line 6
+//! covers: rule.replace-rejected
+// ADR 0055 row 26: the place is one that could be assigned to.
+
+fn f(held: Vec<u8>, take fresh: Vec<u8>) {
+    _ = replace(edit held, fresh)
+}

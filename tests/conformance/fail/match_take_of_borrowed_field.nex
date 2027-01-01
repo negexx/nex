@@ -1,0 +1,19 @@
+//! expect: NX0210 line 15
+//! covers: rule.match-take-rejected
+// ADR 0056 row 7: `match take x.f` moves the field, so the struct must be owned.
+
+enum Job {
+    one(Vec<u8>),
+    idle,
+}
+
+struct Slot {
+    job: Job,
+}
+
+fn f(slot: Slot) {
+    match take slot.job {
+        .one(_) => {}
+        .idle => {}
+    }
+}

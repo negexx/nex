@@ -420,4 +420,44 @@ TEST(AnalysisHandling, AResultThatIsNotKnownIsNotReported) {
     expect_functions("struct B<T> { item: T }\nfn f(x: B<u8>) {\nlet r = x.item\n}", {});
 }
 
+// An arm owns a Result that it takes by `match take` or out of a temporary, and it is handled like
+// that of a let (ADR 0056, question 3). An arm that binds nothing of it, and one of a plain match
+// on a place, reports nothing.
+TEST(AnalysisHandling, AResultPayloadThatAnArmOwnsIsHandled) {
+    constexpr std::string_view kForm{"-> void throws(E) "};
+    expect_rows(
+        {
+            {.lines = {"var w = W.w(g())", "match take w {", "    .w(r) => {}", "}"},
+             .reported = {2}},
+            {.lines = {"match W.w(g()) {", "    .w(r) => {}", "}"}, .reported = {1}},
+            {.lines = {"match W.w(g()) {", "    .w(r) => { _ = r }", "}"}, .reported = {}},
+            {.lines = {"match W.w(g()) {", "    .w(r) => use(r),", "}"}, .reported = {}},
+            {.lines = {"match W.w(g()) {", "    .w(r) => { if c { _ = r } }", "}"},
+             .reported = {1}},
+            {.lines = {"match W.w(g()) {", "    .w(r) => { _ = r? }", "}"}, .reported = {}},
+            {.lines = {"match W.w(g()) {", "    .w(_) => {}", "}"}, .reported = {}},
+            {.lines = {"let x = match W.w(g()) {", "    .w(r) => r,", "}", "_ = x"},
+             .reported = {}},
+            {.lines = {"var w = W.w(g())", "match w {", "    .w(r) => {}", "}"}, .reported = {}},
+        },
+        kForm);
+}
+
 }  // namespace
+
+// ADR 0055, question 4: the value that replace leaves in a local is a new result, and the one that
+// it gives is an owned value as any other.
+TEST(AnalysisHandling, ReplaceLeavesANewResultInALocal) {
+    expect_rows({
+        {.lines = {"var r = g()", "_ = replace(edit r, g())"}, .reported = {0}},
+        {.lines = {"var r = g()", "_ = replace(edit r, g())", "use(r)"}, .reported = {}},
+        {.lines = {"var r = g()", "let old = replace(edit r, g())", "use(r)"}, .reported = {1}},
+        {.lines = {"var r = g()", "let old = replace(edit r, g())", "use(r)", "use(old)"},
+         .reported = {}},
+        {.lines = {"var r = g()", "replace(edit r, g())", "use(r)"}, .reported = {1}},
+        {.lines = {"var r = g()", "let s = g()", "_ = replace(edit r, s)", "use(r)"},
+         .reported = {}},
+    });
+    expect_functions("fn f(take p: Result<u8, E>) { _ = replace(edit p, g()) }", {0});
+    expect_functions("fn f(edit p: Result<u8, E>) { _ = replace(edit p, g()) }", {});
+}

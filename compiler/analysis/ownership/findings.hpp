@@ -32,6 +32,11 @@ struct Violation {
     // Which conflict with a live view it is, or of an NX0202 or an NX0205 which returned or late
     // view, by its place among them, until it is explained.
     std::optional<std::size_t> live_view = std::nullopt;
+    // Of an NX0210 or NX0211 for a field, an element or a borrowed value: the move that is refused,
+    // whose place `replace` could take the value out of. It is of the graph, so it lasts only as
+    // long as that.
+    const flow::Read* replaceable = nullptr;
+    std::optional<std::string> help = std::nullopt;
 };
 
 struct Findings {
@@ -79,6 +84,8 @@ class ViewTypes {
 public:
     ViewTypes(const TypeTable& types, flow::detail::Modes& modes) noexcept
         : types_{types}, modes_{modes} {}
+
+    [[nodiscard]] bool holds_view(TypeRef type) const { return modes_.get().holds_view(type); }
 
     [[nodiscard]] bool array_of_views(TypeRef type) const {
         return types_.get().get(type).kind == TypeKind::array &&

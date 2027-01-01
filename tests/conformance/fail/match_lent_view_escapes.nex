@@ -1,0 +1,14 @@
+//! expect: NX0202 line 8
+//! covers: rule.match-lends-rejected
+// ADR 0056 row 14: a view of a payload may be returned only where a view of the scrutinee may.
+
+fn f(take slot: Option<Vec<u8>>, other: Vec<u8>) -> View<u8> from other {
+    match slot {
+        .some(bytes) => {
+            return bytes[..]
+        }
+        .none => {
+            return other
+        }
+    }
+}

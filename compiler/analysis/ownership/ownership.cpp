@@ -10,6 +10,7 @@
 #include "analysis/ownership/loans.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/mutability.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "frontend/diagnostic_list.hpp"
@@ -79,13 +80,18 @@ constexpr std::size_t kMovesPastLimit = 256;
     const detail::GraphFacts facts = detail::facts_of(graph);
     std::vector<detail::Violation> mutations = detail::check_mutability(graph, analysis, facts);
     // All of them, so that one which is dropped below is not counted as left out.
-    detail::Loans checker{graph, analysis, resolution, facts, classify};
+    const detail::FieldMoves fields = detail::field_moves_of(analysis);
+    detail::Loans checker{graph, analysis, resolution, facts, classify, fields};
     std::vector<detail::Violation> loans = checker.conflicts();
     if (mutations.empty() && loans.empty()) {
-        return detail::check_moves(graph, facts, resolution, limit, views);
+        detail::Findings moves =
+            detail::check_moves(graph, facts, resolution, limit, fields, views);
+        detail::suggest_replace(graph, analysis, facts, views, moves.kept);
+        return moves;
     }
-    detail::Findings found = detail::check_moves(
-        graph, facts, resolution, moves_to_find(limit, mutations.size() + loans.size()), views);
+    detail::Findings found =
+        detail::check_moves(graph, facts, resolution,
+                            moves_to_find(limit, mutations.size() + loans.size()), fields, views);
 
     // From the first in rank to the last. What is refused for itself is known past the limit too,
     // so none of it is counted beside another report of its access. The loans have one report for
@@ -121,6 +127,7 @@ constexpr std::size_t kMovesPastLimit = 256;
     for (detail::Violation& violation : merged.kept) {
         checker.explain(violation);
     }
+    detail::suggest_replace(graph, analysis, facts, views, merged.kept);
     return merged;
 }
 
@@ -162,7 +169,7 @@ check_graphs(const SourceMap& map, const names::Package& package,
                                    .message = std::move(violation.message),
                                    .primary = violation.at,
                                    .related = std::move(violation.related),
-                                   .help = std::nullopt});
+                                   .help = std::move(violation.help)});
             std::size_t& cause = violation.code == analysis::detail::kOtherOrigin ? several_origins
                                                                                   : disjoint_fields;
             cause += violation.conservative ? 1U : 0U;

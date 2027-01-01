@@ -244,6 +244,11 @@ void Lowerer::init(const flow::Init& init) {
     if (!slot) {
         return;
     }
+    // The loan itself goes into the slot, and not what it leads to.
+    if (init.value && graph_->locals[init.local.index].kind == flow::LocalKind::lent) {
+        emit(ir::Copy{.dst = at_slot(*slot), .source = at_slot(slot_of(*init.value))});
+        return;
+    }
     const bool built = init.value && init.value == returned_;
     const bool valued = init.value && !is_void(*init.value);
     if (init.wrap == flow::Wrap::none) {

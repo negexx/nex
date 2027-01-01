@@ -1,0 +1,15 @@
+//! expect: NX0201 line 10
+//! covers: rule.match-lends-rejected
+// ADR 0056 rows 12 and 13: what is matched is lent up to the last use of the binding.
+
+fn peek(bytes: Vec<u8>) { }
+
+fn f(edit slot: Option<Vec<u8>>) {
+    match slot {
+        .some(bytes) => {
+            slot = .none
+            peek(bytes)
+        }
+        .none => {}
+    }
+}

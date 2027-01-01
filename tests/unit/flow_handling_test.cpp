@@ -268,6 +268,26 @@ TEST(FlowHandling, AnUnreachedArmHasNoIncomingEdge) {
                                   "  jump c1\n");
 }
 
+// A payload of a place that is not Copy is lent: its binding is given a loan of it, right after the
+// loan is made, and nothing is moved (ADR 0056, rows 1 and 24).
+TEST(FlowHandling, APayloadOfAPlaceIsLentAndACopyOneIsCopied) {
+    const Lowered made = lowered_main("enum Job { of(Vec<u8>, usize, Vec<u8>), idle }\n"
+                                      "fn both(a: Vec<u8>, n: usize, b: Vec<u8>) {}\n"
+                                      "fn f(take j: Job) {\n"
+                                      "    match j {\n"
+                                      "        .of(a, n, b) => both(a, n, b),\n"
+                                      "        .idle => {},\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(flow_fixture::block_lines(printed(made, "f"))["b3"],
+              (std::vector<std::string>{
+                  "begin a", "%2: Vec<u8> = borrow read %1.of.0", "init a = %2", "begin n",
+                  "%3: usize = copy %1.of.1", "init n = %3", "begin b",
+                  "%4: Vec<u8> = borrow read %1.of.2", "init b = %4", "%5: Vec<u8> = borrow read a",
+                  "%6: usize = copy n", "%7: Vec<u8> = borrow read b", "call main.both(%5, %6, %7)",
+                  "end-scope b", "end-scope n", "end-scope a", "jump b1"}));
+}
+
 TEST(FlowHandling, AnUnreachedArmWithAnExitVerifies) {
     const Lowered made = lowered_main("enum E { bad }\n"
                                       "fn check() throws(E) {}\n"
@@ -740,29 +760,25 @@ TEST(FlowHandling, AnOwnedTemporaryScrutineeIsMovedIntoAHiddenLocal) {
                                   "  %1: Shape = call main.make()\n"
                                   "  begin $1\n"
                                   "  init $1 = %1\n"
-                                  "  begin %4\n"
-                                  "  begin %5\n"
+                                  "  begin %3\n"
                                   "  case $1 .flat -> b3, b2\n"
                                   "b1:\n"
-                                  "  end-scope %5\n"
-                                  "  end-scope %4\n"
+                                  "  end-scope %3\n"
                                   "  end-scope $1\n"
                                   "  end-scope %1\n"
                                   "  jump c1\n"
                                   "b2:\n"
                                   "  begin s\n"
-                                  "  %4: Shape = move $1\n"
-                                  "  init s = %4\n"
-                                  "  %5: Shape = move s\n"
-                                  "  call main.keep(take %5)\n"
+                                  "  unpack $1: s = $1\n"
+                                  "  %3: Shape = move s\n"
+                                  "  call main.keep(take %3)\n"
                                   "  end-scope s\n"
                                   "  jump b1\n"
                                   "b3:\n"
                                   "  begin n\n"
-                                  "  %2: u8 = copy $1.flat.0\n"
-                                  "  init n = %2\n"
-                                  "  %3: u8 = copy n\n"
-                                  "  call main.show(%3)\n"
+                                  "  unpack $1: n = $1.flat.0\n"
+                                  "  %2: u8 = copy n\n"
+                                  "  call main.show(%2)\n"
                                   "  end-scope n\n"
                                   "  jump b1\n"
                                   "c1:\n"
@@ -792,7 +808,6 @@ TEST(FlowHandling, AJoinedValueIsTestedWhereItIs) {
                                   "  case %1 .a -> b3, b2\n"
                                   "b1:\n"
                                   "  begin %4\n"
-                                  "  begin %5\n"
                                   "  jump b7\n"
                                   "b2:\n"
                                   "  case %1 .b -> b5, b4\n"
@@ -807,7 +822,6 @@ TEST(FlowHandling, AJoinedValueIsTestedWhereItIs) {
                                   "  init $1 = %3\n"
                                   "  jump b1\n"
                                   "b6:\n"
-                                  "  end-scope %5\n"
                                   "  end-scope %4\n"
                                   "  end-scope %3\n"
                                   "  end-scope %2\n"
@@ -815,10 +829,9 @@ TEST(FlowHandling, AJoinedValueIsTestedWhereItIs) {
                                   "  jump c1\n"
                                   "b7:\n"
                                   "  begin v\n"
-                                  "  %4: W = move $1\n"
-                                  "  init v = %4\n"
-                                  "  %5: W = move v\n"
-                                  "  call main.keep(take %5)\n"
+                                  "  unpack $1: v = $1\n"
+                                  "  %4: W = move v\n"
+                                  "  call main.keep(take %4)\n"
                                   "  end-scope v\n"
                                   "  jump b6\n"
                                   "c1:\n"

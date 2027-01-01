@@ -44,11 +44,13 @@ struct BuiltinType {
 };
 
 // print has no parameters here: its argument is checked by a rule of its own, as that of
-// expect.equal is.
+// expect.equal is. The modes are listed only where they are not one read parameter. replace is
+// generic: "T" is the type that its call fixes.
 struct BuiltinFunction {
     std::string_view name;
     std::string_view result;
     std::span<const std::string_view> params;
+    std::span<const AccessMode> modes;
 };
 
 // The prelude types in the order of the appendix, then those of std.fs, then the hidden ones: the

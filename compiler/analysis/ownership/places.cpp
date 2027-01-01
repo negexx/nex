@@ -8,6 +8,7 @@
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <format>
 #include <functional>
@@ -31,9 +32,18 @@ using flow::TempId;
     return {.code = code, .at = at, .message = std::move(message), .related = {}};
 }
 
+// The same, of a move out of a place that `replace` could take the value out of.
+[[nodiscard]] Violation violation(DiagnosticCode code, const flow::Read& read, Span at,
+                                  std::string message) {
+    Violation made = violation(code, at, std::move(message));
+    made.replaceable = &read;
+    return made;
+}
+
 }  // namespace
 
-MoveRules::MoveRules(const flow::Graph& graph) : graph_{graph}, borrowed_(graph.temps.size()) {
+MoveRules::MoveRules(const flow::Graph& graph, FieldMoves fields)
+    : graph_{graph}, fields_{fields}, borrowed_(graph.temps.size()) {
     for (const flow::Block& block : graph.blocks) {
         for (const flow::Instruction& instruction : block.instructions) {
             const auto* read = std::get_if<flow::Read>(&instruction.data);
@@ -44,6 +54,40 @@ MoveRules::MoveRules(const flow::Graph& graph) : graph_{graph}, borrowed_(graph.
     }
 }
 
+std::optional<MovedField> MoveRules::owned_field(const flow::Read& read) const {
+    if (read.access != flow::Access::move || read.place.projections.size() != 1) {
+        return std::nullopt;
+    }
+    const flow::Projection& step = read.place.projections.front();
+    const auto* id = std::get_if<LocalId>(&read.place.root);
+    if (id == nullptr ||
+        (step.kind != ProjectionKind::field && step.kind != ProjectionKind::open_field)) {
+        return std::nullopt;
+    }
+    // A hidden local holds a temporary, out of which no field moves.
+    const flow::Local& local = graph_.get().locals[id->index];
+    const bool owns =
+        local.kind == flow::LocalKind::binding ||
+        ((local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
+         local.mode == AccessMode::take);
+    if (!owns) {
+        return std::nullopt;
+    }
+    return MovedField{.local = *id, .field = step.name};
+}
+
+bool MoveRules::has_drop_block(flow::LocalId local) const {
+    return std::ranges::contains(fields_.with_drop_block, graph_.get().locals[local.index].type);
+}
+
+std::optional<MovedField> MoveRules::field_move(const flow::Read& read) const {
+    std::optional<MovedField> moved = owned_field(read);
+    if (moved && has_drop_block(moved->local)) {
+        return std::nullopt;
+    }
+    return moved;
+}
+
 std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) const {
     if (read.access != flow::Access::move) {
         return std::nullopt;
@@ -52,14 +96,24 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
     if (!read.place.projections.empty()) {
         switch (read.place.projections.back().kind) {
             case ProjectionKind::element:
-                return violation(kMoveOfBorrowed, at,
+                return violation(kMoveOfBorrowed, read, at,
                                  "an element cannot be moved out of its array or Vec");
             case ProjectionKind::field:
             case ProjectionKind::open_field:
-                return violation(kPartialMove, at, "a field cannot be moved out of its value");
+                if (const std::optional<MovedField> moved = owned_field(read)) {
+                    if (!has_drop_block(moved->local)) {
+                        return std::nullopt;
+                    }
+                    return violation(kPartialMove, read, at,
+                                     "a field cannot be moved out of a struct with a `drop` block");
+                }
+                return violation(kPartialMove, read, at,
+                                 "a field cannot be moved out of its value");
             case ProjectionKind::payload:
                 break;
         }
+        // A pattern lends such a payload or unpacks it, so no source gives one. It is refused all
+        // the same, and not taken for one that ? consumes.
         if (read.pattern) {
             return violation(kPartialMove, at,
                              "a pattern cannot move out a payload that is not `Copy`");
@@ -73,12 +127,19 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
     }
     if (is_lent(root)) {
         const flow::Local& local = graph_.get().locals[std::get<LocalId>(root).index];
+        if (local.kind == flow::LocalKind::lent) {
+            Violation lent = violation(
+                kMoveOfBorrowed, at,
+                std::format("`{}` is lent by its pattern, so it cannot be moved", local.name));
+            lent.help = "`match take` gives the arm the value itself";
+            return lent;
+        }
         return violation(
-            kMoveOfBorrowed, at,
+            kMoveOfBorrowed, read, at,
             std::format("`{}` is lent to this function, so it cannot be moved", local.name));
     }
     if (is_loan(root)) {
-        return violation(code_of_loan(root), at,
+        return violation(code_of_loan(root), read, at,
                          "a borrowed value cannot be moved out of its place");
     }
     return std::nullopt;
@@ -95,8 +156,9 @@ bool MoveRules::is_lent(const flow::Root& root) const {
         return false;
     }
     const flow::Local& local = graph_.get().locals[id->index];
-    return (local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
-           local.mode != AccessMode::take;
+    return local.kind == flow::LocalKind::lent ||
+           ((local.kind == flow::LocalKind::parameter || local.kind == flow::LocalKind::self) &&
+            local.mode != AccessMode::take);
 }
 
 // A loan is defined before it is borrowed from, so this ends.

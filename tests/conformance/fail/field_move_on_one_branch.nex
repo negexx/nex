@@ -1,0 +1,17 @@
+//! expect: NX0203 line 16
+//! covers: rule.field-move-state
+// ADR 0055 row 16: a field moved on one branch is moved after the merge.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn f(take pair: Pair, early: bool) {
+    if early {
+        keep(pair.first)
+    }
+    keep(pair.first)
+}

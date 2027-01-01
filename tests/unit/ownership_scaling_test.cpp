@@ -698,7 +698,8 @@ constexpr std::string_view kMade{"enum Fault { bad }\n"
         ownership::CleanupTypes types{typed.checked.resolution, typed.analysis};
         std::size_t found = 0;
         for (const nex::analysis::flow::Graph& graph : set.graphs) {
-            found += ownership::plan_cleanup(graph, types).flagged().size();
+            found +=
+                ownership::plan_cleanup(graph, types, {.with_drop_block = {}}).flagged().size();
         }
         const std::chrono::duration<double> taken = std::chrono::steady_clock::now() - before;
         shortest = std::min(shortest, taken.count());
@@ -854,6 +855,97 @@ TEST(OwnershipScaling, PlanOfManyParametersMovedOnBranches) {
 TEST(OwnershipScaling, PlanOfAChainOfStructs) {
     constexpr std::size_t kStructs = 50'000;
     std::println("plan: {} s", seconds_to_plan(chain_of_structs(kStructs), 1));
+}
+
+// ----- Field moves (ADR 0055) -----
+
+// A struct with a field for each of the size, and g, which owns one as `q`.
+void add_struct_owner(Program& program, std::size_t fields) {
+    program.add("struct P {{ ");
+    for (std::size_t at = 0; at < fields; ++at) {
+        program.add("f{}: Vec<u8>, ", at);
+    }
+    program.add("}}\nfn made() -> P => made()\nfn whole(p: P) {{ }}\n"
+                "fn g(flag: bool, take p: P) {{\n    var q = p\n");
+}
+
+// Each field is followed past the branches of the others: quadratic by design, as parameters are.
+[[nodiscard]] Program many_fields_moved_on_branches(std::size_t fields) {
+    Program program;
+    add_struct_owner(program, fields);
+    for (std::size_t at = 0; at < fields; ++at) {
+        program.add("    if flag {{\n        consume(q.f{})\n    }}\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyFieldsMovedOnBranches) {
+    expect_growth(many_fields_moved_on_branches, 4'000, kQuadratic);
+}
+
+TEST(OwnershipScaling, PlanOfManyFieldsMovedOnBranches) {
+    expect_plan_growth(many_fields_moved_on_branches, 4'000, {.each = 1}, kQuadratic);
+}
+
+// No branches, so the graph and what is done to each field are linear.
+[[nodiscard]] Program many_fields_moved_in_a_row(std::size_t fields) {
+    Program program;
+    add_struct_owner(program, fields);
+    for (std::size_t at = 0; at < fields; ++at) {
+        program.add("    consume(q.f{})\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyFieldsMovedInARow) {
+    expect_growth(many_fields_moved_in_a_row, 8'000, kLinear);
+}
+
+TEST(OwnershipScaling, PlanOfManyFieldsMovedInARow) {
+    expect_plan_growth(many_fields_moved_in_a_row, 8'000, {}, kLinear);
+}
+
+// Each use of the whole is one of each moved field: quadratic by design.
+[[nodiscard]] Program many_whole_uses_after_field_moves(std::size_t size) {
+    Program program;
+    add_struct_owner(program, size);
+    for (std::size_t at = 0; at < size; ++at) {
+        program.add("    consume(q.f{0})\n    q.f{0} = fresh()\n", at);
+    }
+    for (std::size_t at = 0; at < size; ++at) {
+        program.add("    whole(q)\n");
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyWholeUsesAfterFieldMoves) {
+    expect_growth(many_whole_uses_after_field_moves, 1'000, kQuadratic);
+}
+
+TEST(OwnershipScaling, PlanOfManyWholeUsesAfterFieldMoves) {
+    expect_plan_growth(many_whole_uses_after_field_moves, 1'000, {}, kQuadratic);
+}
+
+// Each store of the whole fills each moved field, and finds one of them empty: quadratic by design.
+[[nodiscard]] Program many_stores_after_field_moves(std::size_t size) {
+    Program program;
+    add_struct_owner(program, size);
+    for (std::size_t at = 0; at < size; ++at) {
+        program.add("    consume(q.f{})\n    q = made()\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyStoresAfterFieldMoves) {
+    expect_growth(many_stores_after_field_moves, 1'000, kQuadratic);
+}
+
+TEST(OwnershipScaling, PlanOfManyStoresAfterFieldMoves) {
+    expect_plan_growth(many_stores_after_field_moves, 500, {}, kQuadratic);
 }
 
 }  // namespace

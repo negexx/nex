@@ -7,6 +7,7 @@
 #include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
+#include "frontend/syntax.hpp"
 #include "support/source_map.hpp"
 
 #include <algorithm>
@@ -88,8 +89,8 @@ const flow::Instruction& instruction_at(const flow::Graph& graph, Point point) {
     return graph.blocks[point.block].instructions[point.at];
 }
 
-Scan::Scan(const Graph& graph, Roots& roots, const std::vector<bool>& reached)
-    : graph_{graph}, roots_{roots}, rules_{graph}, first_(graph.blocks.size() + 1),
+Scan::Scan(const Graph& graph, Roots& roots, const std::vector<bool>& reached, FieldMoves fields)
+    : graph_{graph}, roots_{roots}, rules_{graph, fields}, first_(graph.blocks.size() + 1),
       made_(graph.temps.size()) {
     // What an operand is made by may stand in a later block than what takes it.
     for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
@@ -133,13 +134,47 @@ void Scan::note_made(std::uint32_t block) {
 
 void Scan::read(std::uint32_t block) {
     Point point{.block = block, .at = 0};
+    std::optional<TempId> lent_to_edit;  // what a pattern is binding, once it did so to edit
     for (const Instruction& instruction : graph_.get().blocks[block].instructions) {
-        for (const TempId lent : lent_to(instruction)) {
-            lend(lent, point);
+        const std::optional<TempId> matched = matched_by(instruction);
+        const bool beside = matched && matched == lent_to_edit;
+        const bool edits = lends_to_edit(instruction);
+        if (!beside) {
+            for (const TempId lent : lent_to(instruction)) {
+                lend(lent, point);
+            }
         }
-        note_access(instruction, point);
+        if (!beside || !edits) {
+            note_access(instruction, point);
+        }
+        if (edits) {
+            lent_to_edit = matched;
+        } else if (!beside && !std::holds_alternative<flow::Begin>(instruction.data)) {
+            lent_to_edit.reset();
+        }
         ++point.at;
     }
+}
+
+bool Scan::lends_to_edit(const Instruction& instruction) const {
+    const auto* init = std::get_if<flow::Init>(&instruction.data);
+    if (init == nullptr) {
+        return false;
+    }
+    const flow::Local& local = graph_.get().locals[init->local.index];
+    return local.kind == flow::LocalKind::lent && local.mode == AccessMode::edit;
+}
+
+std::optional<TempId> Scan::matched_by(const Instruction& instruction) const {
+    const auto* read = std::get_if<flow::Read>(&instruction.data);
+    if (const auto* init = std::get_if<flow::Init>(&instruction.data);
+        init != nullptr && init->value) {
+        read = std::get_if<flow::Read>(&instruction_at(graph_, made_at(*init->value)).data);
+    }
+    const auto* matched = read != nullptr ? std::get_if<TempId>(&read->place.root) : nullptr;
+    const bool payload = matched != nullptr && !read->place.projections.empty() &&
+                         read->place.projections.front().kind == flow::ProjectionKind::payload;
+    return payload ? std::optional{*matched} : std::nullopt;
 }
 
 template <class Visit> void Scan::each_hold(TempId temp, Visit visit) const {
@@ -202,10 +237,27 @@ void Scan::note_access(const Instruction& instruction, Point point) {
         }
     } else if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
         note_read(*read, instruction.span, point);
+    } else if (const auto* unpack = std::get_if<flow::Unpack>(&instruction.data)) {
+        // The source is consumed, so no view of its storage may be live. What it views goes on to
+        // the bindings (versions.cpp).
+        accesses_.push_back({.point = point,
+                             .root = Roots::storage(unpack->source),
+                             .kind = AccessKind::take,
+                             .span = instruction.span});
     } else if (const auto* init = std::get_if<flow::Init>(&instruction.data);
                init != nullptr && init->value &&
                !is_passing(graph_.get().locals[init->local.index].kind)) {
-        form(*init->value, point);
+        if (const flow::Local& local = graph_.get().locals[init->local.index];
+            local.kind == flow::LocalKind::lent) {
+            if (local.mode == AccessMode::edit) {
+                form(*init->value, roots_.get().held(*init->value).lends, point);
+            }
+            return;  // its value is a loan, which hands nothing over
+        }
+        if (roots_.get().kind_of(graph_.get().temps[init->value->index].type) ==
+            TypeKind::view_mut) {
+            form(*init->value, roots_.get().held(*init->value).views, point);
+        }
         const bool returned =
             graph_.get().locals[init->local.index].kind == flow::LocalKind::result;
         hand_over(*init->value, returned ? std::nullopt : std::optional{init->local}, point,
@@ -237,7 +289,25 @@ void Scan::note_range_read(const flow::Read& read, TempId range, Point point) {
     }
 }
 
+void Scan::note_matched(const flow::Read& read, Point point) {
+    each_hold(read.result, [this, &read, point](const Hold& hold) {
+        // A call that gave it was the edit.
+        if (!hold.edited) {
+            reads_.push_back({.point = point,
+                              .root = hold.root,
+                              .kind = AccessKind::read,
+                              .span = hold.formed,
+                              .by = read.result,
+                              .path = hold.path});
+        }
+    });
+}
+
 void Scan::note_read(const flow::Read& read, Span span, Point point) {
+    if (read.matched) {
+        note_matched(read, point);
+        return;
+    }
     if (const auto* temp = std::get_if<TempId>(&read.place.root)) {
         note_range_read(read, *temp, point);
         return;
@@ -257,12 +327,15 @@ void Scan::note_read(const flow::Read& read, Span span, Point point) {
                               .path = roots_.get().path_of(read.place)});
             break;
         case flow::Access::move:
-            // What is refused where it stands moves nothing.
-            if (read.place.projections.empty() && !rules_.rejected(read, span)) {
+            // What is refused where it stands moves nothing. The move of a field is one of the
+            // whole owner (ADR 0055, row 17).
+            if ((read.place.projections.empty() && !rules_.rejected(read, span)) ||
+                rules_.field_move(read)) {
                 accesses_.push_back({.point = point,
                                      .root = Roots::storage(*local),
                                      .kind = AccessKind::take,
-                                     .span = span});
+                                     .span = span,
+                                     .path = roots_.get().path_of(read.place)});
             }
             break;
         case flow::Access::borrow_edit:
@@ -275,11 +348,8 @@ void Scan::note_read(const flow::Read& read, Span span, Point point) {
     }
 }
 
-void Scan::form(TempId value, Point point) {
-    if (roots_.get().kind_of(graph_.get().temps[value.index].type) != TypeKind::view_mut) {
-        return;
-    }
-    for (const Hold& hold : roots_.get().holds(roots_.get().held(value).views)) {
+void Scan::form(TempId value, HoldSet of, Point point) {
+    for (const Hold& hold : roots_.get().holds(of)) {
         if (!hold.named && !hold.edited) {
             accesses_.push_back({.point = point,
                                  .root = hold.root,

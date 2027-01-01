@@ -75,6 +75,9 @@ public:
         }
     }
 
+    // Whether what is stored at the place may be changed.
+    [[nodiscard]] bool may_change(const Place& place) const { return !storage(place); }
+
     [[nodiscard]] std::vector<Violation> run() {
         const std::vector<flow::Block>& blocks = graph_.get().blocks;
         for (std::size_t block = 0; block < blocks.size(); ++block) {
@@ -111,6 +114,14 @@ private:
     }
 
     [[nodiscard]] bool is_shared(TypeRef type) const { return is_shared_view(kind_of(type)); }
+
+    // Whether it is a view, or an Option or a Result of one at any depth.
+    [[nodiscard]] bool may_view(TypeRef type) const {
+        while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result) {
+            type = analysis_.get().types.argument(type, 0);
+        }
+        return is_shared(type) || kind_of(type) == TypeKind::view_mut;
+    }
 
     // The read that made a loan.
     [[nodiscard]] const flow::Read* loan(TempId id) const {
@@ -171,6 +182,12 @@ private:
                     return std::nullopt;
                 }
                 return std::format("`{}` is a `read` parameter, so it cannot be changed", at.name);
+            case LocalKind::lent:
+                if (at.mode == AccessMode::edit) {
+                    return std::nullopt;
+                }
+                return std::format(
+                    "`{}` is lent by its pattern to be read, so it cannot be changed", at.name);
             case LocalKind::join:
             case LocalKind::counter:
             case LocalKind::scrutinee:
@@ -347,6 +364,8 @@ private:
         } else if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
             if (read->access == Access::view_edit) {
                 refuse(instruction.span, formable(read->place));
+            } else if (read->matched) {
+                refuse(instruction.span, editable(read->result));
             }
         } else if (const auto* range = std::get_if<flow::Subview>(&instruction.data);
                    range != nullptr && kind_of(temp(range->result).type) == TypeKind::view_mut &&
@@ -363,6 +382,13 @@ private:
         }
         if (root != nullptr && store.place.projections.empty()) {
             const flow::Local& to = local(*root);
+            // What is matched would hold a view that nothing gave it by name.
+            if (to.kind == LocalKind::lent && to.mode == AccessMode::edit && may_view(to.type)) {
+                refuse(at, std::format("`{}` is lent by its pattern and holds a view, so it cannot "
+                                       "be assigned",
+                                       to.name));
+                return;
+            }
             // What the caller lent is written through, not replaced.
             if (to.mode == AccessMode::edit && kind_of(to.type) == TypeKind::view_mut) {
                 refuse(at, std::format("`{}` is lent to this function, so it cannot be assigned",
@@ -462,6 +488,23 @@ private:
 std::vector<Violation> check_mutability(const flow::Graph& graph, const Analysis& analysis,
                                         const GraphFacts& facts) {
     return Checker{graph, analysis, facts}.run();
+}
+
+void suggest_replace(const flow::Graph& graph, const Analysis& analysis, const GraphFacts& facts,
+                     ViewTypes views, std::vector<Violation>& found) {
+    std::optional<Checker> checker;  // made only where a move asks, as it reads the whole graph
+    for (Violation& violation : found) {
+        const flow::Read* read = violation.replaceable;
+        if (read == nullptr || views.holds_view(graph.temps[read->result.index].type)) {
+            continue;
+        }
+        if (!checker) {
+            checker.emplace(graph, analysis, facts);
+        }
+        if (checker->may_change(read->place)) {
+            violation.help = "`replace` takes the value out and leaves another in its place";
+        }
+    }
 }
 
 }  // namespace nex::analysis::ownership::detail

@@ -662,7 +662,7 @@ TEST(IrEval, AValueWithoutOneOfItsPartsIsNotWhole) {
     expect_fault(empty.run({file(0, "a")}), "nothing has no such part");
 }
 
-TEST(IrEval, AMoveOutOfAPayloadEmptiesTheWholeRoot) {
+TEST(IrEval, AMoveOfTheOnlyPayloadEmptiesTheRoot) {
     Body body;
     const SlotId r = body.parameter(body.opened, "r");
     const SlotId x = body.slot(body.file, "x");
@@ -679,15 +679,80 @@ TEST(IrEval, AMoveOutOfAPayloadEmptiesTheWholeRoot) {
     expect_fault(body.run({eval::chosen(kResultErr, {eval::chosen(0)})}), "r has no such part");
 }
 
-// The other File would be neither held nor cleaned up.
-TEST(IrEval, AMoveOutOfAPayloadLeavesNoOwnerBehind) {
-    Body body;
-    const TypeId both =
-        body.b.enumeration("m.E", {{.name = "both", .payloads = {body.file, body.file}}});
-    const SlotId r = body.parameter(both, "r");
+Value twins() { return eval::chosen(0, {file(0, "a"), file(1, "b")}); }
+
+struct Twins : Body {
+    TypeId both = b.enumeration("m.E", {{.name = "both", .payloads = {file, file}}});
+};
+
+TEST(IrEval, EachPayloadMovesOutOnItsOwn) {
+    Twins body;
+    const SlotId r = body.parameter(body.both, "r");
+    const SlotId x = body.slot(body.file);
+    const SlotId y = body.slot(body.file);
+    body.emit(Move{.dst = at(x), .source = at(r, {payload(0, 0)})});
+    body.emit(Move{.dst = at(y), .source = at(r, {payload(0, 1)})});
+    body.emit(Drop{at(y)});
+    body.emit(Drop{at(x)});
+    const Outcome outcome = body.run({twins()});
+    EXPECT_EQ(summary(outcome), "nothing");
+    EXPECT_EQ(lines(outcome), (Lines{"called m.f", "cleaned 1 b", "cleaned 0 a"}));
+
+    // No part of it is held, so the whole is empty.
+    body.emit(Drop{at(r)});
+    expect_fault(body.run({twins()}), "r is dropped");
+}
+
+TEST(IrEval, APayloadThatIsNeverCleanedFaultsAtTheReturn) {
+    Twins body;
+    const SlotId r = body.parameter(body.both, "r");
     const SlotId x = body.slot(body.file);
     body.emit(Move{.dst = at(x), .source = at(r, {payload(0, 0)})});
-    expect_fault(body.run({eval::chosen(0, {file(0, "a"), file(1, "b")})}), "leaves a value in r");
+    body.emit(Drop{at(x)});
+    expect_fault(body.run({twins()}), "returns while r holds a value");
+
+    body.emit(Drop{at(r, {payload(0, 1)})});
+    const Outcome outcome = body.run({twins()});
+    EXPECT_EQ(summary(outcome), "nothing");
+    EXPECT_EQ(lines(outcome), (Lines{"called m.f", "cleaned 0 a", "cleaned 1 b"}));
+}
+
+TEST(IrEval, AMovedPayloadIsNotThereAgain) {
+    const auto again = [](const auto& use) {
+        Twins body;
+        const SlotId r = body.parameter(body.both, "r");
+        const SlotId x = body.slot(body.file);
+        const SlotId y = body.slot(body.file);
+        body.emit(Move{.dst = at(x), .source = at(r, {payload(0, 0)})});
+        body.emit(use(r, y));
+        return body.run({twins()});
+    };
+    expect_fault(again([](SlotId r, SlotId y) -> InstructionData {
+                     return Move{.dst = at(y), .source = at(r, {payload(0, 0)})};
+                 }),
+                 "r is moved while it is empty");
+    expect_fault(again([](SlotId r, SlotId /*y*/) -> InstructionData {
+                     return Drop{at(r, {payload(0, 0)})};
+                 }),
+                 "r is dropped while it is empty");
+    expect_fault(again([](SlotId r, SlotId /*y*/) -> InstructionData { return Drop{at(r)}; }),
+                 "r is dropped while it is empty");
+}
+
+// An enum in a payload that has nothing left counts as nothing for the one around it.
+TEST(IrEval, AnEnumWithNoPayloadLeftIsEmptyInTheOneAroundItToo) {
+    Twins body;
+    const TypeId outer = body.b.enumeration("m.O", {{.name = "one", .payloads = {body.both}}});
+    const SlotId held = body.parameter(body.b.reference(outer));
+    const SlotId x = body.slot(body.file);
+    const SlotId y = body.slot(body.file);
+    body.emit(Move{.dst = at(x), .source = at(held, {deref(), payload(0, 0), payload(0, 0)})});
+    body.emit(Move{.dst = at(y), .source = at(held, {deref(), payload(0, 0), payload(0, 1)})});
+    body.emit(Drop{at(y)});
+    body.emit(Drop{at(x)});
+    const std::shared_ptr<eval::Storage> nested = eval::store(eval::chosen(0, {twins()}));
+    EXPECT_EQ(summary(body.run({eval::reference_to(nested)})), "nothing");
+    EXPECT_EQ(nested->value, Value{});
 }
 
 TEST(IrEval, APayloadIsBuiltInPlaceAndCountsFromSetCaseOn) {

@@ -1,0 +1,35 @@
+//! expect: ok
+//! covers: rule.match-take
+// ADR 0056 rows 3 and 18 to 21: an arm of `match take` owns what it binds, and what it does not
+// bind is cleaned on entry, the last first. Each file is cleaned once on every way out.
+
+import std.fs.{File}
+
+enum Job {
+    all(File, File, File),
+    done,
+}
+
+fn look(file: File) { }
+
+fn two(take job: Job) {
+    match take job {
+        .all(a, _, c) => {
+            look(a)
+            look(c)
+        }
+        .done => {}
+    }
+}
+
+fn one(take job: Job, early: bool) {
+    match take job {
+        .all(_, b, _) => {
+            if early {
+                return
+            }
+            look(b)
+        }
+        _ => {}
+    }
+}

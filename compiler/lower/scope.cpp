@@ -5,6 +5,7 @@
 #include "lower/lowerer.hpp"
 #include "support/source_map.hpp"
 
+#include <algorithm>
 #include <format>
 #include <optional>
 #include <string>
@@ -47,11 +48,12 @@ std::optional<Unlowered> Lowerer::outside_scope(const flow::Graph& graph) {
     for (const flow::Temp& temp : graph.temps) {
         first.offer(temp.span, outside_scope(temp.type));
     }
-    std::vector<bool> made(graph.temps.size());
+    MadeConstants made{.temps = std::vector<bool>(graph.temps.size()),
+                       .lent = std::vector<bool>(graph.locals.size())};
     for (const flow::Block& block : graph.blocks) {
         for (const flow::Instruction& instruction : block.instructions) {
             first.offer(instruction.span, outside_scope(graph, instruction.data));
-            first.offer(instruction.span, view_of_made(instruction.data, made));
+            first.offer(instruction.span, view_of_made(graph, instruction.data, made));
         }
     }
     // The span of the result is the name of the function, so it is named only where nothing in the
@@ -86,22 +88,56 @@ std::optional<std::string> Lowerer::outside_scope(const flow::Graph& graph,
     return std::nullopt;
 }
 
-std::optional<std::string> Lowerer::view_of_made(const flow::InstructionData& instruction,
-                                                 std::vector<bool>& made) {
+bool Lowerer::may_store_made(const flow::Graph& graph, const flow::CallInstr& call,
+                             const MadeConstants& made) const {
+    const auto takes_views = [this, &graph](const flow::Argument& argument) {
+        const analysis::TypeTable& types = analysis_.get().types;
+        analysis::TypeRef type = graph.temps[argument.value.index].type;
+        if (argument.mode != flow::ArgumentMode::edit ||
+            kind_of(type) != analysis::TypeKind::view_mut) {
+            return false;
+        }
+        do {
+            type = types.argument(type, 0);
+        } while (kind_of(type) == analysis::TypeKind::option ||
+                 kind_of(type) == analysis::TypeKind::result);
+        const analysis::TypeKind element = kind_of(type);
+        return element == analysis::TypeKind::view || element == analysis::TypeKind::view_mut ||
+               element == analysis::TypeKind::str;
+    };
+    // A constant is never the one that takes views. What a `take` argument gives is the callee's.
+    const auto lends_made = [&made](const flow::Argument& argument) {
+        return argument.mode == flow::ArgumentMode::read && made.temps[argument.value.index];
+    };
+    return std::ranges::any_of(call.arguments, lends_made) &&
+           std::ranges::any_of(call.arguments, takes_views);
+}
+
+std::optional<std::string> Lowerer::view_of_made(const flow::Graph& graph,
+                                                 const flow::InstructionData& instruction,
+                                                 MadeConstants& made) {
     bool viewed = false;
     if (const auto* constant = std::get_if<flow::Const>(&instruction)) {
         const auto part = parts_read_.find(constant->result);
-        made[constant->result.index] = part != parts_read_.end() && part->second.made;
+        made.temps[constant->result.index] = part != parts_read_.end() && part->second.made;
     } else if (const auto* read = std::get_if<flow::Read>(&instruction)) {
         const auto* root = std::get_if<flow::TempId>(&read->place.root);
-        const bool of_made = root != nullptr && made[root->index];
+        const bool of_made = root != nullptr
+                                 ? made.temps[root->index]
+                                 : made.lent[std::get<flow::LocalId>(read->place.root).index];
         viewed = of_made && (read->access == flow::Access::view_read ||
                              read->access == flow::Access::view_edit);
-        made[read->result.index] = of_made && read->access == flow::Access::borrow_read;
+        made.temps[read->result.index] = of_made && read->access == flow::Access::borrow_read;
+    } else if (const auto* init = std::get_if<flow::Init>(&instruction)) {
+        // Any other binding has a value of its own.
+        made.lent[init->local.index] =
+            graph.locals[init->local.index].kind == flow::LocalKind::lent && init->value &&
+            made.temps[init->value->index];
     } else if (const auto* cut = std::get_if<flow::Subview>(&instruction)) {
-        viewed = made[cut->base.index];
+        viewed = made.temps[cut->base.index];
     } else if (const auto* call = std::get_if<flow::CallInstr>(&instruction)) {
-        viewed = call->origin && made[call->arguments[*call->origin].value.index];
+        viewed = (call->origin && made.temps[call->arguments[*call->origin].value.index]) ||
+                 may_store_made(graph, *call, made);
     }
     return viewed ? std::optional<std::string>{"a view of a constant that leaves out the default "
                                                "of a field"}
@@ -127,7 +163,7 @@ std::optional<std::string> Lowerer::outside_scope(const flow::Graph& graph,
              analysis::TypeKind::void_type)) {
         return "a call of expect.error for an error of void";
     }
-    if (is_assert(callee) || builtin) {
+    if (is_assert(callee) || is_replace(callee) || builtin) {
         return std::nullopt;
     }
     return std::format("a call of {}{}{}", callee.owner, callee.owner.empty() ? "" : ".",

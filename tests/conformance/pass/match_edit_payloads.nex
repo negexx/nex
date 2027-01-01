@@ -1,0 +1,49 @@
+//! expect: ok
+//! covers: rule.match-edit
+// ADR 0056 rows 2, 16a and 17, and ADR 0055 row 27: `match edit` lends each payload for changes. A
+// store cleans the old payload once, `replace` takes it out, and the owner sees what is left.
+
+import std.fs.{File}
+
+enum Job {
+    pair(File, File),
+    done,
+}
+
+fn look(file: File) { }
+
+fn exchange(edit first: File, take second: File) -> File => replace(edit first, second)
+
+fn store(edit job: Job, take fresh: File, early: bool) {
+    match edit job {
+        .pair(first, _) => {
+            first = fresh
+            if early {
+                return
+            }
+            look(first)
+        }
+        .done => {}
+    }
+}
+
+fn swap(edit job: Job, take fresh: File) {
+    match edit job {
+        .pair(first, second) => {
+            let old = exchange(edit first, fresh)
+            look(first)
+            second = old
+        }
+        .done => {}
+    }
+}
+
+fn finish(take job: Job, take fresh: File) {
+    match edit job {
+        .pair(_, second) => {
+            second = fresh
+            job = .done
+        }
+        .done => {}
+    }
+}

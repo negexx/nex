@@ -1,0 +1,16 @@
+//! expect: NX0207 line 15
+//! covers: rule.field-move-state
+// ADR 0055 row 14: filling a field again needs a mutable place.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn f(take a: Vec<u8>, take b: Vec<u8>, take c: Vec<u8>) {
+    let pair = Pair { first: a, second: b }
+    keep(pair.first)
+    pair.first = c
+}
