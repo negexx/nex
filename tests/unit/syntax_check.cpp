@@ -672,6 +672,13 @@ private:
             return;
         }
         for (const MemberId member : tree().list(handle)) {
+            if (!methods_only && tree().contains(member)) {
+                const nex::MemberNode& node = tree().member(member);
+                if (std::holds_alternative<nex::DropBlock>(node.data) &&
+                    node.attributes.count != 0) {
+                    report(group.owner, node.span.begin, "holds a drop block with an attribute");
+                }
+            }
             if (methods_only && tree().contains(member)) {
                 const nex::MemberNode& node = tree().member(member);
                 if (!std::holds_alternative<nex::MethodDecl>(node.data)) {
@@ -695,6 +702,11 @@ private:
 
     // The function of a method is reached through its member, and only once.
     void children(const nex::MethodDecl& method, Group& group) { children(method.fn, group); }
+
+    void children(const nex::DropBlock& block, Group& group) {
+        expect_block(group, block.body);
+        node_child(group, block.body);
+    }
 
     // The generic parameters of a list, each with its name and then its constraint paths.
     void generic_params(nex::GenericListId handle, Group& group) {
@@ -2111,6 +2123,11 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::MethodDecl& me
                  std::vector<Work>& stack) {
     hash.number(static_cast<std::uint64_t>(method.receiver));
     digest_data(hash, tree, tree.fn(method.fn), stack);
+}
+
+void digest_data(Digest& /*hash*/, const SyntaxTree& /*syntax_tree*/, const nex::DropBlock& block,
+                 std::vector<Work>& stack) {
+    stack.emplace_back(block.body);
 }
 
 // The node of each arena: its header, then the fields of its alternative.

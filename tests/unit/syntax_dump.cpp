@@ -548,6 +548,12 @@ private:
         describe(tree().fn(method.fn), entry);
     }
 
+    void describe(const nex::DropBlock& block, Entry& entry) const {
+        if (shown("body")) {
+            entry.children.emplace_back(block.body);
+        }
+    }
+
     void describe(const nex::NamedType& named, Entry& entry) const {
         field(entry, "path", names_of(named.path));
         if (!shown("args")) {

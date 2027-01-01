@@ -54,6 +54,8 @@ enum class Fault : std::uint8_t {
     empty_wrapper,
     wrapper_ends_early,
     method_function_listed_twice,
+    drop_block_has_attribute,
+    drop_block_has_no_body,
 };
 
 [[nodiscard]] std::uint32_t offset_of_needle(std::string_view needle, std::size_t occurrence) {
@@ -177,7 +179,20 @@ private:
                 .pub = true, .name = part("x: u8", 0, 1), .type = type, .default_value = one}});
     }
 
+    // In the place of the method, whose attribute it may not have.
+    [[nodiscard]] nex::MemberId drop_block_member() {
+        const bool attributed = fault_ == Fault::drop_block_has_attribute;
+        return tree_.add(nex::MemberNode{
+            .span = at("@m", 0, "{ }"),
+            .attributes = attributed ? method_attributes() : nex::AttributeListId{},
+            .data =
+                nex::DropBlock{.body = attributed ? empty_block(0) : nex::StmtId{.index = 99}}});
+    }
+
     [[nodiscard]] nex::MemberId method_member() {
+        if (fault_ == Fault::drop_block_has_attribute || fault_ == Fault::drop_block_has_no_body) {
+            return drop_block_member();
+        }
         const nex::FnId fn = function(part("f()", 0, 1), false, 0);
         return tree_.add(
             nex::MemberNode{.span = at("@m", 0, "{ }"),
@@ -419,6 +434,9 @@ TEST(DeclarationTree, EveryPlantedFaultIsReported) {
              .message = "does not end where its declaration ends"},
         Case{.fault = Fault::method_function_listed_twice,
              .message = "MethodDecl #2 at offset 143: is reachable twice"},
+        Case{.fault = Fault::drop_block_has_attribute,
+             .message = "holds a drop block with an attribute"},
+        Case{.fault = Fault::drop_block_has_no_body, .message = "names no statement node #99"},
     };
     for (const Case& planted_case : cases) {
         const Planted planted = plant(planted_case.fault);

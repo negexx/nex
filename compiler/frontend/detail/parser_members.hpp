@@ -112,8 +112,8 @@ inline Parsed<DeclId> Parser::parse_struct(std::uint32_t begin, bool pub) {
     return tree_.add(DeclNode{.span = range_from(begin), .data = id});
 }
 
-// struct_member = { attribute [ NL ] } ( field | method_decl ), with the attributes kept in the
-// node. field = [ "pub" ] IDENT ":" type [ "=" expr ].
+// struct_member = { attribute [ NL ] } ( field | method_decl ) | drop_block, with the attributes
+// kept in the node. field = [ "pub" ] IDENT ":" type [ "=" expr ].
 inline Parsed<MemberId> Parser::parse_struct_member() {
     const std::uint32_t begin = cursor_.peek().begin;
     const Parsed<AttributeListId> attributes = parse_attributes();
@@ -130,6 +130,10 @@ inline Parsed<MemberId> Parser::parse_struct_member() {
     const Token name = cursor_.peek();
     if (name.kind != Kind::ident) {
         return report(Problem::unexpected_token, name, "a field or a method");
+    }
+    // The word opens a block only as the first token of the member, and is a name elsewhere.
+    if (name.begin == begin && spelling(name) == "drop" && cursor_.peek(1).kind == Kind::l_brace) {
+        return parse_drop_block(begin);
     }
     cursor_.advance();
     if (!expect(Kind::colon, "`:`")) {
@@ -153,6 +157,17 @@ inline Parsed<MemberId> Parser::parse_struct_member() {
         .attributes = *attributes,
         .data = Field{
             .pub = pub, .name = token_range(name), .type = *type, .default_value = default_value}});
+}
+
+// drop_block = "drop" block. At "drop".
+inline Parsed<MemberId> Parser::parse_drop_block(std::uint32_t begin) {
+    cursor_.advance();
+    const Parsed<StmtId> body = parse_block();
+    if (!body) {
+        return stop();
+    }
+    return tree_.add(
+        MemberNode{.span = range_from(begin), .attributes = {}, .data = DropBlock{.body = *body}});
 }
 
 // A method of a struct or of an impl, after its receiver word: "fn" fn_sig fn_body. The pub is

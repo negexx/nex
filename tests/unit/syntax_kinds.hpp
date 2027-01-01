@@ -33,7 +33,7 @@ static_assert(std::variant_size_v<nex::StmtData> == 12,
 static_assert(
     std::variant_size_v<nex::PatternData> == 4,
     "PatternData changed: add kind_of, digest_data and describe for it (syntax_kinds.hpp)");
-static_assert(std::variant_size_v<nex::MemberData> == 2,
+static_assert(std::variant_size_v<nex::MemberData> == 3,
               "MemberData changed: add kind_of, children, digest_data and describe for it "
               "(syntax_kinds.hpp)");
 static_assert(std::variant_size_v<decltype(nex::ImportDecl::tail)> == 3,
@@ -172,6 +172,10 @@ kind_of(const nex::AttributedDecl& /*attributed_decl*/) noexcept {
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::MethodDecl& /*method_decl*/) noexcept {
     return "MethodDecl";
+}
+
+[[nodiscard]] constexpr std::string_view kind_of(const nex::DropBlock& /*drop_block*/) noexcept {
+    return "DropBlock";
 }
 
 [[nodiscard]] constexpr std::string_view kind_of(const nex::TestDecl& /*test_decl*/) noexcept {

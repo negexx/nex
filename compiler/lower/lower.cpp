@@ -191,9 +191,12 @@ void Lowerer::declare_members(names::ModuleId module, const std::vector<MemberId
         const Span span = syntax.span(member.span);
         if (const auto* method = std::get_if<MethodDecl>(&member.data)) {
             declare_function(module, method->fn, method->receiver, generic_owner, span);
-        } else if (std::get<Field>(member.data).default_value) {
-            declare_default(module, id, generic_owner, span);
+        } else if (const auto* field = std::get_if<Field>(&member.data)) {
+            if (field->default_value) {
+                declare_default(module, id, generic_owner, span);
+            }
         }
+        // A drop block has no graph, so it is no function (flow::visit_graphs).
     }
 }
 

@@ -4,12 +4,15 @@
 #include "names/alias_chain.hpp"
 #include "names/context.hpp"
 #include "names/generic_scope.hpp"
+#include "names/name_codes.hpp"
 #include "names/pending.hpp"
 #include "names/resolution.hpp"
 #include "names/types.hpp"
+#include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
 #include <cstdint>
+#include <format>
 #include <functional>
 #include <optional>
 #include <span>
@@ -158,6 +161,21 @@ struct Signature {
                   .self_value = std::nullopt};
 }
 
+// The self of a method, or of the drop block of a struct, that the member is.
+[[nodiscard]] SymbolId add_self(Context& context, ModuleId module, SymbolId parent,
+                                MemberId member) {
+    return add_symbol(context, Symbol{.kind = SymbolKind::self_value,
+                                      .name = "self",
+                                      .module = module,
+                                      .name_span = std::nullopt,
+                                      .is_pub = false,
+                                      .is_static = false,
+                                      .parent = parent,
+                                      .site = member,
+                                      .index = 0,
+                                      .target = std::nullopt});
+}
+
 // A function, or a method, whose self is declared by the member receiver.
 void resolve_function(Context& context, ModuleId module, FnId fn, FnInfo info,
                       std::optional<MemberId> receiver) {
@@ -166,16 +184,7 @@ void resolve_function(Context& context, ModuleId module, FnId fn, FnInfo info,
     info.types = signature.types;
     info.params = std::move(signature.params);
     if (receiver) {
-        info.self_value = add_symbol(context, Symbol{.kind = SymbolKind::self_value,
-                                                     .name = "self",
-                                                     .module = module,
-                                                     .name_span = std::nullopt,
-                                                     .is_pub = false,
-                                                     .is_static = false,
-                                                     .parent = info.symbol,
-                                                     .site = *receiver,
-                                                     .index = 0,
-                                                     .target = std::nullopt});
+        info.self_value = add_self(context, module, info.symbol, *receiver);
     }
     context.tables->functions[module.index][fn.index] = std::move(info);
 }
@@ -190,6 +199,30 @@ void resolve_method(Context& context, ModuleId module, MemberId member, const Me
     resolve_function(context, module, method.fn, std::move(info), receiver);
 }
 
+// The word that the drop block begins with.
+[[nodiscard]] Span drop_word(const Context& context, ModuleId module, MemberId block) {
+    Span word = span_in(context, module, tree(context, module).member(block).span);
+    word.end = word.begin + static_cast<std::uint32_t>(std::string_view{"drop"}.size());
+    return word;
+}
+
+// A struct has one drop block. The first gets a self and no name; a later one is NX0303, gets
+// nothing and is not resolved further.
+void resolve_drop_block(Context& context, ModuleId module, SymbolId type, MemberId block,
+                        std::optional<MemberId>& first) {
+    if (!first) {
+        first = block;
+        static_cast<void>(add_self(context, module, type, block));
+        return;
+    }
+    report(context, module,
+           error(kDuplicateDeclaration,
+                 std::format("`{}` already has a `drop` block", symbol(context.result, type).name),
+                 drop_word(context, module, block),
+                 {RelatedLocation{.span = drop_word(context, module, *first),
+                                  .message = "first declared here"}}));
+}
+
 void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId id) {
     const SyntaxTree& syntax = tree(context, module);
     const StructDecl& declaration = syntax.struct_decl(id);
@@ -198,6 +231,7 @@ void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId i
     for (const Path& conformance : syntax.list(declaration.conformances)) {
         static_cast<void>(resolve_constraint(context, module, conformance, scope));
     }
+    std::optional<MemberId> drop_block;
     for (const MemberId member : syntax.list(declaration.members)) {
         const MemberNode& node = syntax.member(member);
         if (const auto* field = std::get_if<Field>(&node.data)) {
@@ -209,6 +243,8 @@ void resolve_struct(Context& context, ModuleId module, SymbolId type, StructId i
             if (const auto own = live_member(context, type, module, SymbolKind::method, member)) {
                 resolve_method(context, module, member, *method, function_info(*own, scope, type));
             }
+        } else if (std::holds_alternative<DropBlock>(node.data)) {
+            resolve_drop_block(context, module, type, member, drop_block);
         }
     }
 }

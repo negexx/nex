@@ -436,7 +436,8 @@ inline void measure_render(const nex::SourceMap& map, const nex::ParseResult& re
     reset_peak();
     const AllocStats before = alloc_stats();
     const Clock::time_point start = Clock::now();
-    std::expected<nex::ParseResult, nex::SourceError> parsed = nex::parse(map, file, max_errors);
+    std::expected<nex::ParseResult, nex::SourceError> parsed =
+        nex::parse(map, file, max_errors, nex::DropBlocks::accepted);
     const Clock::time_point stop = Clock::now();
     const AllocStats after = alloc_stats();
     if (!parsed) {

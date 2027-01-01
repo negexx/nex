@@ -857,6 +857,11 @@ constexpr std::array kRows{
         .before = "struct S { fn f() { return } }",
         .after = "struct S { fn f() { return 1 } }",
         .label = "body"},
+    // DropBlock: its body.
+    Row{.field = "DropBlock.body",
+        .before = "struct S { drop { return } }",
+        .after = "struct S { drop { f() } }",
+        .label = "body"},
     // EnumDecl and EnumCase: pub, name, generics, conformance and the cases (name, count, order,
     // payload count, type and order).
     Row{.field = "EnumDecl.pub", .before = "enum E { }", .after = "pub enum E { }", .label = "pub"},

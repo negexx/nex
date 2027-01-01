@@ -530,11 +530,15 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "fb5a2053-90d0-4414-ad1b-2bd2627ca82f",
+      "evidence": "check passed; full release 3656/3656 and format-check pass; reviewer: pass, no findings; native not run for this task"
     },
     {
       "id": "t6-2",
@@ -1200,6 +1204,23 @@
       "action": "done",
       "key": "t5-7",
       "note": "check passed; full release 3642/3642; native 3984/3985 before test-data fix and Native 325/326 after, only NativeLink.ALibraryHoldsTheObjectOnly failing, fixed on main by 48fdb71; format-check pass; adversarial review found no soundness bug, its four missing tests added and the NX0209 wording fixed"
+    },
+    {
+      "at": "2027-01-01T16:17:23.174Z",
+      "action": "start",
+      "key": "t6-1"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T16:45:31.953Z",
+      "key": "t6-1",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T16:45:32.110Z",
+      "action": "done",
+      "key": "t6-1",
+      "note": "check passed; full release 3656/3656 and format-check pass; reviewer: pass, no findings; native not run for this task"
     }
   ],
   "challengeRequired": true,

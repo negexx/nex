@@ -405,9 +405,12 @@ void visit_graphs(const SourceMap& map, const names::Package& package,
             const MemberNode& member = tree.member(id);
             if (const auto* method = std::get_if<MethodDecl>(&member.data)) {
                 add(lowerer.function(module, method->fn, method->receiver), member.span);
-            } else if (std::get<Field>(member.data).default_value) {
-                add(lowerer.field_default(module, id), member.span);
+            } else if (const auto* field = std::get_if<Field>(&member.data)) {
+                if (field->default_value) {
+                    add(lowerer.field_default(module, id), member.span);
+                }
             }
+            // A drop block has no graph until task 6.2 gives it its kind (ADR 0057).
         };
         for (const DeclId item : tree.items()) {
             const DeclId id = tree.declaration_of(item);

@@ -61,6 +61,10 @@ struct ParseStats {
     std::uint64_t silent_regions{};
 };
 
+// Whether a `drop` block is NX0102, as it is until its ownership rules are checked (ADR 0057, task
+// 6.2). Test-only: nothing but a test may accept one.
+enum class DropBlocks : std::uint8_t { refused, accepted };
+
 struct ParseResult {
     SyntaxTree tree;
     std::vector<Diagnostic> diagnostics;
@@ -73,6 +77,7 @@ struct ParseResult {
 // Scanning and parsing are linear in the size of the text. Ordering the diagnostics is O(d log d)
 // in the number d of those kept, which the counters of LexStats and ParseStats do not cover.
 [[nodiscard]] std::expected<ParseResult, SourceError>
-parse(const SourceMap& map, FileId file, std::size_t max_diagnostics = kDefaultMaxDiagnostics);
+parse(const SourceMap& map, FileId file, std::size_t max_diagnostics = kDefaultMaxDiagnostics,
+      DropBlocks drop_blocks = DropBlocks::refused);
 
 }  // namespace nex

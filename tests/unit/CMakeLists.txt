@@ -184,6 +184,9 @@ nex_add_analysis_test(analysis_generic_results_test analysis_generic_results_tes
 nex_add_analysis_test(analysis_generics_order_test analysis_generics_order_test.cpp)
 # The instances that a package reaches and their listing (slice 6, task 14).
 nex_add_analysis_test(analysis_instances_test analysis_instances_test.cpp)
+# The drop block: its names, its typed body, and what the later stages make of it (ADR 0057).
+nex_add_analysis_test(analysis_drop_block_test analysis_drop_block_test.cpp)
+target_link_libraries(analysis_drop_block_test PRIVATE nex_lower)
 # Arrays, views and indexing (slice 5, task 8).
 nex_add_analysis_test(analysis_arrays_test analysis_arrays_test.cpp)
 # match, its patterns and exhaustiveness (slice 5, task 9).

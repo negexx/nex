@@ -122,7 +122,8 @@ void add_function_region(RegionScan& scan, FnId fn, LocalSpan span) {
 }
 
 // The methods of a struct, an enum or an impl: all of them where the owner is generic, else those
-// with type parameters of their own.
+// with type parameters of their own. A drop block has no symbol and no region: its uses are those
+// of the struct that holds it, since each instance of the struct runs it (ADR 0057).
 void add_method_regions(RegionScan& scan, const auto& members, bool generic_owner) {
     for (const MemberId member : members) {
         const auto* method = std::get_if<MethodDecl>(&scan.syntax.get().member(member).data);

@@ -295,6 +295,7 @@ private:
     [[nodiscard]] std::optional<Receiver> receiver_of(const Token& token) const noexcept;
     [[nodiscard]] Parsed<DeclId> parse_struct(std::uint32_t begin, bool pub);
     [[nodiscard]] Parsed<MemberId> parse_struct_member();
+    [[nodiscard]] Parsed<MemberId> parse_drop_block(std::uint32_t begin);
     [[nodiscard]] Parsed<MemberId> parse_method(std::uint32_t begin, AttributeListId attributes,
                                                 bool pub, Receiver receiver);
     [[nodiscard]] Parsed<DeclId> parse_enum(std::uint32_t begin, bool pub);

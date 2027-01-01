@@ -76,7 +76,8 @@ struct Body {
     // Of a function or method: its symbol, whose parameters and receiver say what a return of a
     // part of one needs, and whose type parameters the names in the body stand for.
     std::optional<names::SymbolId> function = std::nullopt;
-    // Of a field default: the struct, whose type parameters the names in the default stand for.
+    // Of a field default or a drop block: the struct, whose type parameters the names in it stand
+    // for.
     std::optional<names::SymbolId> owner = std::nullopt;
     BodyKind kind{BodyKind::function};
 };
@@ -319,6 +320,10 @@ private:
     // The bodies (walker.cpp).
     void check_item(names::ModuleId module, DeclId id);
     void check_function(names::ModuleId module, FnId fn);
+    void check_drop_block(names::ModuleId module, MemberId member, StmtId block);
+    // Sets conditional_ to the type parameters of the function or the struct, and of the struct
+    // that declares the function, that count as results.
+    void set_conditional(names::SymbolId declared);
     // NX0504 where a path reaches the } of a function body that needs a value.
     void check_closing_brace(StmtId block);
     void check_field_default(names::ModuleId module, MemberId member, ExprId value);

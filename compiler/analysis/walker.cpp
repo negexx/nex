@@ -94,6 +94,9 @@ void Walker::check_item(ModuleId module, DeclId id) {
         for (const MemberId member : members) {
             if (const auto* method = std::get_if<MethodDecl>(&syntax_tree.member(member).data)) {
                 check_function(module, method->fn);
+            } else if (const auto* block =
+                           std::get_if<DropBlock>(&syntax_tree.member(member).data)) {
+                check_drop_block(module, member, block->body);
             }
         }
     };
@@ -152,19 +155,7 @@ void Walker::check_function(ModuleId module, FnId fn) {
     }
     // The type parameters of the function and of its struct that count as results: a value of one
     // is handled as a Result, and what that would report is a condition on it (S9).
-    conditional_.clear();
-    if (const auto generic = generic_signatures_.of(signature->symbol)) {
-        const auto add = [this](const GenericSignature& from) {
-            std::ranges::copy_if(
-                from.own, std::back_inserter(conditional_),
-                [this](TypeRef parameter) { return counts_as_result(context_, parameter); });
-        };
-        if (generic->get().owner) {
-            add(generic->get().owner->get());
-        }
-        add(generic->get());
-        std::ranges::sort(conditional_);
-    }
+    set_conditional(signature->symbol);
     owned_.clear();
     for (std::size_t at = 0; at < signature->params.size(); ++at) {
         const TypeRef parameter = types->get().params[at];
@@ -178,6 +169,44 @@ void Walker::check_function(ModuleId module, FnId fn) {
         }
     }
     handling_.check(module, body, owned_, conditional_);
+}
+
+void Walker::set_conditional(names::SymbolId declared) {
+    conditional_.clear();
+    if (const auto generic = generic_signatures_.of(declared)) {
+        const auto add = [this](const GenericSignature& from) {
+            std::ranges::copy_if(
+                from.own, std::back_inserter(conditional_),
+                [this](TypeRef parameter) { return counts_as_result(context_, parameter); });
+        };
+        if (generic->get().owner) {
+            add(generic->get().owner->get());
+        }
+        add(generic->get());
+        std::ranges::sort(conditional_);
+    }
+}
+
+// The drop block of a struct is typed as an edit fn with no parameters, no result and no throws
+// (ADR 0057). It has no symbol but that of its self.
+void Walker::check_drop_block(ModuleId module, MemberId member, StmtId block) {
+    empty_logs();
+    const Context& context = context_;
+    const auto self = context.queries.declared(module, SymbolKind::self_value, member);
+    if (!self) {
+        return;
+    }
+    const std::optional<names::SymbolId> owner = names::symbol(context.resolution, *self).parent;
+    body_ = Body{.module = module,
+                 .result = of(TypeKind::void_type),
+                 .self_type = declared_type(context, *self),
+                 .owner = owner};
+    push(block);
+    run();
+    if (owner) {
+        set_conditional(*owner);
+    }
+    handling_.check(module, FnBody{block}, {}, conditional_);
 }
 
 // A path that reaches the } of a function that returns a value returns none (NX0504).

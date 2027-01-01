@@ -1907,6 +1907,21 @@ TEST(CheckCommand, ReplaceIsNoConstant) {
               std::vector<std::string>{"NX0701"});
 }
 
+// Until its ownership rules are checked (ADR 0057, task 6.2), no program with a `drop` block is
+// accepted.
+TEST(CheckCommand, ADropBlockIsRefusedAtItsWord) {
+    const nex::CheckRun text =
+        check_source("struct S {\n    a: u8\n    drop { a = 0 }\n}\n", false);
+    EXPECT_EQ(text.status, 1);
+    EXPECT_TRUE(text.err.starts_with("error[NX0102]: a `drop` block is not accepted yet\n"))
+        << text.err;
+
+    const nex::CheckRun both = check_source("struct S { drop { } }\nstruct R { drop { } }\n", true);
+    EXPECT_EQ(found_in(both.out),
+              (std::vector<Found>{{.code = "NX0102", .offset = 11, .line = 1, .column = 12},
+                                  {.code = "NX0102", .offset = 33, .line = 2, .column = 12}}));
+}
+
 TEST(CheckCommand, ReplaceAsksForItsMarkerInTheWordsOfTheRule) {
     const std::string out = check_source("fn f(edit a: u32) { _ = replace(a, 1) }\n", true).out;
     EXPECT_TRUE(out.contains("write `edit` before the place that `replace` changes")) << out;

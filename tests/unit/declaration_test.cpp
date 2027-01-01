@@ -275,6 +275,25 @@ TEST(DeclarationAccepted, AnyAttributeNameParses) {
 
 // ----- Rejected programs -----
 
+// `drop` opens a block only as the first token of a member and before a brace on its line.
+TEST(DeclarationAccepted, DropIsABlockOnlyAtTheStartOfAMemberAndBeforeABrace) {
+    const std::array rows{
+        Accepted{.program = "struct S { drop { } }\n", .items = 1},
+        Accepted{.program = "struct S {\n    a: u8,\n    drop {\n        a = 0\n        return\n"
+                            "    }\n    fn f() { }\n}\n",
+                 .items = 1},
+        Accepted{.program = "struct S<T> { drop { }, a: T }\n", .items = 1},
+        Accepted{.program = "struct S { drop: bool, pub drop: u8 = drop }\n", .items = 1},
+        Accepted{.program = "struct S { fn drop() { }, take fn drop() { } }\n", .items = 1},
+        Accepted{.program = "enum E { drop, drop(u8) }\n", .items = 1},
+        Accepted{.program = "fn drop(drop: u8) {\n    if drop == 1 { drop(drop) }\n}\n",
+                 .items = 1},
+    };
+    for (const Accepted& row : rows) {
+        expect_accepted(row);
+    }
+}
+
 // The wrong programs of the reference under structs, enums, interfaces and impls, and the
 // module-level receiver modifiers.
 TEST(DeclarationRejected, TheLinesOfTheReference) {
@@ -426,6 +445,35 @@ TEST(DeclarationRejected, StructHeadsAndMembers) {
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected an item, found `impl`"},
+    };
+    for (const Rejected& row : rows) {
+        expect_rejected(row);
+    }
+}
+
+// ADR 0057, rows 2 and 3. A brace on the next line starts no block either.
+TEST(DeclarationRejected, DropBlocksOutOfPlace) {
+    const auto rejected = [](std::string_view program, std::string_view needle,
+                             std::size_t occurrence, std::string_view message) {
+        return Rejected{.program = std::string{program},
+                        .needle = needle,
+                        .occurrence = occurrence,
+                        .items = 1,
+                        .code = kNx0102,
+                        .message = message};
+    };
+    const std::array rows{
+        rejected("struct S { pub drop { } }\n", "{", 1, "expected `:`, found `{`"),
+        rejected("struct S { @a drop { } }\n", "{", 1, "expected `:`, found `{`"),
+        rejected("struct S { edit drop { } }\n", "drop", 0, "expected `:`, found a name"),
+        rejected("enum E { drop { } }\n", "{", 1, "expected `,`, a line break or `}`, found `{`"),
+        rejected("enum E { a, drop { } }\n", "{", 1,
+                 "expected `,`, a line break or `}`, found `{`"),
+        rejected("interface I { drop { } }\n", "drop", 0,
+                 "expected a method signature, found a name"),
+        rejected("impl I for S { drop { } }\n", "drop", 0, "expected a method, found a name"),
+        rejected("struct S {\n    drop\n    { }\n}\n", "\n", 1, "expected `:`, found a line break"),
+        rejected("struct S { drop => 1 }\n", "=>", 0, "expected `:`, found `=>`"),
     };
     for (const Rejected& row : rows) {
         expect_rejected(row);
@@ -1011,6 +1059,25 @@ decl FnDecl pub=false name=f generics=[] params=[] body=block
       expr Call args=0
         expr PathExpr path=[option,take]
 )golden");
+}
+
+TEST(DeclarationTree, ADropBlockIsAMemberWithItsBodyAlone) {
+    const nex_test::Parsed parsed =
+        nex_test::parse_checked("struct S { drop: u8, drop { return } }\n");
+    EXPECT_TRUE(parsed.result.diagnostics.empty());
+    EXPECT_EQ(nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value(),
+                             nex_test::DumpOptions{.offsets = false, .header = false, .omit = {}}),
+              R"golden(decl StructDecl pub=false name=S generics=[] conformance=none members=2
+  member Field pub=false name=drop
+    type NamedType path=[u8] args=0
+  member DropBlock
+    stmt BlockStmt statements=1
+      stmt Return
+)golden");
+    // From the word to the closing brace.
+    const nex::LocalSpan span = parsed.result.tree.member(nex::MemberId{.index = 1}).span;
+    EXPECT_EQ(span.begin, 21U);
+    EXPECT_EQ(span.end, 36U);
 }
 
 // The receivers of the methods of the struct that an item is, in order.

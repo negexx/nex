@@ -1029,6 +1029,11 @@ private:
     void struct_member(Out& out, Ctx ctx) {
         use(Prod::struct_member);
         spend();
+        if (rng_.get().chance(10)) {
+            out.tok("drop");
+            out.sym(Sym::block, ctx);
+            return;
+        }
         if (rng_.get().chance(12)) {
             out.sym(Sym::attributes, ctx);
         }
