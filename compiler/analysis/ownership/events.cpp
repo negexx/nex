@@ -103,7 +103,11 @@ void ValueEvents::read(const Instruction& instruction, Point point) {
     const bool whole = std::holds_alternative<flow::Init>(instruction.data) ||
                        (store != nullptr && store->place.projections.empty());
     mark_all(mentions.read, point, &ValueEvent::uses);
-    mark_all(mentions.locals, point, whole ? &ValueEvent::initialises : &ValueEvent::uses);
+    if (const auto* unpack = std::get_if<flow::Unpack>(&instruction.data)) {
+        read(*unpack, point);
+    } else {
+        mark_all(mentions.locals, point, whole ? &ValueEvent::initialises : &ValueEvent::uses);
+    }
     consumed_.clear();
     flow::consumed_into(instruction, consumed_);
     mark_all(consumed_, point, &ValueEvent::moves);
@@ -127,6 +131,17 @@ void ValueEvents::read(const Instruction& instruction, Point point) {
     }
     if (!fields_.empty()) {
         note_fields(instruction, point);
+    }
+}
+
+// An Unpack uses its source and leaves it moved, and initialises each binding (ADR 0056, row 25).
+void ValueEvents::read(const flow::Unpack& unpack, Point point) {
+    mark(unpack.source, point, &ValueEvent::uses);
+    mark(unpack.source, point, &ValueEvent::moves);
+    for (const flow::Unpacked& part : unpack.parts) {
+        if (part.binding) {
+            mark(*part.binding, point, &ValueEvent::initialises);
+        }
     }
 }
 
@@ -187,6 +202,12 @@ void ValueEvents::note_fields(const Instruction& instruction, Point point) {
         mark_fields(store->place, point, fills ? &ValueEvent::initialises : &ValueEvent::uses);
     } else if (const auto* init = std::get_if<flow::Init>(&instruction.data)) {
         mark_fields(init->local, point, &ValueEvent::initialises);
+    } else if (const auto* unpack = std::get_if<flow::Unpack>(&instruction.data)) {
+        for (const flow::Unpacked& part : unpack->parts) {
+            if (part.binding) {
+                mark_fields(*part.binding, point, &ValueEvent::initialises);
+            }
+        }
     } else if (const auto* begin = std::get_if<flow::Begin>(&instruction.data)) {
         if (const auto* local = std::get_if<LocalId>(&begin->item)) {
             mark_fields(*local, point, &ValueEvent::begins);

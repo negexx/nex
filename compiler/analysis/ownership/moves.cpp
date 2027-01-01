@@ -300,6 +300,10 @@ public:
     [[nodiscard]] RelatedLocation of(Point move, std::size_t item) const {
         const Graph& graph = graph_.get();
         const Instruction& instruction = graph.blocks[move.block].instructions[move.at];
+        // The only value that an Unpack moves is its source, a local.
+        if (std::holds_alternative<flow::Unpack>(instruction.data)) {
+            return {.span = instruction.span, .message = "moved here, by this pattern"};
+        }
         const auto* read = std::get_if<flow::Read>(&instruction.data);
         if (read == nullptr) {
             const TempId temp{.index = static_cast<std::uint32_t>(item - graph.locals.size())};

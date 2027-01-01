@@ -202,6 +202,13 @@ void Scan::note_access(const Instruction& instruction, Point point) {
         }
     } else if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
         note_read(*read, instruction.span, point);
+    } else if (const auto* unpack = std::get_if<flow::Unpack>(&instruction.data)) {
+        // The source is consumed, so no view of its storage may be live. What it views goes on to
+        // the bindings (versions.cpp).
+        accesses_.push_back({.point = point,
+                             .root = Roots::storage(unpack->source),
+                             .kind = AccessKind::take,
+                             .span = instruction.span});
     } else if (const auto* init = std::get_if<flow::Init>(&instruction.data);
                init != nullptr && init->value &&
                !is_passing(graph_.get().locals[init->local.index].kind)) {

@@ -3599,6 +3599,97 @@ TEST(OwnershipLoans, AFieldMoveBesideAViewOfAnotherFieldIsConservative) {
     }
 }
 
+// ----- Unpack (ADR 0056), written into a lowered graph -----
+
+constexpr std::string_view kUnpacked{"fn boxed() -> Option<Vec<u8>> => boxed()\n"
+                                     "fn made() -> Vec<u8> => made()\n"};
+
+// The conflicts of f, whose arm takes its payload into w by an Unpack. With from_source, the one
+// view that is read of q before it is read of that payload of the scrutinee instead.
+[[nodiscard]] std::vector<std::string> conflicts_unpacked(std::string_view program,
+                                                          bool from_source = false) {
+    const std::string text = std::format("{}{}{}", kHelpers, kUnpacked, program);
+    flow_fixture::Lowered made = flow_fixture::lowered({{.path = "main", .text = text}});
+    nex::analysis::flow::Graph graph = flow_fixture::unpacked(made, "f", {"w"});
+    if (from_source) {
+        for (nex::analysis::flow::Block& block : graph.blocks) {
+            for (nex::analysis::flow::Instruction& instruction : block.instructions) {
+                auto* read = std::get_if<nex::analysis::flow::Read>(&instruction.data);
+                if (read != nullptr && read->access == nex::analysis::flow::Access::view_read) {
+                    const auto source =
+                        std::ranges::find(graph.locals, nex::analysis::flow::LocalKind::scrutinee,
+                                          &nex::analysis::flow::Local::kind);
+                    read->place = {
+                        .root = nex::analysis::flow::LocalId{.index = static_cast<std::uint32_t>(
+                                                                 source - graph.locals.begin())},
+                        .projections = {{.kind = nex::analysis::flow::ProjectionKind::payload,
+                                         .name = "some"}}};
+                }
+            }
+        }
+    }
+    const ownership::detail::GraphFacts facts = ownership::detail::facts_of(graph);
+    ownership::detail::Loans loans{graph,
+                                   made.typed.analysis,
+                                   made.typed.checked.resolution,
+                                   facts,
+                                   ownership::detail::Classify::no,
+                                   {.with_drop_block = {}}};
+    std::vector<std::string> found;
+    for (const ownership::detail::Violation& violation : loans.conflicts()) {
+        found.push_back(
+            std::format("{} {}", violation.code.text(),
+                        text.substr(violation.at.begin, violation.at.end - violation.at.begin)));
+    }
+    return found;
+}
+
+TEST(OwnershipLoans, AnUnpackedViewMutKeepsItsSourceLent) {
+    constexpr std::string_view kStart{"fn f(edit b: Vec<u8>, edit q: ViewMut<u8>) {\n"
+                                      "    match maybe_mut(edit b) {\n"
+                                      "        .some(_) => {\n"};
+    constexpr std::string_view kEnd{"        }\n        .none => {}\n    }\n}\n"};
+    EXPECT_EQ(conflicts_unpacked(std::format("{}let w: ViewMut<u8> = q\nb.clear()\n"
+                                             "fill_n(edit w, 1)\n{}",
+                                             kStart, kEnd)),
+              Conflicts{"NX0201 b.clear"});
+    EXPECT_EQ(conflicts_unpacked(std::format("{}let w: ViewMut<u8> = q\nfill_n(edit w, 1)\n"
+                                             "b.clear()\n{}",
+                                             kStart, kEnd)),
+              Conflicts{});
+}
+
+// The binding has the views of the scrutinee, so it may not take one out of its owner's life.
+TEST(OwnershipLoans, AnUnpackedViewOfALocalDoesNotLeaveTheFunction) {
+    EXPECT_EQ(conflicts_unpacked("fn f(edit q: ViewMut<u8>) -> ViewMut<u8> {\n"
+                                 "    var b = made()\n"
+                                 "    match maybe_mut(edit b) {\n"
+                                 "        .some(_) => {\n"
+                                 "            let w: ViewMut<u8> = q\n"
+                                 "            return w\n"
+                                 "        }\n"
+                                 "        .none => {}\n"
+                                 "    }\n"
+                                 "    return q\n"
+                                 "}\n"),
+              Conflicts{"NX0202 return w"});
+}
+
+TEST(OwnershipLoans, AnUnpackTakesItsSource) {
+    EXPECT_EQ(conflicts_unpacked("fn f(q: Vec<u8>) {\n"
+                                 "    match boxed() {\n"
+                                 "        .some(_) => {\n"
+                                 "            let v: View<u8> = q\n"
+                                 "            let w: Vec<u8> = made()\n"
+                                 "            view_n(v, 1)\n"
+                                 "        }\n"
+                                 "        .none => {}\n"
+                                 "    }\n"
+                                 "}\n",
+                                 true),
+              Conflicts{"NX0201 let w: Vec<u8> = made()"});
+}
+
 TEST(OwnershipLoans, TwoFieldMovesDoNotConflict) {
     EXPECT_EQ(conflicts_with_fields("fn f(take pair: Pair) { both(pair.first, pair.second) }\n"
                                     "fn both(take a: Vec<u8>, take b: Vec<u8>) {}\n"),

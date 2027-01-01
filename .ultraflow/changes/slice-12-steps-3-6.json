@@ -343,11 +343,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4204324d-a94b-4232-9a9d-546cadb14ff1",
+      "evidence": "Check passed; implementer run 801/801 and format-check; reviewer: pass for 5.2 and 5.3, notes carried to 5.4."
     },
     {
       "id": "t5-4",
@@ -1068,6 +1072,23 @@
       "action": "done",
       "key": "t5-2",
       "note": "Check passed; 4 new tests; test-interpreter only, reviewed together with 5.3."
+    },
+    {
+      "at": "2026-12-31T23:40:37.886Z",
+      "action": "start",
+      "key": "t5-3"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T00:04:26.010Z",
+      "key": "t5-3",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T00:07:48.597Z",
+      "action": "done",
+      "key": "t5-3",
+      "note": "Check passed; implementer run 801/801 and format-check; reviewer: pass for 5.2 and 5.3, notes carried to 5.4."
     }
   ],
   "challengeRequired": true,

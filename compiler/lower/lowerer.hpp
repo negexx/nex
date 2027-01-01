@@ -230,6 +230,7 @@ private:
     void convert(const flow::Convert& convert);
     void length(const flow::Len& len);
     void subview(const flow::Subview& cut);
+    void unpack(const flow::Unpack& unpack);
     void call(const flow::CallInstr& call, Point point);
 
     // Whether the temporary is of void, which has no slot and is never read or written.

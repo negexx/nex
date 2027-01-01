@@ -323,6 +323,17 @@ private:
         }
     }
 
+    // Each binding holds what its name says. The parts that are cleaned are no part of the plan.
+    void perform(const flow::Unpack& unpack, const std::optional<std::string>& /*taken*/,
+                 Point /*at*/) {
+        EXPECT_TRUE(release(unpack.source)) << "an unpack of nothing";
+        for (const flow::Unpacked& part : unpack.parts) {
+            if (part.binding) {
+                hold(*part.binding, std::string{graph_.get().locals[part.binding->index].name});
+            }
+        }
+    }
+
     void perform(const flow::Init& init, const std::optional<std::string>& taken, Point /*at*/) {
         if (taken) {
             hold(init.local, *taken);
@@ -1047,6 +1058,48 @@ TEST(OwnershipCleanup, ARunThatIsEnteredHalfwayIsDroppedInOrderOnBothWays) {
                                                    {.item = first, .held = Held::held}}));
     EXPECT_EQ(std::ranges::to<std::vector>(plan.flagged()),
               (std::vector<ownership::Flagged>{{.item = j}}));
+}
+
+// ----- Unpack (ADR 0056), written into a lowered graph -----
+
+// The events of f, whose arm takes its payload by an Unpack, on the path.
+[[nodiscard]] Events unpacked_events(std::string_view program, const std::vector<bool>& outcomes) {
+    Lowered made = lowered(program);
+    const flow::Graph graph = flow_fixture::unpacked(made, "f", {"a"});
+    ownership::CleanupTypes types{made.typed.checked.resolution, made.typed.analysis};
+    const ownership::CleanupPlan plan =
+        ownership::plan_cleanup(graph, types, {.with_drop_block = {}});
+    return Walk{graph, made.typed.checked.resolution, types, plan}.run(outcomes);
+}
+
+// The binding is made where the Unpack is: after the temporaries of its statement that are made
+// before the match, and before those of its arm.
+TEST(OwnershipCleanup, AnUnpackedBindingIsDroppedInTheOrderOfItsMaking) {
+    EXPECT_EQ(unpacked_events("fn f(c: bool) {\n"
+                              "    match held() {\n"
+                              "        .some(_) => {\n"
+                              "            let a: File = one()\n"
+                              "            look(two(), match other() {\n"
+                              "                .some(_) => { return }\n"
+                              "                .none => three()\n"
+                              "            })\n"
+                              "        }\n"
+                              "        .none => {}\n"
+                              "    }\n"
+                              "}\n",
+                              {true, true}),
+              (Events{"held", "two", "other", "~other", "~two", "~a"}));
+    EXPECT_EQ(unpacked_events("fn f(c: bool) {\n"
+                              "    look(one(), match held() {\n"
+                              "        .some(_) => {\n"
+                              "            let a: File = two()\n"
+                              "            return\n"
+                              "        }\n"
+                              "        .none => three()\n"
+                              "    })\n"
+                              "}\n",
+                              {true}),
+              (Events{"one", "held", "~a", "~one"}));
 }
 
 // No program jumps back to the entry, but a graph that does still enters it with nothing held.

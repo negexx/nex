@@ -186,6 +186,17 @@ private:
                       : std::nullopt;
     }
 
+    // The bindings of an Unpack that may hold views. Each is given what the source holds.
+    [[nodiscard]] std::vector<LocalId> bound_by(const flow::Unpack& unpack) const {
+        std::vector<LocalId> bound;
+        for (const flow::Unpacked& part : unpack.parts) {
+            if (part.binding && followed_[part.binding->index]) {
+                bound.push_back(*part.binding);
+            }
+        }
+        return bound;
+    }
+
     // What is stored through a ViewMut, by each binding that the ViewMut is reached by.
     [[nodiscard]] std::vector<Stored> stores_of(const Instruction& instruction) const {
         std::vector<Stored> stores;
@@ -267,6 +278,12 @@ private:
             if (const std::optional<Change> change = change_of(instruction)) {
                 noted.changed.emplace_back(change->local.index, BlockId{.index = block});
                 noted.defs.emplace_back(change->local.index, point);
+            }
+            if (const auto* unpack = std::get_if<flow::Unpack>(&instruction.data)) {
+                for (const LocalId bound : bound_by(*unpack)) {
+                    noted.changed.emplace_back(bound.index, BlockId{.index = block});
+                    noted.defs.emplace_back(bound.index, point);
+                }
             }
             const std::vector<Stored> stores = stores_of(instruction);
             for (const Stored& stored : stores) {
@@ -411,6 +428,9 @@ private:
                 apply(*change, point, std::holds_alternative<flow::Store>(instruction.data));
             }
             store(instruction, point);
+            if (const auto* unpack = std::get_if<flow::Unpack>(&instruction.data)) {
+                apply(*unpack, point);
+            }
             ++point.at;
         }
         use(flow::detail::mentions_of(graph_.get(), from.terminator).read, point);
@@ -533,6 +553,19 @@ private:
         }
         defined_.emplace_back(into, point);
         set_current(change.local, into);
+    }
+
+    // A binding has a version of its own, which has what the source holds.
+    void apply(const flow::Unpack& unpack, Point point) {
+        const std::optional<std::uint32_t> source = current_[unpack.source.index];
+        for (const LocalId bound : bound_by(unpack)) {
+            const std::uint32_t into = add(flow::Root{bound});
+            if (source) {
+                link(into, *source);
+            }
+            defined_.emplace_back(into, point);
+            set_current(bound, into);
+        }
     }
 
     // ----- What a ViewMut binding is replaced by -----

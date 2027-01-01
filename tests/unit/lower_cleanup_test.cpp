@@ -6,11 +6,13 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis_fixture.hpp"
+#include "flow_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"
 #include "ir/ir.hpp"
 #include "lower/lower.hpp"
+#include "lower/lowerer.hpp"
 #include "lower_fixture.hpp"
 
 #include <gtest/gtest.h>
@@ -1035,6 +1037,112 @@ TEST(LowerCleanup, AMovedFieldWithNothingToCleanIsNotDroppedWithItsValue) {
     EXPECT_EQ(run(made, {number(0)}), (Events{"+a", "~a", "= case 0"}));
     EXPECT_EQ(run(made, {number(1)}), (Events{"+a", "eat", "~a", "= case 0"}));
     EXPECT_EQ(run(made, {number(2)}), (Events{"+a", "~a", "= case 0"}));
+}
+
+// ----- Unpack (ADR 0056), written into a lowered graph -----
+
+// The program lowered with the Unpack in f, which the move check accepts. No source text makes one
+// yet, so the public lower does not do for it.
+[[nodiscard]] Made lowered_unpacked(std::string_view program,
+                                    const std::vector<std::string_view>& names) {
+    const std::string text =
+        std::format("{}{}{}", kHelpers,
+                    "enum Job { all(File, File, File), done }\n"
+                    "fn make() -> File => make()\n"
+                    "fn job() -> Job throws(IoError) {\n"
+                    "    return .all(File.open(\"a\")?, File.open(\"b\")?, File.open(\"c\")?)\n"
+                    "}\n",
+                    program);
+    Made made{.typed = analysis_fixture::type_check({{.path = "main", .text = text}},
+                                                    {.keep_constants = true}),
+              .lowered = {}};
+    const auto& [checked, analysis] = made.typed;
+    EXPECT_EQ(names_fixture::reported_of(checked, analysis.diagnostics),
+              std::vector<names_fixture::Reported>{});
+    const auto graphs = nex::analysis::flow::build_graphs(checked.map, checked.package,
+                                                          checked.resolution, analysis);
+    const nex::lower::Options options{};
+    nex::lower::detail::Lowerer lowerer{checked.map, checked.package, checked.resolution, analysis,
+                                        options};
+    lowerer.declare_functions();
+    for (const nex::analysis::flow::Graph& from : graphs.graphs) {
+        const bool under_test =
+            from.symbol && nex::names::symbol(checked.resolution, *from.symbol).name == "f";
+        const nex::analysis::flow::Graph graph =
+            under_test ? flow_fixture::with_unpack(from, names, made.typed.analysis.types) : from;
+        const auto found = nex::analysis::ownership::detail::check_moves(
+            graph, checked.resolution, nex::kDefaultMaxDiagnostics, {.with_drop_block = {}});
+        for (const auto& violation : found.kept) {
+            ADD_FAILURE() << violation.message;
+        }
+        lowerer.lower(graph);
+    }
+    auto lowered = std::move(lowerer).finish(nex::kNoDiagnosticLimit);
+    if (!lowered) {
+        ADD_FAILURE() << "a fault of the compiler: " << lowered.error();
+        return made;
+    }
+    made.lowered = std::move(*lowered);
+    EXPECT_EQ(reports(made), Events{});
+    return made;
+}
+
+[[nodiscard]] Events three_then(Events then) {
+    Events events{"job", "+a", "+b", "+c"};
+    events.append_range(std::move(then));
+    return events;
+}
+
+// f(early: bool), whose arm of .all binds the first and the last payload.
+constexpr std::string_view kEnds{"fn f(early: bool) throws(IoError) {\n"
+                                 "    match job()? {\n"
+                                 "        .all(_, _, _) => {\n"
+                                 "            let a: File = make()\n"
+                                 "            let c: File = make()\n"
+                                 "            if early {\n"
+                                 "                keep(a)\n"
+                                 "                return\n"
+                                 "            }\n"
+                                 "            touch(c)\n"
+                                 "        }\n"
+                                 "        .done => {}\n"
+                                 "    }\n"
+                                 "}\n"};
+
+TEST(LowerCleanup, AnUnpackCleansWhatItDoesNotBindAndTheArmCleansTheRest) {
+    const Made made = lowered_unpacked(kEnds, {"a", "", "c"});
+    EXPECT_EQ(run(made, {flag(false)}), three_then({"~b", "touch", "~c", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {flag(true)}), three_then({"~b", "keep", "~a", "~c", "= case 0"}));
+}
+
+TEST(LowerCleanup, WhatNoBindingTakesIsCleanedLastFirst) {
+    constexpr std::string_view kArm{"fn f() throws(IoError) {\n"
+                                    "    match job()? {\n"
+                                    "        .all(_, _, _) => {}\n"
+                                    "        .done => {}\n"
+                                    "    }\n"
+                                    "}\n"};
+    EXPECT_EQ(run(lowered_unpacked(kArm, {"", "", ""}), {}),
+              three_then({"~c", "~b", "~a", "= case 0"}));
+    // The whole value, as under `_ =>`.
+    EXPECT_EQ(run(lowered_unpacked(kArm, {}), {}), three_then({"~c", "~b", "~a", "= case 0"}));
+}
+
+// The IR has no payload for a part of void, so the place of such a part is that of the next one.
+TEST(LowerCleanup, AnUnpackedPartOfVoidIsNotCleaned) {
+    constexpr std::string_view kArm{"enum Gap { held(void, File), free }\n"
+                                    "fn nothing() { }\n"
+                                    "fn gap() -> Gap throws(IoError) {\n"
+                                    "    return .held(nothing(), File.open(\"g\")?)\n"
+                                    "}\n"
+                                    "fn f() throws(IoError) {\n"
+                                    "    match gap()? {\n"
+                                    "        .held(_, _) => {}\n"
+                                    "        .free => {}\n"
+                                    "    }\n"
+                                    "}\n"};
+    EXPECT_EQ(run(lowered_unpacked(kArm, {"", ""}), {}),
+              (Events{"gap", "nothing", "+g", "~g", "= case 0"}));
 }
 
 // ----- replace (ADR 0036, ADR 0055) -----

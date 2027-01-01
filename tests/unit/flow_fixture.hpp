@@ -183,6 +183,120 @@ struct Lowered {
     return graph != nullptr ? text_of(lowered, *graph, options) : std::string{};
 }
 
+// No source text makes an Unpack yet (ADR 0056), so a test writes one into a lowered graph, in the
+// arm of the first case test of a scrutinee or a join. Payload n of the case goes to the local
+// named names[n], and is cleaned where that is "". With no names, the whole value is cleaned. Each
+// named local is declared in the arm by a `let` of one read or call of no argument, which gives way
+// to a constant that nothing reads; the Unpack stands where its Init was, or else where the arm
+// starts.
+[[nodiscard]] inline nex::analysis::flow::Graph
+with_unpack(nex::analysis::flow::Graph graph, const std::vector<std::string_view>& names,
+            nex::analysis::TypeTable& types) {
+    namespace flow = nex::analysis::flow;
+    flow::Unpack unpack{};
+    std::size_t arm = 0;
+    const flow::CaseSubject* subject = nullptr;
+    for (const flow::Block& block : graph.blocks) {
+        const auto* test = std::get_if<flow::CaseTest>(&block.terminator);
+        if (test == nullptr || subject != nullptr) {
+            continue;
+        }
+        const flow::CaseSubject& tested = graph.case_subjects[test->subject];
+        const auto* local = std::get_if<flow::LocalId>(&tested.place.root);
+        if (local != nullptr && tested.place.projections.empty() &&
+            (graph.locals[local->index].kind == flow::LocalKind::scrutinee ||
+             graph.locals[local->index].kind == flow::LocalKind::join)) {
+            unpack.source = *local;
+            subject = &tested;
+            arm = test->on_match.index;
+        }
+    }
+    if (subject == nullptr) {
+        ADD_FAILURE() << "no test of a scrutinee";
+        return graph;
+    }
+    std::vector<flow::TempId> gone;
+    for (std::uint32_t position = 0; position < names.size(); ++position) {
+        flow::Unpacked part{.path = {{.kind = flow::ProjectionKind::payload,
+                                      .symbol = subject->symbol,
+                                      .name = subject->name,
+                                      .position = position}}};
+        if (!names[position].empty()) {
+            const auto local = std::ranges::find(graph.locals, names[position], &flow::Local::name);
+            const flow::LocalId id{.index =
+                                       static_cast<std::uint32_t>(local - graph.locals.begin())};
+            part.binding = id;
+            for (const flow::Instruction& instruction : graph.blocks[arm].instructions) {
+                const auto* init = std::get_if<flow::Init>(&instruction.data);
+                if (init != nullptr && init->local == id && init->value) {
+                    gone.push_back(*init->value);
+                }
+            }
+        }
+        unpack.parts.push_back(std::move(part));
+    }
+    if (names.empty()) {
+        unpack.parts.push_back({.path = {}});
+    }
+    const auto is_gone = [&gone](flow::TempId temp) { return std::ranges::contains(gone, temp); };
+    const nex::analysis::TypeRef boolean = types.of(nex::analysis::TypeKind::boolean);
+    for (const flow::TempId temp : gone) {
+        graph.temps[temp.index].type = boolean;
+        graph.temps[temp.index].owned = false;
+    }
+    std::size_t at = 0;
+    nex::Span span = graph.blocks[arm].span;
+    for (flow::Block& block : graph.blocks) {
+        std::vector<flow::Instruction> kept;
+        for (flow::Instruction& instruction : block.instructions) {
+            const auto* init = std::get_if<flow::Init>(&instruction.data);
+            const auto* begin = std::get_if<flow::Begin>(&instruction.data);
+            const auto* end = std::get_if<flow::EndScope>(&instruction.data);
+            const flow::Item* item = begin != nullptr ? &begin->item
+                                     : end != nullptr ? &end->item
+                                                      : nullptr;
+            const auto* marked = item != nullptr ? std::get_if<flow::TempId>(item) : nullptr;
+            if (init != nullptr && init->value && is_gone(*init->value)) {
+                at = kept.size();
+                span = instruction.span;
+                continue;
+            }
+            if (marked != nullptr && is_gone(*marked)) {
+                continue;
+            }
+            const auto* read = std::get_if<flow::Read>(&instruction.data);
+            const auto* call = std::get_if<flow::CallInstr>(&instruction.data);
+            if (read != nullptr && is_gone(read->result)) {
+                instruction.data = flow::Const{.result = read->result, .value = false};
+            } else if (call != nullptr && call->result && is_gone(*call->result)) {
+                instruction.data = flow::Const{.result = *call->result, .value = false};
+            }
+            kept.push_back(std::move(instruction));
+        }
+        block.instructions = std::move(kept);
+    }
+    std::vector<flow::Instruction>& instructions = graph.blocks[arm].instructions;
+    instructions.insert(instructions.begin() + static_cast<std::ptrdiff_t>(at),
+                        {.data = std::move(unpack), .span = span});
+    return graph;
+}
+
+// The same graph, which must still verify.
+[[nodiscard]] inline nex::analysis::flow::Graph
+unpacked(Lowered& lowered, std::string_view name, const std::vector<std::string_view>& names) {
+    const nex::analysis::flow::Graph* from = graph_of(lowered, name);
+    if (from == nullptr) {
+        return {};
+    }
+    nex::analysis::flow::Graph graph = with_unpack(*from, names, lowered.typed.analysis.types);
+    for (const nex::analysis::flow::Problem& problem : nex::analysis::flow::verify(
+             graph, lowered.typed.analysis.types, nex::analysis::flow::VerifyMode::resolved)) {
+        ADD_FAILURE() << problem.message << "\n"
+                      << text_of(lowered, graph, {.spans = false, .work = false});
+    }
+    return graph;
+}
+
 // The lines of each block of a printed graph, the terminator last, by the block's label.
 [[nodiscard]] inline std::map<std::string, std::vector<std::string>, std::less<>>
 block_lines(std::string_view text) {

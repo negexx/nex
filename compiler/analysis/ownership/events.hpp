@@ -78,6 +78,7 @@ private:
 
     void read(std::uint32_t block);
     void read(const flow::Instruction& instruction, Point point);
+    void read(const flow::Unpack& unpack, Point point);
 
     // Finds the fields that are moved, before any event, as an event of a field may come first.
     void find_fields(const std::vector<bool>& reached);

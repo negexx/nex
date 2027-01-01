@@ -850,6 +850,73 @@ using Messages = std::vector<std::string>;
             .arguments = {}};
 }
 
+// A scrutinee that a call made and the binding a, which an Unpack of it takes (ADR 0056, row 25).
+struct Unpacking {
+    Draft draft{};
+    flow::LocalId source{};
+    flow::LocalId a{};
+    flow::TempId value{};
+    flow::BlockId entry{};
+};
+
+[[nodiscard]] Unpacking unpacking() {
+    Unpacking made;
+    made.source = made.draft.add_local(flow::LocalKind::scrutinee, "");
+    made.a = made.draft.add_local(flow::LocalKind::binding, "a");
+    made.value = made.draft.add_temp({}, true);
+    made.entry = made.draft.add_block();
+    return made;
+}
+
+void fill_and_unpack(Unpacking& made, flow::BlockId block) {
+    made.draft.emit(block, making_call(made.draft, made.value));
+    made.draft.emit(block, flow::Init{.local = made.source, .value = made.value});
+    made.draft.emit(
+        block,
+        flow::Unpack{.source = made.source,
+                     .parts = {{.path = {{.kind = flow::ProjectionKind::payload, .name = "some"}},
+                                .binding = made.a}}});
+}
+
+TEST(OwnershipMoves, AnUnpackConsumesItsSourceOnce) {
+    Unpacking twice = unpacking();
+    fill_and_unpack(twice, twice.entry);
+    twice.draft.emit(twice.entry, flow::Unpack{.source = twice.source, .parts = {}});
+    twice.draft.end(twice.entry, flow::ReturnTerminator{});
+    const Messages expected{"this value is used after it was moved; moved here, by this pattern"};
+    EXPECT_EQ(messages_of(twice.draft.graph()), expected);
+
+    Unpacking read = unpacking();
+    fill_and_unpack(read, read.entry);
+    const flow::TempId out = read.draft.add_temp({}, true);
+    read.draft.emit(read.entry, flow::Read{.result = out,
+                                           .access = flow::Access::move,
+                                           .place = {.root = read.source, .projections = {}}});
+    read.draft.end(read.entry, flow::ReturnTerminator{});
+    EXPECT_EQ(messages_of(read.draft.graph()), expected);
+}
+
+// Each pass fills the binding again, a field that the pass before moved out of it included.
+TEST(OwnershipMoves, AnUnpackFillsItsBindings) {
+    Unpacking made = unpacking();
+    const flow::TempId go_on = made.draft.add_temp({}, false);
+    const flow::TempId field = made.draft.add_temp({}, true);
+    const flow::BlockId body = made.draft.add_block();
+    const flow::BlockId done = made.draft.add_block();
+    made.draft.end(made.entry, flow::Jump{.target = body});
+    fill_and_unpack(made, body);
+    made.draft.emit(
+        body,
+        flow::Read{.result = field,
+                   .access = flow::Access::move,
+                   .place = {.root = made.a,
+                             .projections = {{.kind = flow::ProjectionKind::field, .name = "x"}}}});
+    made.draft.emit(body, flow::Const{.result = go_on, .value = true});
+    made.draft.end(body, flow::Branch{.condition = go_on, .on_true = body, .on_false = done});
+    made.draft.end(done, flow::ReturnTerminator{});
+    EXPECT_EQ(messages_of(made.draft.graph()), Messages{});
+}
+
 TEST(OwnershipMoves, ATemporaryMadeBeforeALoopIsConsumedOnce) {
     for (const bool made_inside : {false, true}) {
         Draft draft;

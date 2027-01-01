@@ -223,6 +223,7 @@ public:
                 note_items(block);
             }
         }
+        note_unpacked(reached);
         find_latest();
         find_below();
         for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
@@ -270,6 +271,27 @@ private:
                        init != nullptr && init->value) {
                 std::uint64_t& made = made_[init->local.index];
                 made = std::max(made, made_by(*init->value, true));
+            }
+        }
+    }
+
+    // The bindings of an Unpack are made where it is: after its source, and before what the arm
+    // makes. The source is noted whole only once every block is.
+    void note_unpacked(const std::vector<bool>& reached) {
+        for (std::uint32_t block = 0; block < graph_.get().blocks.size(); ++block) {
+            if (!reached[block]) {
+                continue;
+            }
+            for (const flow::Instruction& instruction : graph_.get().blocks[block].instructions) {
+                const auto* unpack = std::get_if<flow::Unpack>(&instruction.data);
+                if (unpack == nullptr) {
+                    continue;
+                }
+                for (const flow::Unpacked& part : unpack->parts) {
+                    if (part.binding) {
+                        made_[part.binding->index] = made_[unpack->source.index];
+                    }
+                }
             }
         }
     }
