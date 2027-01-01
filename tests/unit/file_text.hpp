@@ -8,12 +8,18 @@
 #include <ios>
 #include <optional>
 #include <string>
+#include <system_error>
 
 namespace nex_test {
 
-// The bytes of a file, or nullopt when it cannot be opened, has no size (a directory), or gives
-// fewer or more bytes than its size says: a short read is not a smaller file.
+// The bytes of a file, or nullopt when it is not a regular file (libstdc++ opens a directory and
+// reports a huge size for it), cannot be opened or measured, or gives fewer or more bytes than its
+// size says: a short read is not a smaller file.
 [[nodiscard]] inline std::optional<std::string> read_file_text(const std::filesystem::path& path) {
+    std::error_code error;
+    if (!std::filesystem::is_regular_file(path, error)) {
+        return std::nullopt;
+    }
     std::ifstream stream{path, std::ios::binary};
     if (!stream) {
         return std::nullopt;
