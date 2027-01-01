@@ -2,6 +2,7 @@
 // status, for a valid file, an unreadable file, a file that is not UTF-8 and a usage error. Each
 // golden string is the whole output. The 4 GiB limit is tested through its size seam, because no
 // file that large is created.
+#include "expect_same.hpp"
 #include "nex/check.hpp"
 #include "nex/native_path.hpp"
 #include "nex/source_input.hpp"
@@ -1902,13 +1903,13 @@ TEST(CheckCommand, ReplaceIsLoweredButNotInAGenericFunction) {
     };
     const nex::CheckRun direct =
         emitted("fn f(edit a: u32) -> u32 { return replace(edit a, 1) }\n");
-    EXPECT_EQ(direct.status, 0) << direct.err;
-    EXPECT_EQ(direct.err, "");
+    expect_same(direct.status, 0, direct.err);
+    expect_same(direct.err, "");
 
     const nex::CheckRun generic =
         emitted("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, b) }\n"
                 "fn f(edit n: u32) { _ = put(edit n, 2) }\n");
-    EXPECT_EQ(generic.status, 1);
+    expect_same(generic.status, 1);
     EXPECT_TRUE(generic.err.contains("error[NX1001]: a generic function is not lowered yet"))
         << generic.err;
     EXPECT_TRUE(generic.err.contains("error[NX1001]: a call of a generic function")) << generic.err;
@@ -1917,7 +1918,7 @@ TEST(CheckCommand, ReplaceIsLoweredButNotInAGenericFunction) {
     const nex::CheckRun instance =
         emitted("struct Box<T> { item: T }\n"
                 "fn f(edit b: Box<u8>, take n: Box<u8>) { _ = replace(edit b, n) }\n");
-    EXPECT_EQ(instance.status, 1);
+    expect_same(instance.status, 1);
     EXPECT_TRUE(instance.err.starts_with("error[NX1001]: a value of type Box<u8>")) << instance.err;
 }
 

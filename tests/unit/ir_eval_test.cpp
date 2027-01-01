@@ -1,5 +1,6 @@
 // The test interpreter on hand-built IR. Expected values and event orders are written by hand from
 // the reference (Cleanup order, Traps and runtime failure), never taken from a run.
+#include "expect_same.hpp"
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"
 #include "ir/ir.hpp"
@@ -618,14 +619,16 @@ TEST(IrEval, ADropFollowsTheActiveCase) {
 
 // The function of the block of m.Guard { n: u8, file: File }, which calls m.seen and then does what
 // the test adds to it.
-struct Guarded : Body {
+struct GuardedParts : Body {
     TypeId guard =
         b.structure("m.Guard", {{.name = "n", .type = u8}, {.name = "file", .type = file}});
     FunctionId seen = b.function("m.seen", nothing);
     FunctionId drop = b.function("m.drop", nothing);
     SlotId self = b.slot(drop, b.reference(guard), "self");
     BlockId block = b.block(drop);
+};
 
+struct Guarded : GuardedParts {
     Guarded() {
         b.end(seen, b.block(seen), Return{});
         b.get(drop).parameters = {self};
@@ -700,10 +703,10 @@ TEST(IrEval, ABuiltinRunsTheDropBlocksOfWhatItCleans) {
         CallBuiltin{.dst = std::nullopt, .builtin = Builtin::vec_clear, .arguments = {held}});
     const auto vec = eval::store(eval::vec(0, {guard(1, "a"), guard(2, "b")}));
     const Outcome cleared = clear.run({eval::reference_to(vec)});
-    EXPECT_EQ(summary(cleared), "nothing");
-    EXPECT_EQ(lines(cleared), (Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 2 b",
-                                     "called m.drop", "called m.seen", "cleaned 1 a"}));
-    EXPECT_EQ(vec->value, eval::vec(0, {}, 2));
+    expect_same(summary(cleared), "nothing");
+    expect_same(lines(cleared), Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 2 b",
+                                      "called m.drop", "called m.seen", "cleaned 1 a"});
+    expect_same(vec->value, eval::vec(0, {}, 2));
 
     for (const Builtin builtin : {Builtin::vec_push, Builtin::vec_insert}) {
         Guarded body;
@@ -718,9 +721,9 @@ TEST(IrEval, ABuiltinRunsTheDropBlocksOfWhatItCleans) {
         const SlotId result = body.result(body.done);
         body.emit(CallBuiltin{.dst = at(result), .builtin = builtin, .arguments = arguments});
         const Outcome failed = body.run(std::move(values), {.failing_allocations = {0}});
-        EXPECT_EQ(summary(failed), "a value");
-        EXPECT_EQ(lines(failed),
-                  (Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 1 a"}));
+        expect_same(summary(failed), "a value");
+        expect_same(lines(failed),
+                    Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 1 a"});
     }
 }
 
@@ -739,11 +742,13 @@ TEST(IrEval, AFailTestRunsTheDropBlockOfItsError) {
 
 // A struct whose block is its only cleanup is an owner: losing one is a fault, in a payload too.
 TEST(IrEval, AStructWithADropBlockIsNotLost) {
-    struct Small : Body {
+    struct SmallParts : Body {
         TypeId mark = b.structure("m.Mark", {{.name = "n", .type = u8}});
         TypeId option = b.enumeration(
             "m.Option", {{.name = "some", .payloads = {mark}}, {.name = "none", .payloads = {}}});
+    };
 
+    struct Small : SmallParts {
         Small() {
             const FunctionId drop = b.function("m.drop", nothing);
             b.get(drop).parameters = {b.slot(drop, b.reference(mark), "self")};

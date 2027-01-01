@@ -3,11 +3,14 @@
 // dropped twice or overwritten, and what it opened, closed and cleaned is compared with an order
 // written by hand from docs/reference.md, Cleanup order. The interpreter judges by the
 // value, so each path that must drop has one that owns a File.
+#include "analysis/analysis.hpp"
 #include "analysis/flow/flow.hpp"
+#include "analysis/flow/graph.hpp"
 #include "analysis/ownership/cleanup.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis_fixture.hpp"
 #include "drop_block_matrix.hpp"
+#include "expect_same.hpp"
 #include "flow_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "ir/eval.hpp"
@@ -17,13 +20,17 @@
 #include "lower/lowerer.hpp"
 #include "lower_fixture.hpp"
 #include "names/resolution.hpp"
+#include "names_fixture.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <format>
+#include <initializer_list>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -973,18 +980,18 @@ TEST(LowerCleanup, EveryExitBetweenAMoveAndItsRefillDropsWhatIsHeld) {
         events.append_range(then);
         return events;
     };
-    EXPECT_EQ(run(made, {number(0), some()}),
-              after({"+w", "+d", "~w", "~c", "~d", "~a", "= case 0"}));
-    EXPECT_EQ(run(made, {number(1), some()}), after({"~c", "~a", "= case 0"}));
-    EXPECT_EQ(run(made, {number(2), some()}), after({"~c", "~a", "= case 1"}));
-    EXPECT_EQ(run(made, {number(0), some()}, failing_open(3)), after({"~c", "~a", "= case 0"}));
-    EXPECT_EQ(run(made, {number(0), none()}), after({"+w", "~w", "~c", "~a", "= case 0"}));
-    EXPECT_EQ(run(made, {number(0), some()}, failing_open(4)),
-              after({"+w", "~w", "~c", "~a", "= case 1"}));
+    expect_same(run(made, {number(0), some()}),
+                after({"+w", "+d", "~w", "~c", "~d", "~a", "= case 0"}));
+    expect_same(run(made, {number(1), some()}), after({"~c", "~a", "= case 0"}));
+    expect_same(run(made, {number(2), some()}), after({"~c", "~a", "= case 1"}));
+    expect_same(run(made, {number(0), some()}, failing_open(3)), after({"~c", "~a", "= case 0"}));
+    expect_same(run(made, {number(0), none()}), after({"+w", "~w", "~c", "~a", "= case 0"}));
+    expect_same(run(made, {number(0), some()}, failing_open(4)),
+                after({"+w", "~w", "~c", "~a", "= case 1"}));
     // A trap cleans nothing.
     const Events trapped = run(made, {number(3), some()});
     ASSERT_EQ(trapped.size(), 7U) << ::testing::PrintToString(trapped);
-    EXPECT_EQ(trapped[5], "+w");
+    expect_same(trapped[5], "+w");
     EXPECT_TRUE(trapped.back().starts_with("trap assertion")) << trapped.back();
 }
 
@@ -1199,14 +1206,44 @@ struct Shape {
 
 [[nodiscard]] std::vector<Shape> shapes() {
     return {
-        {".all(a, b, c)", "touch(b)", {}, {"touch"}, {"~c", "~b", "~a"}},
-        {".all(a, _, _)", "touch(a)", {"~c", "~b"}, {"touch"}, {"~a"}},
-        {".all(_, _, c)", "touch(c)", {"~b", "~a"}, {"touch"}, {"~c"}},
-        {".all(_, _, _)", "", {"~c", "~b", "~a"}, {}, {}},
-        {"_", "", {"~c", "~b", "~a"}, {}, {}},
-        {".all(a, _, c)", "keep(c)", {"~b"}, {"keep", "~c"}, {"~a"}},
-        {".nest(.some(inner), _)", "touch(inner)", {"~n"}, {"touch"}, {"~s"}, true},
-        {".nest(_, _)", "", {"~n", "~s"}, {}, {}, true},
+        {.pattern = ".all(a, b, c)",
+         .use = "touch(b)",
+         .on_entry = {},
+         .used = {"touch"},
+         .at_end = {"~c", "~b", "~a"}},
+        {.pattern = ".all(a, _, _)",
+         .use = "touch(a)",
+         .on_entry = {"~c", "~b"},
+         .used = {"touch"},
+         .at_end = {"~a"}},
+        {.pattern = ".all(_, _, c)",
+         .use = "touch(c)",
+         .on_entry = {"~b", "~a"},
+         .used = {"touch"},
+         .at_end = {"~c"}},
+        {.pattern = ".all(_, _, _)",
+         .use = "",
+         .on_entry = {"~c", "~b", "~a"},
+         .used = {},
+         .at_end = {}},
+        {.pattern = "_", .use = "", .on_entry = {"~c", "~b", "~a"}, .used = {}, .at_end = {}},
+        {.pattern = ".all(a, _, c)",
+         .use = "keep(c)",
+         .on_entry = {"~b"},
+         .used = {"keep", "~c"},
+         .at_end = {"~a"}},
+        {.pattern = ".nest(.some(inner), _)",
+         .use = "touch(inner)",
+         .on_entry = {"~n"},
+         .used = {"touch"},
+         .at_end = {"~s"},
+         .nested = true},
+        {.pattern = ".nest(_, _)",
+         .use = "",
+         .on_entry = {"~n", "~s"},
+         .used = {},
+         .at_end = {},
+         .nested = true},
     };
 }
 
@@ -1233,23 +1270,23 @@ TEST(LowerCleanup, AMatchTakeCleansEachPayloadOnceByEveryExit) {
         Events returned = normal;
         normal.emplace_back("= case 0");
         returned.emplace_back("= case 0");
-        EXPECT_EQ(run(made, {number(0)}), after(normal));
-        EXPECT_EQ(run(made, {number(1)}), after(returned));
+        expect_same(run(made, {number(0)}), after(normal));
+        expect_same(run(made, {number(1)}), after(returned));
         Events thrown = held;
         thrown.append_range(shape.at_end);
         thrown.emplace_back("= case 1");
-        EXPECT_EQ(run(made, {number(2)}), after(thrown));
+        expect_same(run(made, {number(2)}), after(thrown));
         Events propagated = held;
         propagated.emplace_back("fail");
         propagated.append_range(shape.at_end);
         propagated.emplace_back("= case 1");
-        EXPECT_EQ(run(made, {number(3)}), after(propagated));
+        expect_same(run(made, {number(3)}), after(propagated));
         // A trap cleans nothing more.
         const Events trapped = run(made, {number(4)});
         const Events before = after(held);
         ASSERT_EQ(trapped.size(), before.size() + 1) << ::testing::PrintToString(trapped);
         EXPECT_TRUE(trapped.back().starts_with("trap assertion")) << trapped.back();
-        EXPECT_EQ(Events(trapped.begin(), trapped.end() - 1), before);
+        expect_same(Events(trapped.begin(), trapped.end() - 1), before);
     }
 }
 
@@ -1658,19 +1695,21 @@ TEST(LowerCleanup, TheAnalysisAndTheIrAgreeOnWhatADropBlockCleans) {
     const nex::ir::Module& module = made.lowered.module;
     const std::vector<nex::ir::FunctionId> found = lower_fixture::functions_named(made, "main.f");
     ASSERT_EQ(found.size(), 1U);
+    const std::vector<nex::ir::Slot>& slots = module.functions[found.front().index].slots;
     std::size_t asked = 0;
     for (std::uint32_t at = 0; at < checked.resolution.symbols.size(); ++at) {
         const nex::names::Symbol& symbol = checked.resolution.symbols[at];
-        for (const nex::ir::Slot& slot : module.functions[found.front().index].slots) {
-            if (symbol.kind == nex::names::SymbolKind::param && symbol.name == slot.name) {
-                const bool needed = symbol.name.starts_with("yes");
-                EXPECT_EQ(types.needs(analysis.declared[at].value()), needed) << symbol.name;
-                EXPECT_EQ(nex::ir::needs_cleanup(module, slot.type), needed) << symbol.name;
-                ++asked;
-            }
+        const std::optional<nex::analysis::TypeRef>& type = analysis.declared[at];
+        const auto slot = std::ranges::find(slots, symbol.name, &nex::ir::Slot::name);
+        if (symbol.kind != nex::names::SymbolKind::param || !type || slot == slots.end()) {
+            continue;
         }
+        const bool needed = symbol.name.starts_with("yes");
+        expect_same(types.needs(*type), needed, symbol.name);
+        expect_same(nex::ir::needs_cleanup(module, slot->type), needed, symbol.name);
+        ++asked;
     }
-    EXPECT_EQ(asked, 12U);
+    expect_same(asked, 12U);
 }
 
 // Row 17: a constant builds no struct with a block, but its type may hold one.
@@ -1804,10 +1843,12 @@ TEST(LowerCleanup, ADefaultThatNeedsItselfThroughADropBlockIsNotLowered) {
     constexpr std::string_view kSpin{"fn helper() -> u8 { return spin(Vec.new()) }\n"
                                      "fn spin(take v: Vec<Guard>) -> u8 {\n"
                                      "    var w = v\n"};
-    for (const std::string_view rest : {
+    constexpr std::string_view kDiscarded{
+        "fn helper() -> u8 {\n    _ = made()\n    return 2\n}\n"
+        "fn made() -> Holder { return Holder { one: Plain { n: 1 }, two: .none } }\n"};
+    for (const std::string_view rest : std::initializer_list<std::string_view>{
              "fn helper() -> u8 {\n    let g = Guard { n: 1 }\n    return 2\n}\n",
-             "fn helper() -> u8 {\n    _ = made()\n    return 2\n}\n"
-             "fn made() -> Holder { return Holder { one: Plain { n: 1 }, two: .none } }\n",
+             kDiscarded,
              "fn helper() -> u8 {\n    let v: Vec<Holder> = Vec.new()\n    return 2\n}\n",
              "    w.clear()\n    return spin(w)\n}\n",
              "    w.push(Guard { n: 1 }) catch { }\n    return spin(w)\n}\n",
@@ -1850,14 +1891,15 @@ TEST(LowerCleanup, ADropBlockRunsOnceInEachPlaceByEachExit) {
                 events.push_back(nex::ir::eval::to_string(event));
             }
         }
-        EXPECT_EQ(events, one.events) << one.name;
+        expect_same(events, one.events, one.name);
         const auto* end = std::get_if<Value>(&outcome.end);
         ASSERT_NE(end, nullptr) << one.name << ": " << lower_fixture::end_of(made, outcome);
-        EXPECT_EQ(*end, one.end == drop_block_matrix::kDone ? chosen(kResultOk)
-                                                            : chosen(kResultErr, {chosen(1)}))
-            << one.name;
+        expect_same(*end,
+                    one.end == drop_block_matrix::kDone ? chosen(kResultOk)
+                                                        : chosen(kResultErr, {chosen(1)}),
+                    one.name);
     }
-    EXPECT_EQ(runs.size(), 303U);
+    expect_same(runs.size(), 303U);
 }
 
 // An error is a value like any other: the block runs where it is handled, and not where it is
@@ -2077,19 +2119,19 @@ TEST(LowerCleanup, AStoreThroughAMatchEditCleansTheOldPayloadOnce) {
         events.append_range(std::move(then));
         return events;
     };
-    EXPECT_EQ(run(made, {number(0)}), after({"file", "+y", "~c", "file", "+z", "~x", "seen", "~y",
-                                             "~b", "~z", "= case 0"}));
-    EXPECT_EQ(run(made, {number(1)}), after({"~c", "~b", "~x", "= case 0"}));
-    EXPECT_EQ(run(made, {number(2)}), after({"~c", "~b", "~x", "= case 1"}));
-    EXPECT_EQ(run(made, {number(3)}), after({"fail", "~c", "~b", "~x", "= case 1"}));
+    expect_same(run(made, {number(0)}), after({"file", "+y", "~c", "file", "+z", "~x", "seen", "~y",
+                                               "~b", "~z", "= case 0"}));
+    expect_same(run(made, {number(1)}), after({"~c", "~b", "~x", "= case 0"}));
+    expect_same(run(made, {number(2)}), after({"~c", "~b", "~x", "= case 1"}));
+    expect_same(run(made, {number(3)}), after({"fail", "~c", "~b", "~x", "= case 1"}));
     const Events trapped = run(made, {number(4)});
     ASSERT_EQ(trapped.size(), after({}).size() + 1);
     EXPECT_TRUE(trapped.back().starts_with("trap assertion")) << trapped.back();
     // A right side that fails leaves the payload as it was.
-    EXPECT_EQ(run(made, {number(0)}, failing_open(3)),
-              job_then({"file", "~c", "~b", "~a", "= case 1"}));
-    EXPECT_EQ(run(made, {number(0)}, failing_open(4)),
-              after({"file", "~c", "~b", "~x", "= case 1"}));
+    expect_same(run(made, {number(0)}, failing_open(3)),
+                job_then({"file", "~c", "~b", "~a", "= case 1"}));
+    expect_same(run(made, {number(0)}, failing_open(4)),
+                after({"file", "~c", "~b", "~x", "= case 1"}));
 }
 
 // Payloads of payloads, a match inside an arm, and a payload that is itself an Option, in a loop.

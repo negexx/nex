@@ -2695,6 +2695,91 @@ inline constexpr std::string_view kMarks{
                          {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone)}}};
 }
 
+// Drop blocks beside field moves, `match take`, `match edit`, `replace` and `pop`: each block runs
+// once, where its value is cleaned (ADR 0055, ADR 0056 rows 17 to 21, and ADR 0057 rows 19 to 22).
+// beep shows what comes before the end of a scope.
+[[nodiscard]] inline std::vector<FileProgram> drop_block_mixed_programs() {
+    const auto with_marks = [](std::string_view program) {
+        return std::format("{}struct Marks {{ g: Mark, v: Mark }}\n"
+                           "fn hold(take m: Mark) {{ }}\n"
+                           "fn beep() {{ }}\n{}",
+                           kMarks, program);
+    };
+    const auto nothing = [] { return given({}); };
+    return {
+        {.program = with_marks("enum Item { held(Marks), idle }\n"
+                               "fn f(early: bool) {\n"
+                               "    let x = Item.held(Marks { g: Mark { id: 1 },"
+                               " v: Mark { id: 2 } })\n"
+                               "    match take x {\n"
+                               "        .held(t) => {\n"
+                               "            hold(t.v)\n"
+                               "            if early { return }\n"
+                               "            beep()\n"
+                               "        }\n"
+                               "        .idle => {}\n"
+                               "    }\n"
+                               "}\n"),
+         .runs = {file_run("a field moved out of a taken payload", given({boolean(false)}),
+                           {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "beep", "Mark.{drop}", "+1 m1",
+                            "~1 m1"},
+                           "nothing"),
+                  file_run(
+                      "a field moved out of a taken payload, then a return", given({boolean(true)}),
+                      {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "Mark.{drop}", "+1 m1", "~1 m1"},
+                      "nothing")}},
+        {.program = with_marks("fn f() {\n"
+                               "    var x: Option<Mark> = .some(Mark { id: 1 })\n"
+                               "    match edit x {\n"
+                               "        .some(g) => {\n"
+                               "            let old = replace(edit g, Mark { id: 2 })\n"
+                               "            g = Mark { id: 3 }\n"
+                               "        }\n"
+                               "        .none => {}\n"
+                               "    }\n"
+                               "}\n"),
+         .runs = {file_run("a payload replaced and then overwritten", nothing(),
+                           {"Mark.{drop}", "+0 m2", "~0 m2", "Mark.{drop}", "+1 m1", "~1 m1",
+                            "Mark.{drop}", "+2 m3", "~2 m3"},
+                           "nothing")}},
+        {.program = with_marks("enum Bad { bad }\n"
+                               "fn make(fails: bool) -> usize throws(Bad) {\n"
+                               "    if fails { throw .bad }\n"
+                               "    return 3\n"
+                               "}\n"
+                               "fn f(fails: bool) throws(Bad) {\n"
+                               "    var t = Marks { g: Mark { id: 1 }, v: Mark { id: 2 } }\n"
+                               "    hold(t.v)\n"
+                               "    t.v = Mark { id: make(fails)? }\n"
+                               "}\n"),
+         .runs = {file_run("a moved field whose refill fails", given({boolean(true)}),
+                           {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "make", "Mark.{drop}", "+1 m1",
+                            "~1 m1"},
+                           "case 1(case 0)"),
+                  file_run("a moved field that is refilled", given({boolean(false)}),
+                           {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "make", "Mark.{drop}", "+1 m3",
+                            "~1 m3", "Mark.{drop}", "+2 m1", "~2 m1"},
+                           kDone)}},
+        {.program = with_marks("enum Slot { held(Mark), idle }\n"
+                               "fn f() throws(AllocError) {\n"
+                               "    var v: Vec<Slot> = Vec.new()\n"
+                               "    v.push(.held(Mark { id: 1 }))?\n"
+                               "    v.push(.idle)?\n"
+                               "    v.push(.held(Mark { id: 3 }))?\n"
+                               "    match v.pop() {\n"
+                               "        .some(.held(g)) => beep()\n"
+                               "        _ => {}\n"
+                               "    }\n"
+                               "}\n"),
+         .runs = {file_run(
+             "a popped payload and the elements that stay", nothing(),
+             {"allocated 0 provider 0 size 16 align 8", "allocated 1 provider 0 size 32 align 8",
+              "released 0 provider 0 size 16 align 8", "allocated 2 provider 0 size 64 align 8",
+              "released 1 provider 0 size 32 align 8", "beep", "Mark.{drop}", "+0 m3", "~0 m3",
+              "Mark.{drop}", "+1 m1", "~1 m1", "released 2 provider 0 size 64 align 8"},
+             kDone)}}};
+}
+
 // Each place where a value with a drop block is cleaned, by each way out.
 [[nodiscard]] inline std::vector<Case> drop_block_matrix_cases() {
     std::vector<Case> all;

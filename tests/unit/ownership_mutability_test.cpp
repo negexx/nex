@@ -8,6 +8,7 @@
 #include "analysis/ownership/ownership.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "analysis_fixture.hpp"
+#include "expect_same.hpp"
 #include "flow_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/syntax.hpp"
@@ -17,6 +18,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <format>
@@ -24,6 +26,7 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -255,8 +258,8 @@ TEST(OwnershipMutability, ADropBlockDoesNotAssignItsSelf) {
     }
     const auto found = refused();
     ASSERT_EQ(found.size(), 1U);
-    EXPECT_EQ(found.front().code.text(), "NX0207");
-    EXPECT_EQ(found.front().message, "`self` cannot be changed as a whole in its `drop` block");
+    expect_same(found.front().code.text(), "NX0207");
+    expect_same(found.front().message, "`self` cannot be changed as a whole in its `drop` block");
 }
 
 TEST(OwnershipMutability, ATemporaryOrAConstantIsNotMutable) {
@@ -541,41 +544,52 @@ TEST(OwnershipMutability, AMatchEditTakesOnlyAMutablePlace) {
         std::string_view before;
         std::string_view scrutinee;
         std::string why;
-        std::string_view at{};
     };
 
     const std::string of_a = "`a` is lent by its pattern to be read, so it cannot be changed";
     const std::array rows{
-        Row{"x: Job", "", "x", read_only("x")},
-        Row{"", "let x = job()", "x", fixed("x")},
-        Row{"c: Cell", "", "c.job", read_only("c")},
-        Row{"v: Vec<Job>", "", "v[0]", read_only("v")},
-        Row{"v: View<Job>", "", "v[0]", std::string{kShared}},
-        Row{"edit p: Vec<Job>", "let v: View<Job> = p", "v[0]", std::string{kShared}},
-        Row{"edit p: Vec<Job>", "var v: View<Job> = p", "v[0]", std::string{kShared}},
-        Row{"", "", "job()", std::string{kTemporary}},
-        Row{"", "", "tried() catch { return }", std::string{kTemporary}},
+        Row{.parameters = "x: Job", .before = "", .scrutinee = "x", .why = read_only("x")},
+        Row{.parameters = "", .before = "let x = job()", .scrutinee = "x", .why = fixed("x")},
+        Row{.parameters = "c: Cell", .before = "", .scrutinee = "c.job", .why = read_only("c")},
+        Row{.parameters = "v: Vec<Job>", .before = "", .scrutinee = "v[0]", .why = read_only("v")},
+        Row{.parameters = "v: View<Job>",
+            .before = "",
+            .scrutinee = "v[0]",
+            .why = std::string{kShared}},
+        Row{.parameters = "edit p: Vec<Job>",
+            .before = "let v: View<Job> = p",
+            .scrutinee = "v[0]",
+            .why = std::string{kShared}},
+        Row{.parameters = "edit p: Vec<Job>",
+            .before = "var v: View<Job> = p",
+            .scrutinee = "v[0]",
+            .why = std::string{kShared}},
+        Row{.parameters = "", .before = "", .scrutinee = "job()", .why = std::string{kTemporary}},
+        Row{.parameters = "",
+            .before = "",
+            .scrutinee = "tried() catch { return }",
+            .why = std::string{kTemporary}},
     };
     for (const Row& row : rows) {
         for (const std::string_view arms : {".both(a, n) => {}, .idle => {}", "_ => {}",
                                             ".both(_, n) => {}, _ => {}", ".idle => {}, _ => {}"}) {
             SCOPED_TRACE(std::format("match edit {} {{ {} }}", row.scrutinee, arms));
-            EXPECT_EQ(found_in_match(row.parameters, row.before,
-                                     std::format("match edit {} {{ {} }}", row.scrutinee, arms)),
-                      Founds{immutable(2, row.scrutinee, row.why)});
+            expect_same(found_in_match(row.parameters, row.before,
+                                       std::format("match edit {} {{ {} }}", row.scrutinee, arms)),
+                        Founds{immutable(2, row.scrutinee, row.why)});
         }
     }
     // A Copy value too, and a named constant.
     for (const std::string_view arms : {".some(n) => {}, .none => {}", "_ => {}"}) {
-        EXPECT_EQ(found_in_match("x: Option<u8>", "", std::format("match edit x {{ {} }}", arms)),
-                  Founds{immutable(2, "x", read_only("x"))});
-        EXPECT_EQ(found_in_match("", "", std::format("match edit fixed {{ {} }}", arms)),
-                  Founds{immutable(2, "fixed", kTemporary)});
+        expect_same(found_in_match("x: Option<u8>", "", std::format("match edit x {{ {} }}", arms)),
+                    Founds{immutable(2, "x", read_only("x"))});
+        expect_same(found_in_match("", "", std::format("match edit fixed {{ {} }}", arms)),
+                    Founds{immutable(2, "fixed", kTemporary)});
     }
     // What another pattern lends to be read.
-    EXPECT_EQ(found_in_match("edit o: Option<Job>", "",
-                             "match o { .some(a) => match edit a { _ => {} }, .none => {} }"),
-              Founds{immutable(2, "a", of_a)});
+    expect_same(found_in_match("edit o: Option<Job>", "",
+                               "match o { .some(a) => match edit a { _ => {} }, .none => {} }"),
+                Founds{immutable(2, "a", of_a)});
 }
 
 TEST(OwnershipMutability, AMatchEditTakesEveryMutablePlace) {
@@ -586,14 +600,16 @@ TEST(OwnershipMutability, AMatchEditTakesEveryMutablePlace) {
     };
 
     for (const auto& [parameters, before, scrutinee] : {
-             Row{"edit x: Job", "", "x"},
-             Row{"take x: Job", "", "x"},
-             Row{"", "var x = job()", "x"},
-             Row{"edit c: Cell", "", "c.job"},
-             Row{"edit v: Vec<Job>", "", "v[0]"},
-             Row{"edit v: ViewMut<Job>", "", "v[0]"},
-             Row{"edit v: ViewMut<Cell>", "", "v[1..][0].job"},
-             Row{"edit p: Vec<Job>", "let w: ViewMut<Job> = p", "w[0]"},
+             Row{.parameters = "edit x: Job", .before = "", .scrutinee = "x"},
+             Row{.parameters = "take x: Job", .before = "", .scrutinee = "x"},
+             Row{.parameters = "", .before = "var x = job()", .scrutinee = "x"},
+             Row{.parameters = "edit c: Cell", .before = "", .scrutinee = "c.job"},
+             Row{.parameters = "edit v: Vec<Job>", .before = "", .scrutinee = "v[0]"},
+             Row{.parameters = "edit v: ViewMut<Job>", .before = "", .scrutinee = "v[0]"},
+             Row{.parameters = "edit v: ViewMut<Cell>", .before = "", .scrutinee = "v[1..][0].job"},
+             Row{.parameters = "edit p: Vec<Job>",
+                 .before = "let w: ViewMut<Job> = p",
+                 .scrutinee = "w[0]"},
          }) {
         for (const std::string_view use :
              {"reset(edit a)", "a[0] = 1", "a = fresh()", "fill(a[1..])", "a.clear()",

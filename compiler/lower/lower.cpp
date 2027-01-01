@@ -318,7 +318,7 @@ void Lowerer::declare_drop(names::ModuleId module, MemberId block, bool generic_
         queries_.declared(module, names::SymbolKind::self_value, block);
     const std::optional<names::SymbolId> owner =
         self ? names::symbol(resolution_.get(), *self).parent : std::nullopt;
-    if (!owner) {
+    if (!self || !owner) {
         fault("a drop block has no struct");
         return;
     }

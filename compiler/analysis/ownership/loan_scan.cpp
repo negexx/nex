@@ -212,18 +212,7 @@ void Scan::note_access(const Instruction& instruction, Point point) {
             }
         }
     } else if (const auto* store = std::get_if<flow::Store>(&instruction.data)) {
-        if (const auto* temp = std::get_if<TempId>(&store->place.root)) {
-            edit(*temp, point, instruction.span);
-            hand_over(store->value, std::nullopt, point);
-        } else {
-            const LocalId local = std::get<LocalId>(store->place.root);
-            accesses_.push_back({.point = point,
-                                 .root = Roots::storage(local),
-                                 .kind = AccessKind::edit,
-                                 .span = instruction.span,
-                                 .path = roots_.get().path_of(store->place)});
-            hand_over(store->value, local, point);
-        }
+        note_store(*store, instruction.span, point);
     } else if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
         // Where the function is left, only its result goes on, which is judged as it is given.
         // So is what outlives a temporary, one that a match gives included.
@@ -244,25 +233,44 @@ void Scan::note_access(const Instruction& instruction, Point point) {
                              .root = Roots::storage(unpack->source),
                              .kind = AccessKind::take,
                              .span = instruction.span});
-    } else if (const auto* init = std::get_if<flow::Init>(&instruction.data);
-               init != nullptr && init->value &&
-               !is_passing(graph_.get().locals[init->local.index].kind)) {
-        if (const flow::Local& local = graph_.get().locals[init->local.index];
-            local.kind == flow::LocalKind::lent) {
-            if (local.mode == AccessMode::edit) {
-                form(*init->value, roots_.get().held(*init->value).lends, point);
-            }
-            return;  // its value is a loan, which hands nothing over
-        }
-        if (roots_.get().kind_of(graph_.get().temps[init->value->index].type) ==
-            TypeKind::view_mut) {
-            form(*init->value, roots_.get().held(*init->value).views, point);
-        }
-        const bool returned =
-            graph_.get().locals[init->local.index].kind == flow::LocalKind::result;
-        hand_over(*init->value, returned ? std::nullopt : std::optional{init->local}, point,
-                  returned);
+    } else if (const auto* init = std::get_if<flow::Init>(&instruction.data)) {
+        note_init(*init, point);
     }
+}
+
+void Scan::note_store(const flow::Store& store, Span span, Point point) {
+    if (const auto* temp = std::get_if<TempId>(&store.place.root)) {
+        edit(*temp, point, span);
+        hand_over(store.value, std::nullopt, point);
+    } else {
+        const LocalId local = std::get<LocalId>(store.place.root);
+        accesses_.push_back({.point = point,
+                             .root = Roots::storage(local),
+                             .kind = AccessKind::edit,
+                             .span = span,
+                             .path = roots_.get().path_of(store.place)});
+        hand_over(store.value, local, point);
+    }
+}
+
+// A loan that a lent binding holds hands nothing over.
+void Scan::note_init(const flow::Init& init, Point point) {
+    const flow::Local& local = graph_.get().locals[init.local.index];
+    if (!init.value || is_passing(local.kind)) {
+        return;
+    }
+    const TempId value = *init.value;
+    if (local.kind == flow::LocalKind::lent) {
+        if (local.mode == AccessMode::edit) {
+            form(value, roots_.get().held(value).lends, point);
+        }
+        return;
+    }
+    if (roots_.get().kind_of(graph_.get().temps[value.index].type) == TypeKind::view_mut) {
+        form(value, roots_.get().held(value).views, point);
+    }
+    const bool returned = local.kind == flow::LocalKind::result;
+    hand_over(value, returned ? std::nullopt : std::optional{init.local}, point, returned);
 }
 
 void Scan::hand_over(TempId value, std::optional<LocalId> into, Point point, bool returned) {

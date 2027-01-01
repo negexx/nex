@@ -707,6 +707,9 @@ private:
     // Checks and records a use whose expected type is final, and adds its arguments to parts.
     void conclude(const ExprWork& use, const Callee& callee, Inference& inference,
                   std::span<const CallArg> arguments, std::vector<Filling>& parts);
+    // Adds the arguments of a concluded use that are still to be filled, the last first.
+    void add_parts(const Callee& callee, const Inference& inference,
+                   std::span<const CallArg> arguments, bool quiet, std::vector<Filling>& parts);
     void resume_use(Suspended& use, const Filling& part, std::vector<Filling>& parts);
     // Takes each solved type to an expression and to what gives it its value: what was typed with
     // a part not solved takes it, a suspended use is concluded and a case that could not be named

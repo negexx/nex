@@ -345,6 +345,12 @@ void Walker::conclude(const ExprWork& use, const Callee& callee, Inference& infe
         (void)check_use(context_.get(), body_.module, span_of(use.expr), *recorded,
                         owner_is_given(use, inference, *recorded), Placement::other);
     }
+    add_parts(callee, inference, arguments, quiet, parts);
+}
+
+void Walker::add_parts(const Callee& callee, const Inference& inference,
+                       std::span<const CallArg> arguments, bool quiet,
+                       std::vector<Filling>& parts) {
     const bool waiting = !inference_.suspended.empty() || !inference_.unnamed.empty();
     for (std::size_t at = arguments.size(); at-- > 0;) {
         const std::optional<ExprInfo>& info = tables().expressions[arguments[at].value().index];

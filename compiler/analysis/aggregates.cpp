@@ -654,7 +654,7 @@ void Walker::infer_literal(const ExprWork& work, SymbolId structure, const Field
         const ExprId value = fields[static_cast<std::ptrdiff_t>(index)].value;
         if (const std::optional<SymbolId> target = initialized[index]) {
             given.push_back(*target);
-            values.push_back(CallArg{value});
+            values.emplace_back(value);
         } else {
             unknown.push_back(value);
         }

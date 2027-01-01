@@ -104,6 +104,8 @@ private:
     void lend(flow::TempId temp, Point to);
 
     void note_access(const flow::Instruction& instruction, Point point);
+    void note_store(const flow::Store& store, Span span, Point point);
+    void note_init(const flow::Init& init, Point point);
 
     void hand_over(flow::TempId value, std::optional<flow::LocalId> into, Point point,
                    bool returned = false);

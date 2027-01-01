@@ -7,6 +7,7 @@
 // The trees are compared as the canonical text of expression_tools.hpp, which keeps the Paren
 // nodes. A rejected line goes after an import, so the diagnostic is on line 2, and it is checked
 // in LF and CR LF form, with and without a byte order mark.
+#include "expect_same.hpp"
 #include "expression_tools.hpp"
 #include "frontend/syntax.hpp"
 #include "frontend/syntax_codes.hpp"
@@ -1081,15 +1082,15 @@ TEST(ExpressionMatchMode, AModeIsOneOnlyBeforeANameOrSelf) {
             SCOPED_TRACE(text);
             const ParsedExpression parsed = nex_test::parse_expression_text(text);
             EXPECT_TRUE(parsed.parsed.result.diagnostics.empty());
-            EXPECT_EQ(std::get<nex::Match>(root_node(parsed).data).mode,
-                      row.written ? std::optional{mode} : std::nullopt);
+            expect_same(std::get<nex::Match>(root_node(parsed).data).mode,
+                        row.written ? std::optional{mode} : std::nullopt);
         }
     }
     // One is written once.
     for (const std::string_view twice :
          {"match edit take x { _ => 1 }", "match edit edit x { _ => 1 }"}) {
-        EXPECT_EQ(nex_test::parse_expression_text(twice).parsed.result.diagnostics.size(), 1U)
-            << twice;
+        expect_same(nex_test::parse_expression_text(twice).parsed.result.diagnostics.size(), 1U,
+                    twice);
     }
 }
 

@@ -505,7 +505,7 @@ void Walker::literal_shape(Shape& shape, names::ModuleId module, const StructLit
     for (std::size_t at = 0; at < fields.size(); ++at) {
         if (const std::optional<names::SymbolId> field = initialized[at]) {
             given.push_back(*field);
-            values.push_back(CallArg{fields[static_cast<std::ptrdiff_t>(at)].value});
+            values.emplace_back(fields[static_cast<std::ptrdiff_t>(at)].value);
         }
     }
     generic_shape(shape, generic_signatures_.constructor(*structure, given).signature, module,

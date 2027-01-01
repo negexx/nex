@@ -4,10 +4,12 @@
 #include "analysis/codes.hpp"
 #include "analysis/constants.hpp"
 #include "analysis/context.hpp"
+#include "analysis/declarations.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <format>
 #include <functional>
@@ -15,7 +17,6 @@
 #include <optional>
 #include <ranges>
 #include <set>
-#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -105,54 +106,77 @@ private:
         TypeRef type;
     };
 
+    // By struct and enum: those that hold it.
+    using Holders = std::map<SymbolId, std::vector<SymbolId>>;
+    // By parameter: the arguments for it that wait until it is known to be held.
+    using Waiting = std::map<Parameter, std::vector<Holding>>;
+
     // Finds what each struct and enum holds: a struct with a block, and its own parameters. A type
     // that is an argument waits until its parameter is known to be held, so each is read once for
     // each holder.
     void find_held() {
+        std::vector<Holding> left = member_types();
+        Holders held_by;
+        Waiting waiting;
+        std::set<std::pair<SymbolId, TypeRef>> seen;
+        while (!left.empty()) {
+            const Holding next = left.back();
+            left.pop_back();
+            if (seen.emplace(next.holder, next.type).second) {
+                read_holding(next, left, held_by, waiting);
+            }
+        }
+        find_held_blocks(held_by);
+    }
+
+    // The type of each field and payload.
+    [[nodiscard]] std::vector<Holding> member_types() const {
         const Context& context = context_;
-        const TypeTable& types = context.result.types;
-        std::vector<Holding> left;
+        std::vector<Holding> found;
         for (const auto& [holder, members] : members_) {
             for (const SymbolId member : members) {
                 if (const std::optional<TypeRef>& type = context.declared.symbols[member.index]) {
-                    left.push_back({.holder = holder, .type = *type});
+                    found.push_back({.holder = holder, .type = *type});
                 }
                 for (const TypeRef type : payload_types(context, member)) {
-                    left.push_back({.holder = holder, .type = type});
+                    found.push_back({.holder = holder, .type = type});
                 }
             }
         }
+        return found;
+    }
+
+    void read_holding(const Holding& read, std::vector<Holding>& left, Holders& held_by,
+                      Waiting& waiting) {
+        const Context& context = context_;
+        const TypeTable& types = context.result.types;
+        const TypeData& data = types.get(read.type);
+        if (data.kind == TypeKind::generic_param && data.symbol) {
+            const Parameter parameter{read.holder,
+                                      names::symbol(context.resolution, *data.symbol).index};
+            if (held_parameters_.insert(parameter).second) {
+                left.append_range(waiting[parameter]);
+            }
+            return;
+        }
+        const std::optional<SymbolId> nominal = nominal_of(data);
+        if (nominal) {
+            held_by[*nominal].push_back(read.holder);
+        }
+        for (std::size_t at = 0; at < types.arity(read.type); ++at) {
+            const Holding argument{.holder = read.holder, .type = types.argument(read.type, at)};
+            if (holds_argument(data, at)) {
+                left.push_back(argument);
+            } else if (nominal) {
+                waiting[{*nominal, at}].push_back(argument);
+            }
+        }
+    }
+
+    // Goes from each struct with a block to all that hold it.
+    void find_held_blocks(Holders& held_by) {
         std::vector<std::pair<SymbolId, SymbolId>> holders;  // and the struct that each holds
-        std::map<SymbolId, std::vector<SymbolId>> held_by;   // the holders of a struct or enum
-        std::map<Parameter, std::vector<Holding>> waiting;
-        std::set<std::pair<SymbolId, TypeRef>> seen;
-        while (!left.empty()) {
-            const auto [holder, type] = left.back();
-            left.pop_back();
-            if (!seen.emplace(holder, type).second) {
-                continue;
-            }
-            const TypeData& data = types.get(type);
-            if (data.kind == TypeKind::generic_param && data.symbol) {
-                const Parameter parameter{holder,
-                                          names::symbol(context.resolution, *data.symbol).index};
-                if (held_parameters_.insert(parameter).second) {
-                    left.append_range(waiting[parameter]);
-                }
-                continue;
-            }
-            if (is_nominal(data)) {
-                held_by[*data.symbol].push_back(holder);
-            }
-            for (std::size_t at = 0; at < types.arity(type); ++at) {
-                const Holding argument{.holder = holder, .type = types.argument(type, at)};
-                if (holds_argument(data, at)) {
-                    left.push_back(argument);
-                } else if (is_nominal(data)) {
-                    waiting[{*data.symbol, at}].push_back(argument);
-                }
-            }
-        }
+        holders.reserve(with_block_.size());
         for (const SymbolId made : with_block_) {
             holders.emplace_back(made, made);
         }
@@ -167,15 +191,17 @@ private:
         }
     }
 
-    [[nodiscard]] static bool is_nominal(const TypeData& data) noexcept {
-        return data.symbol &&
-               (data.kind == TypeKind::structure || data.kind == TypeKind::enumeration);
+    // The struct or enum that the type is an instance of.
+    [[nodiscard]] static std::optional<SymbolId> nominal_of(const TypeData& data) noexcept {
+        return data.kind == TypeKind::structure || data.kind == TypeKind::enumeration
+                   ? data.symbol
+                   : std::nullopt;
     }
 
     // Whether a value of the type may hold one of its argument at the position.
     [[nodiscard]] bool holds_argument(const TypeData& data, std::size_t at) const {
-        if (is_nominal(data)) {
-            return held_parameters_.contains({*data.symbol, at});
+        if (const std::optional<SymbolId> nominal = nominal_of(data)) {
+            return held_parameters_.contains({*nominal, at});
         }
         return data.kind != TypeKind::view && data.kind != TypeKind::view_mut;
     }
@@ -199,20 +225,22 @@ private:
         }
         const auto* literal =
             std::get_if<StructLiteral>(&tree(context, part.module).expr(part.expr).data);
-        const std::optional<SymbolId> made =
-            literal != nullptr && info ? context.result.types.get(info->type).symbol : std::nullopt;
+        if (literal == nullptr || !info) {
+            return std::nullopt;
+        }
+        const std::optional<SymbolId> made = context.result.types.get(info->type).symbol;
         if (!made) {
             return std::nullopt;
         }
         if (with_block_.contains(*made)) {
             return made;
         }
-        add_defaults(part, *literal, *made, left, visits);
+        add_defaults(part, *literal, info->type, *made, left, visits);
         return std::nullopt;
     }
 
     // The defaults of the fields that the literal leaves out.
-    void add_defaults(const Part& part, const StructLiteral& literal, SymbolId made,
+    void add_defaults(const Part& part, const StructLiteral& literal, TypeRef type, SymbolId made,
                       std::vector<Part>& left, std::vector<Visit>& visits) {
         const Context& context = context_;
         const auto members = members_.find(made);
@@ -222,8 +250,6 @@ private:
         // Of a literal without such an argument, one search for none.
         std::vector<std::optional<Argument>> arguments;
         const TypeTable& types = context.result.types;
-        const TypeRef type =
-            context.result.modules[part.module.index].expressions[part.expr.index]->type;
         for (std::size_t at = 0; at < types.arity(type); ++at) {
             if (const std::optional<SymbolId> block =
                     held_block(types.argument(type, at), part.argument)) {
@@ -284,8 +310,8 @@ private:
                     return argument->block;
                 }
             }
-            if (is_nominal(data)) {
-                if (const auto held = held_block_.find(*data.symbol); held != held_block_.end()) {
+            if (const std::optional<SymbolId> nominal = nominal_of(data)) {
+                if (const auto held = held_block_.find(*nominal); held != held_block_.end()) {
                     return held->second;
                 }
             }

@@ -97,10 +97,11 @@ bool Lowerer::may_store_made(const flow::Graph& graph, const flow::CallInstr& ca
             kind_of(type) != analysis::TypeKind::view_mut) {
             return false;
         }
-        do {
+        type = types.argument(type, 0);
+        while (kind_of(type) == analysis::TypeKind::option ||
+               kind_of(type) == analysis::TypeKind::result) {
             type = types.argument(type, 0);
-        } while (kind_of(type) == analysis::TypeKind::option ||
-                 kind_of(type) == analysis::TypeKind::result);
+        }
         const analysis::TypeKind element = kind_of(type);
         return element == analysis::TypeKind::view || element == analysis::TypeKind::view_mut ||
                element == analysis::TypeKind::str;

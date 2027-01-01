@@ -7,11 +7,14 @@
 #include "analysis/ownership/findings.hpp"
 #include "analysis/ownership/moves.hpp"
 #include "analysis/ownership/ownership.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis_fixture.hpp"
+#include "expect_same.hpp"
 #include "flow_fixture.hpp"
 #include "frontend/diagnostic_list.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
+#include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
 #include "support/source_map.hpp"
 
@@ -724,6 +727,7 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
         ownership::detail::check_moves(*graph, made.typed.checked.resolution,
                                        nex::kDefaultMaxDiagnostics, {.with_drop_block = {}});
     std::vector<std::string> refused;
+    refused.reserve(findings.kept.size());
     for (const ownership::detail::Violation& violation : findings.kept) {
         refused.push_back(std::format("{} {}", violation.code.text(), violation.message));
     }
@@ -787,15 +791,15 @@ TEST(OwnershipPlaces, NoFieldMovesOutOfAStructWithADropBlock) {
         }) {
         const Founds found = found_in(std::format("{}}}\n{}\n", kGuard, function));
         ASSERT_EQ(found.size(), 1U) << function;
-        EXPECT_EQ(found.front().at, at);
-        EXPECT_EQ(found.front().code, "NX0210") << function;
-        EXPECT_EQ(found.front().message, kBlocked) << function;
+        expect_same(found.front().at, at);
+        expect_same(found.front().code, "NX0210", function);
+        expect_same(found.front().message, kBlocked, function);
     }
     // Its own take fn, which is no way around the block.
     for (const std::string_view field : {"log", "self.log"}) {
-        EXPECT_EQ(found_in(std::format("{}\n take fn into() -> Vec<u8> {{ return {} }}\n}}\n",
-                                       kGuard, field)),
-                  (Founds{partial(2, field, kBlocked)}));
+        expect_same(found_in(std::format("{}\n take fn into() -> Vec<u8> {{ return {} }}\n}}\n",
+                                         kGuard, field)),
+                    Founds{partial(2, field, kBlocked)});
     }
 }
 
@@ -925,6 +929,15 @@ TEST(OwnershipPlaces, ADropBlockDoesNotMoveItsSelf) {
     return kept;
 }
 
+// That one thing is refused, with that code and message.
+void expect_refused(const std::vector<ownership::detail::Violation>& refused, std::string_view code,
+                    std::string_view message, std::string_view what) {
+    SCOPED_TRACE(what);
+    ASSERT_EQ(refused.size(), 1U);
+    EXPECT_EQ(refused.front().code.text(), code);
+    EXPECT_EQ(refused.front().message, message);
+}
+
 TEST(OwnershipPlaces, ALentBindingIsNotMoved) {
     for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
         // That the function owns x changes nothing: the arm does not.
@@ -935,26 +948,23 @@ TEST(OwnershipPlaces, ALentBindingIsNotMoved) {
                  "    match x {\n        .some(a) => keep(a)\n        .none => {}\n    }\n}\n",
              }) {
             const auto refused = refused_of_lent(program, mode);
-            ASSERT_EQ(refused.size(), 1U) << program;
-            EXPECT_EQ(refused.front().code.text(), "NX0211");
-            EXPECT_EQ(refused.front().message, "`a` is lent by its pattern, so it cannot be moved");
-            EXPECT_EQ(refused.front().help, "`match take` gives the arm the value itself");
+            expect_refused(refused, "NX0211", "`a` is lent by its pattern, so it cannot be moved",
+                           program);
+            for (const auto& one : refused) {
+                expect_same(one.help, "`match take` gives the arm the value itself");
+            }
         }
         const auto field = refused_of_lent(
             "fn f(take x: Option<Pair>) {\n"
             "    match x {\n        .some(a) => keep(a.first)\n        .none => {}\n    }\n}\n",
             mode);
-        ASSERT_EQ(field.size(), 1U);
-        EXPECT_EQ(field.front().code.text(), "NX0210");
-        EXPECT_EQ(field.front().message, kField);
+        expect_refused(field, "NX0210", kField, "a field");
         // A whole value that is borrowed of it is no more its own.
         const auto whole = refused_of_lent(
             "fn f(take x: Option<Search>) {\n    match x {\n"
             "        .some(a) => match a { s => keep(s) }\n        .none => {}\n    }\n}\n",
             mode);
-        ASSERT_EQ(whole.size(), 1U);
-        EXPECT_EQ(whole.front().code.text(), "NX0211");
-        EXPECT_EQ(whole.front().message, kBorrowed);
+        expect_refused(whole, "NX0211", kBorrowed, "a whole value");
         EXPECT_TRUE(refused_of_lent("fn f(x: Option<Vec<u8>>) {\n    match x {\n"
                                     "        .some(a) => peek(a)\n        .none => {}\n    }\n}\n",
                                     mode)

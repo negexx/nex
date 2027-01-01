@@ -10,12 +10,14 @@
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/events.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 #include "support/rows.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -25,6 +27,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -938,13 +941,166 @@ CleanupPlan::replaced_fields(Point point) const noexcept {
     return std::span{drops_}.subspan(found->first, found->size);
 }
 
+namespace {
+
+// What is known at the scope ends and the stores. There may be an answer for each field and each
+// store, so they are sorted once and searched.
+class Answers {
+public:
+    using Asked = std::pair<std::pair<Point, std::uint32_t>, Held>;
+
+    // One answer for each question.
+    Answers(std::span<const Candidate> questions, std::span<const Held> answers) {
+        all_.reserve(questions.size());
+        for (const auto& [asked, held] : std::views::zip(questions, answers)) {
+            all_.push_back({{asked.point, asked.slot}, held});
+        }
+        std::ranges::sort(all_, {}, &Asked::first);
+    }
+
+    [[nodiscard]] Held of(Point point, std::uint32_t slot) const {
+        const auto found =
+            std::ranges::lower_bound(all_, std::pair{point, slot}, {}, &Asked::first);
+        assert(found != all_.end() && (found->first == std::pair{point, slot}));
+        return found->second;
+    }
+
+    [[nodiscard]] std::span<const Asked> all() const noexcept { return all_; }
+
+private:
+    std::vector<Asked> all_;
+};
+
+}  // namespace
+
+namespace detail {
+
+// Writes the plan from the answers. What it is given must outlive it.
+class PlanBuilder {
+public:
+    PlanBuilder(const Graph& graph, CleanupTypes& types, const Items& items, const Answers& answers)
+        : graph_{graph}, types_{types}, items_{items}, answers_{answers}, flagged_(items.count()) {}
+
+    // A drop before a scope end, in order.
+    void add_drop(const Candidate& drop, Held held) {
+        if (held == Held::empty) {
+            return;
+        }
+        if (plan_.endings_.empty() || plan_.endings_.back().point != drop.point) {
+            plan_.endings_.push_back({.point = drop.point, .first = plan_.drops_.size()});
+        }
+        const std::size_t before = plan_.drops_.size();
+        if (in_parts(drop.point, drop.slot)) {
+            add_fields(drop.point, drop.slot, held);
+        } else {
+            plan_.drops_.push_back({.item = items_.get().item(drop.slot), .held = held});
+            note(drop.slot, held);
+        }
+        plan_.endings_.back().size += plan_.drops_.size() - before;
+    }
+
+    // What the store at the point replaces, if there is one.
+    void add_store(Point point, std::uint32_t slot, Held held) {
+        if (!is_store(graph_, point)) {
+            return;
+        }
+        const std::size_t first = plan_.drops_.size();
+        if (slot < items_.get().values() ? replace_whole(point, slot, held)
+                                         : replace_field(point, slot, held)) {
+            plan_.replaced_.push_back(
+                {.point = point, .first = first, .size = plan_.drops_.size() - first});
+        }
+    }
+
+    [[nodiscard]] CleanupPlan take() {
+        for (std::size_t slot = 0; slot < flagged_.size(); ++slot) {
+            if (flagged_[slot]) {
+                plan_.flagged_.push_back(items_.get().flagged(slot));
+            }
+        }
+        return std::move(plan_);
+    }
+
+private:
+    void note(std::size_t slot, Held held) {
+        flagged_[slot] = flagged_[slot] || held == Held::maybe;
+    }
+
+    // Whether a field of the value may be empty at the point, so that it is not dropped as one.
+    [[nodiscard]] bool in_parts(Point point, std::uint32_t slot) const {
+        return std::ranges::any_of(items_.get().fields_in(slot), [&](std::uint32_t field) {
+            return items_.get().role(field) != Role::ignored &&
+                   answers_.get().of(point, field) != Held::held;
+        });
+    }
+
+    // The fields that are still held, the last declared first.
+    void add_fields(Point point, std::uint32_t slot, Held whole) {
+        const TypeRef type = graph_.get().locals[slot].type;
+        for (const CleanupField& field : types_.get().fields_of(type) | std::views::reverse) {
+            Held held = Held::held;
+            if (const std::optional<std::uint32_t> tracked =
+                    items_.get().field_slot(slot, field.symbol)) {
+                held = answers_.get().of(point, *tracked);
+                note(*tracked, held);
+            }
+            if (held != Held::empty) {
+                plan_.drops_.push_back(
+                    {.item = items_.get().item(slot),
+                     .held = whole,
+                     .field = PlannedField{.symbol = field.symbol, .held = held}});
+                note(slot, whole);
+            }
+        }
+    }
+
+    // Each says whether the store drops what it replaces field by field.
+    [[nodiscard]] bool replace_whole(Point point, std::uint32_t slot, Held held) {
+        plan_.stores_.emplace_back(point, held);
+        if (held == Held::empty) {
+            return false;
+        }
+        if (!in_parts(point, slot)) {
+            note(slot, held);
+            return false;
+        }
+        add_fields(point, slot, held);
+        return true;
+    }
+
+    // A store to the field: its value is held, else the store would be refused.
+    [[nodiscard]] bool replace_field(Point point, std::uint32_t slot, Held held) {
+        const auto& store =
+            std::get<flow::Store>(graph_.get().blocks[point.block].instructions[point.at].data);
+        const auto [item, field] = items_.get().flagged(slot);
+        if (store.place.projections.empty() || held == Held::held || !field) {
+            return false;
+        }
+        if (held == Held::maybe) {
+            plan_.drops_.push_back({.item = item,
+                                    .held = Held::held,
+                                    .field = PlannedField{.symbol = *field, .held = held}});
+            note(slot, held);
+        }
+        return true;
+    }
+
+    std::reference_wrapper<const Graph> graph_;
+    std::reference_wrapper<CleanupTypes> types_;
+    std::reference_wrapper<const Items> items_;
+    std::reference_wrapper<const Answers> answers_;
+    CleanupPlan plan_;
+    std::vector<bool> flagged_;  // by slot
+};
+
+}  // namespace detail
+
 CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types, detail::FieldMoves fields) {
-    CleanupPlan plan;
     Items items{graph, types};
     const auto values = std::views::iota(std::size_t{0}, items.count());
     if (std::ranges::none_of(
             values, [&items](std::size_t slot) { return items.role(slot) != Role::ignored; })) {
-        return plan;
+        return {};
     }
     const std::vector<bool> reached = flow::reachable(graph);
     const Edges edges = detail::edges_of(graph, reached);
@@ -952,110 +1108,18 @@ CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types, detail::FieldM
     const detail::ValueEvents events{graph, reached, fields, std::nullopt};
     items.add_fields(events.fields(), types);
     const Questions questions = questions_of(graph, items, events.all(), drops);
-    const std::vector<Held> answers = answers_to(questions, items, edges, drops.size());
+    const std::vector<Held> held = answers_to(questions, items, edges, drops.size());
 
-    // The answers for the fields and the stores, by where each is asked and of which slot.
-    // There may be one for each field and each store, so they are sorted once and searched.
-    using Asked = std::pair<std::pair<Point, std::uint32_t>, Held>;
-    std::vector<Asked> others;
-    others.reserve(questions.others.size());
-    for (std::size_t at = 0; at < questions.others.size(); ++at) {
-        const Candidate& asked = questions.others[at];
-        others.push_back({{asked.point, asked.slot}, answers[drops.size() + at]});
+    // The answers for the drops come first, then those for the fields and the stores.
+    const Answers answers{questions.others, std::span{held}.subspan(drops.size())};
+    detail::PlanBuilder builder{graph, types, items, answers};
+    for (const auto& [drop, answer] : std::views::zip(drops, held)) {
+        builder.add_drop(drop, answer);
     }
-    std::ranges::sort(others, {}, &Asked::first);
-    const auto answer_of = [&others](Point point, std::uint32_t slot) {
-        return std::ranges::lower_bound(others, std::pair{point, slot}, {}, &Asked::first)->second;
-    };
-
-    std::vector<bool> flagged(items.count());
-    const auto note = [&flagged](std::size_t slot, Held held) {
-        flagged[slot] = flagged[slot] || held == Held::maybe;
-    };
-    // Whether a field of the value may be empty at the point, so that it is not dropped as one.
-    const auto in_parts = [&](Point point, std::uint32_t slot) {
-        return std::ranges::any_of(items.fields_in(slot), [&](std::uint32_t field) {
-            return items.role(field) != Role::ignored && answer_of(point, field) != Held::held;
-        });
-    };
-    // The fields that are still held, the last declared first.
-    const auto add_fields = [&](Point point, std::uint32_t slot, Held whole) {
-        const TypeRef type = graph.locals[slot].type;
-        for (const CleanupField& field : types.fields_of(type) | std::views::reverse) {
-            Held held = Held::held;
-            if (const std::optional<std::uint32_t> tracked = items.field_slot(slot, field.symbol)) {
-                held = answer_of(point, *tracked);
-                note(*tracked, held);
-            }
-            if (held != Held::empty) {
-                plan.drops_.push_back(
-                    {.item = items.item(slot),
-                     .held = whole,
-                     .field = PlannedField{.symbol = field.symbol, .held = held}});
-                note(slot, whole);
-            }
-        }
-    };
-
-    for (std::size_t at = 0; at < drops.size(); ++at) {
-        const Candidate& drop = drops[at];
-        const Held held = answers[at];
-        if (held == Held::empty) {
-            continue;
-        }
-        if (plan.endings_.empty() || plan.endings_.back().point != drop.point) {
-            plan.endings_.push_back({.point = drop.point, .first = plan.drops_.size()});
-        }
-        const std::size_t before = plan.drops_.size();
-        if (in_parts(drop.point, drop.slot)) {
-            add_fields(drop.point, drop.slot, held);
-        } else {
-            plan.drops_.push_back({.item = items.item(drop.slot), .held = held});
-            note(drop.slot, held);
-        }
-        plan.endings_.back().size += plan.drops_.size() - before;
+    for (const auto& [asked, answer] : answers.all()) {
+        builder.add_store(asked.first, asked.second, answer);
     }
-    for (const auto& [asked, held] : others) {
-        const auto& [point, slot] = asked;
-        if (!is_store(graph, point)) {
-            continue;
-        }
-        const auto& store =
-            std::get<flow::Store>(graph.blocks[point.block].instructions[point.at].data);
-        const bool to_whole = store.place.projections.empty();
-        const std::size_t first = plan.drops_.size();
-        if (slot < items.values()) {
-            plan.stores_.emplace_back(point, held);
-            if (held == Held::empty) {
-                continue;
-            }
-            if (!in_parts(point, slot)) {
-                note(slot, held);
-                continue;
-            }
-            add_fields(point, slot, held);
-        } else if (!to_whole && held != Held::held && items.flagged(slot).field) {
-            // A store to the field: its value is held, else the store would be refused.
-            const Flagged field = items.flagged(slot);
-            if (held == Held::maybe) {
-                plan.drops_.push_back(
-                    {.item = field.item,
-                     .held = Held::held,
-                     .field = PlannedField{.symbol = field.field.value(), .held = held}});
-                note(slot, held);
-            }
-        } else {
-            continue;
-        }
-        plan.replaced_.push_back(
-            {.point = point, .first = first, .size = plan.drops_.size() - first});
-    }
-    for (std::size_t slot = 0; slot < items.count(); ++slot) {
-        if (flagged[slot]) {
-            plan.flagged_.push_back(items.flagged(slot));
-        }
-    }
-    return plan;
+    return builder.take();
 }
 
 }  // namespace nex::analysis::ownership

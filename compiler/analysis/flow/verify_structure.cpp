@@ -295,15 +295,15 @@ private:
             ways.emplace_back(part.path);
         }
         // Sorted, a way that begins another stands right before one that it begins.
-        constexpr auto key = [](const Projection& step) {
+        constexpr auto kKey = [](const Projection& step) {
             return std::pair{step.name, step.position};
         };
-        std::ranges::sort(ways, [key](auto left, auto right) {
-            return std::ranges::lexicographical_compare(left, right, {}, key, key);
+        std::ranges::sort(ways, [kKey](auto left, auto right) {
+            return std::ranges::lexicographical_compare(left, right, {}, kKey, kKey);
         });
-        const auto begins = [key](auto first, auto second) {
+        const auto begins = [kKey](auto first, auto second) {
             return first.size() <= second.size() &&
-                   std::ranges::equal(first, second.first(first.size()), {}, key, key);
+                   std::ranges::equal(first, second.first(first.size()), {}, kKey, kKey);
         };
         if (std::ranges::adjacent_find(ways, begins) != ways.end()) {
             findings_.get().add(Rule::structure, where, "an unpack takes a part twice");

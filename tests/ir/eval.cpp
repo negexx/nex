@@ -621,11 +621,11 @@ private:
                               module_->functions[block->index].name));
             return;
         }
-        clean_parts(std::move(next), *value);
+        clean_parts(next, *value);
     }
 
     // The value is cleaned up after its parts.
-    void clean_parts(Cleaning of, const Value& value) {
+    void clean_parts(const Cleaning& of, const Value& value) {
         std::vector<Cleaning>& left = frame().cleanings;
         left.push_back({.at = of.at, .type = of.type, .stage = Stage::owner});
         const std::span<const Value> parts = parts_of(value);

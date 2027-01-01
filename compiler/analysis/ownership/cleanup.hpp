@@ -22,6 +22,10 @@
 
 namespace nex::analysis::ownership {
 
+namespace detail {
+class PlanBuilder;
+}  // namespace detail
+
 using detail::Point;
 
 // Whether there is a value to drop: on every path to the point, on none, or on some. A value that
@@ -108,8 +112,7 @@ public:
     [[nodiscard]] std::span<const Flagged> flagged() const noexcept { return flagged_; }
 
 private:
-    friend CleanupPlan plan_cleanup(const flow::Graph& graph, CleanupTypes& types,
-                                    detail::FieldMoves fields);
+    friend class detail::PlanBuilder;
 
     // The drops before the scope end at a point, by their place in drops_.
     struct Ending {

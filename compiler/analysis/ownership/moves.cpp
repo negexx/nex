@@ -10,6 +10,7 @@
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/events.hpp"
 #include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 #include "support/diagnostic.hpp"

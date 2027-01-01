@@ -227,6 +227,15 @@ private:
         }
     }
 
+    void drop_field(const flow::Item& item, flow::LocalId local, nex::names::SymbolId field) {
+        const auto found = held_.find(item);
+        const std::string_view name = nex::names::symbol(resolution_.get(), field).name;
+        if (found != held_.end() && !moved(local, name)) {
+            events_.push_back(std::format("~{}.{}", found->second, name));
+        }
+        moved_[local].insert(name);
+    }
+
     // The drops of one value by its fields: all that it still holds, or with one_field the field
     // that a store replaces.
     void drop_fields(std::span<const ownership::PlannedDrop> drops, bool one_field) {
@@ -234,23 +243,24 @@ private:
         const flow::LocalId local = std::get<flow::LocalId>(item);
         const auto found = held_.find(item);
         for (const ownership::CleanupField& field : types_.get().fields_of(type_of(item))) {
-            const auto planned = std::ranges::find_if(
-                drops, [&](const auto& drop) { return drop.field->symbol == field.symbol; });
+            const auto planned = std::ranges::find_if(drops, [&](const auto& drop) {
+                return drop.field && drop.field->symbol == field.symbol;
+            });
             if (planned == drops.end()) {
                 EXPECT_TRUE(one_field || found == held_.end() || moved(local, field.name))
                     << named(item) << "." << field.name << " is lost";
-            } else if (planned->field->held == Held::held && drops.front().held == Held::held) {
+            } else if (planned->field && planned->field->held == Held::held &&
+                       drops.front().held == Held::held) {
                 EXPECT_FALSE(moved(local, field.name))
                     << named(item) << "." << field.name << " is dropped after its move";
             }
         }
         for (const ownership::PlannedDrop& drop : drops) {
-            const std::string_view name =
-                nex::names::symbol(resolution_.get(), drop.field->symbol).name;
-            if (found != held_.end() && !moved(local, name)) {
-                events_.push_back(std::format("~{}.{}", found->second, name));
+            if (!drop.field) {
+                ADD_FAILURE() << named(item) << " is dropped whole among its fields";
+                continue;
             }
-            moved_[local].insert(name);
+            drop_field(item, local, drop.field->symbol);
         }
     }
 
@@ -265,22 +275,27 @@ private:
         drops = drops.subspan(count);
     }
 
-    void step(const flow::Instruction& instruction, Point point) {
-        std::span<const ownership::PlannedDrop> drops = plan_.get().before(point);
-        if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
-            while (!drops.empty()) {
-                const ownership::PlannedDrop& planned = drops.front();
-                EXPECT_NE(planned.held, Held::empty);
-                expect_last_made(planned.item, graph_.get().blocks[point.block].chain);
-                if (planned.field) {
-                    const flow::Item item = planned.item;
-                    drop_first(drops);
-                    held_.erase(item);
-                } else {
-                    drop(planned.item, planned.held);
-                    drops = drops.subspan(1);
-                }
+    // Performs the drops before a scope end, which is in an exit chain or not.
+    void drop_all(std::span<const ownership::PlannedDrop> drops, bool chain) {
+        while (!drops.empty()) {
+            const ownership::PlannedDrop& planned = drops.front();
+            EXPECT_NE(planned.held, Held::empty);
+            expect_last_made(planned.item, chain);
+            if (planned.field) {
+                const flow::Item item = planned.item;
+                drop_first(drops);
+                held_.erase(item);
+            } else {
+                drop(planned.item, planned.held);
+                drops = drops.subspan(1);
             }
+        }
+    }
+
+    void step(const flow::Instruction& instruction, Point point) {
+        const std::span<const ownership::PlannedDrop> drops = plan_.get().before(point);
+        if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
+            drop_all(drops, graph_.get().blocks[point.block].chain);
             ended(end->item);
             return;
         }

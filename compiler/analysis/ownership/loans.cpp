@@ -14,6 +14,7 @@
 #include "analysis/ownership/loan_cover.hpp"
 #include "analysis/ownership/loan_reports.hpp"
 #include "analysis/ownership/loan_scan.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "analysis/storage.hpp"
