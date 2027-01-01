@@ -481,10 +481,9 @@ static_assert(sizeof(nex::Field) == 24);
 static_assert(sizeof(nex::MethodDecl) == 8);
 static_assert(sizeof(nex::MethodSig) == 60);
 
+#ifdef _MSVC_STL_VERSION
 // A debug build of the MSVC library gives every container a pointer to its iterator checks.
 constexpr bool kContainersCheckIterators = sizeof(std::vector<int>) > 3 * sizeof(void*);
-
-#ifdef _MSVC_STL_VERSION
 constexpr std::string_view kThisBuild = kContainersCheckIterators
                                             ? "msvc-stl, iterator debugging on"
                                             : "msvc-stl, iterator debugging off";
