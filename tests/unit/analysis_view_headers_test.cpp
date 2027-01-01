@@ -438,7 +438,7 @@ TEST(AnalysisViewHeaders, FromOnAnOwnerResultIsNoLoanAndNoRuleOfConformance) {
         "fn pass(v: Vec<u8>, take w: Vec<u8>) -> Vec<u8> from v { return w }\n"
         "fn pick(a: Allocator, b: Allocator) -> Allocator from static { return a }\n"
         "fn use(edit v: Vec<u8>, take w: Vec<u8>) -> usize {\n"
-        "    let made = pass(v, w)\n"
+        "    let made = pass(v, take w)\n"
         "    v.clear()\n"
         "    return made.len\n"
         "}\n"

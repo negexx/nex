@@ -254,7 +254,7 @@ TEST(LowerCleanup, TheReceiverFollowsItsMode) {
                               "    var c = a\n"
                               "    c.peek()\n"
                               "    c.change()\n"
-                              "    c.end(b)\n"
+                              "    c.end(take b)\n"
                               "    touch(open(\"last\") catch { return })\n"
                               "}\n");
     EXPECT_EQ(run(made, {parts({file(0, "a")}), parts({file(1, "b")})}),
@@ -276,7 +276,7 @@ TEST(LowerCleanup, WhatIsReturnedIsNotCleaned) {
 
 TEST(LowerCleanup, AValueMovedOnOneBranchIsCleanedWhereItIsHeld) {
     const Made made = lowered("fn f(flag: bool, take p: File, take q: File) {\n"
-                              "    if flag { keep(p) }\n"
+                              "    if flag { keep(take p) }\n"
                               "    touch(q)\n"
                               "}\n");
     EXPECT_EQ(run(made, {flag(true), file(0, "p"), file(1, "q")}),
@@ -292,7 +292,7 @@ TEST(LowerCleanup, AFlagStartsAnewInEachPass) {
     const Made made = lowered("fn f(n: usize) throws(IoError) {\n"
                               "    for i in 0..n {\n"
                               "        let x = open(\"x\")?\n"
-                              "        if i % 2 == 0 { keep(x) }\n"
+                              "        if i % 2 == 0 { keep(take x) }\n"
                               "        touch(open(\"t\")?)\n"
                               "    }\n"
                               "}\n");
@@ -312,7 +312,7 @@ TEST(LowerCleanup, AMoveInOnePassIsSeenInTheNext) {
                               "    for i in 0..n {\n"
                               "        if i == leave { return }\n"
                               "        x = open(\"y\")?\n"
-                              "        if i % 2 == 1 { keep(x) }\n"
+                              "        if i % 2 == 1 { keep(take x) }\n"
                               "    }\n"
                               "}\n");
     EXPECT_EQ(run(made, {number(3), number(0)}), (Events{"+x", "~x", "= case 0"}));
@@ -401,7 +401,7 @@ TEST(LowerCleanup, OnlyThePartsThatAreBuiltAreCleaned) {
 // The example of the spec: what pick gives is made after the temporary of pass(a).
 TEST(LowerCleanup, AJoinedValueIsCleanedByWhenItIsMade) {
     const Made made = lowered("fn f(take r: Result<File, IoError>, take a: File, take b: File) {\n"
-                              "    touch(r catch pick(pass(a), b))\n"
+                              "    touch(r catch pick(pass(take a), take b))\n"
                               "}\n");
     EXPECT_EQ(run(made, {io_error(), file(1, "a"), file(2, "b")}),
               (Events{"pass", "pick", "touch", "~b", "~a"}));
@@ -428,7 +428,7 @@ TEST(LowerCleanup, NestedJoinsAreCleanedByWhenTheyAreMade) {
 // Where the handler ends, e ends with it and they last to the end of the statement.
 TEST(LowerCleanup, AnExitCleansTheBindingOfAHandlerInItsPlace) {
     const Made made = lowered("fn f(take p: File) throws(IoError) {\n"
-                              "    touch(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?))\n"
+                              "    touch(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?))\n"
                               "}\n");
     EXPECT_EQ(run(made, {file(0, "p")}),
               (Events{"lose", "+a", "+b", "pick", "~p", "touch", "~b", "~a", "= case 0"}));
@@ -441,7 +441,7 @@ TEST(LowerCleanup, AnExitCleansTheBindingOfAHandlerInItsPlace) {
 // first have dropped with e, in its place, is not dropped again there.
 TEST(LowerCleanup, WhatAnExitDroppedEarlyIsNotDroppedAgain) {
     const Made made = lowered("fn f(take p: File) throws(IoError) {\n"
-                              "    look(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
+                              "    look(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
                               " open(\"c\")?)\n"
                               "}\n");
     EXPECT_EQ(run(made, {file(0, "p")}), (Events{"lose", "+a", "+b", "pick", "~p", "+c", "look",
@@ -453,7 +453,7 @@ TEST(LowerCleanup, WhatAnExitDroppedEarlyIsNotDroppedAgain) {
 
     // One exit from the handler, where the temporary is known to be held.
     const Made known = lowered("fn f(take p: File, take q: File) throws(IoError) {\n"
-                               "    look(lose(p) catch |e| pick(pass(q), open(\"b\")?),"
+                               "    look(lose(take p) catch |e| pick(pass(take q), open(\"b\")?),"
                                " open(\"c\")?)\n"
                                "}\n");
     EXPECT_EQ(run(known, {file(0, "p"), file(1, "q")}, failing_open(0)),
@@ -560,7 +560,7 @@ TEST(LowerCleanup, AStoreToAPartOfALocalAndOfTheReceiver) {
                               "fn f(take a: File, take b: File) {\n"
                               "    var s = S { n: 1, file: .some(a) }\n"
                               "    s.n = 2\n"
-                              "    s.reset(b)\n"
+                              "    s.reset(take b)\n"
                               "    s.drop_it()\n"
                               "    s.file = .none\n"
                               "}\n");
@@ -620,14 +620,14 @@ TEST(LowerCleanup, AStoreToAFieldOfATemporary) {
 TEST(LowerCleanup, AStoreToAMovedVarCleansNothing) {
     const Made passed = lowered("fn f(take p: File) {\n"
                                 "    var x = p\n"
-                                "    x = pass(x)\n"
+                                "    x = pass(take x)\n"
                                 "    touch(x)\n"
                                 "}\n");
     EXPECT_EQ(run(passed, {file(0, "p")}), (Events{"pass", "touch", "~p"}));
 
     const Made some = lowered("fn f(flag: bool, take p: File, take q: File) {\n"
                               "    var x = p\n"
-                              "    if flag { keep(x) }\n"
+                              "    if flag { keep(take x) }\n"
                               "    x = q\n"
                               "    touch(x)\n"
                               "}\n");
@@ -656,18 +656,18 @@ TEST(LowerCleanup, AHandlerThatConvertsTheErrorTransfersTheFileOnce) {
 
 TEST(LowerCleanup, AnErrorThatOwnsAFileIsPassedOnOrCleaned) {
     const Made passed = lowered("fn f(take p: File, take q: File) throws(Fault) {\n"
-                                "    let x = lose(p)?\n"
+                                "    let x = lose(take p)?\n"
                                 "}\n");
     EXPECT_EQ(run(passed, {file(0, "p"), file(1, "q")}), (Events{"lose", "~q", "= case 1 p"}));
     const Made caught = lowered("fn f(take p: File, take q: File) {\n"
-                                "    let x = lose(p) catch |e| {\n"
+                                "    let x = lose(take p) catch |e| {\n"
                                 "        touch(q)\n"
                                 "        return\n"
                                 "    }\n"
                                 "}\n");
     EXPECT_EQ(run(caught, {file(0, "p"), file(1, "q")}), (Events{"lose", "touch", "~p", "~q"}));
     const Made unnamed = lowered("fn f(take p: File, take q: File) {\n"
-                                 "    touch(lose(p) catch q)\n"
+                                 "    touch(lose(take p) catch q)\n"
                                  "}\n");
     EXPECT_EQ(run(unnamed, {file(0, "p"), file(1, "q")}), (Events{"lose", "touch", "~q", "~p"}));
 }
@@ -675,7 +675,7 @@ TEST(LowerCleanup, AnErrorThatOwnsAFileIsPassedOnOrCleaned) {
 TEST(LowerCleanup, AnErrorThatOwnsAFileIsWrappedInAnother) {
     const Made made = lowered("enum Outer { plain, wrapped(Fault) }\n"
                               "fn f(take p: File, take q: File) throws(Outer) {\n"
-                              "    touch(lose(p) catch |e| { throw .wrapped(e) })\n"
+                              "    touch(lose(take p) catch |e| { throw .wrapped(e) })\n"
                               "}\n");
     const Outcome outcome = lower_fixture::run(made, "main.f", {file(0, "p"), file(1, "q")});
     EXPECT_EQ(events_of(made, outcome), (Events{"lose", "~q", "= case 1 p"}));
@@ -690,10 +690,10 @@ TEST(LowerCleanup, AnErrorThatOwnsAFileIsWrappedByQuestionAndCleanedOnce) {
     const Made made = lowered("enum Outer { wrapped(from Fault), io(from IoError) }\n"
                               "fn wrap(take p: File, take q: File) throws(Outer) {\n"
                               "    let x = open(\"x\")?\n"
-                              "    look(open(\"a\")?, lose(p)?)\n"
+                              "    look(open(\"a\")?, lose(take p)?)\n"
                               "}\n"
                               "fn f(take p: File, take q: File) {\n"
-                              "    wrap(p, q) catch |e| { return }\n"
+                              "    wrap(take p, take q) catch |e| { return }\n"
                               "}\n");
     EXPECT_EQ(run(made, {file(0, "p"), file(1, "q")}),
               (Events{"wrap", "+x", "+a", "lose", "~a", "~x", "~q", "~p"}));
@@ -763,9 +763,9 @@ TEST(LowerCleanup, WhatAVecGivesOrHoldsIsCleanedOnce) {
     const Made made = lowered("fn made(take a: File, take b: File, take c: File)"
                               " throws(AllocError) {\n"
                               "    var files: Vec<File> = Vec.new()\n"
-                              "    files.push(a)?\n"
-                              "    files.push(b)?\n"
-                              "    files.push(c)?\n"
+                              "    files.push(take a)?\n"
+                              "    files.push(take b)?\n"
+                              "    files.push(take c)?\n"
                               "    _ = files.remove(0)\n"
                               "    _ = files.pop()\n"
                               "}\n");
@@ -783,16 +783,16 @@ TEST(LowerCleanup, AFreshResultIsBuiltInPlaceAndANamedOneIsMoved) {
                               "    return File.open(name)\n"
                               "}\n"
                               "fn wrapped(take p: File) -> File throws(IoError) {\n"
-                              "    return pass(p)\n"
+                              "    return pass(take p)\n"
                               "}\n"
                               "fn named(take p: File) -> File {\n"
-                              "    let x = pass(p)\n"
+                              "    let x = pass(take p)\n"
                               "    return x\n"
                               "}\n"
                               "fn f(take p: File) throws(IoError) {\n"
                               "    let a = fresh(\"a\")?\n"
-                              "    let b = wrapped(a)?\n"
-                              "    look(named(b), p)\n"
+                              "    let b = wrapped(take a)?\n"
+                              "    look(named(take b), p)\n"
                               "    _ = fresh(\"c\")\n"
                               "}\n");
     EXPECT_EQ(run(made, {file(0, "p")}),
@@ -875,40 +875,40 @@ constexpr std::string_view kThree{
 }
 
 TEST(LowerCleanup, AMovedFieldIsSkippedAndTheRestAreCleanedInReverse) {
-    const Made one = with_three("    keep(t.b)\n");
+    const Made one = with_three("    keep(take t.b)\n");
     EXPECT_EQ(run(one, {number(0)}), opened_three({"keep", "~b", "~c", "~a", "= case 0"}));
-    const Made two = with_three("    keep(t.a)\n    keep(t.c)\n");
+    const Made two = with_three("    keep(take t.a)\n    keep(take t.c)\n");
     EXPECT_EQ(run(two, {number(0)}), opened_three({"keep", "~a", "keep", "~c", "~b", "= case 0"}));
-    const Made all = with_three("    keep(t.a)\n    keep(t.c)\n    keep(t.b)\n");
+    const Made all = with_three("    keep(take t.a)\n    keep(take t.c)\n    keep(take t.b)\n");
     EXPECT_EQ(run(all, {number(0)}),
               opened_three({"keep", "~a", "keep", "~c", "keep", "~b", "= case 0"}));
 }
 
 TEST(LowerCleanup, AStoreFillsAFieldAgain) {
     const Made refilled =
-        with_three("    let d = open(\"d\")?\n    keep(t.b)\n    t.b = d\n    touch(t.a)\n");
+        with_three("    let d = open(\"d\")?\n    keep(take t.b)\n    t.b = d\n    touch(t.a)\n");
     EXPECT_EQ(run(refilled, {number(0)}),
               opened_three({"+d", "keep", "~b", "touch", "~c", "~d", "~a", "= case 0"}));
     // What is held again is one value again, so it is dropped with one instruction and no flag.
     const std::string text = printed(refilled, "main.f");
     EXPECT_TRUE(text.contains("drop %2\n")) << text;
     // A store to a field that is held drops the old value of it, also where the body moves it.
-    const Made held = with_three("    t.b = open(\"d\")?\n    keep(t.b)\n");
+    const Made held = with_three("    t.b = open(\"d\")?\n    keep(take t.b)\n");
     EXPECT_EQ(run(held, {number(0)}),
               opened_three({"+d", "~b", "keep", "~d", "~c", "~a", "= case 0"}));
 }
 
 TEST(LowerCleanup, AStoreToTheWholeDropsWhatIsStillHeld) {
     const Made made =
-        with_three("    keep(t.b)\n"
+        with_three("    keep(take t.b)\n"
                    "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n");
     EXPECT_EQ(run(made, {number(0)}), opened_three({"keep", "~b", "+x", "+y", "+z", "~c", "~a",
                                                     "~z", "~y", "~x", "= case 0"}));
 }
 
 TEST(LowerCleanup, AFieldMovedOnOneBranchHasAFlag) {
-    const Made made = with_three("    if how == 1 { keep(t.b) }\n"
-                                 "    if how == 2 { keep(t.c) }\n"
+    const Made made = with_three("    if how == 1 { keep(take t.b) }\n"
+                                 "    if how == 2 { keep(take t.c) }\n"
                                  "    if how == 3 { t.b = open(\"d\")? }\n");
     EXPECT_EQ(run(made, {number(0)}), opened_three({"~c", "~b", "~a", "= case 0"}));
     EXPECT_EQ(run(made, {number(1)}), opened_three({"keep", "~b", "~c", "~a", "= case 0"}));
@@ -917,12 +917,12 @@ TEST(LowerCleanup, AFieldMovedOnOneBranchHasAFlag) {
 }
 
 TEST(LowerCleanup, AStoreAfterAMoveOnOneBranchDropsOnlyWhatIsHeld) {
-    const Made field = with_three("    if how == 1 { keep(t.b) }\n    t.b = open(\"d\")?\n");
+    const Made field = with_three("    if how == 1 { keep(take t.b) }\n    t.b = open(\"d\")?\n");
     EXPECT_EQ(run(field, {number(0)}), opened_three({"+d", "~b", "~c", "~d", "~a", "= case 0"}));
     EXPECT_EQ(run(field, {number(1)}),
               opened_three({"keep", "~b", "+d", "~c", "~d", "~a", "= case 0"}));
     const Made whole =
-        with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n"
+        with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n"
                    "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n");
     const Events after{"~z", "~y", "~x", "= case 0"};
     const auto expected = [](Events before) {
@@ -942,7 +942,8 @@ TEST(LowerCleanup, AStoreAfterAMoveOnOneBranchDropsOnlyWhatIsHeld) {
 
 // The whole is moved on one way and a field on another: the flag of the whole is tested first.
 TEST(LowerCleanup, TheWholeIsTestedBeforeItsFields) {
-    const Made made = with_three("    if how == 1 { keep(t.b) } else if how == 2 { eat(t) }\n");
+    const Made made =
+        with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n");
     EXPECT_EQ(run(made, {number(0)}), opened_three({"~c", "~b", "~a", "= case 0"}));
     EXPECT_EQ(run(made, {number(1)}), opened_three({"keep", "~b", "~c", "~a", "= case 0"}));
     EXPECT_EQ(run(made, {number(2)}), opened_three({"eat", "~c", "~b", "~a", "= case 0"}));
@@ -954,7 +955,7 @@ TEST(LowerCleanup, EveryExitBetweenAMoveAndItsRefillDropsWhatIsHeld) {
         "fn f(how: u8, pick: Option<u8>) throws(E) {{\n"
         "    var t = Three {{ a: open(\"a\") catch {{ throw .bad }}, b: open(\"b\") catch "
         "{{ throw .bad }}, c: open(\"c\") catch {{ throw .bad }} }}\n"
-        "    keep(t.b)\n"
+        "    keep(take t.b)\n"
         "    if how == 1 {{ return }}\n"
         "    if how == 2 {{ throw .bad }}\n"
         "    let w = open(\"w\") catch {{ return }}\n"
@@ -986,14 +987,14 @@ TEST(LowerCleanup, EveryExitBetweenAMoveAndItsRefillDropsWhatIsHeld) {
 }
 
 TEST(LowerCleanup, AQuestionMarkAfterAMoveDropsWhatIsHeld) {
-    const Made made = with_three("    keep(t.b)\n    t.b = open(\"d\")?\n");
+    const Made made = with_three("    keep(take t.b)\n    t.b = open(\"d\")?\n");
     EXPECT_EQ(run(made, {number(0)}, failing_open(3)),
               opened_three({"keep", "~b", "~c", "~a", "= case 1"}));
 }
 
 TEST(LowerCleanup, ALoopCarriesTheStateOfItsFields) {
     const Made outer = with_three("    for _ in 0..how {\n"
-                                  "        keep(t.b)\n"
+                                  "        keep(take t.b)\n"
                                   "        t.b = open(\"d\")?\n"
                                   "    }\n");
     EXPECT_EQ(run(outer, {number(2)}),
@@ -1002,7 +1003,7 @@ TEST(LowerCleanup, ALoopCarriesTheStateOfItsFields) {
         lowered_with_fields("fn f(n: u8) throws(IoError) {\n"
                             "    for i in 0..n {\n"
                             "        let t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
-                            "        if i == 1 { keep(t.x) }\n"
+                            "        if i == 1 { keep(take t.x) }\n"
                             "    }\n"
                             "}\n");
     EXPECT_EQ(run(inner, {number(3)}), (Events{"+x", "+y", "~y", "~x", "+x", "+y", "keep", "~x",
@@ -1017,7 +1018,7 @@ TEST(LowerCleanup, ATakeParameterAndSelfAreCleanedFieldByField) {
         "fn split(take t: Three) -> File => t.b\n"
         "fn f() throws(IoError) {\n"
         "    let t = Three { a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }\n"
-        "    let got = split(t)\n"
+        "    let got = split(take t)\n"
         "    let s = S { x: open(\"x\")?, y: open(\"y\")? }\n"
         "    let x = s.first(open(\"o\")?)\n"
         "}\n");
@@ -1033,7 +1034,7 @@ TEST(LowerCleanup, AMovedFieldWithNothingToCleanIsNotDroppedWithItsValue) {
                                           "fn eat(take p: P) { }\n"
                                           "fn f(how: u8) throws(IoError) {\n"
                                           "    var s = S { p: P { n: 1 }, file: open(\"a\")? }\n"
-                                          "    if how == 1 { eat(s.p) }\n"
+                                          "    if how == 1 { eat(take s.p) }\n"
                                           "    if how == 2 { s.p = P { n: 2 } }\n"
                                           "}\n");
     EXPECT_EQ(run(made, {number(0)}), (Events{"+a", "~a", "= case 0"}));
@@ -1102,7 +1103,7 @@ constexpr std::string_view kEnds{"fn f(early: bool) throws(IoError) {\n"
                                  "            let a: File = make()\n"
                                  "            let c: File = make()\n"
                                  "            if early {\n"
-                                 "                keep(a)\n"
+                                 "                keep(take a)\n"
                                  "                return\n"
                                  "            }\n"
                                  "            touch(c)\n"
@@ -1201,7 +1202,7 @@ struct Shape {
         {".all(_, _, c)", "touch(c)", {"~b", "~a"}, {"touch"}, {"~c"}},
         {".all(_, _, _)", "", {"~c", "~b", "~a"}, {}, {}},
         {"_", "", {"~c", "~b", "~a"}, {}, {}},
-        {".all(a, _, c)", "keep(c)", {"~b"}, {"keep", "~c"}, {"~a"}},
+        {".all(a, _, c)", "keep(take c)", {"~b"}, {"keep", "~c"}, {"~a"}},
         {".nest(.some(inner), _)", "touch(inner)", {"~n"}, {"touch"}, {"~s"}, true},
         {".nest(_, _)", "", {"~n", "~s"}, {}, {}, true},
     };
@@ -1330,7 +1331,7 @@ TEST(LowerCleanup, AFieldMovedOutOfAPatternBindingIsCleanedOnce) {
                               "open(\"y\")? })\n"
                               "    match take o {\n"
                               "        .some(two) => {\n"
-                              "            keep(two.x)\n"
+                              "            keep(take two.x)\n"
                               "            if early { return }\n"
                               "            touch(two.y)\n"
                               "        }\n"
@@ -1351,13 +1352,13 @@ TEST(LowerCleanup, ReplaceCleansNothingInTheCall) {
                                "    var x = open(\"a\")?\n"
                                "    let n = open(\"b\")?\n"
                                "    touch(x)\n"
-                               "    let old = replace(edit x, n)\n"
+                               "    let old = replace(edit x, take n)\n"
                                "    touch(x)\n"
                                "}\n");
     EXPECT_EQ(run(local), (Events{"+a", "+b", "touch", "touch", "~a", "~b", "= case 0"}));
     const Made parameter =
         lowered("fn swap(edit slot: File, take fresh: File) -> File throws(IoError) {\n"
-                "    return replace(edit slot, fresh)\n"
+                "    return replace(edit slot, take fresh)\n"
                 "}\n"
                 "fn f() throws(IoError) {\n"
                 "    var x = open(\"a\")?\n"
@@ -1424,17 +1425,17 @@ TEST(LowerCleanup, ReplaceChecksItsIndexBeforeTheSecondArgument) {
 }
 
 TEST(LowerCleanup, ReplaceTakesSelfAndAFieldOfSelf) {
-    const Made made =
-        lowered("struct Holder { file: File\n"
-                "    edit fn swap(take fresh: File) -> File => replace(edit self.file, fresh)\n"
-                "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, fresh)\n"
-                "}\n"
-                "fn f() throws(IoError) {\n"
-                "    var h = Holder { file: open(\"a\")? }\n"
-                "    let old = h.swap(open(\"b\")?)\n"
-                "    let was = h.reset(Holder { file: open(\"c\")? })\n"
-                "    touch(h.file)\n"
-                "}\n");
+    const Made made = lowered(
+        "struct Holder { file: File\n"
+        "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
+        "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
+        "}\n"
+        "fn f() throws(IoError) {\n"
+        "    var h = Holder { file: open(\"a\")? }\n"
+        "    let old = h.swap(open(\"b\")?)\n"
+        "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+        "    touch(h.file)\n"
+        "}\n");
     EXPECT_EQ(run(made),
               (Events{"+a", "+b", "swap", "+c", "reset", "touch", "~b", "~a", "~c", "= case 0"}));
 }
@@ -1444,9 +1445,9 @@ TEST(LowerCleanup, ReplaceTakesSelfAndAFieldOfSelf) {
 TEST(LowerCleanup, ReplaceBesideAMovedField) {
     const Made made = lowered("fn f(how: u8) throws(IoError) {\n"
                               "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
-                              "    if how == 1 { keep(t.y) }\n"
+                              "    if how == 1 { keep(take t.y) }\n"
                               "    let old = replace(edit t.x, open(\"n\")?)\n"
-                              "    if how == 2 { keep(old) }\n"
+                              "    if how == 2 { keep(take old) }\n"
                               "}\n");
     EXPECT_EQ(run(made, {number(0)}), (Events{"+x", "+y", "+n", "~x", "~y", "~n", "= case 0"}));
     EXPECT_EQ(run(made, {number(1)}),
@@ -1497,9 +1498,9 @@ TEST(LowerCleanup, ReplaceNestedRepeatedAndOnABranch) {
     const Made branched = lowered("fn f(how: u8) throws(IoError) {\n"
                                   "    var x = open(\"x\")?\n"
                                   "    let n = open(\"n\")?\n"
-                                  "    if how == 1 { _ = replace(edit x, n) }\n"
+                                  "    if how == 1 { _ = replace(edit x, take n) }\n"
                                   "    touch(x)\n"
-                                  "    if how == 2 { keep(x) }\n"
+                                  "    if how == 2 { keep(take x) }\n"
                                   "}\n");
     EXPECT_EQ(run(branched, {number(0)}), (Events{"+x", "+n", "touch", "~n", "~x", "= case 0"}));
     EXPECT_EQ(run(branched, {number(1)}), (Events{"+x", "+n", "~x", "touch", "~n", "= case 0"}));
@@ -1524,7 +1525,7 @@ TEST(LowerCleanup, AnArmThatLeavesInTheSecondArgumentOfReplaceLeavesThePlace) {
 
 TEST(LowerCleanup, ReplaceReachesAnElementThroughAViewMut) {
     const Made made = lowered("fn swap(edit w: ViewMut<File>, take n: File) -> File {\n"
-                              "    return replace(edit w[0], n)\n"
+                              "    return replace(edit w[0], take n)\n"
                               "}\n"
                               "fn f() throws(IoError) {\n"
                               "    var v: [File; 1] = [open(\"a\")?]\n"
@@ -1542,7 +1543,7 @@ TEST(LowerCleanup, ReplaceReleasesNoBlock) {
                               "    v.push(1)?\n"
                               "    var n: Vec<u8> = Vec.new()\n"
                               "    n.push(2)?\n"
-                              "    let old = replace(edit v, n)\n"
+                              "    let old = replace(edit v, take n)\n"
                               "    mark()\n"
                               "    assert(old[0] == 1 && v[0] == 2)\n"
                               "}\n");
@@ -1596,10 +1597,10 @@ TEST(LowerCleanup, AMovedFieldOfAGenericStructIsNotLowered) {
     const Made made = made_one(std::format("{}struct Shelf<T> {{ item: T, other: File }}\n"
                                            "fn local(take a: File) {{\n"
                                            "    let s: Shelf<u8> = Shelf {{ item: 7, other: a }}\n"
-                                           "    keep(s.other)\n"
+                                           "    keep(take s.other)\n"
                                            "}}\n"
                                            "fn parameter(take s: Shelf<u8>, how: u8) {{\n"
-                                           "    if how == 1 {{ keep(s.other) }}\n"
+                                           "    if how == 1 {{ keep(take s.other) }}\n"
                                            "}}\n",
                                            kHelpers));
     constexpr std::string_view kSaid{
@@ -1689,7 +1690,7 @@ TEST(LowerCleanup, WhatIsMatchedIsCleanedByItsOwnerAlone) {
                 "    match h.slot {\n"
                 "        .some(s) => {\n"
                 "            touch(s)\n"
-                "            eat(h.slot)\n"
+                "            eat(take h.slot)\n"
                 "        }\n"
                 "        .none => {}\n"
                 "    }\n"
@@ -1782,7 +1783,7 @@ TEST(LowerCleanup, AMatchEditInALoopKeepsNoStateBetweenPasses) {
 // binding. What it gives may go into another binding, whose old value is then cleaned.
 TEST(LowerCleanup, ReplaceOfAPayloadThatIsLentToEdit) {
     const Made made = lowered(std::format("{}fn swap(edit slot: File, take n: File) -> File {{\n"
-                                          "    return replace(edit slot, n)\n"
+                                          "    return replace(edit slot, take n)\n"
                                           "}}\n"
                                           "fn f() throws(Fault) {{\n"
                                           "    var j = job()?\n"

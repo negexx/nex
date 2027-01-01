@@ -6,7 +6,7 @@ fn peek(packet: Vec<u8>) { }
 
 fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
-        consume(packet)
+        consume(take packet)
         return
     }
     peek(packet)
@@ -15,7 +15,7 @@ fn route(take packet: Vec<u8>, flag: bool) {
 fn swap_in(take packet: Vec<u8>, take other: Vec<u8>, flag: bool) {
     var current = packet
     if flag {
-        consume(current)
+        consume(take current)
         current = other
     }
     peek(current)

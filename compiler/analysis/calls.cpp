@@ -24,6 +24,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -557,7 +558,8 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
     if (counted) {
         check_markers(work, call, callee.modes, name);
         // The one call that must show what it changes (ADR 0054, row 9).
-        if (callee.generic && callee.generic->get().replaces && !arguments.front().edit()) {
+        if (callee.generic && callee.generic->get().replaces &&
+            arguments.front().marker() == ArgMarker::none) {
             report(kBadMarker, span_of(arguments.front().value()),
                    "write `edit` before the place that `replace` changes");
         }
@@ -602,27 +604,163 @@ void Walker::check_markers(const ExprWork& work, const Call& call,
                            std::span<const AccessMode> modes, std::string_view name) {
     const auto arguments = syntax().list(call.args);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
-        const bool has_mode = at < modes.size();
-        if (!arguments[at].edit() || (has_mode && modes[at] == AccessMode::edit)) {
+        const ArgMarker marker = arguments[at].marker();
+        const AccessMode asked = marker == ArgMarker::edit ? AccessMode::edit : AccessMode::take;
+        if (marker == ArgMarker::none || (at < modes.size() && modes[at] == asked)) {
             continue;
         }
         const Context& context = context_;
         const Span written = span_of(arguments[at].value());
-        std::string why;
-        if (!has_mode) {
-            why = std::format("{} takes no `edit` argument",
-                              name.empty() ? "a conversion" : std::format("`{}`", name));
-        } else {
-            const std::optional<Span> declared = parameter_name(work.expr, at);
-            why = std::format("parameter {} of `{}` is `{}`",
-                              declared ? std::format("`{}`", spelling(context, *declared))
-                                       : std::format("{}", at + 1),
-                              name, modes[at] == AccessMode::take ? "take" : "read");
-        }
-        report(
-            kBadMarker, written,
-            std::format("`{}` is not lent for change here: {}", spelling(context, written), why));
+        report(kBadMarker, written,
+               std::format("`{}` is not {} here: {}", spelling(context, written),
+                           marker == ArgMarker::edit ? "lent for change" : "taken",
+                           marker_refusal(work.expr, at, marker, modes, name)));
     }
+}
+
+std::string Walker::marker_refusal(ExprId call, std::size_t at, ArgMarker marker,
+                                   std::span<const AccessMode> modes, std::string_view name) {
+    if (at >= modes.size()) {
+        return std::format("{} takes no `{}` argument",
+                           name.empty() ? "a conversion" : std::format("`{}`", name),
+                           marker == ArgMarker::edit ? "edit" : "take");
+    }
+    const Context& context = context_;
+    const std::optional<Span> declared = parameter_name(call, at);
+    std::string_view mode{"read"};
+    if (modes[at] == AccessMode::take) {
+        mode = "take";
+    } else if (modes[at] == AccessMode::edit) {
+        mode = "edit";
+    }
+    return std::format("parameter {} of `{}` is `{}`",
+                       declared ? std::format("`{}`", spelling(context, *declared))
+                                : std::format("{}", at + 1),
+                       name, mode);
+}
+
+bool Walker::is_named_place(ExprId expr) {
+    for (;;) {
+        const ExprData& data = syntax().expr(expr).data;
+        const auto* index = std::get_if<Index>(&data);
+        if (const auto* paren = std::get_if<Paren>(&data)) {
+            expr = paren->inner;
+        } else if (const auto* member = std::get_if<Member>(&data)) {
+            expr = member->base;
+        } else if (index != nullptr && !index->subscript.is_range) {  // a range is a new view
+            expr = index->base;
+        } else {
+            break;
+        }
+    }
+    const ExprData& data = syntax().expr(expr).data;
+    if (std::holds_alternative<SelfExpr>(data)) {
+        return true;
+    }
+    const auto* path = std::get_if<PathExpr>(&data);
+    if (path == nullptr) {
+        return false;
+    }
+    const std::optional<names::SymbolId> root =
+        resolved(syntax().list(path->path.segments).front());
+    if (!root) {
+        return false;
+    }
+    const Context& context = context_;
+    const SymbolKind kind = names::symbol(context.resolution, *root).kind;
+    return kind == SymbolKind::local || kind == SymbolKind::param || kind == SymbolKind::field ||
+           kind == SymbolKind::self_value;
+}
+
+void Walker::check_take_markers(ExprId call, std::span<const AccessMode> modes,
+                                std::span<const CallArg> arguments) {
+    for (std::size_t at = 0; at < arguments.size() && at < modes.size(); ++at) {
+        // check_markers has reported an `edit` on a `take` parameter.
+        if (modes[at] == AccessMode::take && arguments[at].marker() != ArgMarker::edit) {
+            check_take_marker(call, at, arguments[at]);
+        }
+    }
+}
+
+void Walker::check_take_marker(ExprId call, std::size_t at, CallArg argument) {
+    const ExprId value = argument.value();
+    const TypeRef type = type_of(value);
+    if (kind_of(type) == TypeKind::handed_off || type_table().has_error(type) ||
+        type_table().has_handed_off(type)) {
+        return;
+    }
+    const bool marked = argument.marker() == ArgMarker::take;
+    const bool named = is_named_place(value);
+    if (marked == (named && !is_copy(type))) {
+        return;
+    }
+    const Context& context = context_;
+    const Span written = span_of(value);
+    const std::string_view text = spelling(context, written);
+    if (!marked) {
+        report_marker(written, missing_take(call, at, value));
+    } else if (named) {
+        report_marker(written, std::format("remove `take`: `{}` is `{}`, which is copied, so "
+                                           "`{}` stays usable",
+                                           text, spell(type), text));
+    } else if (is_constant(value)) {
+        report_marker(written,
+                      std::format("remove `take`: `{}` is a constant, which stays usable", text));
+    } else {
+        report_marker(written,
+                      std::format("remove `take`: `{}` has no name to use afterwards", text));
+    }
+}
+
+std::string Walker::missing_take(ExprId call, std::size_t at, ExprId value) {
+    // `take (x)` would call a function named `take`.
+    while (const auto* paren = std::get_if<Paren>(&syntax().expr(value).data)) {
+        value = paren->inner;
+    }
+    const Context& context = context_;
+    const std::string_view typed = spelling(context, span_of(value));
+    const std::string suggestion =
+        typed.starts_with('(')
+            ? std::format("write `take` before `{}`, without its parentheses", typed)
+            : std::format("write `take {}`", typed);
+    const std::optional<Target>& target = tables().targets[call.index];
+    std::string_view callee;
+    if (target && target->symbol) {
+        callee = names::symbol(context.resolution, *target->symbol).name;
+    } else if (target) {
+        callee = target->builtin_member;
+    }
+    const std::optional<Span> declared = parameter_name(call, at);
+    return std::format(
+        "{}: `{}` takes ownership of {}, so `{}` cannot be used after this call", suggestion,
+        callee, declared ? std::format("`{}`", spelling(context, *declared)) : std::string{"it"},
+        typed);
+}
+
+// Kept apart from the reports, whose number says whether a use goes on being checked: a marker
+// quiets nothing. What is held for a handler stays with it.
+void Walker::report_marker(Span at, std::string message) {
+    Context& context = context_;
+    std::vector<Report>& kept = context.muted != 0 ? context.held : context.markers;
+    kept.push_back(Report{.module = body_.module,
+                          .code = kBadMarker,
+                          .at = at,
+                          .message = std::move(message),
+                          .related = {}});
+}
+
+bool Walker::is_constant(ExprId expr) {
+    while (const auto* paren = std::get_if<Paren>(&syntax().expr(expr).data)) {
+        expr = paren->inner;
+    }
+    const auto* path = std::get_if<PathExpr>(&syntax().expr(expr).data);
+    if (path == nullptr) {
+        return false;
+    }
+    const std::optional<names::SymbolId> named =
+        resolved(syntax().list(path->path.segments).back());
+    const Context& context = context_;
+    return named && names::symbol(context.resolution, *named).kind == SymbolKind::constant;
 }
 
 std::optional<Span> Walker::parameter_name(ExprId call, std::size_t at) {
@@ -680,6 +818,7 @@ void Walker::finish_call(const ExprWork& work, const Call& call) {
     if (arguments.size() != arity_of(callee)) {
         return;
     }
+    check_take_markers(work.expr, callee.modes, arguments);
     switch (callee.form) {
         case CallForm::parameters:
             if (check_thrown_case(work.expr, callee, arguments)) {

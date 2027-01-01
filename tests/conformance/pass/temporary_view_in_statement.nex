@@ -6,7 +6,7 @@ fn pass(take buffer: Vec<u8>) -> Vec<u8> {
 }
 
 fn temp_len(take b: Vec<u8>) -> usize {
-    let n = pass(b)[..1].len
+    let n = pass(take b)[..1].len
     let s: View<u8> = [1, 2]
     return n + s.len
 }

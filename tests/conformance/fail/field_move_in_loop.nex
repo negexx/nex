@@ -11,6 +11,6 @@ fn keep(take bytes: Vec<u8>) { }
 
 fn f(take pair: Pair) {
     for _ in 0..2 {
-        keep(pair.first)
+        keep(take pair.first)
     }
 }

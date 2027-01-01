@@ -11,6 +11,6 @@ fn keep(take bytes: Vec<u8>) { }
 
 fn f(take a: Vec<u8>, take b: Vec<u8>, take c: Vec<u8>) {
     let pair = Pair { first: a, second: b }
-    keep(pair.first)
+    keep(take pair.first)
     pair.first = c
 }

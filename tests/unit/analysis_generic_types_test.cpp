@@ -260,7 +260,7 @@ TEST(AnalysisGenericTypes, AFieldOfAGenericStructJoinsAsAnyValue) {
 TEST(AnalysisGenericTypes, AStaticCallThroughAnAliasHasTheArgumentsOfTheAlias) {
     const std::string declarations{"struct Box<T> {\n"
                                    "    v: T\n"
-                                   "    static fn of(take t: T) -> T { return Box.of(t) }\n"
+                                   "    static fn of(take t: T) -> T { return Box.of(take t) }\n"
                                    "}\n"
                                    "type Bytes = Box<u8>\n"};
     EXPECT_EQ(type_errors(declarations + "fn f() {\n    let b = Bytes.of(1)\n}\n"),
@@ -587,12 +587,12 @@ constexpr std::string_view kSolved{
     "struct Pair<T, S> { t: T, s: S }\n"
     "struct Box<T> { v: T }\n"
     "enum Two<T> { one(T), none }\n"
-    "fn mk<A, B>(take a: A) -> Pair<A, B> { return mk(a) }\n"
+    "fn mk<A, B>(take a: A) -> Pair<A, B> { return mk(take a) }\n"
     "fn opts<T>(take a: Option<T>, take b: Pair<T, u8>) {}\n"
     "fn arrs<T>(take a: [T; 1], take b: Pair<T, u8>) {}\n"
     "fn boxes<T>(take a: Box<T>, take b: Pair<T, u8>) {}\n"
     "fn twos<T>(take a: Two<T>, take b: Pair<T, u8>) {}\n"
-    "fn tri<T>(take a: Option<T>, take b: Pair<T, u8>) -> T { return tri(a, b) }\n"
+    "fn tri<T>(take a: Option<T>, take b: Pair<T, u8>) -> T { return tri(take a, take b) }\n"
     "fn want(take t: Two<bool>) {}\n"
     "fn some<T>(take a: Option<T>) {}\n"
     "fn keep<T>(take a: Option<T>, take b: Option<T>) {}\n"
@@ -609,7 +609,7 @@ constexpr std::string_view kSolved{
     "fn rs<T>() -> Result<T, E> { return rs() }\n"
     "fn rt<T>() -> Result<T, Err1> { return rt() }\n"
     "fn rb<T, U>() -> Result<T, Box<U>> { return rb() }\n"
-    "fn rf<T, F>(take f: F) -> Result<T, F> { return rf(f) }\n"
+    "fn rf<T, F>(take f: F) -> Result<T, F> { return rf(take f) }\n"
     "fn rh<U>() -> Result<U, Box<U>> { return rh() }\n"
     "fn rg<U>() -> Result<Box<U>, Box<U>> { return rg() }\n"
     "fn rh2<U>() -> Result<U, Two<U>> { return rh2() }\n"
@@ -841,7 +841,7 @@ TEST(AnalysisGenericTypes, APartThatOneValueLeavesOpenIsSolvedByAnother) {
             solved(std::format("fn h(x: u8) throws(E) {{\n    {}\n}}\n", statements));
         EXPECT_EQ(reported(typed), std::vector<Reported>{});
     }
-    EXPECT_EQ(solved_codes("let r = tri(.some(Two.none), mk(Two.one(x)))\nwant(r)"),
+    EXPECT_EQ(solved_codes("let r = tri(.some(Two.none), mk(Two.one(x)))\nwant(take r)"),
               std::vector<std::string>{"NX0401"});
     EXPECT_EQ(solved_codes("let r = tri(.some(Two.none), mk(Two.one(x)))\nlet s: Two<u8> = r"),
               std::vector<std::string>{});

@@ -621,11 +621,16 @@ private:
         std::string marks;
         for (const nex::CallArg argument : arguments) {
             marks += marks.empty() ? "" : ",";
-            marks += argument.edit() ? "edit" : "value";
+            marks += argument.marker() == nex::ArgMarker::edit   ? "edit"
+                     : argument.marker() == nex::ArgMarker::take ? "take"
+                                                                 : "value";
             entry.children.emplace_back(argument.value());
         }
         // Listed only where an argument is marked, so that any other call reads as it did.
-        if (std::ranges::any_of(arguments, &nex::CallArg::edit) && shown("marks")) {
+        const bool marked = std::ranges::any_of(arguments, [](nex::CallArg argument) {
+            return argument.marker() != nex::ArgMarker::none;
+        });
+        if (marked && shown("marks")) {
             entry.line += std::format(" marks=[{}]", marks);
         }
     }

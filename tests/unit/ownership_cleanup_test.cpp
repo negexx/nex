@@ -624,9 +624,9 @@ TEST(OwnershipCleanup, WhatIsReturnedIsNotDropped) {
                      "    return x\n}\n"),
               (Events{"one", "two", "~two", "~p", "return one"}));
     EXPECT_EQ(
-        events("fn f(take p: File) -> File throws(IoError) {\n    return pick(one(), p)\n}\n"),
+        events("fn f(take p: File) -> File throws(IoError) {\n    return pick(one(), take p)\n}\n"),
         (Events{"one", "pick", "~one", "return pick"}));
-    EXPECT_EQ(events("fn f(take p: File) -> File => pick(one(), p)\n"),
+    EXPECT_EQ(events("fn f(take p: File) -> File => pick(one(), take p)\n"),
               (Events{"one", "pick", "~one", "return pick"}));
 }
 
@@ -634,15 +634,16 @@ TEST(OwnershipCleanup, WhatIsReturnedIsNotDropped) {
 
 TEST(OwnershipCleanup, AValueMovedOnOneBranchNeedsAFlag) {
     Planned planned{"fn f(flag: bool, take p: File, take q: File) {\n"
-                    "    if flag {\n        keep(p)\n    }\n    touch(q)\n}\n"};
+                    "    if flag {\n        keep(take p)\n    }\n    touch(q)\n}\n"};
     EXPECT_EQ(planned.events({true}), (Events{"keep", "touch", "~q"}));
     EXPECT_EQ(planned.events({false}), (Events{"touch", "~q", "~p"}));
     EXPECT_EQ(planned.flagged(), Events{"p"});
 }
 
 TEST(OwnershipCleanup, AValueMovedOnEveryBranchIsNotPlanned) {
-    Planned planned{"fn f(flag: bool, take p: File) {\n"
-                    "    if flag {\n        keep(p)\n    } else {\n        keep(p)\n    }\n}\n"};
+    Planned planned{
+        "fn f(flag: bool, take p: File) {\n"
+        "    if flag {\n        keep(take p)\n    } else {\n        keep(take p)\n    }\n}\n"};
     EXPECT_EQ(planned.events({true}), Events{"keep"});
     EXPECT_EQ(planned.events({false}), Events{"keep"});
     EXPECT_EQ(planned.flagged(), Events{});
@@ -650,16 +651,17 @@ TEST(OwnershipCleanup, AValueMovedOnEveryBranchIsNotPlanned) {
 
 TEST(OwnershipCleanup, EachPassOfALoopStartsAnew) {
     Planned planned{"fn f(n: usize, flag: bool) {\n    for _ in 0..n {\n        let x = one()\n"
-                    "        if flag {\n            keep(x)\n        }\n    }\n}\n"};
+                    "        if flag {\n            keep(take x)\n        }\n    }\n}\n"};
     EXPECT_EQ(planned.events({true, true, true, false, true, true, false}),
               (Events{"one", "keep", "one", "~one", "one", "keep"}));
     EXPECT_EQ(planned.flagged(), Events{"x"});
 }
 
 TEST(OwnershipCleanup, AVarMovedAndGivenBackInALoopIsHeld) {
-    Planned planned{"fn f(n: usize, flag: bool) {\n    var x = one()\n    for _ in 0..n {\n"
-                    "        if flag {\n            keep(x)\n            x = two()\n        }\n"
-                    "    }\n}\n"};
+    Planned planned{
+        "fn f(n: usize, flag: bool) {\n    var x = one()\n    for _ in 0..n {\n"
+        "        if flag {\n            keep(take x)\n            x = two()\n        }\n"
+        "    }\n}\n"};
     EXPECT_EQ(planned.events({true, true, true, true, true, false, false}),
               (Events{"one", "keep", "two", "keep", "two", "~two"}));
     EXPECT_EQ(planned.flagged(), Events{});
@@ -669,7 +671,7 @@ TEST(OwnershipCleanup, AVarMovedAndGivenBackInALoopIsHeld) {
 TEST(OwnershipCleanup, AMoveInALoopReachesTheExitOfALaterPass) {
     Planned planned{"fn f(n: usize, a: bool, b: bool) {\n    var x = one()\n    for _ in 0..n {\n"
                     "        if b {\n            return\n        }\n"
-                    "        x = two()\n        if a {\n            keep(x)\n        }\n"
+                    "        x = two()\n        if a {\n            keep(take x)\n        }\n"
                     "    }\n}\n"};
     EXPECT_EQ(planned.events({true, true}), (Events{"one", "~one"}));
     EXPECT_EQ(planned.events({true, false, true, true, true}),
@@ -760,7 +762,7 @@ TEST(OwnershipCleanup, ThePartsBeforeAFailureAreDropped) {
 TEST(OwnershipCleanup, AJoinedValueIsDroppedByWhenItIsMade) {
     constexpr std::string_view kText{
         "fn f(take r: Result<File, IoError>, take a: File, take b: File) {\n"
-        "    touch(r catch pick(pass(a), b))\n}\n"};
+        "    touch(r catch pick(pass(take a), take b))\n}\n"};
     EXPECT_EQ(events(kText, {false}),
               (Events{"pass", "pick", "touch", "~pick", "~pass", "~r.err"}));
     EXPECT_EQ(events(kText, {true}), (Events{"touch", "~r", "~b", "~a"}));
@@ -907,10 +909,11 @@ TEST(OwnershipCleanup, AStoreDropsWhatItReplaces) {
 }
 
 TEST(OwnershipCleanup, AStoreToAMovedVarDropsNothing) {
-    EXPECT_EQ(events("fn f() {\n    var x = one()\n    x = pass(x)\n}\n"),
+    EXPECT_EQ(events("fn f() {\n    var x = one()\n    x = pass(take x)\n}\n"),
               (Events{"one", "pass", "~pass"}));
-    Planned planned{"fn f(flag: bool) {\n    var x = one()\n    if flag {\n        keep(x)\n    }\n"
-                    "    x = two()\n}\n"};
+    Planned planned{
+        "fn f(flag: bool) {\n    var x = one()\n    if flag {\n        keep(take x)\n    }\n"
+        "    x = two()\n}\n"};
     EXPECT_EQ(planned.events({true}), (Events{"one", "keep", "two", "~two"}));
     EXPECT_EQ(planned.events({false}), (Events{"one", "two", "~one", "~two"}));
     // For the store alone: at the end x is held on both ways.
@@ -983,9 +986,9 @@ drops_without_branches(const Planned& planned) {
     for (std::size_t at = 0; at < values; ++at) {
         parameters += std::format(", take p{}: File", at);
         if (at % 3 == 1) {
-            body += std::format("    if flag {{\n        keep(p{})\n    }}\n", at);
+            body += std::format("    if flag {{\n        keep(take p{})\n    }}\n", at);
         } else if (at % 3 == 2) {
-            body += std::format("    keep(p{})\n", at);
+            body += std::format("    keep(take p{})\n", at);
         }
     }
     return std::format("fn f({}) {{\n{}}}\n", parameters, body);
@@ -1211,42 +1214,42 @@ TEST(OwnershipCleanup, TheEntryOfALoopIsEnteredEmpty) {
 }
 
 TEST(OwnershipCleanup, AValueWithAMovedFieldIsDroppedByItsFieldsInReverse) {
-    const Planned moved = three("    keep(t.b)\n");
+    const Planned moved = three("    keep(take t.b)\n");
     EXPECT_EQ(moved.drops(), Events{"end: t.c t.a"});
     EXPECT_EQ(moved.flagged(), Events{});
-    const Planned on_one_way = three("    if how { keep(t.b) }\n");
+    const Planned on_one_way = three("    if how { keep(take t.b) }\n");
     EXPECT_EQ(on_one_way.drops(), Events{"end: t.c t.b? t.a"});
     EXPECT_EQ(on_one_way.flagged(), Events{"t.b"});
-    const Planned all = three("    keep(t.a)\n    keep(t.b)\n    keep(t.c)\n");
+    const Planned all = three("    keep(take t.a)\n    keep(take t.b)\n    keep(take t.c)\n");
     EXPECT_EQ(all.drops(), Events{});
 }
 
 TEST(OwnershipCleanup, TheWholeHasAFlagBesideThoseOfItsFields) {
-    const Planned planned = three("    if how { keep(t.b) } else { eat(t) }\n");
+    const Planned planned = three("    if how { keep(take t.b) } else { eat(take t) }\n");
     EXPECT_EQ(planned.drops(), Events{"end: t?.c t?.b? t?.a"});
     EXPECT_EQ(planned.flagged(), (Events{"t", "t.b"}));
 }
 
 TEST(OwnershipCleanup, AStoreDropsOnlyWhatIsStillHeld) {
     // The field is empty, and after the store the value is one again.
-    const Planned empty = three("    keep(t.b)\n    t.b = one()\n");
+    const Planned empty = three("    keep(take t.b)\n    t.b = one()\n");
     EXPECT_EQ(empty.drops(), (Events{"store:", "end: t"}));
     EXPECT_EQ(empty.flagged(), Events{});
-    const Planned maybe = three("    if how { keep(t.b) }\n    t.b = one()\n");
+    const Planned maybe = three("    if how { keep(take t.b) }\n    t.b = one()\n");
     EXPECT_EQ(maybe.drops(), (Events{"store: t.b?", "end: t"}));
     EXPECT_EQ(maybe.flagged(), Events{"t.b"});
     // A held field is a part like any other.
-    const Planned held = three("    t.b = one()\n    keep(t.b)\n");
+    const Planned held = three("    t.b = one()\n    keep(take t.b)\n");
     EXPECT_EQ(held.drops(), Events{"end: t.c t.a"});
     const Planned whole =
-        three("    keep(t.b)\n    t = Three { a: one(), b: two(), c: three() }\n");
+        three("    keep(take t.b)\n    t = Three { a: one(), b: two(), c: three() }\n");
     EXPECT_EQ(whole.drops(), (Events{"store: t.c t.a", "end: t"}));
 }
 
 // An instance of a generic struct has no IR, so each field that is left is listed.
 TEST(OwnershipCleanup, AFieldOfAGenericStructIsSkippedWhereItIsMoved) {
     const Planned planned{"struct Shelf<T> { item: T, other: File }\n"
-                          "fn f(take s: Shelf<File>) { keep(s.other) }\n",
+                          "fn f(take s: Shelf<File>) { keep(take s.other) }\n",
                           "f"};
     EXPECT_EQ(planned.drops(), Events{"end: s.item"});
 }

@@ -38,7 +38,7 @@ fn passed(take job: Job) {
     match job {
         .pair(_, second) => {
             look(second)
-            keep(job)
+            keep(take job)
         }
         .done => {}
     }

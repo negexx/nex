@@ -1530,6 +1530,7 @@ private:
         use(Prod::args);
         const std::size_t count = lean(ctx) ? 1 : 1 + rng_.get().below(3);
         for (std::size_t index = 0; index < count; ++index) {
+            use(Prod::arg);
             out.sym(Sym::expr, ctx);
             if (index + 1 < count || rng_.get().chance(20)) {
                 out.glue(",");

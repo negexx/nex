@@ -284,11 +284,12 @@ TEST(AnalysisArrays, AGenericCallRecordsTheViewThatItsParameterTakes) {
                                              "    of(a)\n"
                                              "    of(b)\n"
                                              "    of([1])\n"
-                                             "    take_view(id(a))\n"
+                                             "    take_view(id(take a))\n"
                                              "}\n"}});
     EXPECT_EQ(reported(typed), std::vector<Reported>{});
-    EXPECT_EQ(converted(typed), (std::vector<std::string>{"a: View<u8>", "b: View<u16>",
-                                                          "[1]: View<i64>", "id(a): View<u8>"}));
+    EXPECT_EQ(converted(typed),
+              (std::vector<std::string>{"a: View<u8>", "b: View<u16>", "[1]: View<i64>",
+                                        "id(take a): View<u8>"}));
 }
 
 TEST(AnalysisArrays, AViewFromAViewMutBindingIsNotReportedHere) {
@@ -342,7 +343,7 @@ TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot)
     EXPECT_EQ(type_errors("fn g(a: [u8; 1]) {\n"
                           "    let o: Option<Vec<View<u8>>> = .none\n"
                           "    match o {\n"
-                          "        .some(b) => b.push_reserved(a),\n"
+                          "        .some(b) => b.push_reserved(take a),\n"
                           "        .none => {},\n"
                           "    }\n"
                           "}\n"),
@@ -926,7 +927,7 @@ TEST(AnalysisArrays, AnArrayMadeOfLiteralsIsNoNumber) {
               "_ = match k {{ .one => g.a, .two => {}, .three => x }}",
               "_ = match k {{ .one => {}, .two => g.a, .three => x }}",
               "var z = g.a\nz = {}\nz = x", "var z = [g.a]\nz[0] = {}\nz[0] = x",
-              "_ = same(g.a, {}, [1, 2])", "let z = [[g.a], [{}], [x]]"}) {
+              "_ = same(take g.a, {}, [1, 2])", "let z = [[g.a], [{}], [x]]"}) {
             std::string value{array};
             if (const std::size_t at = value.find('M'); at != std::string::npos) {
                 value.replace(at, 1, kLiterals);
@@ -1037,7 +1038,7 @@ TEST(AnalysisArrays, TheOperationsOfAVecHaveTheTypesOfItsElement) {
           "v.insert(v.len, 7)?", "let x: u8 = v.remove(0)", "let x: Option<u8> = v.pop()",
           "v.extend(w)?", "v.extend(part)?", "v.extend([1, 2, 3])?",
           "let a: [u8; 4] = [1, 2, 3, 4]\nv.extend(a)?\nv.extend(a[1..])?",
-          "owners.insert(0, one)?", "let x: Vec<u8> = owners.remove(0)",
+          "owners.insert(0, take one)?", "let x: Vec<u8> = owners.remove(0)",
           "let x: Option<Vec<u8>> = owners.pop()", "let m = owners.allocator()"}) {
         SCOPED_TRACE(accepted);
         EXPECT_EQ(checked(accepted), std::vector<Reported>{});

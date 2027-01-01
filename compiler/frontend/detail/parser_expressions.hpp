@@ -267,18 +267,23 @@ inline Parsed<ExprId> Parser::parse_suffix(std::uint32_t begin, ExprId base) {
     }
 }
 
-// "(" [ arg { "," arg } [ "," ] ] ")", where arg = [ "edit" ] expr. At "(".
+// "(" [ arg { "," arg } [ "," ] ] ")", where arg = [ "edit" | "take" ] expr. At "(".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
 inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
     cursor_.advance();
     Gathered<CallArg> arguments{scratch_call_args_};
     for (Token first = cursor_.peek(); first.kind != Kind::r_paren; first = cursor_.peek()) {
-        const bool marked = take_mode_marker(first, AccessMode::edit);
+        ArgMarker marker{ArgMarker::none};
+        if (take_mode_marker(first, AccessMode::edit)) {
+            marker = ArgMarker::edit;
+        } else if (take_mode_marker(first, AccessMode::take)) {
+            marker = ArgMarker::take;
+        }
         const Parsed<ExprId> argument = parse_expression(StructLiterals::allowed);
         if (!argument) {
             return stop();
         }
-        arguments.push(CallArg{*argument, marked});
+        arguments.push(CallArg{*argument, marker});
         if (!take_comma()) {
             break;
         }
@@ -287,8 +292,8 @@ inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
 }
 
 // Consumes the word of the mode when it marks the expression that starts here, which is when a name
-// or `self` follows it (ADR 0054, ADR 0056), and says whether it did. word is the token at the
-// cursor, which costs no step of its own: an expression without the word costs what it did.
+// or `self` follows it (ADR 0054, ADR 0056, ADR 0058), and says whether it did. word is the token
+// at the cursor, which costs no step of its own: an expression without the word costs what it did.
 inline bool Parser::take_mode_marker(const Token& word, AccessMode mode) {
     if (access_mode_of(word) != mode) {
         return false;

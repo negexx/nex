@@ -13,6 +13,6 @@ fn take_pair(take pair: Pair) { }
 
 fn f(take a: Vec<u8>, take b: Vec<u8>, take c: Vec<u8>) {
     var pair = Pair { first: a, second: b }
-    take_pair(pair)
+    take_pair(take pair)
     pair.first = c
 }

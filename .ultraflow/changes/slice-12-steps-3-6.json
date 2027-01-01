@@ -496,12 +496,15 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "active",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
       "failureCost": "high",
-      "startedAt": "2027-01-01T03:29:13.367Z"
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "4445869d-eea6-44f2-a71f-95671c250cbb",
+      "evidence": "check passed; full release 3642/3642; native 3984/3985 before test-data fix and Native 325/326 after, only NativeLink.ALibraryHoldsTheObjectOnly failing, fixed on main by 48fdb71; format-check pass; adversarial review found no soundness bug, its four missing tests added and the NX0209 wording fixed"
     },
     {
       "id": "t6-1",
@@ -1185,6 +1188,18 @@
       "at": "2027-01-01T03:29:13.369Z",
       "action": "start",
       "key": "t5-7"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T16:14:50.895Z",
+      "key": "t5-7",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T16:14:51.042Z",
+      "action": "done",
+      "key": "t5-7",
+      "note": "check passed; full release 3642/3642; native 3984/3985 before test-data fix and Native 325/326 after, only NativeLink.ALibraryHoldsTheObjectOnly failing, fixed on main by 48fdb71; format-check pass; adversarial review found no soundness bug, its four missing tests added and the NX0209 wording fixed"
     }
   ],
   "challengeRequired": true,

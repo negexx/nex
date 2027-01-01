@@ -694,10 +694,11 @@ using ir::eval::vec;
 
 [[nodiscard]] inline std::vector<Case> match_edit_name() {
     const auto some = chosen(0, {number(5)});
-    return {run_of("a value named edit", given({some}), "5", {"match_edit_name.named"}),
-            run_of("a member of it", given({parts({chosen(1)})}), "1", {"match_edit_name.member"}),
-            run_of("the mode and the name", [some] { return std::vector{lent(some)}; }, "5",
-                   {"match_edit_name.both"}, {"case 0(5)"})};
+    const auto one = [some] { return std::vector{lent(some)}; };
+    return {run_of("a value named edit", one, "5", {"match_edit_name.named"}, {"case 0(5)"}),
+            run_of("a member of it", [] { return std::vector{lent(parts({chosen(1)}))}; }, "1",
+                   {"match_edit_name.member"}, {"[case 1]"}),
+            run_of("the mode and the name", one, "5", {"match_edit_name.both"}, {"case 0(5)"})};
 }
 
 // ----- match take (ADR 0056): each payload is cleaned once -----

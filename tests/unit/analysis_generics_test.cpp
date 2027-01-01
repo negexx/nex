@@ -481,14 +481,14 @@ TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
 TEST(AnalysisGenerics, AGenericBodyCallsItselfAndOthers) {
     EXPECT_EQ(type_errors("fn id<T>(take x: T) -> T { return x }\n"
                           "fn f<T>(x: T, n: u8) -> T {\n"
-                          "    let a: T = id(x)\n"
+                          "    let a: T = id(take x)\n"
                           "    let b: u8 = f(n, n)\n"
                           "    return f(a, b)\n"
                           "}\n"),
               std::vector<Reported>{});
     EXPECT_EQ(type_errors("fn pick<T>(take a: T, b: T) -> T { return a }\n"
                           "fn f<U>(x: U, n: u8) {\n"
-                          "    _ = pick(x, n)\n"
+                          "    _ = pick(take x, n)\n"
                           "}\n"),
               (std::vector<Reported>{{"NX0401", "main", 3}}));
 }
@@ -1249,6 +1249,6 @@ TEST(AnalysisGenerics, ReplaceTakesNoViewAndNoAllocator) {
 }
 
 TEST(AnalysisGenerics, ReplaceOfATypeParameterChecks) {
-    expect_clean("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, b) }\n"
+    expect_clean("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, take b) }\n"
                  "fn f(edit n: u8) { _ = put(edit n, 2) }\n");
 }

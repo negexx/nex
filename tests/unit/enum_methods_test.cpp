@@ -193,8 +193,8 @@ TEST(EnumMethods, OwnershipIsCheckedInABody) {
                                              "enum E {\n"
                                              "    a,\n"
                                              "    fn g(take b: Vec<u8>) {\n"
-                                             "        consume(b)\n"
-                                             "        consume(b)\n"
+                                             "        consume(take b)\n"
+                                             "        consume(take b)\n"
                                              "    }\n"
                                              "}\n"}});
     ASSERT_EQ(typed.analysis.diagnostics.size(), 0U);

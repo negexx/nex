@@ -33,7 +33,7 @@ using flow_fixture::trace;
 
 constexpr std::string_view kAdd{"fn add(a: u8, take b: Vec<u8>) -> u8 {\n"
                                 "    let c = a + 1\n"
-                                "    consume(b)\n"
+                                "    consume(take b)\n"
                                 "    return c\n"
                                 "}\n"
                                 "fn consume(take b: Vec<u8>) { }\n"};
@@ -179,7 +179,7 @@ TEST(FlowLower, ReadAndEditArgumentsAreToldApart) {
                      "fn mix(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, read d: Vec<u8>) {}\n"
                      "fn f(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, d: Vec<u8>,\n"
                      "     edit x: Counter, take y: Counter) {\n"
-                     "    mix(a, b, c, d)\n"
+                     "    mix(a, b, take c, d)\n"
                      "    let v = x.get()\n"
                      "    x.bump()\n"
                      "    y.finish()\n"
@@ -505,7 +505,7 @@ TEST(FlowLower, AConstraintCallUsesEditAndTakeModes) {
                                       "    edit fn put(take b: Vec<u8>)\n"
                                       "}\n"
                                       "fn fill<T: Sink>(edit x: T, take b: Vec<u8>) {\n"
-                                      "    x.put(b)\n"
+                                      "    x.put(take b)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "fill"), "fn main.fill\n"
                                      "  param edit x: T\n"
@@ -994,7 +994,6 @@ constexpr std::array kForms{
     Form{.name = "discard of a field", .function = "fn f(h: H) { _ = {} }", .operand = "h.r"},
     Form{.name = "read argument", .function = "fn f(take x: Vec<u8>) { peek({}) }", .operand = "x"},
     Form{.name = "edit argument", .function = "fn f(edit x: Vec<u8>) { grow({}) }", .operand = "x"},
-    Form{.name = "take argument", .function = "fn f(take x: Vec<u8>) { eat({}) }", .operand = "x"},
     Form{.name = "read receiver", .function = "fn f(s: S) -> u8 => {}.get()", .operand = "s"},
     Form{.name = "edit receiver", .function = "fn f(edit s: S) { {}.bump() }", .operand = "s"},
     Form{.name = "take receiver", .function = "fn f(take s: S) { {}.eat() }", .operand = "s"},
@@ -1007,7 +1006,7 @@ constexpr std::array kForms{
          .operand = "o"},
     Form{.name = "scrutinee bound whole",
          .function =
-             "fn f(take s: Shape) { match {} { .flat(n) => show(n), other => keep(other) } }",
+             "fn f(take s: Shape) { match {} { .flat(n) => show(n), other => keep(take other) } }",
          .operand = "s"},
     Form{.name = "field", .function = "fn f(s: S) -> u8 => {}.a", .operand = "s"},
     Form{.name = "length", .function = "fn f(x: Vec<u8>) -> usize => {}.len", .operand = "x"},
@@ -1082,16 +1081,31 @@ TEST(FlowLower, ParenthesesLowerAsWhatTheyHold) {
     }
 }
 
+// A `take` argument is not among the forms: the marker stands before a name or `self` only, so a
+// parenthesized binding cannot be written there (ADR 0058, rule 1).
+TEST(FlowLower, AParenthesizedBindingAtATakeArgumentIsMissingItsMarker) {
+    for (const std::string_view operand : {"(x)", "((x))"}) {
+        const auto made = analysis_fixture::type_check(
+            {{.path = "main",
+              .text = std::format("fn eat(take b: Vec<u8>) {{}}\n"
+                                  "fn f(take x: Vec<u8>) {{ eat({}) }}\n",
+                                  operand)}});
+        EXPECT_EQ(names_fixture::reported_of(made.checked, made.analysis.diagnostics),
+                  (std::vector<names_fixture::Reported>{{"NX0212", "main", 2}}))
+            << operand;
+    }
+}
+
 // The same, as goldens from the rule: a parenthesized binding at a read or edit argument is
 // borrowed, in the receiver of an edit method it is borrowed to edit, and a ViewMut that is passed
-// on is reborrowed. Nothing is moved but where the unparenthesized binding is.
+// on is reborrowed. Nothing is moved but where the unparenthesized binding is, as in `takes`.
 TEST(FlowLower, AParenthesizedBindingIsBorrowedWhereItsSiteBorrows) {
     const Lowered made = lowered_main(std::string{kDeclarations} +
                                       "fn reads(take x: Vec<u8>) { peek((x)) }\n"
                                       "fn edits(edit x: Vec<u8>) { grow(((x))) }\n"
                                       "fn clears(edit x: Vec<u8>) { (x).clear() }\n"
                                       "fn reborrows(edit w: ViewMut<u8>) { fill((w)) }\n"
-                                      "fn takes(take x: Vec<u8>) { eat((x)) }\n");
+                                      "fn takes(take x: Vec<u8>) { eat(take x) }\n");
     EXPECT_EQ(first_block(made, "reads"),
               (Lines{"begin x", "%1: Vec<u8> = borrow read x", "call main.peek(%1)", "jump c2"}));
     EXPECT_EQ(first_block(made, "edits"),
@@ -1298,7 +1312,7 @@ TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
                                       "     take item: Vec<u8>) {\n"
                                       "    _ = a.get(0)\n"
                                       "    _ = v.get(0)\n"
-                                      "    _ = b.push(item)\n"
+                                      "    _ = b.push(take item)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
                                   "  param a: [u8; 2]\n"

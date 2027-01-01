@@ -8,5 +8,5 @@ fn replace(edit data: Vec<u8>, take other: Vec<u8>) -> usize {
 }
 
 fn example(edit data: Vec<u8>, take other: Vec<u8>) -> u8 {
-    return data[replace(data, other)]
+    return data[replace(data, take other)]
 }

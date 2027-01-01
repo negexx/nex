@@ -169,7 +169,7 @@ TEST(LexerRecoveryValid, EveryFileOfThePassCorpusLexesTheSameWithAndWithoutTheRu
 
 TEST(LexerRecoveryValid, EveryAcceptedExampleOfTheReferenceLexesTheSameWithAndWithoutTheRule) {
     const std::vector<nex_test::Example> rows = nex_test::grammar_examples();
-    EXPECT_EQ(rows.size(), 118U);
+    EXPECT_EQ(rows.size(), 119U);
     for (const nex_test::Example& row : rows) {
         const nex_test::ProductionInfo& info =
             nex_test::kProductions.at(std::to_underlying(row.production));

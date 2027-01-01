@@ -78,8 +78,8 @@ TEST(OwnershipScaling, ManyBindingsEachMovedOnABranch) {
     }
     text += ") {\n";
     for (std::size_t at = 0; at < kBindings; ++at) {
-        std::format_to(std::back_inserter(text), "    if flag {{\n        consume(p{})\n    }}\n",
-                       at);
+        std::format_to(std::back_inserter(text),
+                       "    if flag {{\n        consume(take p{})\n    }}\n", at);
     }
     text += "}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
@@ -98,7 +98,7 @@ TEST(OwnershipScaling, ManyTakeArguments) {
     // The branch puts the uses in a later block than the writes, so that every value is followed.
     text += "    if flag {\n    }\n    eat(";
     for (std::size_t at = 0; at < kArguments; ++at) {
-        std::format_to(std::back_inserter(text), "{}x{}", at == 0 ? "" : ", ", at);
+        std::format_to(std::back_inserter(text), "{}take x{}", at == 0 ? "" : ", ", at);
     }
     text += ")\n}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
@@ -115,8 +115,8 @@ TEST(OwnershipScaling, LoopsNestedToTheDepthLimit) {
     for (std::size_t nest = 0; nest < kNests; ++nest) {
         for (std::size_t at = 0; at < kDeep; ++at) {
             std::format_to(std::back_inserter(text),
-                           "var x{0}_{1} = fresh()\nfor _ in 0..n {{\nconsume(x{0}_{1})\n", nest,
-                           at);
+                           "var x{0}_{1} = fresh()\nfor _ in 0..n {{\nconsume(take x{0}_{1})\n",
+                           nest, at);
         }
         for (std::size_t at = kDeep; at-- > 0;) {
             std::format_to(std::back_inserter(text), "x{}_{} = fresh()\n}}\n", nest, at);
@@ -130,7 +130,7 @@ TEST(OwnershipScaling, LoopsNestedToTheDepthLimit) {
 // One report, at the first use in the source.
 TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
     constexpr std::size_t kUses = 50'000;
-    std::string text = "fn g(flag: bool, take p: Vec<u8>) {\n    consume(p)\n";
+    std::string text = "fn g(flag: bool, take p: Vec<u8>) {\n    consume(take p)\n";
     for (std::size_t at = 0; at < kUses; ++at) {
         text += "    if flag {\n        peek(p)\n    }\n";
     }
@@ -143,10 +143,11 @@ TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
 // Every arm moves, and all the moves reach the one use: one report, there.
 TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
     constexpr std::size_t kArms = 50'000;
-    std::string text = "fn g(n: u32, take p: Vec<u8>) {\n    if n == 0 {\n        consume(p)\n";
+    std::string text =
+        "fn g(n: u32, take p: Vec<u8>) {\n    if n == 0 {\n        consume(take p)\n";
     for (std::size_t at = 1; at < kArms; ++at) {
-        std::format_to(std::back_inserter(text), "    }} else if n == {} {{\n        consume(p)\n",
-                       at);
+        std::format_to(std::back_inserter(text),
+                       "    }} else if n == {} {{\n        consume(take p)\n", at);
     }
     text += "    }\n    peek(p)\n}\n";
     // The two lines of the helpers and fn, two lines for each arm, the closing brace, the use.
@@ -664,7 +665,7 @@ TEST(OwnershipScaling, ViewsGivenToEachOtherInALoop) {
         std::format_to(std::back_inserter(text), "        look(v{0})\n        v{0} = v{1}[..]\n",
                        at, (at + 1) % kViewCount);
     }
-    text += "    }\n    consume(p)\n}\n";
+    text += "    }\n    consume(take p)\n}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
 }
 
@@ -828,7 +829,7 @@ TEST(OwnershipScaling, PlanOfManyArmsWithBindingsAndExits) {
     add_parameters(program, parameters, "take ");
     program.add(") {{\n");
     for (std::size_t at = 0; at < parameters; ++at) {
-        program.add("    if flag {{\n        consume(p{})\n    }}\n", at);
+        program.add("    if flag {{\n        consume(take p{})\n    }}\n", at);
     }
     program.add("}}\n");
     return program;
@@ -846,7 +847,7 @@ TEST(OwnershipScaling, PlanOfManyParametersMovedOnBranches) {
         program.add("struct S{} {{ n: u8, item: S{} }}\n", at, at - 1);
     }
     program.add(
-        "fn g(flag: bool, take last: S{0}) {{\n    if flag {{\n        h(last)\n    }}\n}}\n"
+        "fn g(flag: bool, take last: S{0}) {{\n    if flag {{\n        h(take last)\n    }}\n}}\n"
         "fn h(take last: S{0}) {{ }}\n",
         structs);
     return program;
@@ -874,7 +875,7 @@ void add_struct_owner(Program& program, std::size_t fields) {
     Program program;
     add_struct_owner(program, fields);
     for (std::size_t at = 0; at < fields; ++at) {
-        program.add("    if flag {{\n        consume(q.f{})\n    }}\n", at);
+        program.add("    if flag {{\n        consume(take q.f{})\n    }}\n", at);
     }
     program.add("}}\n");
     return program;
@@ -893,7 +894,7 @@ TEST(OwnershipScaling, PlanOfManyFieldsMovedOnBranches) {
     Program program;
     add_struct_owner(program, fields);
     for (std::size_t at = 0; at < fields; ++at) {
-        program.add("    consume(q.f{})\n", at);
+        program.add("    consume(take q.f{})\n", at);
     }
     program.add("}}\n");
     return program;
@@ -912,7 +913,7 @@ TEST(OwnershipScaling, PlanOfManyFieldsMovedInARow) {
     Program program;
     add_struct_owner(program, size);
     for (std::size_t at = 0; at < size; ++at) {
-        program.add("    consume(q.f{0})\n    q.f{0} = fresh()\n", at);
+        program.add("    consume(take q.f{0})\n    q.f{0} = fresh()\n", at);
     }
     for (std::size_t at = 0; at < size; ++at) {
         program.add("    whole(q)\n");
@@ -934,7 +935,7 @@ TEST(OwnershipScaling, PlanOfManyWholeUsesAfterFieldMoves) {
     Program program;
     add_struct_owner(program, size);
     for (std::size_t at = 0; at < size; ++at) {
-        program.add("    consume(q.f{})\n    q = made()\n", at);
+        program.add("    consume(take q.f{})\n    q = made()\n", at);
     }
     program.add("}}\n");
     return program;

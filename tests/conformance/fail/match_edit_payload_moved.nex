@@ -6,7 +6,7 @@ fn consume(take packet: Vec<u8>) { }
 
 fn f(take slot: Option<Vec<u8>>) {
     match edit slot {
-        .some(bytes) => consume(bytes)
+        .some(bytes) => consume(take bytes)
         .none => {}
     }
 }

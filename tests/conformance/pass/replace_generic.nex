@@ -3,9 +3,9 @@
 // ADR 0055 row 34: a call for a type parameter checks. nex build refuses the generic function.
 
 fn put<T>(edit place: T, take fresh: T) -> T {
-    return replace(edit place, fresh)
+    return replace(edit place, take fresh)
 }
 
 fn f(edit bytes: Vec<u8>, take fresh: Vec<u8>) -> Vec<u8> {
-    return put(edit bytes, fresh)
+    return put(edit bytes, take fresh)
 }

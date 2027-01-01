@@ -106,7 +106,7 @@ TEST(FlowHandling, OwnershipLeavesAResultPayloadForABinding) {
                                       "fn keep(take h: Holder) {}\n"
                                       "fn run() throws(E) {\n"
                                       "    let h = open()?\n"
-                                      "    keep(h)\n"
+                                      "    keep(take h)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "run"), "fn main.run\n"
                                     "  local $ret: Result<void, E>\n"
@@ -748,7 +748,7 @@ TEST(FlowHandling, AnOwnedTemporaryScrutineeIsMovedIntoAHiddenLocal) {
                                       "fn f() {\n"
                                       "    match make() {\n"
                                       "        .flat(n) => show(n),\n"
-                                      "        s => keep(s),\n"
+                                      "        s => keep(take s),\n"
                                       "    }\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
@@ -793,7 +793,7 @@ TEST(FlowHandling, AJoinedValueIsTestedWhereItIs) {
                                       "fn keep(take w: W) {}\n"
                                       "fn f(k: K) {\n"
                                       "    match match k { .a => make(), .b => make() } {\n"
-                                      "        v => keep(v),\n"
+                                      "        v => keep(take v),\n"
                                       "    }\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
