@@ -4772,4 +4772,53 @@ TEST(OwnershipLoans, WhatAMatchEditLendsIsNotMovedAndItsViewsGoAsFarAsThoseOfThe
               Conflicts{"NX0203 x"});
 }
 
+// Row 16b from source: a nested `match edit` holds the outer binding.
+TEST(OwnershipLoans, ANestedMatchEditHoldsTheBindingItMatches) {
+    EXPECT_EQ(codes_in("fn f(edit x: Option<Option<Vec<u8>>>) {\n    match edit x {\n"
+                       "        .some(a) => {\n            match edit a {\n"
+                       "                .some(b) => {\n                    a = .none\n"
+                       "                    b.clear()\n                }\n"
+                       "                .none => {}\n            }\n        }\n"
+                       "        .none => {}\n    }\n}\n"),
+              Conflicts{"NX0201 a = .none"});
+}
+
+// Row 15 under `match edit`: an arm that binds nothing, or only what is copied, lends nothing.
+TEST(OwnershipLoans, AMatchEditArmWithNoLentBindingLendsNothing) {
+    EXPECT_EQ(codes_in("fn f(edit x: Option<Vec<u8>>) {\n    match edit x {\n"
+                       "        .some(_) => { x = .none }\n        .none => {}\n    }\n}\n"),
+              Conflicts{});
+    EXPECT_EQ(codes_in("fn f(edit x: Option<u8>) {\n    match edit x {\n"
+                       "        .some(n) => {\n            x = .none\n            _ = n\n"
+                       "        }\n        .none => {}\n    }\n}\n"),
+              Conflicts{});
+}
+
+// Row 13: the built-in `replace` of what is matched is a change of it. The helpers declare a
+// `replace` of their own, so the program is checked without them.
+TEST(OwnershipLoans, AMatchEditScrutineeIsNotReplacedWhileABindingIsLive) {
+    const std::string text{"fn f(edit x: Option<Vec<u8>>) {\n    match edit x {\n"
+                           "        .some(a) => {\n            _ = replace(edit x, .none)\n"
+                           "            a.clear()\n        }\n        .none => {}\n    }\n}\n"};
+    const analysis_fixture::Typed typed =
+        analysis_fixture::type_check({{.path = "main", .text = text}});
+    ASSERT_TRUE(typed.checked.resolution.diagnostics.empty());
+    ASSERT_TRUE(typed.analysis.diagnostics.empty());
+    const auto found =
+        ownership::check(typed.checked.map, typed.checked.package, typed.checked.resolution,
+                         typed.analysis, nex::kDefaultMaxDiagnostics);
+    ASSERT_TRUE(found.has_value());
+    ASSERT_EQ(found->size(), 1U);
+    EXPECT_EQ(found->front().code.text(), "NX0201");
+}
+
+// A payload that holds a view is lent, but not assigned.
+TEST(OwnershipLoans, AMatchEditBindingThatHoldsAViewIsNotAssigned) {
+    EXPECT_EQ(
+        codes_in("fn f(edit p: Vec<u8>, edit q: Vec<u8>) {\n"
+                 "    var m = maybe_mut(edit p)\n    let w: ViewMut<u8> = q\n    match edit m {\n"
+                 "        .some(a) => { a = w }\n        .none => {}\n    }\n}\n"),
+        Conflicts{"NX0207 a = w"});
+}
+
 }  // namespace
