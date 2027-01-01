@@ -283,6 +283,9 @@ inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
         if (!argument) {
             return stop();
         }
+        if (!CallArg::holds(*argument)) {
+            return report(Problem::too_many_expressions, first);
+        }
         arguments.push(CallArg{*argument, marker});
         if (!take_comma()) {
             break;
