@@ -68,9 +68,13 @@ private:
 };
 
 // A job whose paths are absolute, so that none of them reads as an option and all of them hold in
-// another directory.
+// another directory. An empty path, the runtime that a library needs none of, stays empty.
 [[nodiscard]] std::expected<LinkJob, std::string> with_absolute_paths(LinkJob job) {
     for (fs::path* const path : {&job.object, &job.runtime, &job.output}) {
+        // Some MSVC library versions report an error for an empty path, others return it.
+        if (path->empty()) {
+            continue;
+        }
         std::error_code error;
         fs::path absolute = fs::absolute(*path, error);
         if (error) {
