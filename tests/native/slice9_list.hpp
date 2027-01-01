@@ -1915,7 +1915,8 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
                                "AnErrorThatIsNotBuiltYet",
                                "AViewNeedsThrows",
                                "AnExportBesideMain",
-                               "AnExportThrowsNoEnumWithAFromCase"}));
+                               "AnExportThrowsNoEnumWithAFromCase",
+                               "CheckReportsTheRulesThatTheBuildReports"}));
     all.append_range(
         left_out("LowerEntry", kNoRun,
                  {"ExportsAreReportedBeforeMain", "TheThreeSignatures", "AnAliasOfI32IsAStatus",
