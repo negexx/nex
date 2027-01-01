@@ -1314,7 +1314,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                                 "}\n"),
          .runs = {failing_allocation(0, on("main.f", insert_at(0), std::string{kNoMemory},
                                            {"cleaned 1 a", "cleaned 2 b"}, {std::string{kEmpty}})),
-                  on("main.f", insert_at(1), "trap index at 'files.insert(i, a)'"),
+                  on("main.f", insert_at(1), "trap index at 'files.insert(i, take a)'"),
                   on(
                       "main.g", [] { return std::vector{lent(ir::eval::vec(0)), number(0)}; },
                       "trap index at 'files.remove(i)'")}},
@@ -1359,8 +1359,8 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                                            {kFirst, "cleaned 2 b"}, {std::string{kOne}}))}});
 
     for (const std::string_view push :
-         {"files.push(file) catch { }", "_ = files.push(file)",
-          "match files.push(file) { .ok() => { }, .err(_) => { } }"}) {
+         {"files.push(take file) catch { }", "_ = files.push(take file)",
+          "match files.push(take file) { .ok() => { }, .err(_) => { } }"}) {
         all.push_back({.test = "LowerBuiltins.TheResultOfAPushIsHandledInEveryWay",
                        .source = with_helpers(
                            std::format("fn f(edit files: Vec<File>, take file: File, "
@@ -1433,7 +1433,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                                 "    files.push_reserved(take a)\n"
                                 "    touch(held)\n"
                                 "}\n"),
-         .runs = {on("main.f", with_spare(0), "trap no capacity at 'files.push_reserved(a)'"),
+         .runs = {on("main.f", with_spare(0), "trap no capacity at 'files.push_reserved(take a)'"),
                   on("main.f", with_spare(1), "nothing", {"touch", "cleaned 2 b"},
                      {"vec [file 3 c, file 1 a] capacity 2 provider 0"})}});
 

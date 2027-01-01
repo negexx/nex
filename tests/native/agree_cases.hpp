@@ -474,7 +474,7 @@ inline constexpr std::string_view kStructs{
     "    return v\n"
     "}\n"
     "fn kept(take v: Two) -> u32 {\n"
-    "    let w = changed(v, 10)\n"
+    "    let w = changed(take v, 10)\n"
     "    return w.a.z * 1000 + w.b.z\n"
     "}\n"
     "fn many(a: u8, take b: Big, c: u16, take d: Big, edit e: Big, f: View<u8>, g: str) -> Big {\n"
@@ -1427,7 +1427,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                       failing_opens({0}, file_run("an exit with the error alone", one,
                                                   {"lose", "-", "~0 p"}, kIoError))}},
             {.program = "fn f(take p: File) throws(IoError) {\n"
-                        "    look(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
+                        "    look(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
                         " open(\"c\")?)\n"
                         "}\n",
              .runs = {file_run("an argument after the handler", one,
@@ -1441,7 +1441,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                                    "~2 b", "~1 a"},
                                                   kIoError))}},
             {.program = "fn f(take p: File, take q: File) throws(IoError) {\n"
-                        "    look(lose(p) catch |e| pick(pass(q), open(\"b\")?),"
+                        "    look(lose(take p) catch |e| pick(pass(take q), open(\"b\")?),"
                         " open(\"c\")?)\n"
                         "}\n",
              .runs = {failing_opens({0}, file_run("the one exit from the handler", two,
@@ -1679,7 +1679,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
          .runs = {file_run("a File that is not there", none, {}, "case 1")}},
         // Of LowerBuiltins, whose other programs with a File have a Vec or a test.
         {.program = "fn give(take file: File) -> File throws(Fault) { return file }\n"
-                    "fn f(take p: File) -> File throws(Fault) { return give(p)? }\n",
+                    "fn f(take p: File) -> File throws(Fault) { return give(take p)? }\n",
          .runs = {file_run("a File in a Result", one, {"give"}, "case 0(file 0 p)")}}};
 }
 
@@ -1763,8 +1763,9 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                "trap assertion at main.nex:15:5-15:18"),
                       file_run("the same without the trap", one(1),
                                {"+1 x", "touch", "~1 x", "~0 p"}, kDone)}},
-            {.program = "fn deep(take file: File, n: u8) -> u8 { return 10 / n }\n"
-                        "fn f(take p: File, take q: File, n: u8) -> u8 { return deep(p, n) }\n",
+            {.program =
+                 "fn deep(take file: File, n: u8) -> u8 { return 10 / n }\n"
+                 "fn f(take p: File, take q: File, n: u8) -> u8 { return deep(take p, n) }\n",
              .runs = {file_run("a trap in a callee", two(0), {"deep"},
                                "trap zero divisor at main.nex:12:48-12:54"),
                       file_run("a callee without one", two(2), {"deep", "~0 p", "~1 q"}, "5")}}};
@@ -2798,14 +2799,14 @@ inline constexpr std::string_view kChanges{
     "    return v.clone(mem)?\n"
     "}\n"
     "struct P { a: u8, b: u32 }\n"
-    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, p)? }\n"
+    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, take p)? }\n"
     "fn first(edit v: Vec<P>) -> P { return v.remove(0) }\n"
     "fn group(edit v: Vec<Vec<u8>>, take one: Vec<u8>) throws(AllocError) {\n"
-    "    v.insert(0, one)?\n"
+    "    v.insert(0, take one)?\n"
     "}\n"
     "fn ungroup(edit v: Vec<Vec<u8>>, i: usize) -> Vec<u8> { return v.remove(i) }\n"
     "fn gap(edit v: Vec<[u8; 0]>, i: usize, take g: [u8; 0]) throws(AllocError) {\n"
-    "    v.insert(i, g)?\n"
+    "    v.insert(i, take g)?\n"
     "}\n"
     "fn ungap(edit v: Vec<[u8; 0]>, i: usize) -> [u8; 0] { return v.remove(i) }\n"
     "fn last_gap(edit v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"
@@ -2944,7 +2945,7 @@ inline constexpr std::string_view kChanges{
         of("insert of size zero", "main.gap", at_gap(1), kDone,
            {"vec [[], [], []] capacity 4 provider 0"}),
         of("insert of size zero past the length", "main.gap", at_gap(3),
-           "trap index at main.nex:23:5-23:19"),
+           "trap index at main.nex:23:5-23:24"),
         of("remove of size zero", "main.ungap",
            [two_gaps] { return std::vector{lent(two_gaps()), number(1)}; }, "[]",
            {"vec [[]] capacity 2 provider 0"}),
@@ -2983,10 +2984,10 @@ inline constexpr std::string_view kProviders{
     "    var rows: Vec<Vec<u8>> = Vec.new_in(mem)\n"
     "    var row: Vec<u8> = Vec.new_in(other)\n"
     "    row.push(7)?\n"
-    "    rows.push(row)?\n"
+    "    rows.push(take row)?\n"
     "    var more: Vec<u8> = Vec.new_in(mem)\n"
     "    more.push(8)?\n"
-    "    rows.insert(0, more)?\n"
+    "    rows.insert(0, take more)?\n"
     "    _ = rows.remove(1)\n"
     "}\n"
     "fn build(mem: Allocator) -> Vec<u8> throws(AllocError) {\n"
