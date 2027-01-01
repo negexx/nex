@@ -1924,7 +1924,9 @@ void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Match& match,
                  std::vector<Work>& stack) {
     const std::span<const nex::Arm> arms = tree.list(match.arms);
-    hash.number(arms.size());
+    // The bit above the count says `take`, so any other match digests as it did before there was
+    // it.
+    hash.number(arms.size() | (match.take ? std::uint64_t{1} << 32U : 0U));
     for (const nex::Arm arm : std::views::reverse(arms)) {
         stack.emplace_back(arm.body);
         stack.emplace_back(arm.pattern);

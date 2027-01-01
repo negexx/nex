@@ -217,19 +217,20 @@ namespace {
 }
 
 // Calls visit with the root and the way of each value that the instruction takes out of a payload,
-// or out of a part of one.
+// or out of a part of one, and whether it is moved on: a part of an Unpack that no binding takes
+// is cleaned where it is.
 template <class Visit> void for_each_payload_taken(const Instruction& instruction, Visit visit) {
     if (const auto* read = std::get_if<Read>(&instruction.data)) {
         const bool moves = read->access == Access::move || read->access == Access::transfer_open;
         if (moves && std::ranges::contains(read->place.projections, ProjectionKind::payload,
                                            &Projection::kind)) {
-            visit(read->place.root, std::span{read->place.projections});
+            visit(read->place.root, std::span{read->place.projections}, true);
         }
     } else if (const auto* unpack = std::get_if<Unpack>(&instruction.data)) {
         for (const Unpacked& part : unpack->parts) {
             // Every step of a part is a payload; the whole value is in none.
             if (!part.path.empty()) {
-                visit(Root{unpack->source}, std::span{part.path});
+                visit(Root{unpack->source}, std::span{part.path}, part.binding.has_value());
             }
         }
     }
@@ -240,9 +241,9 @@ template <class Visit> void for_each_payload_taken(const Instruction& instructio
         return std::ranges::any_of(
             graph.blocks[block.index].instructions, [](const Instruction& instruction) {
                 bool takes = false;
-                for_each_payload_taken(
-                    instruction, [&takes](const Root& /*root*/,
-                                          std::span<const Projection> /*way*/) { takes = true; });
+                for_each_payload_taken(instruction, [&takes](const Root& /*root*/,
+                                                             std::span<const Projection> /*way*/,
+                                                             bool /*moved*/) { takes = true; });
                 return takes;
             });
     });
@@ -343,20 +344,19 @@ private:
         for (std::size_t at = 0; at < block.instructions.size(); ++at) {
             for_each_payload_taken(block.instructions[at],
                                    [this, where = Position{.block = id, .at = at + 1}](
-                                       const Root& root, std::span<const Projection> way) {
-                                       check_way(root, way, where);
-                                   });
+                                       const Root& root, std::span<const Projection> way,
+                                       bool moved) { check_way(root, way, moved, where); });
         }
     }
 
-    void check_way(const Root& root, std::span<const Projection> way, Position where) {
+    void check_way(const Root& root, std::span<const Projection> way, bool moved, Position where) {
         std::uint32_t place = root_of(root);
         for (const Projection& step : way) {
             if (step.kind == ProjectionKind::payload && holding_[{place, step.name}] == 0) {
                 findings_.get().add(
                     Rule::consumption, where,
-                    std::format("the payload of .{} is moved where no test has found it",
-                                step.name));
+                    std::format("the payload of .{} is {} where no test has found it", step.name,
+                                moved ? "moved" : "cleaned"));
             }
             place = part_of(place, step);
         }

@@ -365,10 +365,12 @@ private:
                                                init.wrap == flow::Wrap::err ? "throw" : "return")};
             case LocalKind::join:
                 return {.span = span, .message = "moved here, as the value of this branch"};
+            case LocalKind::scrutinee:
+                // Only `match take` moves a named value into one.
+                return {.span = move, .message = "moved here, by `match take`"};
             case LocalKind::parameter:
             case LocalKind::self:
             case LocalKind::counter:
-            case LocalKind::scrutinee:
                 break;
         }
         return {.span = move, .message = "moved here"};

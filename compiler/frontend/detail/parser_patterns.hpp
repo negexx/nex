@@ -14,14 +14,17 @@ namespace nex::detail {
 
 // ----- Match and patterns -----
 
-// match_expr = "match" expr "{" [ arm { list_sep arm } [ list_sep ] ] "}", list_sep being a
-// comma or a line break. At "match". The head is an expression in which a struct literal is
-// forbidden (the head restriction), so the "{" after it opens the body. The arms are read in a
-// loop, so a match of any number of arms opens no level of its own: the expressions and blocks
-// of the arms are the levels, and each takes its guard.
+// match_expr = "match" [ "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}", list_sep
+// being a comma or a line break. At "match". "take" is the mode only when a name or `self` follows
+// it; `match take {` matches a value of that name. The head is an expression in which a struct
+// literal is forbidden (the head restriction), so the "{" after it opens the body. The arms are
+// read in a loop, so a match of any number of arms opens no level of its own: the expressions and
+// blocks of the arms are the levels, and each takes its guard.
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
 inline Parsed<ExprId> Parser::parse_match() {
     const std::uint32_t begin = cursor_.advance().begin;
+    // The token that the head starts at: parse_expression counts the step of reading it.
+    const bool taken = take_mode_marker(cursor_.token_at(cursor_.index()), AccessMode::take);
     const Parsed<ExprId> scrutinee = parse_expression(StructLiterals::forbidden);
     if (!scrutinee || !consume(Kind::l_brace, "`{`")) {
         return stop();
@@ -41,7 +44,7 @@ inline Parsed<ExprId> Parser::parse_match() {
             return stop();
         }
     }
-    return finish_match(begin, *scrutinee, arms.elements());
+    return finish_match(begin, *scrutinee, taken, arms.elements());
 }
 
 // What follows an arm: a comma or a line break, which is consumed, or the "}" that ends the
@@ -60,12 +63,13 @@ inline bool Parser::take_arm_separator() {
 }
 
 // The "}" of a match and its node, which holds the arms gathered.
-inline ExprId Parser::finish_match(std::uint32_t begin, ExprId scrutinee,
+inline ExprId Parser::finish_match(std::uint32_t begin, ExprId scrutinee, bool take,
                                    std::span<const Arm> arms) {
     cursor_.advance();
-    return tree_.add(
-        ExprNode{.span = range_from(begin),
-                 .data = Match{.scrutinee = scrutinee, .arms = tree_.add_list<ArmKind>(arms)}});
+    return tree_.add(ExprNode{
+        .span = range_from(begin),
+        .data =
+            Match{.scrutinee = scrutinee, .arms = tree_.add_list<ArmKind>(arms), .take = take}});
 }
 
 // arm = pattern "=>" ( expr | block ). A block body is a BlockExpr. A struct literal is allowed

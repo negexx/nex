@@ -340,7 +340,7 @@ private:
     [[nodiscard]] Parsed<ExprId> parse_call(std::uint32_t begin, ExprId callee);
     [[nodiscard]] Parsed<ExprId> finish_call(std::uint32_t begin, ExprId callee,
                                              std::span<const CallArg> arguments);
-    [[nodiscard]] bool take_edit_marker(const Token& word);
+    [[nodiscard]] bool take_mode_marker(const Token& word, AccessMode mode);
     [[nodiscard]] Parsed<ExprId> parse_index(std::uint32_t begin, ExprId base);
     [[nodiscard]] Parsed<Subscript> parse_subscript();
     [[nodiscard]] Parsed<SubscriptBound> parse_bound();
@@ -365,7 +365,7 @@ private:
     // Defined in detail/parser_patterns.hpp.
     [[nodiscard]] Parsed<ExprId> parse_match();
     [[nodiscard]] bool take_arm_separator();
-    [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee,
+    [[nodiscard]] ExprId finish_match(std::uint32_t begin, ExprId scrutinee, bool take,
                                       std::span<const Arm> arms);
     [[nodiscard]] Parsed<Arm> parse_arm();
     [[nodiscard]] Parsed<PatternId> parse_pattern();

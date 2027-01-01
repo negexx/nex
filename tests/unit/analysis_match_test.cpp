@@ -941,4 +941,15 @@ TEST(AnalysisMatch, TheMissingPatternOfAWidePayloadIsCutShort) {
     EXPECT_LT(messages.front().size(), 200U);
 }
 
+// A bare name as a whole arm of `match take` is NX0409 (ADR 0056, question 4). Under a plain match
+// it is a binding still.
+TEST(AnalysisMatch, ABareNameAsAWholeArmOfAMatchTakeIsNX0409) {
+    expect_rows({
+        {.statements = "match take x { whole => {} }", .code = "NX0409"},
+        {.statements = "match take x { .a => {}, whole => {} }", .code = "NX0409"},
+        {.statements = "match take x { .c(n) => {}, _ => {} }", .code = ""},
+        {.statements = "match x { whole => {} }", .code = ""},
+    });
+}
+
 }  // namespace

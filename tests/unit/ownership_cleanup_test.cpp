@@ -323,13 +323,22 @@ private:
         }
     }
 
-    // Each binding holds what its name says. The parts that are cleaned are no part of the plan.
+    // A binding of the whole value holds what the source did, and one of a payload what its name
+    // says. Each part that no binding takes is cleaned here, by no drop of the plan, and is written
+    // as what the source held.
     void perform(const flow::Unpack& unpack, const std::optional<std::string>& /*taken*/,
                  Point /*at*/) {
-        EXPECT_TRUE(release(unpack.source)) << "an unpack of nothing";
+        const std::optional<std::string> source = release(unpack.source);
+        EXPECT_TRUE(source) << "an unpack of nothing";
         for (const flow::Unpacked& part : unpack.parts) {
+            if (!part.binding) {
+                events_.push_back("~" + source.value_or("nothing"));
+            }
             if (part.binding) {
-                hold(*part.binding, std::string{graph_.get().locals[part.binding->index].name});
+                hold(*part.binding,
+                     part.path.empty() && source
+                         ? *source
+                         : std::string{graph_.get().locals[part.binding->index].name});
             }
         }
     }
@@ -774,20 +783,22 @@ TEST(OwnershipCleanup, AScrutineeIsDroppedAfterWhatItsArmsMake) {
     constexpr std::string_view kText{"fn f() {\n    match open() {\n"
                                      "        .ok(_) => look(one(), two()),\n"
                                      "        .err(_) => { let x = three() },\n    }\n}\n"};
+    // What no binding takes of it is cleaned on entry to the arm (ADR 0056).
     EXPECT_EQ(events(kText, {true}),
-              (Events{"open", "one", "two", "look", "~two", "~one", "~open"}));
-    EXPECT_EQ(events(kText, {false, true}), (Events{"open", "three", "~three", "~open.err"}));
+              (Events{"open", "~open", "one", "two", "look", "~two", "~one"}));
+    EXPECT_EQ(events(kText, {false, true}), (Events{"open", "~open.err", "three", "~three"}));
     // The value joined around the match is made after the scrutinee, and its storage begins before.
     constexpr std::string_view kInside{
         "fn f(take r: Result<File, IoError>) {\n    touch(r catch match open() {\n"
         "        .ok(_) => one(),\n        .err(_) => two(),\n    })\n}\n"};
     EXPECT_EQ(events(kInside, {false, true}),
-              (Events{"open", "one", "touch", "~one", "~open", "~r.err"}));
+              (Events{"open", "~open", "one", "touch", "~one", "~r.err"}));
     EXPECT_EQ(events(kInside, {false, false, true}),
-              (Events{"open", "two", "touch", "~two", "~open.err", "~r.err"}));
+              (Events{"open", "~open.err", "two", "touch", "~two", "~r.err"}));
     // An arm that binds the whole value takes it.
     EXPECT_EQ(events("fn f(take p: File) {\n    match open() {\n        whole => {\n"
-                     "            touch(p)\n        }\n    }\n    touch(p)\n}\n"),
+                     "            touch(p)\n            _ = whole\n        }\n    }\n"
+                     "    touch(p)\n}\n"),
               (Events{"open", "touch", "~open", "touch", "~p"}));
 }
 

@@ -2325,8 +2325,7 @@ TEST(OwnershipLoans, AViewMutThatReplacesItselfFreesNoOtherView) {
                  "    match maybe_rows(x) {\n        .some(m) => {\n            x = rows(m)\n"
                  "            x[0].clear()\n            x[0].clear()\n        }\n"
                  "        .none => {}\n    }\n}\n",
-         .found = {{.line = 7, .at = "m", .code = "NX0210"},
-                   {.line = 8, .at = "x = rows(m)", .code = "NX0201"},
+         .found = {{.line = 8, .at = "x = rows(m)", .code = "NX0201"},
                    {.line = 9, .at = "x[0]", .code = "NX0201"}}},
         // The caller has what the call may have stored in out.
         {.text = "fn f(edit w: ViewMut<Vec<u8>>, edit out: ViewMut<View<u8>>) {\n"
@@ -3694,6 +3693,62 @@ TEST(OwnershipLoans, TwoFieldMovesDoNotConflict) {
     EXPECT_EQ(conflicts_with_fields("fn f(take pair: Pair) { both(pair.first, pair.second) }\n"
                                     "fn both(take a: Vec<u8>, take b: Vec<u8>) {}\n"),
               Conflicts{});
+}
+
+// `match take` moves its scrutinee in every arm and after the match (ADR 0056, row 10), and takes
+// no value that the function does not own (rows 6 and 7).
+TEST(OwnershipLoans, AMatchTakeMovesItsScrutinee) {
+    expect_rejected({
+        {.text = "enum Job { one(Vec<u8>), idle }\nfn f(take j: Job) {\n"
+                 "    match take j { _ => {} }\n    match j { _ => {} }\n}\n",
+         .found = {{.line = 4, .at = "j", .code = "NX0203"}}},
+        {.text = "enum Job { one(Vec<u8>), idle }\nfn f(j: Job) {\n"
+                 "    match take j { _ => {} }\n}\n",
+         .found = {{.line = 3, .at = "j", .code = "NX0211"}}},
+        {.text = "enum Job { one(Vec<u8>), idle }\nfn f(edit j: Job) {\n"
+                 "    match take j { _ => {} }\n}\n",
+         .found = {{.line = 3, .at = "j", .code = "NX0211"}}},
+        {.text = "enum Job { one(Vec<u8>), idle }\nfn f(v: Vec<Job>) {\n"
+                 "    match take v[0] { _ => {} }\n}\n",
+         .found = {{.line = 3, .at = "v[0]", .code = "NX0211"}}},
+        {.text = "enum Job { one(Vec<u8>), idle }\nstruct Slot { job: Job }\nfn f(p: Slot) {\n"
+                 "    match take p.job { _ => {} }\n}\n",
+         .found = {{.line = 4, .at = "p.job", .code = "NX0210"}}},
+        {.text = "enum Job { one(Vec<u8>), idle }\nstruct Slot { job: Job }\n"
+                 "fn f(take p: Slot) {\n    match take p.job { _ => {} }\n"
+                 "    match p.job { _ => {} }\n}\n",
+         .found = {{.line = 5, .at = "p.job", .code = "NX0203"}}},
+    });
+    // A Copy value is copied (row 8).
+    EXPECT_EQ(found_in("fn f(take o: Option<u8>) {\n    match take o { _ => {} }\n"
+                       "    match o { _ => {} }\n}\n"),
+              Founds{});
+}
+
+// An owned binding that holds a view keeps the owner lent (ADR 0056), and a value is not taken by
+// `match take` while a view of it is live.
+TEST(OwnershipLoans, AMatchThatOwnsItsPayloadsKeepsWhatTheyViewLent) {
+    expect_rejected({
+        {.text = "fn lend(edit b: Vec<u8>) -> Option<ViewMut<u8>> from b => lend(b)\n"
+                 "fn f(edit b: Vec<u8>) {\n    match lend(b) {\n        .some(v) => {\n"
+                 "            b.clear()\n            v[0] = 1\n        }\n"
+                 "        .none => {}\n    }\n}\n",
+         .found = {{.line = 5, .at = "b.clear", .code = "NX0201"}}},
+        {.text = "fn f(take list: Option<Vec<u8>>) {\n    match take list {\n"
+                 "        .some(v) => {\n            let w: View<u8> = v\n"
+                 "            _ = w.len\n        }\n        .none => {}\n    }\n}\n",
+         .found = {}},
+        {.text =
+             "enum Job { one(Vec<u8>), idle }\nfn glance(j: Job) -> View<u8> from j => glance(j)\n"
+             "fn f(take j: Job) {\n    let w = glance(j)\n    match take j { _ => {} }\n"
+             "    _ = w.len\n}\n",
+         .found = {{.line = 5, .at = "j", .code = "NX0201"}}},
+        // A view of what an arm owns ends with the arm.
+        {.text = "fn f(take o: Option<Vec<u8>>, b: Vec<u8>) {\n    var w: View<u8> = b\n"
+                 "    match take o {\n        .some(v) => {\n            let t: View<u8> = v\n"
+                 "            w = t\n        }\n        .none => {}\n    }\n    _ = w.len\n}\n",
+         .found = {{.line = 10, .at = "w.len", .code = "NX0202"}}},
+    });
 }
 
 }  // namespace

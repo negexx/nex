@@ -1050,6 +1050,32 @@ TEST(ExpressionEdit, AMarkerIsOnlyAtTheStartOfACallArgument) {
     }
 }
 
+// ----- The mode of a match (ADR 0056) -----
+
+TEST(ExpressionMatchTake, TakeIsTheModeOnlyBeforeANameOrSelf) {
+    struct Mode {
+        std::string_view expression;
+        bool take;
+    };
+
+    const std::array rows{
+        Mode{.expression = "match take x { _ => 1 }", .take = true},
+        Mode{.expression = "match take self { _ => 1 }", .take = true},
+        Mode{.expression = "match take take { _ => 1 }", .take = true},
+        Mode{.expression = "match take a.b { _ => 1 }", .take = true},
+        Mode{.expression = "match take { _ => 1 }", .take = false},
+        Mode{.expression = "match take(x) { _ => 1 }", .take = false},
+        Mode{.expression = "match take.f { _ => 1 }", .take = false},
+        Mode{.expression = "match x { _ => 1 }", .take = false},
+    };
+    for (const Mode& row : rows) {
+        SCOPED_TRACE(row.expression);
+        const ParsedExpression parsed = nex_test::parse_expression_text(row.expression);
+        EXPECT_TRUE(parsed.parsed.result.diagnostics.empty());
+        EXPECT_EQ(std::get<nex::Match>(root_node(parsed).data).take, row.take);
+    }
+}
+
 struct NotAConstant {
     std::string_view source;
     std::string_view needle;

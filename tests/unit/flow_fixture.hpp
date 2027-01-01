@@ -183,12 +183,12 @@ struct Lowered {
     return graph != nullptr ? text_of(lowered, *graph, options) : std::string{};
 }
 
-// No source text makes an Unpack yet (ADR 0056), so a test writes one into a lowered graph, in the
-// arm of the first case test of a scrutinee or a join. Payload n of the case goes to the local
-// named names[n], and is cleaned where that is "". With no names, the whole value is cleaned. Each
-// named local is declared in the arm by a `let` of one read or call of no argument, which gives way
-// to a constant that nothing reads; the Unpack stands where its Init was, or else where the arm
-// starts.
+// A test writes an Unpack of its own shape (ADR 0056) into a lowered graph, in place of any that
+// the arm of the first case test of a scrutinee or a join has. Payload n of the case goes to the
+// local named names[n], and is cleaned where that is "". With no names, the whole value is cleaned.
+// Each named local is declared in the arm by a `let` of one read or call of no argument, which
+// gives way to a constant that nothing reads; the Unpack stands where its Init was, or else where
+// the arm starts.
 [[nodiscard]] inline nex::analysis::flow::Graph
 with_unpack(nex::analysis::flow::Graph graph, const std::vector<std::string_view>& names,
             nex::analysis::TypeTable& types) {
@@ -262,6 +262,12 @@ with_unpack(nex::analysis::flow::Graph graph, const std::vector<std::string_view
                 continue;
             }
             if (marked != nullptr && is_gone(*marked)) {
+                continue;
+            }
+            // The one that the lowering wrote for the arm gives way to this one.
+            const auto* lowered = std::get_if<flow::Unpack>(&instruction.data);
+            if (lowered != nullptr && lowered->source == unpack.source &&
+                &block == &graph.blocks[arm]) {
                 continue;
             }
             const auto* read = std::get_if<flow::Read>(&instruction.data);

@@ -574,6 +574,60 @@ using ir::eval::vec;
 
 // ----- replace (ADR 0036, ADR 0055): nothing is dropped by the call -----
 
+// ----- match take (ADR 0056): each payload is cleaned once -----
+
+[[nodiscard]] inline std::vector<Case> match_take_payloads() {
+    constexpr std::string_view kTwo{"match_take_payloads.two"};
+    constexpr std::string_view kOne{"match_take_payloads.one"};
+    constexpr std::string_view kLook{"match_take_payloads.look"};
+    const auto job = [] { return chosen(0, {file(1, "a"), file(2, "b"), file(3, "c")}); };
+    const auto whole = [job] { return std::vector{job()}; };
+    const auto left = [job](bool early) -> Arguments {
+        return [job, early] { return std::vector{job(), boolean(early)}; };
+    };
+    return {run_of("two bound", whole, "nothing",
+                   {kTwo, "cleaned 2 b", kLook, kLook, "cleaned 3 c", "cleaned 1 a"}),
+            run_of("one bound", left(false), "nothing",
+                   {kOne, "cleaned 3 c", "cleaned 1 a", kLook, "cleaned 2 b"}),
+            run_of("left early", left(true), "nothing",
+                   {kOne, "cleaned 3 c", "cleaned 1 a", "cleaned 2 b"})};
+}
+
+[[nodiscard]] inline std::vector<Case> match_take_temporary() {
+    constexpr std::string_view kMake{"match_take_temporary.make"};
+    constexpr std::string_view kLook{"match_take_temporary.look"};
+    const auto two = [] { return std::vector{file(1, "a"), file(2, "b")}; };
+    return {run_of("a temporary", two, "nothing",
+                   {"match_take_temporary.temporary", kMake, "cleaned 1 a", kLook, "cleaned 2 b"}),
+            run_of("with the word", two, "nothing",
+                   {"match_take_temporary.worded", kMake, "cleaned 2 b", kLook, "cleaned 1 a"})};
+}
+
+[[nodiscard]] inline std::vector<Case> match_take_copy_and_name() {
+    const auto some = [](std::uint64_t n) -> Arguments {
+        return [n] { return std::vector{lent(chosen(0, {number(n)}))}; };
+    };
+    return {run_of("a Copy value stays", some(5), "10", {"match_take_copy_and_name.copied"},
+                   {"case 0(5)"}),
+            run_of("a value named take", some(3), "3", {"match_take_copy_and_name.named"},
+                   {"case 0(3)"}),
+            run_of("a function named take", [] { return std::vector<ir::eval::Value>{}; }, "4",
+                   {"match_take_copy_and_name.called", "match_take_copy_and_name.take"})};
+}
+
+[[nodiscard]] inline std::vector<Case> match_take_field() {
+    constexpr std::string_view kLook{"match_take_field.look"};
+    const auto holder = [] {
+        return std::vector{parts({chosen(0, {file(1, "a")}), file(2, "b")})};
+    };
+    const auto held = [] { return std::vector{chosen(0, {parts({file(1, "x"), file(2, "y")})})}; };
+    return {run_of("a field taken", holder, "nothing",
+                   {"match_take_field.field", kLook, "cleaned 1 a", kLook, "cleaned 2 b"}),
+            run_of("a field of a binding", held, "nothing",
+                   {"match_take_field.bound", "match_take_field.keep", "cleaned 1 x", kLook,
+                    "cleaned 2 y"})};
+}
+
 [[nodiscard]] inline std::vector<Case> replace_places() {
     constexpr std::string_view kLook{"replace_places.look"};
     const auto two = [] { return std::vector{file(1, "a"), file(2, "b")}; };
@@ -982,6 +1036,10 @@ inline constexpr std::array kPrograms{
     built("pass/lookup_display_code.nex", lookup_display_code),
     built("pass/match_arm_returns_binding.nex", match_arm_returns_binding),
     built("pass/match_binds_temporary.nex", corpus::match_binds_temporary),
+    built("pass/match_take_copy_and_name.nex", corpus::match_take_copy_and_name),
+    built("pass/match_take_field.nex", corpus::match_take_field),
+    built("pass/match_take_payloads.nex", corpus::match_take_payloads),
+    built("pass/match_take_temporary.nex", corpus::match_take_temporary),
     out_of_scope("pass/min_generic.nex", kNotLowered),
     built("pass/moves_in_loops.nex", corpus::moves_in_loops),
     built("pass/moves_in_unreachable_code.nex", corpus::moves_in_unreachable_code),

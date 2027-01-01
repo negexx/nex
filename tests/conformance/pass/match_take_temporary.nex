@@ -1,0 +1,29 @@
+//! expect: ok
+//! covers: rule.match-take
+// ADR 0056 row 4 and questions 1 and 2: an arm on a temporary owns its payloads, with or without
+// the word, and what it does not bind is cleaned on entry.
+
+import std.fs.{File}
+
+enum Job {
+    pair(File, File),
+    done,
+}
+
+fn make(take a: File, take b: File) -> Job => .pair(a, b)
+
+fn look(file: File) { }
+
+fn temporary(take a: File, take b: File) {
+    match make(a, b) {
+        .pair(_, second) => look(second)
+        .done => {}
+    }
+}
+
+fn worded(take a: File, take b: File) {
+    match take make(a, b) {
+        .pair(first, _) => look(first)
+        .done => {}
+    }
+}

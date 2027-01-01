@@ -235,10 +235,12 @@ using ArmCodec = IdCodec<Arm>;
 using ArmKind = ListKind<ArmTag, ArmCodec>;
 using ArmListId = ListId<ArmKind>;
 
-// "match" expr "{" [ arm { list_sep arm } [ list_sep ] ] "}". No arms is an empty list.
+// "match" [ "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}". No arms is an empty list.
+// take says that the contextual word was written (ADR 0056).
 struct Match {
     ExprId scrutinee;
     ArmListId arms;
+    bool take{};
 };
 
 // The error alternative keeps its place, and the alternatives that came after the first ones are

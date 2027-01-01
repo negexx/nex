@@ -1,0 +1,38 @@
+//! expect: ok
+//! covers: rule.match-take
+// ADR 0056 row 7 and ADR 0055 row 1: `match take x.f` moves one field, and a field moves out of an
+// owned pattern binding. Each file is cleaned once.
+
+import std.fs.{File}
+
+struct Two {
+    x: File,
+    y: File,
+}
+
+struct Holder {
+    slot: Option<File>,
+    other: File,
+}
+
+fn look(file: File) { }
+
+fn keep(take file: File) { }
+
+fn field(take holder: Holder) {
+    match take holder.slot {
+        .some(file) => look(file)
+        .none => {}
+    }
+    look(holder.other)
+}
+
+fn bound(take held: Option<Two>) {
+    match take held {
+        .some(two) => {
+            keep(two.x)
+            look(two.y)
+        }
+        .none => {}
+    }
+}

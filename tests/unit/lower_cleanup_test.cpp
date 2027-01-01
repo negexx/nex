@@ -468,14 +468,16 @@ TEST(LowerCleanup, AScrutineeIsCleanedAfterItsArms) {
                               "        .ok(_) => look(open(\"a\")?, open(\"b\")?)\n"
                               "        .err(_) => touch(p)\n"
                               "    }\n"
-                              "    match open(\"w\") { whole => touch(p) }\n"
+                              "    match open(\"w\") {\n        whole => {\n"
+                              "            touch(p)\n            _ = whole\n        }\n    }\n"
                               "}\n");
-    EXPECT_EQ(run(made, {file(0, "p")}), (Events{"+s", "+a", "+b", "look", "~b", "~a", "~s", "+w",
+    // What no binding takes of the temporary is cleaned on entry to its arm (ADR 0056).
+    EXPECT_EQ(run(made, {file(0, "p")}), (Events{"+s", "~s", "+a", "+b", "look", "~b", "~a", "+w",
                                                  "touch", "~w", "~p", "= case 0"}));
     EXPECT_EQ(run(made, {file(0, "p")}, failing_open(0)),
               (Events{"touch", "+w", "touch", "~w", "~p", "= case 0"}));
     EXPECT_EQ(run(made, {file(0, "p")}, failing_open(2)),
-              (Events{"+s", "+a", "~a", "~s", "~p", "= case 1"}));
+              (Events{"+s", "~s", "+a", "~a", "~p", "= case 1"}));
 }
 
 // The right operand runs in every second pass, and only there is there a temporary to clean.
@@ -1041,8 +1043,8 @@ TEST(LowerCleanup, AMovedFieldWithNothingToCleanIsNotDroppedWithItsValue) {
 
 // ----- Unpack (ADR 0056), written into a lowered graph -----
 
-// The program lowered with the Unpack in f, which the move check accepts. No source text makes one
-// yet, so the public lower does not do for it.
+// The program lowered with the Unpack in f, which the move check accepts. The public lower writes
+// its own, so it does not do for it.
 [[nodiscard]] Made lowered_unpacked(std::string_view program,
                                     const std::vector<std::string_view>& names) {
     const std::string text =
@@ -1143,6 +1145,201 @@ TEST(LowerCleanup, AnUnpackedPartOfVoidIsNotCleaned) {
                                     "}\n"};
     EXPECT_EQ(run(lowered_unpacked(kArm, {"", ""}), {}),
               (Events{"gap", "nothing", "+g", "~g", "= case 0"}));
+}
+
+// ----- match take (ADR 0056, rows 17 to 23) -----
+
+constexpr std::string_view kTaken{
+    "enum Job { all(File, File, File), nest(Option<File>, File), tagged(u8, File), done }\n"
+    "fn file(name: str) -> File throws(Fault) {\n"
+    "    return File.open(name) catch |e| { throw .other }\n"
+    "}\n"
+    "fn job() -> Job throws(Fault) {\n"
+    "    return .all(file(\"a\")?, file(\"b\")?, file(\"c\")?)\n"
+    "}\n"
+    "fn nest() -> Job throws(Fault) { return .nest(.some(file(\"s\")?), file(\"n\")?) }\n"
+    "fn fail() throws(Fault) { throw .other }\n"};
+
+// f(how: u8), which takes the job in the one way that the arms of `arms` do. Each arm is followed
+// by .done and by a catch-all. job is the function that makes what is taken.
+[[nodiscard]] Made taken(std::string_view pattern, std::string_view body,
+                         std::string_view scrutinee = "match take j",
+                         std::string_view job = "job") {
+    return lowered(std::format("{}fn f(how: u8) throws(Fault) {{\n"
+                               "    var j = {}()?\n"
+                               "    {} {{\n"
+                               "        {} => {{\n"
+                               "{}\n"
+                               "        }}\n"
+                               "        _ => {{}}\n"
+                               "    }}\n"
+                               "}}\n",
+                               kTaken, job, scrutinee, pattern, body));
+}
+
+// What f does before the match, and then `then`.
+[[nodiscard]] Events job_then(Events then, bool nested = false) {
+    Events events = nested ? Events{"nest", "file", "+s", "file", "+n"}
+                           : Events{"job", "file", "+a", "file", "+b", "file", "+c"};
+    events.append_range(std::move(then));
+    return events;
+}
+
+struct Shape {
+    std::string_view pattern;
+    std::string_view use;  // of a binding, or of nothing
+    Events on_entry;       // what no binding takes
+    Events used;           // what `use` says
+    Events at_end;         // what is held at the end of the arm
+    bool nested{};         // the job is a .nest, whose first payload is a .some
+};
+
+[[nodiscard]] std::vector<Shape> shapes() {
+    return {
+        {".all(a, b, c)", "touch(b)", {}, {"touch"}, {"~c", "~b", "~a"}},
+        {".all(a, _, _)", "touch(a)", {"~c", "~b"}, {"touch"}, {"~a"}},
+        {".all(_, _, c)", "touch(c)", {"~b", "~a"}, {"touch"}, {"~c"}},
+        {".all(_, _, _)", "", {"~c", "~b", "~a"}, {}, {}},
+        {"_", "", {"~c", "~b", "~a"}, {}, {}},
+        {".all(a, _, c)", "keep(c)", {"~b"}, {"keep", "~c"}, {"~a"}},
+        {".nest(.some(inner), _)", "touch(inner)", {"~n"}, {"touch"}, {"~s"}, true},
+        {".nest(_, _)", "", {"~n", "~s"}, {}, {}, true},
+    };
+}
+
+// An arm leaves at its end, by return, by throw and by ?, and each payload is cleaned once: what no
+// binding takes on entry, the rest at the exit, the last first.
+TEST(LowerCleanup, AMatchTakeCleansEachPayloadOnceByEveryExit) {
+    for (const Shape& shape : shapes()) {
+        SCOPED_TRACE(shape.pattern);
+        const Made made = taken(shape.pattern,
+                                std::format("{}\n"
+                                            "if how == 1 {{ return }}\n"
+                                            "if how == 2 {{ throw .other }}\n"
+                                            "if how == 3 {{ fail()? }}\n"
+                                            "assert(how != 4)",
+                                            shape.use),
+                                "match take j", shape.nested ? "nest" : "job");
+        const auto after = [&shape](Events then) {
+            return job_then(std::move(then), shape.nested);
+        };
+        Events held = shape.on_entry;
+        held.append_range(shape.used);
+        Events normal = held;
+        normal.append_range(shape.at_end);
+        Events returned = normal;
+        normal.emplace_back("= case 0");
+        returned.emplace_back("= case 0");
+        EXPECT_EQ(run(made, {number(0)}), after(normal));
+        EXPECT_EQ(run(made, {number(1)}), after(returned));
+        Events thrown = held;
+        thrown.append_range(shape.at_end);
+        thrown.emplace_back("= case 1");
+        EXPECT_EQ(run(made, {number(2)}), after(thrown));
+        Events propagated = held;
+        propagated.emplace_back("fail");
+        propagated.append_range(shape.at_end);
+        propagated.emplace_back("= case 1");
+        EXPECT_EQ(run(made, {number(3)}), after(propagated));
+        // A trap cleans nothing more.
+        const Events trapped = run(made, {number(4)});
+        const Events before = after(held);
+        ASSERT_EQ(trapped.size(), before.size() + 1) << ::testing::PrintToString(trapped);
+        EXPECT_TRUE(trapped.back().starts_with("trap assertion")) << trapped.back();
+        EXPECT_EQ(Events(trapped.begin(), trapped.end() - 1), before);
+    }
+}
+
+// An owned temporary needs no word.
+TEST(LowerCleanup, AMatchOnATemporaryOwnsItsPayloads) {
+    const Made made = taken(".all(_, b, _)", "touch(b)", "match job()?");
+    EXPECT_EQ(run(made, {number(0)}),
+              (Events{"job",   "file", "+a",   "file", "+b",   "file",    "+c", "job",
+                      "file",  "+a",   "file", "+b",   "file", "+c",      "~c", "~a",
+                      "touch", "~b",   "~c",   "~b",   "~a",   "= case 0"}));
+}
+
+// A Copy payload beside an owner, and payloads nested in a payload, a part with none included.
+TEST(LowerCleanup, AMatchTakeUnpacksNestedAndCopyPayloads) {
+    constexpr std::string_view kBody{
+        "fn show(n: u8) { }\n"
+        "fn made(how: u8) -> Job throws(Fault) {\n"
+        "    if how == 1 { return .nest(.none, file(\"n\")?) }\n"
+        "    if how == 2 { return .tagged(7, file(\"t\")?) }\n"
+        "    return .nest(.some(file(\"s\")?), file(\"n\")?)\n"
+        "}\n"
+        "fn f(how: u8) throws(Fault) {\n"
+        "    let j = made(how)?\n"
+        "    match take j {\n"
+        "        .nest(.some(inner), _) => { touch(inner) }\n"
+        "        .nest(.none, outer) => { touch(outer) }\n"
+        "        .nest(_, _) => {}\n"
+        "        .tagged(n, t) => {\n            show(n)\n            touch(t)\n        }\n"
+        "        _ => {}\n"
+        "    }\n"
+        "}\n"};
+    const Made made = lowered(std::format("{}{}", kTaken, kBody));
+    EXPECT_EQ(run(made, {number(0)}),
+              (Events{"made", "file", "+s", "file", "+n", "~n", "touch", "~s", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}), (Events{"made", "file", "+n", "touch", "~n", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2)}),
+              (Events{"made", "file", "+t", "show", "touch", "~t", "= case 0"}));
+}
+
+// The scrutinee is filled again and taken again on each pass.
+TEST(LowerCleanup, AMatchTakeInALoopKeepsNoStateBetweenPasses) {
+    const Made made = lowered(std::format("{}fn f() throws(Fault) {{\n"
+                                          "    var j = job()?\n"
+                                          "    for i in 0..2 {{\n"
+                                          "        match take j {{\n"
+                                          "            .all(_, b, _) => touch(b),\n"
+                                          "            _ => {{}}\n"
+                                          "        }}\n"
+                                          "        j = job()?\n"
+                                          "    }}\n"
+                                          "}}\n",
+                                          kTaken));
+    Events expected = job_then({});
+    for (int pass = 0; pass < 2; ++pass) {
+        expected.append_range(Events{"~c", "~a", "touch", "~b"});
+        expected.append_range(job_then({}));
+    }
+    expected.append_range(Events{"~c", "~b", "~a", "= case 0"});
+    EXPECT_EQ(run(made), expected);
+}
+
+// match take of a field is a move of that field alone, and a field of an owned pattern binding can
+// be moved too (ADR 0055, row 1).
+TEST(LowerCleanup, AMatchTakeMovesAFieldAndABindingGivesOne) {
+    const Made field = lowered(std::format("struct Holder {{ slot: Option<File>, other: File }}\n"
+                                           "fn f() throws(IoError) {{\n"
+                                           "    let pair = Holder {{ slot: .some(open(\"s\")?), "
+                                           "other: open(\"o\")? }}\n"
+                                           "    match take pair.slot {{\n"
+                                           "        .some(s) => touch(s),\n"
+                                           "        .none => {{}}\n"
+                                           "    }}\n"
+                                           "    touch(pair.other)\n"
+                                           "}}\n"));
+    EXPECT_EQ(run(field), (Events{"+s", "+o", "touch", "~s", "touch", "~o", "= case 0"}));
+}
+
+TEST(LowerCleanup, AFieldMovedOutOfAPatternBindingIsCleanedOnce) {
+    const Made made = lowered("fn f(early: bool) throws(IoError) {\n"
+                              "    let o: Option<Two> = .some(Two { x: open(\"x\")?, y: "
+                              "open(\"y\")? })\n"
+                              "    match take o {\n"
+                              "        .some(two) => {\n"
+                              "            keep(two.x)\n"
+                              "            if early { return }\n"
+                              "            touch(two.y)\n"
+                              "        }\n"
+                              "        .none => {}\n"
+                              "    }\n"
+                              "}\n");
+    EXPECT_EQ(run(made, {flag(false)}),
+              (Events{"+x", "+y", "keep", "~x", "touch", "~y", "= case 0"}));
+    EXPECT_EQ(run(made, {flag(true)}), (Events{"+x", "+y", "keep", "~x", "~y", "= case 0"}));
 }
 
 // ----- replace (ADR 0036, ADR 0055) -----

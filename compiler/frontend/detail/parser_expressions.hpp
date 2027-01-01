@@ -273,7 +273,7 @@ inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
     cursor_.advance();
     Gathered<CallArg> arguments{scratch_call_args_};
     for (Token first = cursor_.peek(); first.kind != Kind::r_paren; first = cursor_.peek()) {
-        const bool marked = take_edit_marker(first);
+        const bool marked = take_mode_marker(first, AccessMode::edit);
         const Parsed<ExprId> argument = parse_expression(StructLiterals::allowed);
         if (!argument) {
             return stop();
@@ -286,11 +286,11 @@ inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
     return finish_call(begin, callee, arguments.elements());
 }
 
-// Consumes the word `edit` when it marks the argument that starts here, which is when a name or
-// `self` follows it (ADR 0054), and says whether it did. word is the token at the cursor, which the
-// caller has read: an argument costs no extra step.
-inline bool Parser::take_edit_marker(const Token& word) {
-    if (access_mode_of(word) != AccessMode::edit) {
+// Consumes the word of the mode when it marks the expression that starts here, which is when a name
+// or `self` follows it (ADR 0054, ADR 0056), and says whether it did. word is the token at the
+// cursor, which costs no step of its own: an expression without the word costs what it did.
+inline bool Parser::take_mode_marker(const Token& word, AccessMode mode) {
+    if (access_mode_of(word) != mode) {
         return false;
     }
     const Kind next = cursor_.peek(1).kind;

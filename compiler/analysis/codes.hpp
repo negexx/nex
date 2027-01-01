@@ -45,6 +45,7 @@ inline constexpr DiagnosticCode kBadIndex = DiagnosticCode::code<406>();
 inline constexpr DiagnosticCode kBadLiteral = DiagnosticCode::code<407>();
 // A compiler limit, as NX0104 is.
 inline constexpr DiagnosticCode kMatchTooLarge = DiagnosticCode::code<408>();
+inline constexpr DiagnosticCode kBareNameArm = DiagnosticCode::code<409>();
 inline constexpr DiagnosticCode kUnhandledResult = DiagnosticCode::code<501>();
 inline constexpr DiagnosticCode kBadPropagate = DiagnosticCode::code<502>();
 inline constexpr DiagnosticCode kBadThrow = DiagnosticCode::code<503>();

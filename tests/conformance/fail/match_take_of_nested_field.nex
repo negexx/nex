@@ -1,0 +1,23 @@
+//! expect: NX0210 line 19
+//! covers: rule.match-take-rejected
+// ADR 0056 row 7: a nested field is not moved.
+
+enum Job {
+    one(Vec<u8>),
+    idle,
+}
+
+struct Slot {
+    job: Job,
+}
+
+struct Rack {
+    slot: Slot,
+}
+
+fn f(take rack: Rack) {
+    match take rack.slot.job {
+        .one(_) => {}
+        .idle => {}
+    }
+}

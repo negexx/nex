@@ -1614,6 +1614,8 @@ inline constexpr std::string_view kTooLarge{"a value that has no room in the nat
 inline constexpr std::string_view kTestBlock{"a test block, which nex build leaves out"};
 inline constexpr std::string_view kNoIr{"a function that has no IR yet (NX1001)"};
 inline constexpr std::string_view kNoRun{"the test runs no program"};
+inline constexpr std::string_view kByHand{
+    "a graph that the test writes by hand, which has no source"};
 
 // The names of the runs of one group, for a test of LowerCleanup.
 [[nodiscard]] inline Listed cleanup(std::string_view test, std::string_view group,
@@ -1932,6 +1934,35 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
     all.push_back(cleanup("AProgramsOwnReplaceIsAnOrdinaryCall", "replace_cases",
                           {"a replace of the program"}));
     all.append_range(left_out("LowerCleanup", kNoRun, {"AMovedFieldOfAGenericStructIsNotLowered"}));
+    all.append_range(
+        left_out("LowerCleanup", kByHand,
+                 {"AnUnpackCleansWhatItDoesNotBindAndTheArmCleansTheRest",
+                  "WhatNoBindingTakesIsCleanedLastFirst", "AnUnpackedPartOfVoidIsNotCleaned"}));
+    std::vector<std::string> shaped;
+    for (const std::string_view shape : {"all bound", "the first bound", "the last bound",
+                                         "none bound", "the whole cleaned", "one moved on"}) {
+        for (const std::string_view exit : {"the end of the arm", "return", "a failing ?"}) {
+            shaped.push_back(std::format("{}, {}", shape, exit));
+        }
+    }
+    for (const std::string_view shape : {"a nested part bound", "a nested part cleaned"}) {
+        for (const std::string_view exit :
+             {"the end of the arm", "return", "a throw", "a failing ?", "a trap"}) {
+            shaped.push_back(std::format("{}, {}", shape, exit));
+        }
+    }
+    all.push_back(cleanup("AMatchTakeCleansEachPayloadOnceByEveryExit", "match_take_programs",
+                          {shaped.begin(), shaped.end()}));
+    all.push_back(
+        cleanup("AMatchOnATemporaryOwnsItsPayloads", "match_take_programs", {"a temporary"}));
+    all.push_back(cleanup("AMatchTakeUnpacksNestedAndCopyPayloads", "match_take_programs",
+                          {"a nested payload", "a nested case with none", "a Copy payload"}));
+    all.push_back(
+        cleanup("AMatchTakeInALoopKeepsNoStateBetweenPasses", "match_take_programs", {"a loop"}));
+    all.push_back(cleanup("AMatchTakeMovesAFieldAndABindingGivesOne", "match_take_programs",
+                          {"a field taken"}));
+    all.push_back(cleanup("AFieldMovedOutOfAPatternBindingIsCleanedOnce", "match_take_programs",
+                          {"a field of a binding", "a field of a binding, left early"}));
     return all;
 }
 

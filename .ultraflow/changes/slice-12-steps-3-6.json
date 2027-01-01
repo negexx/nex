@@ -375,11 +375,15 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "7bb9cf19-3f00-4c14-b30c-12eb0ec371e8",
+      "evidence": "check 108/108; full release 3556/3557 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 88/88; format-check pass; adversarial review passed, its five test-only findings fixed"
     },
     {
       "id": "t5-5a",
@@ -1089,6 +1093,23 @@
       "action": "done",
       "key": "t5-3",
       "note": "Check passed; implementer run 801/801 and format-check; reviewer: pass for 5.2 and 5.3, notes carried to 5.4."
+    },
+    {
+      "at": "2027-01-01T00:07:49.473Z",
+      "action": "start",
+      "key": "t5-4"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T01:23:55.141Z",
+      "key": "t5-4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T01:43:12.487Z",
+      "action": "done",
+      "key": "t5-4",
+      "note": "check 108/108; full release 3556/3557 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 88/88; format-check pass; adversarial review passed, its five test-only findings fixed"
     }
   ],
   "challengeRequired": true,

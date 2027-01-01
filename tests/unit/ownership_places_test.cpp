@@ -198,21 +198,24 @@ TEST(OwnershipPlaces, APatternDoesNotBindAPayloadThatIsNotCopy) {
         {.text = "fn f(take s: Search) {\n"
                  "    match s {\n        .found(b) => peek(b)\n        _ => { }\n    }\n}\n",
          .found = partial(3, "b", kPattern)},
-        // A temporary is owned, and its payload is still a part of it.
-        {.text = "fn f() {\n"
-                 "    match search() {\n        .found(b) => keep(b)\n        _ => { }\n    }\n}\n",
-         .found = partial(3, "b", kPattern)},
     });
+    // An arm owns the payloads of a temporary (ADR 0056).
+    EXPECT_EQ(
+        found_in("fn f() {\n"
+                 "    match search() {\n        .found(b) => keep(b)\n        _ => { }\n    }\n"
+                 "}\n"),
+        Founds{});
 }
 
 TEST(OwnershipPlaces, EachPayloadThatAPatternBindsIsReportedOnce) {
+    // An arm owns the payloads of a temporary (ADR 0056).
     EXPECT_EQ(found_in(R"(fn f() {
     match two() {
         .both(a, b) => keep(a)
         .none => { }
     }
 })"),
-              (Founds{partial(3, "a", kPattern), partial(3, "b", kPattern)}));
+              Founds{});
     EXPECT_EQ(found_in(R"(fn f(take t: Two) {
     match t {
         .both(a, b) => { }

@@ -1304,6 +1304,15 @@ TEST(FlowVerify, FaultsOfTheStructureComeAloneAndInOrder) {
     return graph;
 }
 
+// A part that no binding takes is cleaned and not moved, so the fault says so (ADR 0056).
+TEST(FlowVerify, AnUntestedPartThatNoBindingTakesIsSaidToBeCleaned) {
+    Scrutinee made = scrutinee();
+    made.draft.emit(made.b0, Unpack{.source = made.source, .parts = {{.path = {step("ok")}}}});
+    made.draft.end(made.b0, ReturnTerminator{});
+    EXPECT_EQ(reports(made.draft.take(), one_type(), VerifyMode::built),
+              Found{"consumption b0: the payload of .ok is cleaned where no test has found it"});
+}
+
 // By block and place in it, and in one place by rule. Within a rule, as the rule finds them.
 TEST(FlowVerify, FaultsOfEveryOtherRuleInOnePlaceComeInTheOrderOfTheRules) {
     TypeTable types;
