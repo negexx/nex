@@ -1,6 +1,6 @@
 # 0043. The first version of closures
 
-- Status: accepted by the owner on 29 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md)
+- Status: refused (parked and superseded by [ADR 0060](0060-language-surface-and-ownership-simplification.md) until after Slice 13 monomorphization). Previously accepted by the owner on 29 December 2026.
 - Date: 2026-12-29
 - Amends the [closures proposal](../proposals/language/closures.md), which is otherwise unchanged and not accepted
 - Amends rule R of [ADR 0005](0005-statement-continuation.md) and [ADR 0010](0010-syntax-tree-and-recovery.md), and ruling 1 of [ADR 0021](0021-feature-audit-rulings.md) for closure literals

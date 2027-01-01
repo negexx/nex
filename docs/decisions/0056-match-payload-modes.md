@@ -1,6 +1,6 @@
 # 0056. `match`, `match edit` and `match take`
 
-- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Implemented: every row, and questions 1 to 4. Ruling 4 of ADR 0021 is not built, so a plain `match` still takes a bare name as a whole arm (row 11)
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Implemented: every row, and questions 1 to 4; amended by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (`match edit` becomes `match mut`). Ruling 4 of ADR 0021 is not built, so a plain `match` still takes a bare name as a whole arm (row 11)
 - Date: 2026-12-31
 - Amends: [ADR 0018](0018-move-checking.md) (pattern bindings), [ADR 0024](0024-cleanup-plan.md) (unbound payloads), [ADR 0025](0025-ir-form-and-interpreter.md) ("a move out of a payload empties the whole value")
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (ruling 12), [ADR 0039](0039-enum-methods-and-leaving-arms.md), [ADR 0055](0055-field-moves-and-replace.md)

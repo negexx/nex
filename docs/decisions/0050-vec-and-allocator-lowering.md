@@ -1,6 +1,6 @@
 # 0050. `Vec` and `Allocator` in the checker and the backends
 
-- Status: accepted by the owner on 30 December 2026 ("Accept ADR 0050"), with the recommended answers to O2 to O7. Implemented
+- Status: partly refused by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (32-byte stored-provider `Vec` layout, `Allocator` type-argument bans, and `from` on owner-returning functions refused/superseded by 24-byte `Vec<T, view A = Heap>`; the growth schedule, traps, and `Vec` operations stay accepted). Previously accepted by the owner on 30 December 2026. Implemented
 - Date: 2026-12-30
 - Amends: [ADR 0025](0025-ir-form-and-interpreter.md) (growth in the interpreter), [ADR 0028](0028-native-code.md) (`Vec` layout, drop functions, the unsupported list), [ADR 0029](0029-native-runtime.md) (runtime functions)
 - Follows: [ADR 0034](0034-vec-and-stored-allocator.md), [ADR 0048](0048-vec-operation-names.md), [ADR 0049](0049-scoped-allocators-tied-owners.md) (its three signature rules only)

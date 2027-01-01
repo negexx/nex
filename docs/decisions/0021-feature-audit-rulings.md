@@ -1,6 +1,6 @@
 # 0021. Feature audit rulings
 
-- Status: accepted by the owner on 23 December 2026. Numbered 0021 because the slice 8 work uses 0019 and 0020.
+- Status: accepted by the owner on 23 December 2026; partly refused by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (rulings 3, 11, 24, 34 and 46 refused; rulings 1 and 21 amended to `mut`, call-site `take`, and `let p = mut items[i]`). Numbered 0021 because the slice 8 work uses 0019 and 0020.
 - Date: 2026-12-23
 - Amended by [ADR 0058](0058-call-site-take.md): ruling 1, for `take` arguments.
 

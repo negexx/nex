@@ -1,6 +1,6 @@
 # 0049. Scoped allocators: tied owners
 
-- Status: accepted by the owner on 30 December 2026. The lifetime rule below is the replacement from an [adversarial review](../reviews/evaluations/allocator-b-attack.md), which found holes in the first one. Partly implemented: its three signature rules (ADR 0050), not the lifetime rule
+- Status: refused (superseded by [ADR 0060](0060-language-surface-and-ownership-simplification.md), section 2C). Previously accepted by the owner on 30 December 2026.
 - Date: 2026-12-30
 - Design: [allocator options](../proposals/api/allocation/allocator-options.md), design B
 - Keeps: [ADR 0034](0034-vec-and-stored-allocator.md)

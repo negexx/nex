@@ -1,6 +1,6 @@
 # 0038. `from static`, and every receiver can be borrowed from
 
-- Status: accepted by the owner on 29 December 2026. `from static` is implemented; the receiver rule is not built. It was confirmed and completed on 30 December 2026 after [a second review](../reviews/evaluations/adr-0038-0041-friction-fixes.md). Revised earlier after [review](../reviews/evaluations/adr-review-borrowing.md).
+- Status: accepted by the owner on 29 December 2026; amended by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (`edit` becomes `mut`; references to [ADR 0045](0045-returnable-view-structs.md) and [ADR 0049](0049-scoped-allocators-tied-owners.md) are superseded). `from static` is implemented; the receiver rule is not built. It was confirmed and completed on 30 December 2026 after [a second review](../reviews/evaluations/adr-0038-0041-friction-fixes.md). Revised earlier after [review](../reviews/evaluations/adr-review-borrowing.md).
 - Date: 2026-12-29
 
 ## Context
