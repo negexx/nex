@@ -939,7 +939,9 @@ fn rebind_view(input: View<u8>, other: View<u8>) -> usize {
 }
 ```
 
-**Decided, not implemented (ADR 0021).** The call site writes `edit` for an argument the callee can change. Nothing is written for reading, for a method receiver or for `take`.
+**Decided, not implemented (ADR 0021).** The call site writes `edit` for an argument the callee can change. Nothing is written for reading or for a method receiver.
+
+**Decided, not implemented ([ADR 0058](decisions/0058-call-site-take.md)).** The call site writes `take` before a named non-`Copy` argument of a `take` parameter. A temporary or a `Copy` value is written bare, and `take` on one is rejected. It does not mark a `take fn` receiver or the other [implicit transfer sites](#implicit-transfer-sites).
 
 ```text
 // Decided, not implemented. nex check does not accept this behaviour today.

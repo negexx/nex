@@ -1,8 +1,8 @@
 # 0058. `take` at a call argument
 
-- Status: **proposed**. Nothing here binds until the owner accepts. Not implemented
+- Status: accepted by the owner on 1 January 2027 ("Accept option A"), with the recommended answer to every open question. Not implemented
 - Date: 2027-01-01
-- Would amend: [ADR 0021](0021-feature-audit-rulings.md), ruling 1, for `take` arguments only; [ADR 0003](0003-language-surface.md), row "Passing an owner", in the same point; ADR 0054 (on `claude/slice-12-steps-3-6`), its syntax and the meaning of NX0212
+- Amends: [ADR 0021](0021-feature-audit-rulings.md), ruling 1, for `take` arguments only; [ADR 0003](0003-language-surface.md), row "Passing an owner", in the same point; ADR 0054 (on `claude/slice-12-steps-3-6`), its syntax and the meaning of NX0212
 - Leaves unchanged: [ADR 0009](0009-ownership-rulings.md). The marker changes no move, loan or evaluation order
 
 ## Context
@@ -29,7 +29,7 @@ Safety does not depend on this. A later use of a moved binding is already a comp
 | B | Keep ruling 1: `edit` marked, `take` not | No | 0 |
 | C | Mark neither | No, and change is not seen either | 0 |
 
-## Proposed decision: option A
+## Decision: option A
 
 ```nex
 destroy(take packet)            // packet cannot be used after this
@@ -51,7 +51,7 @@ arg  = [ "edit" | "take" ] expr
 
 ### Rules
 
-| # | Question | Proposed ruling | Rejected |
+| # | Question | Ruling | Rejected |
 |---|---|---|---|
 | 1 | When is `take` required? | The parameter is `take`, and the argument is a *place* (a name or `self`, then any fields and indexes, in any parentheses) whose type at this call is not `Copy` | Every `take` argument, which marks temporaries and scalars that lose nothing |
 | 2 | `take` on a `Copy` value | Rejected. `take x` then always means that `x` is dead | Accepted and ignored, which reads as a move that did not happen |
@@ -73,7 +73,7 @@ The marker has no effect on the flow graph, IR, interpreter or native code.
 
 ## What stays unmarked
 
-Option A marks arguments. It does not promise that every name that dies is marked, and the reference should say so.
+Option A marks arguments. It does not promise that every name that dies is marked, and the reference says so.
 
 ### Method receivers
 
@@ -94,7 +94,7 @@ The corpus calls a `take fn` 18 times, in 13 files, all `File.close`. A later AD
 
 These [implicit transfer sites](../reference.md#implicit-transfer-sites) also move a binding with no word:
 
-| Site | Example | Why no marker is proposed |
+| Site | Example | Why no marker |
 |---|---|---|
 | `let`, `var`, assignment | `let moved = packet` | The line is the transfer: a bare name on the right |
 | `return`, `throw` | `return packet` | The binding ends anyway |
@@ -136,9 +136,11 @@ Slice 12 adds programs. The same search on its unfinished branch (`78b95d0`) fin
 - Adding `Copy` to a type (`@derive(Copy)`, ruling 16) turns every `take x` of it into an error, and removing it turns every bare `x` into one. Both are fixed by the message, but `Copy` becomes part of the API in one more way.
 - A change between `take` and another mode is reported at every caller.
 - The front end shares the argument flag of ADR 0054, which becomes a choice of three. It should land after that work.
-- With acceptance: `Nex.md` access modes, the reference's call sites, grammar and contextual words, the NX0212 row and the corpus change together.
+- `Nex.md` and the reference mark the decision as not implemented. The reference's rules, grammar and contextual words, the NX0212 row and the corpus change with the implementation.
 
 ## Open questions
+
+The owner accepted every recommendation on 1 January 2027.
 
 1. **Option?** Recommended: A.
 2. **`take` on a `Copy` value or a temporary: error, or accepted and ignored?** Recommended: error (rulings 2 and 3), although ADR 0054 accepts `edit` before a temporary.
