@@ -792,6 +792,27 @@ TEST(CheckCommand, TheInterfaceSaysFromStatic) {
                         "    pub fn tag() -> str from static\n");
 }
 
+// A caller depends on the block, and not on what is in it (ADR 0057, question 3).
+TEST(CheckCommand, TheInterfaceSaysThatAStructHasADropBlock) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), "pub struct S {\n"
+                                   "    pub n: u8\n"
+                                   "    m: u8\n"
+                                   "    drop { m = 0 }\n"
+                                   "    pub fn f() { }\n"
+                                   "}\n"
+                                   "struct Hidden { drop { } }\n");
+
+    const nex::CheckRun emit = run({"check", "--emit=interface", dir.file("t.nex")});
+
+    EXPECT_EQ(emit.status, 0);
+    EXPECT_EQ(emit.out, "module t\n"
+                        "  pub struct S\n"
+                        "    pub n: u8\n"
+                        "    drop\n"
+                        "    pub fn f() -> void\n");
+}
+
 // A checker diagnostic with a related location: the place where the generic drops its parameter.
 TEST(CheckCommand, ResultThroughATypeParameterIsNx0501WithTheDropAsARelatedLocation) {
     constexpr std::string_view kSource{"import std.fs.{File, IoError}\n"

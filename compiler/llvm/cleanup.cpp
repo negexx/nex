@@ -70,7 +70,7 @@ private:
         const ir::Type& type = program_->module->types.get(type_);
         switch (type.kind) {
             case ir::TypeKind::structure:
-                return drop_fields(type.structure);
+                return drop_struct(type.structure);
             case ir::TypeKind::enumeration:
                 return drop_active_case(type.enumeration);
             case ir::TypeKind::array:
@@ -83,8 +83,13 @@ private:
         }
     }
 
-    [[nodiscard]] Done drop_fields(ir::StructId id) {
-        const std::vector<ir::Field>& fields = program_->module->structs[id.index].fields;
+    // The drop block, which works on the struct where it is, and then the fields.
+    [[nodiscard]] Done drop_struct(ir::StructId id) {
+        const ir::Struct& of = program_->module->structs[id.index];
+        if (of.drop) {
+            builder_.CreateCall(program_->functions[of.drop->index], {into_->getArg(0)});
+        }
+        const std::vector<ir::Field>& fields = of.fields;
         for (auto at = static_cast<std::uint32_t>(fields.size()); at > 0; --at) {
             if (Done done =
                     drop_part(program_->layouts.field_offset(id, at - 1), fields[at - 1].type);

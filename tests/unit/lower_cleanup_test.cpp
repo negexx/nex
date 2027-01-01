@@ -1577,7 +1577,7 @@ TEST(LowerCleanup, AProgramsOwnReplaceIsAnOrdinaryCall) {
 
 // ----- The drop block of a struct (ADR 0057, rows 14, 17, 27 and 29) -----
 
-// The programs that are lowered with their blocks. Until 6.4 none of them runs.
+// The programs that are lowered with their blocks.
 [[nodiscard]] Made with_blocks(std::string_view program) {
     return made_one(
         std::format("struct Guard {{\n    n: u8\n    drop {{ n = 0 }}\n}}\n{}", program),
@@ -1680,6 +1680,122 @@ TEST(LowerCleanup, AConstantWithADropBlockIsNotLowered) {
     EXPECT_EQ(reports(made),
               Events{"NX1001 'G.n': a constant of type Guard is not lowered yet: a limit of this "
                      "compiler, not a rule of the language"});
+}
+
+// ----- The drop block of a struct, run (ADR 0057, rows 19 to 21 and 23 to 25) -----
+
+// The block of a Mark opens the file of its id, so the events say which value it ran on.
+constexpr std::string_view kMarks{
+    "const marks: str = \"m0m1m2m3\"\n"
+    "struct Mark {\n"
+    "    id: usize\n"
+    "    drop { let m = open(marks[id * 2..id * 2 + 2]) catch { return } }\n"
+    "}\n"};
+
+[[nodiscard]] Made with_marks(std::string_view program) {
+    Made made = made_one(std::format("{}{}{}", kHelpers, kMarks, program), {.drop_blocks = true});
+    EXPECT_EQ(reports(made), Events{});
+    return made;
+}
+
+// The events of a Mark of each id, in that order.
+[[nodiscard]] Events marked(const std::vector<int>& ids) {
+    Events events;
+    for (const int id : ids) {
+        events.append_range(Events{"{drop}", std::format("+m{}", id), std::format("~m{}", id)});
+    }
+    return events;
+}
+
+TEST(LowerCleanup, ADropBlockRunsOnceForEachValue) {
+    const Made made = with_marks("fn hold(take m: Mark) { }\n"
+                                 "fn f(give: bool) {\n"
+                                 "    let a = Mark { id: 0 }\n"
+                                 "    var b = Mark { id: 1 }\n"
+                                 "    b = Mark { id: 2 }\n"
+                                 "    _ = Mark { id: 3 }\n"
+                                 "    if give { hold(b) }\n"
+                                 "}\n");
+    EXPECT_EQ(run(made, {flag(false)}), marked({1, 3, 2, 0}));
+    Events given = marked({1, 3});
+    given.emplace_back("hold");
+    given.append_range(marked({2, 0}));
+    EXPECT_EQ(run(made, {flag(true)}), given);
+}
+
+TEST(LowerCleanup, ADropBlockRunsBeforeTheFields) {
+    const Made made = with_marks("struct Pair {\n"
+                                 "    first: Mark, file: File, second: Mark\n"
+                                 "    drop { let m = open(\"pair\") catch { return } }\n"
+                                 "}\n"
+                                 "fn f() throws(IoError) {\n"
+                                 "    let p = Pair { first: Mark { id: 1 }, file: open(\"f\")?,"
+                                 " second: Mark { id: 2 } }\n"
+                                 "}\n");
+    EXPECT_EQ(run(made), (Events{"+f", "{drop}", "+pair", "~pair", "{drop}", "+m2", "~m2", "~f",
+                                 "{drop}", "+m1", "~m1", "= case 0"}));
+    // The struct was never built.
+    EXPECT_EQ(run(made, {}, failing_open(0)), (Events{"{drop}", "+m1", "~m1", "= case 1"}));
+}
+
+TEST(LowerCleanup, TheDropBlocksOfElementsAndPayloadsRunInReverse) {
+    const Made made = with_marks("enum Held { two(Mark, Mark), none }\n"
+                                 "fn f() {\n"
+                                 "    let a = [Mark { id: 0 }, Mark { id: 1 }]\n"
+                                 "    let h = Held.two(Mark { id: 2 }, Mark { id: 3 })\n"
+                                 "    let n = Held.none\n"
+                                 "}\n");
+    EXPECT_EQ(run(made), marked({3, 2, 1, 0}));
+}
+
+TEST(LowerCleanup, AVecRunsTheDropBlocksOfWhatItCleans) {
+    const Made made = with_marks("fn f() throws(AllocError) {\n"
+                                 "    var v: Vec<Mark> = Vec.new()\n"
+                                 "    v.push(Mark { id: 0 })?\n"
+                                 "    v.push(Mark { id: 1 })?\n"
+                                 "    v.clear()\n"
+                                 "    v.push(Mark { id: 2 })?\n"
+                                 "}\n");
+    Events whole{"allocated", "allocated", "released"};
+    whole.append_range(marked({1, 0, 2}));
+    whole.append_range(Events{"released", "~Vec", "= case 0"});
+    EXPECT_EQ(run(made), whole);
+    // The push cleans up what it took, before the Vec is.
+    Events failed{"allocated"};
+    failed.append_range(marked({1, 0}));
+    failed.append_range(Events{"released", "~Vec", "= case 1"});
+    EXPECT_EQ(run(made, {}, {.failing_allocations = {1}}), failed);
+}
+
+TEST(LowerCleanup, WhatADropBlockStoresIsCleanedAfterIt) {
+    const Made made = with_marks("struct Holder {\n"
+                                 "    file: File\n"
+                                 "    drop { file = open(\"new\") catch { return } }\n"
+                                 "}\n"
+                                 "fn f(take h: Holder) { }\n");
+    EXPECT_EQ(run(made, {parts({file(0, "old")})}), (Events{"{drop}", "+new", "~old", "~new"}));
+    EXPECT_EQ(run(made, {parts({file(0, "old")})}, failing_open(0)), (Events{"{drop}", "~old"}));
+}
+
+TEST(LowerCleanup, ATrapInADropBlockEndsTheRun) {
+    const Made made = with_marks("struct Bad {\n"
+                                 "    file: File, n: u8\n"
+                                 "    drop { n = n - 1 }\n"
+                                 "}\n"
+                                 "fn f(take b: Bad) { let m = Mark { id: 1 } }\n");
+    Events trapped = marked({1});
+    trapped.append_range(Events{"{drop}", "trap overflow at 'n - 1'"});
+    EXPECT_EQ(run(made, {parts({file(0, "a"), number(0)})}), trapped);
+}
+
+TEST(LowerCleanup, ADropBlockMayMakeAValueOfItsOwnType) {
+    const Made made =
+        with_marks("struct Again {\n"
+                   "    left: u8\n"
+                   "    drop { if left > 0 { let next = Again { left: left - 1 } } }\n"
+                   "}\n"
+                   "fn f(take a: Again) { }\n");
+    EXPECT_EQ(run(made, {parts({number(2)})}), (Events{"{drop}", "{drop}", "{drop}"}));
 }
 
 // ----- What is not lowered -----

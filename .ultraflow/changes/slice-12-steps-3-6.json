@@ -618,11 +618,15 @@
         "tests/unit/ir_eval_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "71ddab12-c000-4cd1-950d-b86d9fee7824",
+      "evidence": "release 3716/3716, native 328/328, format-check pass; adversarial review: no blocking or major defect, minor findings recorded in the plan under 6.7"
     },
     {
       "id": "t6-5",
@@ -641,11 +645,15 @@
         "tests/native/codegen_test.cpp"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "47036914-1bd9-44bc-8683-a268f48b8026",
+      "evidence": "release 3716/3716, native 328/328, format-check pass; adversarial review: no blocking or major defect, minor findings recorded in the plan under 6.7"
     },
     {
       "id": "t6-6",
@@ -664,11 +672,15 @@
         "tests/unit"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "easy",
-      "failureCost": "low"
+      "failureCost": "low",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "ce1b0835-89db-402c-846a-99dc79447475",
+      "evidence": "release 3716/3716, native 328/328, format-check pass; adversarial review: no blocking or major defect, minor findings recorded in the plan under 6.7"
     },
     {
       "id": "t6-7",
@@ -1263,6 +1275,57 @@
       "action": "done",
       "key": "t6-3",
       "note": "check passed; release 3701/3701, native 326/326, format-check pass; reviewer: pass, no findings"
+    },
+    {
+      "at": "2027-01-01T18:04:34.282Z",
+      "action": "start",
+      "key": "t6-4"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T18:25:51.525Z",
+      "key": "t6-4",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T18:25:51.631Z",
+      "action": "done",
+      "key": "t6-4",
+      "note": "release 3716/3716, native 328/328, format-check pass; adversarial review: no blocking or major defect, minor findings recorded in the plan under 6.7"
+    },
+    {
+      "at": "2027-01-01T18:25:51.870Z",
+      "action": "start",
+      "key": "t6-5"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T18:27:14.624Z",
+      "key": "t6-5",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T18:27:15.180Z",
+      "action": "done",
+      "key": "t6-5",
+      "note": "release 3716/3716, native 328/328, format-check pass; adversarial review: no blocking or major defect, minor findings recorded in the plan under 6.7"
+    },
+    {
+      "at": "2027-01-01T18:27:15.556Z",
+      "action": "start",
+      "key": "t6-6"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T18:27:18.498Z",
+      "key": "t6-6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T18:27:18.672Z",
+      "action": "done",
+      "key": "t6-6",
+      "note": "release 3716/3716, native 328/328, format-check pass; adversarial review: no blocking or major defect, minor findings recorded in the plan under 6.7"
     }
   ],
   "challengeRequired": true,

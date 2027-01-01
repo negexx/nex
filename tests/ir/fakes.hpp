@@ -34,8 +34,8 @@ public:
     // Gives a Vec that has memory a block, where it has none yet: one that the run was given.
     void adopt(FakeVec& vec, const TypeLayout& element);
 
-    // Cleans up what the value holds: its parts from the last to the first, and a Vec after its
-    // elements, whose block is released first.
+    // Cleans up the value alone, without its parts: a File, a String or a Vec, whose block is
+    // released first. There is nothing to do for any other.
     void clean(const Value& value);
 
     // A File, or none where the script makes the open fail.

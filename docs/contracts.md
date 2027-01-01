@@ -283,12 +283,12 @@ The checked interface is what a cache of checked modules compares ([ADR 0041](de
 
 - the signatures of `pub` functions, methods and interfaces, with parameter names and modes, and the origin of a returned view, written or inferred;
 - every `impl`, and the `pub` items: aliases, re-exports and constants with their values;
-- every struct and enum, private ones included, as an alias or a signature can lead to one: whether it is `pub`, its `pub` fields, the type and place of every other field, every default as written, whether a field that is not `pub` has no default, whether it contains borrowable storage and which of its parameters it holds by value;
+- every struct and enum, private ones included, as an alias or a signature can lead to one: whether it is `pub`, its `pub` fields, the type and place of every other field, every default as written, whether a field that is not `pub` has no default, whether it contains borrowable storage, which of its parameters it holds by value and whether a struct has a `drop` block ([ADR 0057](decisions/0057-drop-block.md));
 - the attributes of items and members;
 - for a generic parameter, its constraints and whether a generic body requires that its argument is not a `Result`;
 - a constant value that holds a float or an integer over 64 bits also as written, and where a module has a field default or such a value, the values of its private constants too.
 
-Types are expanded through aliases. A rule that reads another module adds its fact here. What another module declares, a re-export or a type in a signature, is named and not copied, so a comparison has to cover the texts of every module that the module depends on, directly or through another (the edges of `--emit=deps`). Not held, because the rules are not built: `drop` blocks, must-finish types, view structs, `from` cases and optional parameters. A default or such a value is held as written, so a change of a constant of another module that it reads does not show.
+Types are expanded through aliases. A rule that reads another module adds its fact here. What another module declares, a re-export or a type in a signature, is named and not copied, so a comparison has to cover the texts of every module that the module depends on, directly or through another (the edges of `--emit=deps`). Not held, because the rules are not built: must-finish types, view structs, `from` cases and optional parameters. A default or such a value is held as written, so a change of a constant of another module that it reads does not show.
 
 ## Package manifest and module paths
 

@@ -1970,6 +1970,21 @@ inline constexpr std::string_view kByHand{
          "AStructWithOnlyADropBlockHasAFlagWhereItMayBeMoved",
          "AStructNamesTheFunctionOfItsDropBlock", "TheAnalysisAndTheIrAgreeOnWhatADropBlockCleans",
          "AConstantWithADropBlockIsNotLowered"}));
+    all.push_back(cleanup("ADropBlockRunsOnceForEachValue", "drop_block_programs",
+                          {"a block for each value", "a block at the last owner"}));
+    all.push_back(
+        cleanup("ADropBlockRunsBeforeTheFields", "drop_block_programs",
+                {"a block before the fields", "no block of a struct that was never built"}));
+    all.push_back(cleanup("TheDropBlocksOfElementsAndPayloadsRunInReverse", "drop_block_programs",
+                          {"blocks of elements and payloads"}));
+    all.push_back(cleanup("AVecRunsTheDropBlocksOfWhatItCleans", "drop_block_programs",
+                          {"blocks of the elements of a Vec", "a push that fails"}));
+    all.push_back(cleanup("WhatADropBlockStoresIsCleanedAfterIt", "drop_block_programs",
+                          {"a block that stores a field", "a block that returns early"}));
+    all.push_back(
+        cleanup("ATrapInADropBlockEndsTheRun", "drop_block_programs", {"a trap in a block"}));
+    all.push_back(cleanup("ADropBlockMayMakeAValueOfItsOwnType", "drop_block_programs",
+                          {"a block that makes its own type"}));
     all.append_range(
         left_out("LowerCleanup", kByHand,
                  {"AnUnpackCleansWhatItDoesNotBindAndTheArmCleansTheRest",

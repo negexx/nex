@@ -523,6 +523,11 @@ TEST(NativeImage, RelocationWritesTheAddress) {
     return made;
 }
 
+// Slice 12, task 6.7, makes this the ordinary lowering.
+[[nodiscard]] Made with_drop_blocks(const std::string& source) {
+    return lower_fixture::made_one(source, {.drop_blocks = true});
+}
+
 [[nodiscard]] Made with_math(const std::string& source) {
     return lower_fixture::made(
         {{.path = "main", .text = source}, {.path = "math", .text = std::string{slice9::kMath}}});
@@ -640,6 +645,10 @@ constexpr std::array kGroups{
     Group{.name = "replace_programs",
           .count = 22,
           .cases = [] { return cases::file_cases(cases::replace_programs()); }},
+    Group{.name = "drop_block_programs",
+          .count = 12,
+          .cases = [] { return cases::file_cases(cases::drop_block_programs()); },
+          .lowering = with_drop_blocks},
     Group{.name = "replace_cases", .count = 4, .cases = cases::replace_cases},
     Group{.name = "control_cases", .count = 2, .cases = cases::control_cases},
     Group{.name = "main_trap_cases", .count = 5, .cases = cases::main_trap_cases},

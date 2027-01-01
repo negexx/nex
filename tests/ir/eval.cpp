@@ -142,8 +142,18 @@ template <typename Predicate>
     return count;
 }
 
-// Whether there is something to clean up, even in a value that is not whole.
-[[nodiscard]] bool holds_owner(const Value& value) { return any_within(value, is_owner); }
+// The type of a part of a value of the type: of a field, an element or a payload of its case.
+[[nodiscard]] TypeId type_of_part(const Module& module, TypeId type, const Value& value,
+                                  std::size_t at) {
+    const Type& of = module.types.get(type);
+    if (of.kind == TypeKind::structure) {
+        return module.structs[of.structure.index].fields[at].type;
+    }
+    if (const auto* chosen = std::get_if<Chosen>(&value.data)) {
+        return module.enums[of.enumeration.index].cases[chosen->case_index].payloads[at];
+    }
+    return of.element;
+}
 
 // The length of an array, Vec, view, String or str.
 [[nodiscard]] std::uint64_t length_of(const Value& value) noexcept {
@@ -351,6 +361,17 @@ struct Target {
     const Place* place;
     Location at;
     std::size_t root_length{};
+    TypeId type{};
+};
+
+// What is to be done next to clean up a value: its drop block, its parts, or it alone.
+enum class Stage : std::uint8_t { block, parts, owner };
+
+// The value stays where it is until then, so that its block can work on it.
+struct Cleaning {
+    Location at;
+    TypeId type{};
+    Stage stage = Stage::block;
 };
 
 struct Frame {
@@ -360,6 +381,10 @@ struct Frame {
     std::vector<std::shared_ptr<Storage>> slots;
     std::optional<Target> destination = std::nullopt;  // of the result, in the frame before
     std::optional<Failure> failure = std::nullopt;     // that is recorded at the return
+    // The last one comes first, and all of them before the next instruction. A block that one of
+    // them runs has a frame of its own, and the others wait for it.
+    // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
+    std::vector<Cleaning> cleanings = {};
 };
 
 class Machine {
@@ -489,6 +514,10 @@ private:
     }
 
     void step() {
+        if (!frame().cleanings.empty()) {
+            clean_next();
+            return;
+        }
         if (!spend(1)) {
             return;
         }
@@ -507,6 +536,115 @@ private:
     void go_to(BlockId block) {
         frame().block = block;
         frame().next = 0;
+    }
+
+    // Whether a call can enter the function.
+    [[nodiscard]] bool has_body(FunctionId id) {
+        const Function& callee = module_->functions[id.index];
+        if (callee.blocks.empty()) {
+            fault(std::format("{} has no body", callee.name));
+            return false;
+        }
+        return true;
+    }
+
+    // ----- Cleanup -----
+
+    [[nodiscard]] std::optional<FunctionId> drop_block_of(TypeId type) const {
+        const Type& of = module_->types.get(type);
+        return of.kind == TypeKind::structure ? module_->structs[of.structure.index].drop
+                                              : std::nullopt;
+    }
+
+    // Whether there is something to clean up, even in a value that is not whole.
+    [[nodiscard]] bool holds_owner(const Value& value, TypeId type) {
+        std::vector<std::pair<const Value*, TypeId>> left{{&value, type}};
+        while (!left.empty()) {
+            const auto [next, of] = left.back();
+            left.pop_back();
+            if (is_owner(*next) ||
+                (std::holds_alternative<Parts>(next->data) && drop_block_of(of))) {
+                return true;
+            }
+            const std::span<const Value> parts = parts_of(*next);
+            for (std::size_t at = 0; at < parts.size(); ++at) {
+                if (const TypeId part = type_of_part(*module_, of, *next, at);
+                    cleanup_.needs(part)) {
+                    left.emplace_back(&parts[at], part);
+                }
+            }
+        }
+        return false;
+    }
+
+    // Cleans up the value, which is whole, before the next instruction: the block of a struct, and
+    // then its parts from the last to the first. It is empty after that.
+    void clean(Location at, TypeId type) {
+        frame().cleanings.push_back({.at = std::move(at), .type = type});
+    }
+
+    // The same for a value that is in no storage.
+    void clean(Value value, TypeId type) {
+        clean(Location{.storage = std::make_shared<Storage>(Storage{.value = std::move(value)}),
+                       .path = {}},
+              type);
+    }
+
+    void clean_next() {
+        Cleaning next = std::move(frame().cleanings.back());
+        frame().cleanings.pop_back();
+        const std::optional<FunctionId> block = drop_block_of(next.type);
+        if (next.stage == Stage::block && block) {
+            if (has_body(*block)) {
+                Value self{.data = Reference{next.at}};
+                next.stage = Stage::parts;
+                frame().cleanings.push_back(std::move(next));
+                enter(*block, {std::move(self)}, std::nullopt);
+            }
+            return;
+        }
+        Value* value = &next.at.storage->value;
+        for (const PathStep& step : next.at.path) {
+            value = part_of(*value, step, Use::read);
+            if (value == nullptr) {
+                fault("a value is gone before its cleanup");
+                return;
+            }
+        }
+        if (next.stage == Stage::owner) {
+            fakes_.clean(*value);
+            *value = Value{};
+            return;
+        }
+        if (block && !is_whole(*value)) {
+            fault(std::format("{} leaves a value that is not whole",
+                              module_->functions[block->index].name));
+            return;
+        }
+        clean_parts(std::move(next), *value);
+    }
+
+    // The value is cleaned up after its parts.
+    void clean_parts(Cleaning of, const Value& value) {
+        std::vector<Cleaning>& left = frame().cleanings;
+        left.push_back({.at = of.at, .type = of.type, .stage = Stage::owner});
+        const std::span<const Value> parts = parts_of(value);
+        const auto* chosen = std::get_if<Chosen>(&value.data);
+        for (std::size_t at = 0; at < parts.size(); ++at) {
+            const TypeId type = type_of_part(*module_, of.type, value, at);
+            if (!cleanup_.needs(type)) {
+                continue;
+            }
+            PathStep step{.index = at};
+            if (chosen != nullptr) {
+                step.payload = PayloadStep{.type = of.type,
+                                           .case_index = chosen->case_index,
+                                           .count = static_cast<std::uint32_t>(parts.size())};
+            }
+            Location part = of.at;
+            part.path.push_back(step);
+            left.push_back({.at = std::move(part), .type = type});
+        }
     }
 
     // ----- Slots -----
@@ -599,6 +737,7 @@ private:
             // The verifier has followed the same steps.
             type = type_of_step(*module_, function(), type, step).value_or(type);
         }
+        target.type = type;
         return target;
     }
 
@@ -615,7 +754,8 @@ private:
                     module_->enums[of.index].cases[step.index].payloads.size();
                 path.push_back(
                     {.index = step.position,
-                     .payload = PayloadStep{.case_index = step.index,
+                     .payload = PayloadStep{.type = type,
+                                            .case_index = step.index,
                                             .count = static_cast<std::uint32_t>(count)}});
                 return true;
             }
@@ -701,7 +841,7 @@ private:
         if (chosen != nullptr && chosen->case_index == of.case_index) {
             return true;
         }
-        if (!may_overwrite(target, value)) {
+        if (!may_overwrite(target, value, of.type)) {
             return false;
         }
         value.data = Chosen{
@@ -709,8 +849,8 @@ private:
         return true;
     }
 
-    [[nodiscard]] bool may_overwrite(const Target& target, const Value& value) {
-        if (holds_owner(value)) {
+    [[nodiscard]] bool may_overwrite(const Target& target, const Value& value, TypeId type) {
+        if (holds_owner(value, type)) {
             fault(std::format("{} is overwritten while it holds a value", name_of(*target.place)));
             return false;
         }
@@ -739,7 +879,7 @@ private:
 
     void store(const Target& target, Value value) {
         Value* old = find(target, Use::build);
-        if (old != nullptr && may_overwrite(target, *old)) {
+        if (old != nullptr && may_overwrite(target, *old, target.type)) {
             *old = std::move(value);
         }
     }
@@ -916,13 +1056,9 @@ private:
     }
 
     void execute(const Drop& drop) {
-        const std::optional<Target> target = resolve(drop.place, Use::read);
-        if (!target) {
-            return;
-        }
-        if (Value* value = find_whole(*target, Use::take, "dropped")) {
-            fakes_.clean(*value);
-            *value = Value{};
+        std::optional<Target> target = resolve(drop.place, Use::read);
+        if (target && find_whole(*target, Use::take, "dropped") != nullptr) {
+            clean(std::move(target->at), target->type);
         }
     }
 
@@ -935,12 +1071,12 @@ private:
         if (value == nullptr) {
             return;
         }
-        const TypeId type = type_of(*module_, function(), set.dst).value_or(TypeId{});
-        const EnumId of = module_->types.get(type).enumeration;
+        const EnumId of = module_->types.get(target->type).enumeration;
         const std::vector<TypeId>& payloads =
             module_->enums[of.index].cases[set.case_index].payloads;
         if (!begin_case(*target, *value,
-                        {.case_index = set.case_index,
+                        {.type = target->type,
+                         .case_index = set.case_index,
                          .count = static_cast<std::uint32_t>(payloads.size())})) {
             return;
         }
@@ -1094,9 +1230,7 @@ private:
     }
 
     void execute(const Call& call) {
-        const Function& callee = module_->functions[call.callee.index];
-        if (callee.blocks.empty()) {
-            fault(std::format("{} has no body", callee.name));
+        if (!has_body(call.callee)) {
             return;
         }
         std::optional<Target> destination;
@@ -1148,8 +1282,8 @@ private:
             if (!error) {
                 return;
             }
-            fakes_.clean(*error);
-            found.values.push_back(std::move(*error));
+            found.values.push_back(*error);
+            clean(*std::move(error), function().slots[failure.error->index].type);
         }
         frame().failure = std::move(found);
     }
@@ -1250,13 +1384,15 @@ private:
         };
         switch (call.builtin) {
             case vec_clear:
-                fakes_.clean(parts(std::exchange(vec.elements, {})));
+                for (Value& each : std::exchange(vec.elements, {})) {
+                    clean(std::move(each), element);
+                }
                 return std::nullopt;
             case vec_reserve:
                 return done_if(fakes_.reserve(vec, number_at(1), layout), call);
             case vec_push:
                 if (!fakes_.reserve(vec, 1, layout)) {
-                    fakes_.clean(arguments[1]);
+                    clean(std::move(arguments[1]), element);
                     return error_for(call);
                 }
                 vec.elements.push_back(std::move(arguments[1]));
@@ -1273,7 +1409,7 @@ private:
             case vec_clone:
                 return clone_of(vec, arguments[1], layout, call);
             case vec_insert:
-                return insert_into(vec, number_at(1), arguments[2], layout, call);
+                return insert_into(vec, number_at(1), arguments[2], element, call);
             case vec_remove:
                 return remove_from(vec, number_at(1));
             case vec_extend:
@@ -1315,14 +1451,13 @@ private:
 
     // The index is checked before any memory is asked for.
     [[nodiscard]] std::optional<Value> insert_into(FakeVec& vec, std::uint64_t index, Value& value,
-                                                   const TypeLayout& layout,
-                                                   const CallBuiltin& call) {
+                                                   TypeId element, const CallBuiltin& call) {
         if (index > vec.elements.size()) {
             trap(TrapKind::index);
             return std::nullopt;
         }
-        if (!fakes_.reserve(vec, 1, layout)) {
-            fakes_.clean(value);
+        if (!fakes_.reserve(vec, 1, layouts_.of(element))) {
+            clean(std::move(value), element);
             return error_for(call);
         }
         vec.elements.insert(vec.elements.begin() + static_cast<std::ptrdiff_t>(index),
@@ -1427,7 +1562,8 @@ private:
     void finish(const Return& /*end*/) {
         const std::optional<SlotId> result = function().result;
         for (std::uint32_t at = 0; at < frame().slots.size(); ++at) {
-            if (SlotId{at} != result && holds_owner(value_in(SlotId{at}))) {
+            if (SlotId{at} != result &&
+                holds_owner(value_in(SlotId{at}), function().slots[at].type)) {
                 fault(std::format("the function returns while {} holds a value",
                                   name_of(SlotId{at})));
                 return;

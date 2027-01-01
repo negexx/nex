@@ -1029,8 +1029,8 @@ inline constexpr std::string_view kFileHelpers{
     "fn pick(x: File, take y: File) -> File => y\n"};
 
 // The events of a run of main.f, from words: "+3 x" for a call of open that opens x as file 3, "-"
-// for one that fails, "~3 x" for a cleanup, "opened ..." and "closed ..." as they are, and any
-// other is the function that is called.
+// for one that fails, "~3 x" for a cleanup, "opened ...", "closed ...", "allocated ..." and
+// "released ..." as they are, and any other is the function that is called.
 [[nodiscard]] inline Events steps(const std::vector<std::string_view>& words) {
     Events events{"called main.f"};
     for (const std::string_view word : words) {
@@ -1041,7 +1041,8 @@ inline constexpr std::string_view kFileHelpers{
             events.push_back(std::format("opened {}", word.substr(1)));
         } else if (word.starts_with('~')) {
             events.push_back(std::format("cleaned {}", word.substr(1)));
-        } else if (word.starts_with("opened ") || word.starts_with("closed ")) {
+        } else if (word.starts_with("opened ") || word.starts_with("closed ") ||
+                   word.starts_with("allocated ") || word.starts_with("released ")) {
             events.emplace_back(word);
         } else if (word != "-") {
             events.push_back(std::format("called main.{}", word));
@@ -2557,6 +2558,113 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "}\n",
          .runs = {done("an element of a ViewMut", nothing(),
                        {"+0 a", "+1 n", "swap", "touch", "~0 a", "~1 n"})}}};
+}
+
+// Of LowerCleanup, the drop block of a struct (ADR 0057). The block of a Mark opens the file of its
+// id, so the events say which value it ran on.
+inline constexpr std::string_view kMarks{
+    "const marks: str = \"m0m1m2m3\"\n"
+    "struct Mark {\n"
+    "    id: usize\n"
+    "    drop { let m = open(marks[id * 2..id * 2 + 2]) catch { return } }\n"
+    "}\n"};
+
+[[nodiscard]] inline std::vector<FileProgram> drop_block_programs() {
+    const auto with_marks = [](std::string_view program) {
+        return std::format("{}{}", kMarks, program);
+    };
+    const auto nothing = [] { return given({}); };
+    FileRun push_fails =
+        file_run("a push that fails", nothing(),
+                 {"allocated 0 provider 0 size 8 align 8", "Mark.{drop}", "+0 m1", "~0 m1",
+                  "Mark.{drop}", "+1 m0", "~1 m0", "released 0 provider 0 size 8 align 8"},
+                 kIoError);
+    push_fails.script.failing_allocations = {1};
+    return {{.program = with_marks("fn hold(take m: Mark) { }\n"
+                                   "fn f(give: bool) {\n"
+                                   "    let a = Mark { id: 0 }\n"
+                                   "    var b = Mark { id: 1 }\n"
+                                   "    b = Mark { id: 2 }\n"
+                                   "    _ = Mark { id: 3 }\n"
+                                   "    if give { hold(b) }\n"
+                                   "}\n"),
+             .runs = {file_run("a block for each value", given({boolean(false)}),
+                               {"Mark.{drop}", "+0 m1", "~0 m1", "Mark.{drop}", "+1 m3", "~1 m3",
+                                "Mark.{drop}", "+2 m2", "~2 m2", "Mark.{drop}", "+3 m0", "~3 m0"},
+                               "nothing"),
+                      file_run("a block at the last owner", given({boolean(true)}),
+                               {"Mark.{drop}", "+0 m1", "~0 m1", "Mark.{drop}", "+1 m3", "~1 m3",
+                                "hold", "Mark.{drop}", "+2 m2", "~2 m2", "Mark.{drop}", "+3 m0",
+                                "~3 m0"},
+                               "nothing")}},
+            {.program = with_marks("struct Pair {\n"
+                                   "    first: Mark, file: File, second: Mark\n"
+                                   "    drop { let m = open(\"pair\") catch { return } }\n"
+                                   "}\n"
+                                   "fn f() throws(IoError) {\n"
+                                   "    let p = Pair { first: Mark { id: 1 }, file: open(\"f\")?,"
+                                   " second: Mark { id: 2 } }\n"
+                                   "}\n"),
+             .runs = {file_run("a block before the fields", nothing(),
+                               {"+0 f", "Pair.{drop}", "+1 pair", "~1 pair", "Mark.{drop}", "+2 m2",
+                                "~2 m2", "~0 f", "Mark.{drop}", "+3 m1", "~3 m1"},
+                               kDone),
+                      failing_opens({0},
+                                    file_run("no block of a struct that was never built", nothing(),
+                                             {"-", "Mark.{drop}", "+0 m1", "~0 m1"}, kIoError))}},
+            {.program = with_marks("enum Held { two(Mark, Mark), none }\n"
+                                   "fn f() {\n"
+                                   "    let a = [Mark { id: 0 }, Mark { id: 1 }]\n"
+                                   "    let h = Held.two(Mark { id: 2 }, Mark { id: 3 })\n"
+                                   "    let n = Held.none\n"
+                                   "}\n"),
+             .runs = {file_run("blocks of elements and payloads", nothing(),
+                               {"Mark.{drop}", "+0 m3", "~0 m3", "Mark.{drop}", "+1 m2", "~1 m2",
+                                "Mark.{drop}", "+2 m1", "~2 m1", "Mark.{drop}", "+3 m0", "~3 m0"},
+                               "nothing")}},
+            {.program = with_marks("fn f() throws(AllocError) {\n"
+                                   "    var v: Vec<Mark> = Vec.new()\n"
+                                   "    v.push(Mark { id: 0 })?\n"
+                                   "    v.push(Mark { id: 1 })?\n"
+                                   "    v.clear()\n"
+                                   "    v.push(Mark { id: 2 })?\n"
+                                   "}\n"),
+             .runs = {file_run("blocks of the elements of a Vec", nothing(),
+                               {"allocated 0 provider 0 size 8 align 8",
+                                "allocated 1 provider 0 size 16 align 8",
+                                "released 0 provider 0 size 8 align 8", "Mark.{drop}", "+0 m1",
+                                "~0 m1", "Mark.{drop}", "+1 m0", "~1 m0", "Mark.{drop}", "+2 m2",
+                                "~2 m2", "released 1 provider 0 size 16 align 8"},
+                               kDone),
+                      push_fails}},
+            {.program = "struct Empty { drop { } }\n"
+                        "fn f() { let e = [Empty { }, Empty { }, Empty { }] }\n",
+             .runs = {file_run("blocks of elements of size zero", nothing(),
+                               {"Empty.{drop}", "Empty.{drop}", "Empty.{drop}"}, "nothing")}},
+            {.program = "struct Holder {\n"
+                        "    file: File\n"
+                        "    drop { file = open(\"new\") catch { return } }\n"
+                        "}\n"
+                        "fn f(take h: Holder) { }\n",
+             .runs = {file_run("a block that stores a field", given({parts({file(0, "old")})}),
+                               {"Holder.{drop}", "+1 new", "~0 old", "~1 new"}, "nothing"),
+                      failing_opens({0}, file_run("a block that returns early",
+                                                  given({parts({file(0, "old")})}),
+                                                  {"Holder.{drop}", "-", "~0 old"}, "nothing"))}},
+            {.program = "struct Bad {\n"
+                        "    file: File, n: u8\n"
+                        "    drop { n = n - 1 }\n"
+                        "}\n"
+                        "fn f(take b: Bad) { }\n",
+             .runs = {file_run("a trap in a block", given({parts({file(0, "a"), number(0)})}),
+                               {"Bad.{drop}"}, "trap overflow at main.nex:14:16-14:21")}},
+            {.program = "struct Again {\n"
+                        "    left: u8\n"
+                        "    drop { if left > 0 { let next = Again { left: left - 1 } } }\n"
+                        "}\n"
+                        "fn f(take a: Again) { }\n",
+             .runs = {file_run("a block that makes its own type", given({parts({number(2)})}),
+                               {"Again.{drop}", "Again.{drop}", "Again.{drop}"}, "nothing")}}};
 }
 
 // The blocks of two Vec, which are released where their owners end: old, then v.

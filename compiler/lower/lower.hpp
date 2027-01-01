@@ -23,7 +23,7 @@ struct Options {
     // checked, as are the exports for C.
     bool for_build{};
     // For tests only, until slice 12, task 6.7, takes it out: lowers a struct with a drop block,
-    // which no backend runs yet. Without it the struct is a kNotLowered.
+    // which nex build does not accept yet. Without it the struct is a kNotLowered.
     bool drop_blocks{};
 };
 

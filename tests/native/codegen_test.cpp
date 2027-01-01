@@ -724,6 +724,20 @@ TEST(NativeCodegen, EachTypeIsCleanedByOneInternalFunction) {
     EXPECT_EQ(linkages, (Strings{"internal ", "internal "})) << ir;
 }
 
+// The block is called first, with the address of the struct.
+TEST(NativeCodegen, TheDropOfAStructCallsItsBlockBeforeItsFields) {
+    const std::string ir = emitted(made_one("import std.fs.{File}\n"
+                                            "struct Guard { file: File\n drop { } }\n"
+                                            "fn f(take g: Guard) { }\n",
+                                            {.drop_blocks = true}),
+                                   options_for(Form::llvm_ir));
+    const std::size_t begin = ir.find("\ndefine internal void @\"drop$");
+    ASSERT_NE(begin, std::string::npos) << ir;
+    const std::string drop = without_numbers(ir.substr(begin, ir.find("\n}\n", begin) - begin));
+    EXPECT_TRUE(has_in_order(
+        drop, {"call void @\"nex$main$Guard", "(ptr %)", "call void @nex_rt_file_drop("}));
+}
+
 // ----- The whole module -----
 
 // Each of these would let LLVM assume what Nex does not promise, and so drop a check.
