@@ -19,6 +19,17 @@
       "cacheVariables": { "VCPKG_TARGET_TRIPLET": "x64-windows-static-md" }
     },
     {
+      "name": "clang-release",
+      "displayName": "clang++, Release (Linux)",
+      "inherits": "base",
+      "condition": { "type": "equals", "lhs": "${hostSystemName}", "rhs": "Linux" },
+      "cacheVariables": {
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_BUILD_TYPE": "Release",
+        "VCPKG_TARGET_TRIPLET": "x64-linux"
+      }
+    },
+    {
       "name": "clang-cl-debug",
       "displayName": "clang-cl, Debug (default)",
       "inherits": "windows-msvc-abi",
@@ -80,6 +91,7 @@
     }
   ],
   "buildPresets": [
+    { "name": "clang-release", "configurePreset": "clang-release" },
     { "name": "clang-cl-debug", "configurePreset": "clang-cl-debug" },
     { "name": "clang-cl-release", "configurePreset": "clang-cl-release" },
     { "name": "clang-cl-native", "configurePreset": "clang-cl-native" },
@@ -95,6 +107,7 @@
       "output": { "outputOnFailure": true },
       "execution": { "noTestsAction": "error", "jobs": 8 }
     },
+    { "name": "clang-release", "inherits": "base", "configurePreset": "clang-release" },
     { "name": "clang-cl-debug", "inherits": "base", "configurePreset": "clang-cl-debug" },
     { "name": "clang-cl-release", "inherits": "base", "configurePreset": "clang-cl-release" },
     { "name": "clang-cl-native", "inherits": "base", "configurePreset": "clang-cl-native" },

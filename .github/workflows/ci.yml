@@ -22,6 +22,10 @@ env:
   CMAKE_SHA256: 935ade9e5e8723583c07f44c5592cea2a1c8f65c56ca7e07b34c025c880e0bd6
   NINJA_VERSION: 1.13.2
   NINJA_SHA256: 07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65
+  # The same releases for Linux x86-64. Here the .tar.zst works: the zstd tool takes its window.
+  LLVM_LINUX_SHA256: bfee2ae6c504a25959214f4af7bfaa7e29b4aaef54f98f59daa3385449c5baf0
+  CMAKE_LINUX_SHA256: 927b2368a946c37269c3a66225ab00544e756459cdd0b5d0da438694fb9ff802
+  NINJA_LINUX_SHA256: 5749cbc4e668273514150a80e387a957f933c6ed3f5f11e03fb30955e2bbead6
   # The builtin-baseline of vcpkg.json. Change both together.
   VCPKG_COMMIT: 3e169054dfb52ed75fa3159a81282db4b401ae03
 
@@ -152,3 +156,93 @@ jobs:
       - name: Test
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: ctest --preset ${{ matrix.preset }} -j 4
+
+  # The checker without LLVM on the second target. The native backend and runtime/ are Windows only.
+  linux:
+    name: clang-release (Linux)
+    # libstdc++ and the system linker come from the image, which cannot be pinned beyond this label.
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Check out vcpkg at the manifest baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: microsoft/vcpkg
+          ref: ${{ env.VCPKG_COMMIT }}
+          path: .ci-vcpkg
+          # The version overrides of the manifest are read from the history.
+          fetch-depth: 0
+
+      - name: Restore the tool archives
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/downloads
+          key: tools-linux-${{ env.LLVM_LINUX_SHA256 }}-${{ env.CMAKE_LINUX_SHA256 }}-${{ env.NINJA_LINUX_SHA256 }}
+
+      - name: Fetch and unpack LLVM, CMake and Ninja
+        run: |
+          downloads="$RUNNER_TEMP/downloads"
+          tools="$RUNNER_TEMP/tools"
+          mkdir -p "$downloads" "$tools/llvm" "$tools/cmake" "$tools/ninja"
+
+          # get_archive <url> <sha256>: leaves the checked file in $file.
+          get_archive() {
+            file="$downloads/${1##*/}"
+            [ -f "$file" ] || curl --fail --location --retry 5 --output "$file" "$1"
+            echo "$2  $file" | sha256sum --check
+          }
+
+          github=https://github.com
+          get_archive "$github/llvm/llvm-project/releases/download/llvmorg-$LLVM_VERSION/LLVM-$LLVM_VERSION-Linux-X64.tar.zst" "$LLVM_LINUX_SHA256"
+          # Only the compiler and its resource headers: the whole package would fill the disk.
+          tar -I 'zstd -d --long=31' -xf "$file" -C "$tools/llvm" --strip-components=1 \
+            --wildcards '*/bin/clang*' '*/lib/clang/*'
+          get_archive "$github/Kitware/CMake/releases/download/v$CMAKE_PINNED_VERSION/cmake-$CMAKE_PINNED_VERSION-linux-x86_64.tar.gz" "$CMAKE_LINUX_SHA256"
+          tar -xf "$file" -C "$tools/cmake" --strip-components=1
+          get_archive "$github/ninja-build/ninja/releases/download/v$NINJA_VERSION/ninja-linux.zip" "$NINJA_LINUX_SHA256"
+          unzip -q "$file" -d "$tools/ninja"
+
+          # The pinned tools come first, ahead of the copies on the image.
+          printf '%s\n' "$tools/llvm/bin" "$tools/cmake/bin" "$tools/ninja" >> "$GITHUB_PATH"
+          echo "VCPKG_ROOT=$GITHUB_WORKSPACE/.ci-vcpkg" >> "$GITHUB_ENV"
+          echo "VCPKG_DEFAULT_BINARY_CACHE=$RUNNER_TEMP/vcpkg-cache" >> "$GITHUB_ENV"
+          mkdir -p "$RUNNER_TEMP/vcpkg-cache"
+
+      - name: Restore the vcpkg packages
+        id: packages
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: vcpkg-clang-release-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          restore-keys: vcpkg-clang-release-
+
+      - name: Show the tool versions
+        run: |
+          clang++ --version
+          cmake --version
+          ninja --version
+
+      - name: Bootstrap vcpkg
+        run: .ci-vcpkg/bootstrap-vcpkg.sh -disableMetrics
+
+      # libstdc++ 15 is the oldest with the container range members that the compiler uses. It is
+      # named, so that a newer GCC on the image does not change it unseen. The flag goes to the
+      # project only: vcpkg builds its packages with the g++ of the image.
+      - name: Configure
+        run: cmake --preset clang-release -DCMAKE_CXX_FLAGS=--gcc-install-dir=/usr/lib/gcc/x86_64-linux-gnu/15
+
+      - name: Save the vcpkg packages
+        if: steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vcpkg-cache
+          key: ${{ steps.packages.outputs.cache-primary-key }}
+
+      # Go on after a failed file, to report everything in one run.
+      - name: Build
+        run: cmake --build --preset clang-release -j 4 -- -k 0
+
+      - name: Test
+        run: ctest --preset clang-release -j 4
