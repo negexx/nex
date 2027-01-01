@@ -170,10 +170,23 @@ private:
     outside_scope(const flow::Graph& graph, const flow::InstructionData& instruction);
     [[nodiscard]] std::optional<std::string> outside_scope(const flow::Graph& graph,
                                                            const flow::CallInstr& call);
-    // A view of a constant that is made where it is used, and so is not static data. made has, by
-    // TempId, whether what a temporary is read for is such a constant, or it is a loan of one.
-    [[nodiscard]] std::optional<std::string> view_of_made(const flow::InstructionData& instruction,
-                                                          std::vector<bool>& made);
+
+    // Whether what a temporary is read for is a constant that is made where it is used, or it is a
+    // loan of one, by TempId; and whether a binding is lent a payload of one, by LocalId.
+    struct MadeConstants {
+        std::vector<bool> temps;
+        std::vector<bool> lent;
+    };
+
+    // A view of such a constant, which is not static data.
+    [[nodiscard]] std::optional<std::string> view_of_made(const flow::Graph& graph,
+                                                          const flow::InstructionData& instruction,
+                                                          MadeConstants& made);
+    // Whether the callee may store a view of such a constant: another argument is an `edit` ViewMut
+    // of views (reference, Calls that can store a view). No other parameter can be stored in, as
+    // NX0208 refuses it. An argument that can lend no view counts too.
+    [[nodiscard]] bool may_store_made(const flow::Graph& graph, const flow::CallInstr& call,
+                                      const MadeConstants& made) const;
 
     // ----- Types (types.cpp) -----
 

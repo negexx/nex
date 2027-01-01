@@ -1925,6 +1925,106 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                       "trap assertion at main.nex:21:5-21:21")}}};
 }
 
+// Of LowerCleanup, a plain match on a place (ADR 0056): nothing leaves what is matched, and its
+// owner cleans it once.
+[[nodiscard]] inline std::vector<FileProgram> match_lend_programs() {
+    constexpr std::string_view kJobs{
+        "enum Job { all(File, File, File), nest(Option<File>, File), tagged(u8, File), done }\n"
+        "fn file(name: str) -> File throws(Fault) {\n"
+        "    return File.open(name) catch |e| { throw .other }\n"
+        "}\n"
+        "fn job() -> Job throws(Fault) {\n"
+        "    return .all(file(\"a\")?, file(\"b\")?, file(\"c\")?)\n"
+        "}\n"
+        "fn nest() -> Job throws(Fault) { return .nest(.some(file(\"s\")?), file(\"n\")?) }\n"
+        "fn fail() throws(Fault) { throw .other }\n"};
+    constexpr std::string_view kOther{"case 1(case 1)"};
+    const auto exit = [](std::string_view name, std::uint64_t value,
+                         const std::vector<std::string_view>& then, std::string_view end) {
+        std::vector<std::string_view> words{"job",        "file", "opened 0 a", "file",
+                                            "opened 1 b", "file", "opened 2 c", "look"};
+        words.append_range(then);
+        return file_run(name, given({number(value)}), words, end);
+    };
+    return {{.program = std::format("{}fn f(how: u8) throws(Fault) {{\n"
+                                    "    let j = job()?\n"
+                                    "    match j {{\n"
+                                    "        .all(a, _, c) => {{\n"
+                                    "            look(a, c)\n"
+                                    "            if how == 1 {{ return }}\n"
+                                    "            if how == 2 {{ throw .other }}\n"
+                                    "            if how == 3 {{ fail()? }}\n"
+                                    "            assert(how != 4)\n"
+                                    "            touch(a)\n"
+                                    "        }}\n"
+                                    "        _ => {{}}\n"
+                                    "    }}\n"
+                                    "    seen(j)\n"
+                                    "}}\n"
+                                    "fn seen(j: Job) {{ }}\n",
+                                    kJobs),
+             .runs = {exit("the end of an arm that is lent", 0,
+                           {"touch", "seen", "~2 c", "~1 b", "~0 a"}, kDone),
+                      exit("a return under a lent payload", 1, {"~2 c", "~1 b", "~0 a"}, kDone),
+                      exit("a throw under a lent payload", 2, {"~2 c", "~1 b", "~0 a"}, kOther),
+                      exit("a failing ? under a lent payload", 3, {"fail", "~2 c", "~1 b", "~0 a"},
+                           kOther),
+                      exit("a trap under a lent payload", 4, {},
+                           "trap assertion at main.nex:29:13-29:29")}},
+            {.program = std::format("{}fn show(n: u8) {{ }}\n"
+                                    "fn f() throws(Fault) {{\n"
+                                    "    var j = job()?\n"
+                                    "    for i in 0..3 {{\n"
+                                    "        match j {{\n"
+                                    "            .all(_, b, _) => {{\n"
+                                    "                touch(b)\n"
+                                    "                j = nest()?\n"
+                                    "            }}\n"
+                                    "            .nest(.some(s), n) => {{\n"
+                                    "                look(s, n)\n"
+                                    "                j = .tagged(7, file(\"t\")?)\n"
+                                    "            }}\n"
+                                    "            .tagged(n, t) => {{\n"
+                                    "                show(n)\n"
+                                    "                touch(t)\n"
+                                    "            }}\n"
+                                    "            _ => {{}}\n"
+                                    "        }}\n"
+                                    "    }}\n"
+                                    "}}\n",
+                                    kJobs),
+             .runs = {file_run("a lent payload in a loop", given({}),
+                               {"job",        "file",  "opened 0 a", "file", "opened 1 b", "file",
+                                "opened 2 c", "touch", "nest",       "file", "opened 3 s", "file",
+                                "opened 4 n", "~2 c",  "~1 b",       "~0 a", "look",       "file",
+                                "opened 5 t", "~4 n",  "~3 s",       "show", "touch",      "~5 t"},
+                               kDone)}},
+            {.program = "struct Holder { slot: Option<File>, other: File }\n"
+                        "fn holder() -> Holder throws(IoError) {\n"
+                        "    return Holder { slot: .some(open(\"s\")?), other: open(\"o\")? }\n"
+                        "}\n"
+                        "fn eat(take o: Option<File>) { }\n"
+                        "fn f() throws(IoError) {\n"
+                        "    let h = holder()?\n"
+                        "    match h.slot {\n"
+                        "        .some(s) => {\n"
+                        "            touch(s)\n"
+                        "            eat(h.slot)\n"
+                        "        }\n"
+                        "        .none => {}\n"
+                        "    }\n"
+                        "    match holder()?.slot {\n"
+                        "        .some(s) => touch(s)\n"
+                        "        .none => {}\n"
+                        "    }\n"
+                        "    touch(h.other)\n"
+                        "}\n",
+             .runs = {file_run("a lent field and a part of a temporary", given({}),
+                               {"holder", "+0 s", "+1 o", "touch", "eat", "~0 s", "holder", "+2 s",
+                                "+3 o", "touch", "~3 o", "~2 s", "touch", "~1 o"},
+                               kDone)}}};
+}
+
 // Of LowerCleanup, match take (ADR 0056): each payload is cleaned once by every exit.
 [[nodiscard]] inline std::vector<FileProgram> match_take_programs() {
     struct Shape {

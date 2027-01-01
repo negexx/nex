@@ -574,6 +574,58 @@ using ir::eval::vec;
 
 // ----- replace (ADR 0036, ADR 0055): nothing is dropped by the call -----
 
+// ----- A plain match on a place (ADR 0056): its payloads stay with their owner -----
+
+[[nodiscard]] inline std::vector<Case> match_lends_payload() {
+    const auto some = [](const std::vector<std::uint64_t>& of) {
+        return chosen(0, {cases::byte_vec(of)});
+    };
+    const auto one = [](const ir::eval::Value& value) -> Arguments {
+        return [value] { return std::vector{lent(value)}; };
+    };
+    const std::string kept{"case 0(vec [7, 8, 9] capacity 3 provider 0)"};
+    return {
+        run_of("the length of a payload", one(some({7, 8, 9})), "3", {"match_lends_payload.size"},
+               {kept}),
+        run_of("no payload", one(chosen(1)), "0", {"match_lends_payload.size"}, {"case 1"}),
+        run_of("a view of a payload", one(some({7, 8, 9})), "view [8, 9]",
+               {"match_lends_payload.rest"}, {kept}),
+        run_of("a payload of a payload", one(chosen(0, {some({7, 8, 9})})), "7",
+               {"match_lends_payload.nested"}, {std::format("case 0({})", kept)}),
+        run_of("the inner case", one(chosen(0, {chosen(1)})), "1", {"match_lends_payload.nested"},
+               {"case 0(case 1)"}),
+        run_of("each element behind a view",
+               [some] {
+                   return std::vector{ir::eval::view_of(
+                       ir::eval::store(parts({some({7, 8, 9}), chosen(1), some({5})})))};
+               },
+               "46",
+               {"match_lends_payload.total", "match_lends_payload.size", "match_lends_payload.size",
+                "match_lends_payload.rest"},
+               {std::format("[{}, case 1, case 0(vec [5] capacity 1 provider 0)]", kept)}),
+        run_of("two beside a Copy one",
+               one(chosen(0, {cases::byte_vec({1, 2}), number(3), cases::byte_vec({4})})), "231",
+               {"match_lends_payload.framed"},
+               {"case 0(vec [1, 2] capacity 2 provider 0, 3, vec [4] capacity 1 provider 0)"}),
+    };
+}
+
+[[nodiscard]] inline std::vector<Case> match_lends_owner() {
+    constexpr std::string_view kLook{"match_lends_owner.look"};
+    const auto job = [] { return chosen(0, {file(1, "a"), file(2, "b")}); };
+    const auto taken = [job] { return std::vector{job()}; };
+    return {run_of("cleaned by its owner", taken, "nothing",
+                   {"match_lends_owner.seen", kLook, kLook, "cleaned 2 b", "cleaned 1 a"}),
+            run_of("replaced after the last use", [job] { return std::vector{lent(job())}; },
+                   "nothing", {"match_lends_owner.finish", kLook, "cleaned 2 b", "cleaned 1 a"},
+                   {"case 1"}),
+            run_of("moved on after the last use", taken, "nothing",
+                   {"match_lends_owner.passed", kLook, "match_lends_owner.keep", "cleaned 2 b",
+                    "cleaned 1 a"}),
+            run_of("another case", [] { return std::vector{chosen(1)}; }, "nothing",
+                   {"match_lends_owner.passed"})};
+}
+
 // ----- match take (ADR 0056): each payload is cleaned once -----
 
 [[nodiscard]] inline std::vector<Case> match_take_payloads() {
@@ -1036,6 +1088,8 @@ inline constexpr std::array kPrograms{
     built("pass/lookup_display_code.nex", lookup_display_code),
     built("pass/match_arm_returns_binding.nex", match_arm_returns_binding),
     built("pass/match_binds_temporary.nex", corpus::match_binds_temporary),
+    built("pass/match_lends_owner.nex", corpus::match_lends_owner),
+    built("pass/match_lends_payload.nex", corpus::match_lends_payload),
     built("pass/match_take_copy_and_name.nex", corpus::match_take_copy_and_name),
     built("pass/match_take_field.nex", corpus::match_take_field),
     built("pass/match_take_payloads.nex", corpus::match_take_payloads),

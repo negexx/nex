@@ -463,11 +463,15 @@
         "tests/native"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "hard",
-      "failureCost": "high"
+      "failureCost": "high",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "26929ca4-b8e6-4920-9713-9a65141dd436",
+      "evidence": "check 611/611; full release 3612/3613 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 89/89; format-check pass; adversarial review found one storing-call hole, fixed with tests; two earlier holes fixed"
     },
     {
       "id": "t5-7",
@@ -1152,6 +1156,29 @@
       "action": "done",
       "key": "t5-5b",
       "note": "check Ownership pass (308); full release 3586/3587 (only the accepted PowerShell failure); format-check pass; adversarial soundness review passed, minor test gaps carried into 5.6"
+    },
+    {
+      "at": "2027-01-01T02:33:19.213Z",
+      "action": "start",
+      "key": "t5-6"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T03:11:28.621Z",
+      "key": "t5-6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-01T03:29:11.704Z",
+      "key": "t5-6",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-01T03:29:11.941Z",
+      "action": "done",
+      "key": "t5-6",
+      "note": "check 611/611; full release 3612/3613 (only the accepted PowerShell failure); native NativeCorpus|NativeAgree 89/89; format-check pass; adversarial review found one storing-call hole, fixed with tests; two earlier holes fixed"
     }
   ],
   "challengeRequired": true,

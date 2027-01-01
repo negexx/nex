@@ -300,8 +300,14 @@ private:
     // The place that case tests read, for the value of an operand that was lowered unread: a
     // temporary and the local of a match or a catch as they are, any other place by a read of it.
     [[nodiscard]] Place tested(const Value& value, ExprId operand);
-    // The local of a binding of a pattern or of a catch, begun and known by its symbol.
-    [[nodiscard]] LocalId begin_binding(names::SymbolSite site, TypeRef type, Span name);
+    // The local of a binding of a pattern or of a catch, begun and known by its symbol. With a mode
+    // it is lent in that.
+    [[nodiscard]] LocalId begin_binding(names::SymbolSite site, TypeRef type, Span name,
+                                        std::optional<AccessMode> lent = std::nullopt);
+    // Begins a binding of a pattern that is lent the payload to read. Nothing stands between its
+    // begin, its loan and its init, so that the bindings of one pattern do not conflict.
+    [[nodiscard]] LocalId lend(names::SymbolSite site, TypeRef type, Span name,
+                               const Place& payload);
     // Begins a binding of a pattern or of a catch, and transfers the place into it. A match pattern
     // passes true, so that its read is marked.
     [[nodiscard]] LocalId bind(names::SymbolSite site, TypeRef type, Span name, const Place& place,

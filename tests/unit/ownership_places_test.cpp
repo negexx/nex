@@ -54,7 +54,7 @@ constexpr std::string_view kHelpers{
 
 constexpr std::string_view kElement{"an element cannot be moved out of its array or Vec"};
 constexpr std::string_view kField{"a field cannot be moved out of its value"};
-constexpr std::string_view kPattern{"a pattern cannot move out a payload that is not `Copy`"};
+constexpr std::string_view kLentByPattern{"`b` is lent by its pattern, so it cannot be moved"};
 constexpr std::string_view kPayload{
     "a payload cannot be moved out of a value that is only borrowed here"};
 constexpr std::string_view kViewArray{"an array cannot hold views unless it is static data"};
@@ -190,16 +190,48 @@ TEST(OwnershipPlaces, TheLastStepOfAPathDecidesTheCode) {
 
 // ----- Payloads -----
 
-TEST(OwnershipPlaces, APatternDoesNotBindAPayloadThatIsNotCopy) {
+// A payload of a place is lent to its binding, whoever owns the place, and a move of the binding is
+// refused (ADR 0056, rows 1 and 9).
+TEST(OwnershipPlaces, APatternLendsAPayloadThatIsNotCopy) {
+    for (const std::string_view parameter : {"take s: Search", "edit s: Search", "s: Search"}) {
+        const auto program = [parameter](std::string_view arm) {
+            return std::format("fn f({}) {{\n    match s {{\n        .found(b) => {}\n"
+                               "        _ => {{ }}\n    }}\n}}\n",
+                               parameter, arm);
+        };
+        EXPECT_EQ(found_in(program("peek(b)")), Founds{});
+        EXPECT_EQ(found_in(program("keep(b)")), (Founds{borrowed(3, "b", kLentByPattern)}));
+        EXPECT_EQ(found_in(program("{ let c = b }")), (Founds{borrowed(3, "b", kLentByPattern)}));
+    }
     expect_rejected({
-        {.text = "fn f(r: Result<File, IoError>) {\n"
-                 "    match r {\n        .ok(file) => keep(1)\n        .err(_) => { }\n    }\n}\n",
-         .found = partial(3, "file", kPattern)},
-        {.text = "fn f(take s: Search) {\n"
-                 "    match s {\n        .found(b) => peek(b)\n        _ => { }\n    }\n}\n",
-         .found = partial(3, "b", kPattern)},
+        // `match take` of it is a move too (row 6).
+        {.text = "fn f(take o: Option<Search>) {\n"
+                 "    match o {\n        .some(b) => match take b { _ => { } }\n"
+                 "        .none => { }\n    }\n}\n",
+         .found = borrowed(3, "b", kLentByPattern)},
+        {.text = "fn f(take o: Option<Vec<u8>>) -> Vec<u8> {\n"
+                 "    match o {\n        .some(b) => { return b }\n"
+                 "        .none => { return new() }\n    }\n}\n"
+                 "fn new() -> Vec<u8> => new()\n",
+         .found = borrowed(3, "b", kLentByPattern)},
+        // A part of it is no value of its own.
+        {.text =
+             "fn f(take o: Option<Pair>) {\n"
+             "    match o {\n        .some(p) => keep(p.first)\n        .none => { }\n    }\n}\n",
+         .found = partial(3, "p.first", kField)},
+        {.text = "fn f(take o: Option<Vec<Vec<u8>>>) {\n"
+                 "    match o {\n        .some(l) => keep(l[0])\n        .none => { }\n    }\n}\n",
+         .found = borrowed(3, "l[0]", kElement)},
+        // Nor is what ? would take out of it.
+        {.text = "fn f(take o: Option<Result<File, IoError>>) throws(IoError) {\n"
+                 "    match o {\n        .some(b) => keep(b?)\n        .none => { }\n    }\n}\n",
+         .found = borrowed(3, "b", kLentByPattern)},
+        // In a generic function a payload of T is not known to be Copy.
+        {.text = "fn f<T>(take o: Option<T>) {\n"
+                 "    match o {\n        .some(b) => keep(b)\n        .none => { }\n    }\n}\n",
+         .found = borrowed(3, "b", kLentByPattern)},
     });
-    // An arm owns the payloads of a temporary (ADR 0056).
+    // An arm owns the payloads of a temporary.
     EXPECT_EQ(
         found_in("fn f() {\n"
                  "    match search() {\n        .found(b) => keep(b)\n        _ => { }\n    }\n"
@@ -207,7 +239,7 @@ TEST(OwnershipPlaces, APatternDoesNotBindAPayloadThatIsNotCopy) {
         Founds{});
 }
 
-TEST(OwnershipPlaces, EachPayloadThatAPatternBindsIsReportedOnce) {
+TEST(OwnershipPlaces, EachPayloadThatAPatternBindsIsOfItsOwn) {
     // An arm owns the payloads of a temporary (ADR 0056).
     EXPECT_EQ(found_in(R"(fn f() {
     match two() {
@@ -216,6 +248,7 @@ TEST(OwnershipPlaces, EachPayloadThatAPatternBindsIsReportedOnce) {
     }
 })"),
               Founds{});
+    // And is lent those of a place, which is there after the match.
     EXPECT_EQ(found_in(R"(fn f(take t: Two) {
     match t {
         .both(a, b) => { }
@@ -223,7 +256,16 @@ TEST(OwnershipPlaces, EachPayloadThatAPatternBindsIsReportedOnce) {
     }
     keep(t)
 })"),
-              (Founds{partial(3, "a", kPattern), partial(3, "b", kPattern)}));
+              Founds{});
+    EXPECT_EQ(found_in(R"(fn f(take t: Two) {
+    match t {
+        .both(b, c) => two_of(b, c)
+        .none => { }
+    }
+}
+fn two_of<A, B>(take a: A, take b: B) { })"),
+              (Founds{borrowed(3, "b", kLentByPattern),
+                      borrowed(3, "c", "`c` is lent by its pattern, so it cannot be moved")}));
 }
 
 TEST(OwnershipPlaces, AQuestionOrACatchDoesNotTakeAPayloadThroughALoan) {
@@ -342,6 +384,32 @@ TEST(OwnershipPlaces, ALoanOfALoanIsFollowedToItsPlace) {
         ASSERT_EQ(findings.kept.size(), 1U);
         EXPECT_EQ(findings.kept.front().code.text(), code);
         EXPECT_EQ(findings.kept.front().message, kBorrowed);
+    }
+}
+
+// No source lowers to a pattern that moves a payload, which is not to pass for a ? that does.
+TEST(OwnershipPlaces, AReadOfAPatternMovesNoPayload) {
+    for (const bool pattern : {true, false}) {
+        Draft draft;
+        const flow::LocalId held = draft.add_local(flow::LocalKind::scrutinee, "");
+        const flow::TempId moved = draft.add_temp({}, true);
+        const flow::BlockId entry = draft.add_block();
+        draft.emit(entry,
+                   flow::Read{.result = moved,
+                              .access = flow::Access::move,
+                              .pattern = pattern,
+                              .place = {.root = held,
+                                        .projections = {{.kind = flow::ProjectionKind::payload,
+                                                         .name = "some"}}}});
+        draft.end(entry, flow::ReturnTerminator{});
+        const ownership::detail::MoveRules rules{draft.graph(), {.with_drop_block = {}}};
+        const auto& read =
+            std::get<flow::Read>(draft.graph().blocks.front().instructions.front().data);
+        const auto refused = rules.rejected(read, {});
+        ASSERT_EQ(refused.has_value(), pattern);
+        if (refused) {
+            EXPECT_EQ(refused->code.text(), "NX0210");
+        }
     }
 }
 

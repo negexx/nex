@@ -213,6 +213,9 @@ private:
     // The storage that a view is formed of which a callee borrows from the argument. None where the
     // type of the argument has no storage, so that no view can be of it.
     [[nodiscard]] std::optional<HoldSet> lent_by(flow::TempId argument);
+    // Whether it is a Result, or an Option or a Result of one at any depth, whose error may have
+    // storage.
+    [[nodiscard]] bool error_may_lend(TypeRef type);
     // Whether it is a ViewMut of views.
     [[nodiscard]] bool takes_views(const flow::Argument& argument) const;
     // Whether an element of the ViewMut is a ViewMut, or an Option, a Result or a view of one.

@@ -293,9 +293,21 @@ std::optional<HoldSet> Roots::lent_by(TempId argument) {
     }
     // An Option or a Result of a view passes on what that views, and not the storage that it is in:
     // it is of a View or a str, which a pattern copies out of it, as no parameter is one of a
-    // ViewMut (NX0208). The elements of a ViewMut can be owners, so its binding goes on.
-    const bool wraps_view = has_view(type) && !is_view(kind_of(type));
-    return wraps_view ? HoldSet{} : held_[argument.index].lends;
+    // ViewMut (NX0208). An error beside it may own storage, which a pattern lends. The elements of
+    // a ViewMut can be owners, so its binding goes on.
+    const bool only_views = has_view(type) && !is_view(kind_of(type)) && !error_may_lend(type);
+    return only_views ? HoldSet{} : held_[argument.index].lends;
+}
+
+bool Roots::error_may_lend(TypeRef type) {
+    const TypeTable& types = analysis_.get().types;
+    while (kind_of(type) == TypeKind::option || kind_of(type) == TypeKind::result) {
+        if (kind_of(type) == TypeKind::result && facts_.may_lend(types.argument(type, 1))) {
+            return true;
+        }
+        type = types.argument(type, 0);
+    }
+    return false;
 }
 
 bool Roots::takes_views(const flow::Argument& argument) const {

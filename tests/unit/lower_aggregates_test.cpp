@@ -827,6 +827,72 @@ TEST(LowerAggregates, AViewOfAConstantWithAnOmittedDefaultIsNotLowered) {
     }
 }
 
+// So is a view of what a pattern lends of such a part, also through a second pattern.
+TEST(LowerAggregates, AViewOfAPayloadOfAnOmittedDefaultIsNotLowered) {
+    const Made made =
+        made_one("struct S { n: u8, o: Option<Option<[u8; 2]>> = .some(.some([7, 8])) }\n"
+                 "const c = S { n: 1 }\n"
+                 "const g = S { n: 1, o: .some(.some([5, 6])) }\n"
+                 "fn all(a: [u8; 2]) -> View<u8> { return a }\n"
+                 "fn cut() -> View<u8> => match c.o { .some(.some(a)) => a[1..], _ => [] }\n"
+                 "fn passed() -> View<u8> => match c.o { .some(.some(b)) => all(b), _ => [] }\n"
+                 "fn twice() -> View<u8> => match c.o {\n"
+                 "    .some(d) => match d { .some(e) => e[..], .none => [] }\n    .none => []\n}\n"
+                 "fn given() -> View<u8> => match g.o { .some(.some(a)) => a[..], _ => [] }\n"
+                 "fn read() -> u8 => match c.o { .some(.some(a)) => a[1], _ => 0 }\n");
+    constexpr std::string_view kWhat{"a view of a constant that leaves out the default of a field"};
+    EXPECT_EQ(reports(made), (Strings{left_out("a[1..]", kWhat), left_out("all(b)", kWhat),
+                                      left_out("e[..]", kWhat)}));
+    EXPECT_EQ(end_of(made, run(made, "main.read", {})), "8");
+    EXPECT_TRUE(std::get<Window>(value_of(made, "main.given").data).base.storage->read_only);
+}
+
+// And a call that may store such a view: it has an `edit` ViewMut of views beside the constant. The
+// callee is not read, and the parameters may be in either order.
+TEST(LowerAggregates, ACallThatMayStoreAViewOfAnOmittedDefaultIsNotLowered) {
+    const Made made =
+        made_one("struct S {\n"
+                 "    n: u8, items: [u8; 2] = [7, 8], o: Option<[u8; 2]> = .some([7, 8])\n"
+                 "    fn keep(edit w: ViewMut<View<u8>>) { w[0] = self.items[..] }\n"
+                 "}\n"
+                 "const c = S { n: 1 }\n"
+                 "fn put(edit w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"
+                 "fn late(a: [u8; 2], edit w: ViewMut<View<u8>>) { w[0] = a[..] }\n"
+                 "fn some(edit w: ViewMut<Option<View<u8>>>, s: S) { w[0] = .some(s.items[..]) }\n"
+                 "fn deep(edit w: ViewMut<ViewMut<View<u8>>>, a: [u8; 2]) { w[0][0] = a[..] }\n"
+                 "fn part(edit w: ViewMut<View<u8>>) { put(edit w, c.items) }\n"
+                 "fn lent(edit w: ViewMut<View<u8>>) {\n"
+                 "    match c.o { .some(a) => put(edit w, a), .none => {} }\n"
+                 "}\n"
+                 "fn other(edit w: ViewMut<View<u8>>) { late(c.items, edit w) }\n"
+                 "fn method(edit w: ViewMut<View<u8>>) { c.keep(edit w) }\n"
+                 "fn whole(edit w: ViewMut<Option<View<u8>>>) { some(edit w, c) }\n"
+                 "fn inner(edit w: ViewMut<ViewMut<View<u8>>>) { deep(edit w, c.items) }\n");
+    constexpr std::string_view kWhat{"a view of a constant that leaves out the default of a field"};
+    EXPECT_EQ(
+        reports(made),
+        (Strings{left_out("put(edit w, c.items)", kWhat), left_out("put(edit w, a)", kWhat),
+                 left_out("late(c.items, edit w)", kWhat), left_out("c.keep(edit w)", kWhat),
+                 left_out("some(edit w, c)", kWhat), left_out("deep(edit w, c.items)", kWhat)}));
+}
+
+// Not a call that stores no view of it: the constant gives every field, the argument is a copy, or
+// no argument takes views.
+TEST(LowerAggregates, ACallThatStoresNoViewOfAnOmittedDefaultIsLowered) {
+    const Made made = made_one("struct S { n: u8, m: u8 = 3, items: [u8; 2] = [7, 8] }\n"
+                               "const c = S { n: 1 }\n"
+                               "const g = S { n: 1, items: [5, 6] }\n"
+                               "fn put(edit w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"
+                               "fn count(edit w: ViewMut<View<u8>>, n: u8) { }\n"
+                               "fn look(w: View<View<u8>>, a: [u8; 2]) { }\n"
+                               "fn fill(edit w: ViewMut<u8>, a: [u8; 2]) { w[0] = a[0] }\n"
+                               "fn given(edit w: ViewMut<View<u8>>) { put(edit w, g.items) }\n"
+                               "fn copied(edit w: ViewMut<View<u8>>) { count(edit w, c.m) }\n"
+                               "fn read(w: View<View<u8>>) { look(w, c.items) }\n"
+                               "fn bytes(edit w: ViewMut<u8>) { fill(edit w, c.items) }\n");
+    EXPECT_EQ(reports(made), Strings{});
+}
+
 // ----- Types -----
 
 TEST(LowerAggregates, TheTypesAreInSourceOrder) {

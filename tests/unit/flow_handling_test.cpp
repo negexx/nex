@@ -268,6 +268,26 @@ TEST(FlowHandling, AnUnreachedArmHasNoIncomingEdge) {
                                   "  jump c1\n");
 }
 
+// A payload of a place that is not Copy is lent: its binding is given a loan of it, right after the
+// loan is made, and nothing is moved (ADR 0056, rows 1 and 24).
+TEST(FlowHandling, APayloadOfAPlaceIsLentAndACopyOneIsCopied) {
+    const Lowered made = lowered_main("enum Job { of(Vec<u8>, usize, Vec<u8>), idle }\n"
+                                      "fn both(a: Vec<u8>, n: usize, b: Vec<u8>) {}\n"
+                                      "fn f(take j: Job) {\n"
+                                      "    match j {\n"
+                                      "        .of(a, n, b) => both(a, n, b),\n"
+                                      "        .idle => {},\n"
+                                      "    }\n"
+                                      "}\n");
+    EXPECT_EQ(flow_fixture::block_lines(printed(made, "f"))["b3"],
+              (std::vector<std::string>{
+                  "begin a", "%2: Vec<u8> = borrow read %1.of.0", "init a = %2", "begin n",
+                  "%3: usize = copy %1.of.1", "init n = %3", "begin b",
+                  "%4: Vec<u8> = borrow read %1.of.2", "init b = %4", "%5: Vec<u8> = borrow read a",
+                  "%6: usize = copy n", "%7: Vec<u8> = borrow read b", "call main.both(%5, %6, %7)",
+                  "end-scope b", "end-scope n", "end-scope a", "jump b1"}));
+}
+
 TEST(FlowHandling, AnUnreachedArmWithAnExitVerifies) {
     const Lowered made = lowered_main("enum E { bad }\n"
                                       "fn check() throws(E) {}\n"

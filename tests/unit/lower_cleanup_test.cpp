@@ -1609,4 +1609,98 @@ TEST(LowerCleanup, AMovedFieldOfAGenericStructIsNotLowered) {
               (Events{std::format("NX1001 's': {}", kSaid), std::format("NX1001 's': {}", kSaid)}));
 }
 
+// ----- Plain match on a place (ADR 0056, rows 1, 17 and 24) -----
+
+// The binding is a reference to the payload. Nothing leaves the scrutinee, so its owner cleans it
+// once, whichever way the arm is left.
+TEST(LowerCleanup, AMatchOnAPlaceLendsItsPayloads) {
+    const Made made = lowered(std::format("{}fn f(how: u8) throws(Fault) {{\n"
+                                          "    let j = job()?\n"
+                                          "    match j {{\n"
+                                          "        .all(a, _, c) => {{\n"
+                                          "            look(a, c)\n"
+                                          "            if how == 1 {{ return }}\n"
+                                          "            if how == 2 {{ throw .other }}\n"
+                                          "            if how == 3 {{ fail()? }}\n"
+                                          "            assert(how != 4)\n"
+                                          "            touch(a)\n"
+                                          "        }}\n"
+                                          "        _ => {{}}\n"
+                                          "    }}\n"
+                                          "    seen(j)\n"
+                                          "}}\n"
+                                          "fn seen(j: Job) {{ }}\n",
+                                          kTaken));
+    const auto after = [](Events then) {
+        Events events = job_then({"look"});
+        events.append_range(std::move(then));
+        return events;
+    };
+    EXPECT_EQ(run(made, {number(0)}), after({"touch", "seen", "~c", "~b", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(1)}), after({"~c", "~b", "~a", "= case 0"}));
+    EXPECT_EQ(run(made, {number(2)}), after({"~c", "~b", "~a", "= case 1"}));
+    EXPECT_EQ(run(made, {number(3)}), after({"fail", "~c", "~b", "~a", "= case 1"}));
+    const Events trapped = run(made, {number(4)});
+    ASSERT_EQ(trapped.size(), after({}).size() + 1);
+    EXPECT_TRUE(trapped.back().starts_with("trap assertion")) << trapped.back();
+}
+
+// A payload of a payload and a Copy one beside an owner. Once its bindings are used the scrutinee
+// may be given a new value, which cleans the old one.
+TEST(LowerCleanup, AMatchOnAPlaceKeepsNoLoanBetweenPasses) {
+    const Made made = lowered(std::format("{}fn show(n: u8) {{ }}\n"
+                                          "fn f() throws(Fault) {{\n"
+                                          "    var j = job()?\n"
+                                          "    for i in 0..3 {{\n"
+                                          "        match j {{\n"
+                                          "            .all(_, b, _) => {{\n"
+                                          "                touch(b)\n"
+                                          "                j = nest()?\n"
+                                          "            }}\n"
+                                          "            .nest(.some(s), n) => {{\n"
+                                          "                look(s, n)\n"
+                                          "                j = .tagged(7, file(\"t\")?)\n"
+                                          "            }}\n"
+                                          "            .tagged(n, t) => {{\n"
+                                          "                show(n)\n"
+                                          "                touch(t)\n"
+                                          "            }}\n"
+                                          "            _ => {{}}\n"
+                                          "        }}\n"
+                                          "    }}\n"
+                                          "}}\n",
+                                          kTaken));
+    EXPECT_EQ(run(made),
+              job_then({"touch", "nest", "file", "+s", "file", "+n", "~c", "~b", "~a", "look",
+                        "file", "+t", "~n", "~s", "show", "touch", "~t", "= case 0"}));
+}
+
+// The owner may be moved on once the bindings are used, and a temporary that is matched in part
+// ends with its statement.
+TEST(LowerCleanup, WhatIsMatchedIsCleanedByItsOwnerAlone) {
+    const Made made =
+        lowered("struct Holder { slot: Option<File>, other: File }\n"
+                "fn holder() -> Holder throws(IoError) {\n"
+                "    return Holder { slot: .some(open(\"s\")?), other: open(\"o\")? }\n"
+                "}\n"
+                "fn eat(take o: Option<File>) { }\n"
+                "fn f() throws(IoError) {\n"
+                "    let h = holder()?\n"
+                "    match h.slot {\n"
+                "        .some(s) => {\n"
+                "            touch(s)\n"
+                "            eat(h.slot)\n"
+                "        }\n"
+                "        .none => {}\n"
+                "    }\n"
+                "    match holder()?.slot {\n"
+                "        .some(s) => touch(s)\n"
+                "        .none => {}\n"
+                "    }\n"
+                "    touch(h.other)\n"
+                "}\n");
+    EXPECT_EQ(run(made), (Events{"holder", "+s", "+o", "touch", "eat", "~s", "holder", "+s", "+o",
+                                 "touch", "~o", "~s", "touch", "~o", "= case 0"}));
+}
+
 }  // namespace

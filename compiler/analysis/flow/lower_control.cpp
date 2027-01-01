@@ -302,9 +302,20 @@ LocalId Lowerer::bind(names::SymbolSite site, TypeRef type, Span name, const Pla
     return local;
 }
 
-LocalId Lowerer::begin_binding(names::SymbolSite site, TypeRef type, Span name) {
-    const LocalId local = state_.builder.local(
-        {.kind = LocalKind::binding, .name = spelled(name), .type = type, .span = name});
+LocalId Lowerer::lend(names::SymbolSite site, TypeRef type, Span name, const Place& payload) {
+    const LocalId local = begin_binding(site, type, name, AccessMode::read);
+    state_.builder.emit(
+        Init{.local = local, .value = read(Access::borrow_read, payload, type, name, true)}, name);
+    return local;
+}
+
+LocalId Lowerer::begin_binding(names::SymbolSite site, TypeRef type, Span name,
+                               std::optional<AccessMode> lent) {
+    const LocalId local = state_.builder.local({.kind = lent ? LocalKind::lent : LocalKind::binding,
+                                                .name = spelled(name),
+                                                .type = type,
+                                                .span = name,
+                                                .mode = lent});
     state_.builder.begin(local, name);
     keep_local(given(queries_.declared(state_.module, names::SymbolKind::local, site)), local);
     return local;
@@ -473,8 +484,12 @@ void Lowerer::lower_arm(MatchFrame& frame, const Arm& arm) {
         for (const PatternFrame& bound : state_.bound) {
             const Span name =
                 tree().span(std::get<BindingPattern>(tree().pattern(bound.pattern).data).name);
-            frame.bindings.push_back(
-                bind(bound.pattern, tables().bindings.at(bound.pattern), name, bound.place, true));
+            const TypeRef type = tables().bindings.at(bound.pattern);
+            // A binding of the whole value is not lent it, but moves it (ADR 0056, row 11).
+            const bool lends =
+                !bound.place.projections.empty() && modes_.copyness(type) == Copyness::no;
+            frame.bindings.push_back(lends ? lend(bound.pattern, type, name, bound.place)
+                                           : bind(bound.pattern, type, name, bound.place, true));
         }
     }
     state_.bound.clear();

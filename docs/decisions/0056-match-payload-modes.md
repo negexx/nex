@@ -1,6 +1,6 @@
 # 0056. `match`, `match edit` and `match take`
 
-- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Partly implemented: `match take` and owned temporaries (rows 3, 4, 6 to 8, 10, 18 to 23 and 25 to 29, and questions 1 to 4); not the lent bindings of plain `match` or `match edit`
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Partly implemented: plain `match`, `match take` and owned temporaries (every row but 2, 5 and what 9 to 17 say of `match edit`, and questions 1 to 4); not `match edit`
 - Date: 2026-12-31
 - Amends: [ADR 0018](0018-move-checking.md) (pattern bindings), [ADR 0024](0024-cleanup-plan.md) (unbound payloads), [ADR 0025](0025-ir-form-and-interpreter.md) ("a move out of a payload empties the whole value")
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (ruling 12), [ADR 0039](0039-enum-methods-and-leaving-arms.md), [ADR 0055](0055-field-moves-and-replace.md)

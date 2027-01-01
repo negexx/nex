@@ -3689,7 +3689,10 @@ TEST(OwnershipLoans, AnUnpackTakesItsSource) {
               Conflicts{"NX0201 let w: Vec<u8> = made()"});
 }
 
-// ----- Lent bindings (ADR 0056), written into a lowered graph -----
+// ----- Lent bindings (ADR 0056) -----
+
+// Those that are lent to read are as a plain `match` lowers them. No source text lends one to edit
+// yet, so that is written into the graph.
 
 constexpr std::string_view kLent{"fn made() -> Vec<u8> => made()\n"
                                  "fn size(o: Option<Vec<u8>>) -> usize => 0\n"
@@ -4319,6 +4322,213 @@ TEST(OwnershipLoans, AViewThroughALentViewMutOutlivesWhatIsMatched) {
     EXPECT_EQ(
         found("edit b: Vec<u8>", kSome, ".some(a)", "let v = seen(edit a)\n_ = v.len\nx = .none"),
         Conflicts{});
+}
+
+// The rest is found in a program as it is written, by every rule at once.
+
+// Rows 12 to 14: what is done to x, or to the field of it that is matched, while a is used.
+TEST(OwnershipLoans, AMatchLendsItsScrutineeToTheLastUseOfABinding) {
+    const auto found = [](std::string_view parameters, std::string_view scrutinee,
+                          std::string_view arm) {
+        std::vector<std::string> codes;
+        for (const Found& one :
+             found_in(std::format("struct Cell {{ slot: Option<Vec<u8>>, n: usize }}\n"
+                                  "fn made() -> Vec<u8> => made()\n"
+                                  "fn eat(take o: Option<Vec<u8>>) {{ }}\n"
+                                  "fn swap(edit o: Option<Vec<u8>>) {{ }}\n"
+                                  "fn f({}) {{\n    match {} {{\n        .some(a) => {{\n{}\n"
+                                  "        }}\n        .none => {{}}\n    }}\n}}\n",
+                                  parameters, scrutinee, arm))) {
+            codes.push_back(std::format("{} {}", one.code, one.at));
+        }
+        return codes;
+    };
+    constexpr std::string_view kView{"let v: View<u8> = a"};
+    constexpr std::string_view kTaken{"take x: Option<Vec<u8>>"};
+
+    struct Changed {
+        std::string_view parameters;
+        std::string_view scrutinee;
+        std::string_view change;
+        std::string_view at;
+    };
+
+    for (const auto& [parameters, scrutinee, change, at] : {
+             Changed{"edit x: Option<Vec<u8>>", "x", "x = .none", "x = .none"},
+             Changed{"edit x: Option<Vec<u8>>", "x", "swap(edit x)", "x"},
+             Changed{"edit c: Cell", "c.slot", "c.slot = .none", "c.slot = .none"},
+             Changed{"edit w: Vec<Option<Vec<u8>>>", "w[0]", "w.clear()", "w.clear"},
+             Changed{"edit w: ViewMut<Option<Vec<u8>>>", "w[0]", "w[0] = .none", "w[0] = .none"},
+             Changed{kTaken, "x", "eat(x)", "x"},
+             Changed{"take c: Cell", "c.slot", "eat(c.slot)", "c.slot"},
+         }) {
+        SCOPED_TRACE(change);
+        const Conflicts refused{std::format("NX0201 {}", at)};
+        EXPECT_EQ(found(parameters, scrutinee, std::format("{}\nview_n(a, 1)", change)), refused);
+        EXPECT_EQ(found(parameters, scrutinee, std::format("{}\n{}\nview_n(v, 1)", kView, change)),
+                  refused);
+        // A view of a view, and one that a call gives back.
+        for (const std::string_view second : {"let u = v[1..]", "let u = head(v)"}) {
+            EXPECT_EQ(found(parameters, scrutinee,
+                            std::format("{}\n{}\n{}\nview_n(u, 1)", kView, second, change)),
+                      refused);
+        }
+        EXPECT_EQ(found(parameters, scrutinee, std::format("view_n(a, 1)\n{}", change)),
+                  Conflicts{});
+        EXPECT_EQ(found(parameters, scrutinee, std::format("{}\nview_n(v, 1)\n{}", kView, change)),
+                  Conflicts{});
+    }
+    EXPECT_EQ(found("edit x: Option<Vec<u8>>", "x", "let n = a.len\nx = .none\n_ = n"),
+              Conflicts{});
+}
+
+// Row 15: an arm that binds nothing, or only what is copied, lends nothing after its tests.
+TEST(OwnershipLoans, AnArmWithNoLentBindingLendsNothing) {
+    expect_clean({
+        "fn made() -> Vec<u8> => made()\n"
+        "fn f(edit x: Option<Vec<u8>>) {\n    match x {\n        .some(_) => { x = .none }\n"
+        "        .none => { x = .some(made()) }\n    }\n}\n",
+        "fn f(edit x: Option<Vec<u8>>) {\n    match x {\n"
+        "        .some(a) => view_n(a, 1)\n        _ => { x = .none }\n    }\n}\n",
+        "enum Job { sized(usize, Vec<u8>), idle }\n"
+        "fn f(edit x: Job) -> usize {\n    match x {\n        .sized(n, _) => {\n"
+        "            x = .idle\n            return n\n        }\n"
+        "        .idle => { return 0 }\n    }\n}\n",
+    });
+}
+
+// A whole temporary is the arm's own, and nothing else is lent.
+TEST(OwnershipLoans, ABareNameOwnsAMatchedTemporary) {
+    expect_clean({
+        "fn boxed() -> Option<Vec<u8>> => boxed()\nfn eat(take o: Option<Vec<u8>>) { }\n"
+        "fn f() {\n    match boxed() {\n        a => eat(a)\n    }\n}\n",
+    });
+}
+
+// A view that is kept for the next pass of a loop.
+TEST(OwnershipLoans, AViewOfALentBindingIsKeptAcrossALoop) {
+    const auto program = [](std::string_view after) {
+        return std::format("fn f(edit x: Option<Vec<u8>>, n: usize) {{\n"
+                           "    var v: View<u8> = []\n    for _ in 0..n {{\n"
+                           "        view_n(v, 1)\n        match x {{\n"
+                           "            .some(a) => {{ v = a[..] }}\n            .none => {{}}\n"
+                           "        }}\n{}    }}\n}}\n",
+                           after);
+    };
+    EXPECT_EQ(found_in(program("")), Founds{});
+    EXPECT_EQ(found_in(program("        x = .none\n")),
+              (Founds{{.line = 9, .at = "x = .none", .code = "NX0201"}}));
+    EXPECT_EQ(found_in(program("        let e: View<u8> = []\n        v = e\n        x = .none\n")),
+              Founds{});
+}
+
+// What a payload of a payload views is lent too, whichever of the two the pattern names.
+TEST(OwnershipLoans, ANestedPayloadThatIsAViewMutKeepsWhatItViewsLent) {
+    for (const std::string_view pattern : {".some(.some(a))", ".some(a)"}) {
+        const auto program = [pattern](std::string_view arm) {
+            return std::format("fn seen(o: Option<View<u8>>) {{ }}\n"
+                               "fn f(edit b: Vec<u8>) {{\n"
+                               "    let x: Option<Option<ViewMut<u8>>> = .some(maybe_mut(edit b))\n"
+                               "    match x {{\n        {} => {{\n{}\n        }}\n"
+                               "        _ => {{}}\n    }}\n}}\n",
+                               pattern, arm);
+        };
+        const std::string_view use = pattern == ".some(a)"
+                                         ? "match a { .some(c) => { _ = c[0] }, .none => {} }"
+                                         : "_ = a[0]";
+        EXPECT_EQ(found_in(program(std::format("b.clear()\n{}", use))),
+                  (Founds{{.line = 6, .at = "b.clear", .code = "NX0201"}}))
+            << pattern;
+        EXPECT_EQ(found_in(program(std::format("_ = b.len\n{}", use))),
+                  (Founds{{.line = 6, .at = "b.len", .code = "NX0209"}}))
+            << pattern;
+        EXPECT_EQ(found_in(program(std::format("{}\nb.clear()", use))), Founds{}) << pattern;
+    }
+}
+
+// A plain match of what a pattern lends to edit: the inner binding holds both.
+TEST(OwnershipLoans, AReadMatchUnderABindingLentToEditLendsBoth) {
+    const auto found = [](std::string_view arm) {
+        return codes_of_lent(
+            std::format("fn f(edit x: Option<Option<Vec<u8>>>) {{\n    match x {{\n"
+                        "        .some(a) => {{\n            match a {{\n"
+                        "                .some(b) => {{\n{}\n}}\n"
+                        "                .none => {{}}\n            }}\n"
+                        "        }}\n        .none => {{}}\n    }}\n}}\n",
+                        arm),
+            nex::AccessMode::edit, {"a"});
+    };
+    EXPECT_EQ(found("a = .none\n_ = b.len"), Conflicts{"NX0201 a = .none"});
+    EXPECT_EQ(found("x = .none\n_ = b.len"), Conflicts{"NX0201 x = .none"});
+    EXPECT_EQ(found("let v: View<u8> = b\nx = .none\n_ = v.len"), Conflicts{"NX0201 x = .none"});
+    EXPECT_EQ(found("_ = size(a)\n_ = b.len"), Conflicts{});
+    EXPECT_EQ(found("_ = b.len\na = .none\nx = .none"), Conflicts{});
+}
+
+// The error of a Result may own storage beside a success that is a view. A pattern lends it, so a
+// function may give back a view of that storage, or store one, and the caller keeps it lent.
+TEST(OwnershipLoans, ACallLendsTheErrorThatIsBesideAView) {
+    const auto codes = [](std::string_view head, std::string_view body) {
+        std::vector<std::string> found;
+        for (const Found& one : found_in(std::format(
+                 "enum Fail {{ because(Vec<u8>), other }}\n"
+                 "fn view_in(r: Result<View<u8>, Fail>) -> View<u8> from r => match r {{\n"
+                 "    .ok(v) => v\n    .err(.because(e)) => e[..]\n    .err(_) => []\n}}\n"
+                 "fn deep(o: Option<Result<View<u8>, Fail>>) -> View<u8> from o => match o {{\n"
+                 "    .some(.err(.because(e))) => e[..]\n    _ => []\n}}\n"
+                 "fn plain(r: Result<View<u8>, E>) -> View<u8> from r => match r {{\n"
+                 "    .ok(v) => v\n    .err(_) => []\n}}\n"
+                 "fn put_in(edit w: ViewMut<View<u8>>, r: Result<View<u8>, Fail>) {{\n"
+                 "    match r {{\n        .err(.because(e)) => {{ w[0] = e[..] }}\n"
+                 "        _ => {{}}\n    }}\n}}\n"
+                 "fn part(b: Vec<u8>) -> View<u8> throws(Fail) {{ return b }}\n"
+                 "fn f({} {{\n{}\n}}\n",
+                 head, body))) {
+            found.push_back(std::format("{} {}", one.code, one.at));
+        }
+        return found;
+    };
+    constexpr std::string_view kEnds{"match take r { .ok(_) => {}, .err(_) => {} }"};
+    EXPECT_EQ(codes("r: Result<View<u8>, Fail>) -> View<u8> from r", "return view_in(r)"),
+              Conflicts{});
+    EXPECT_EQ(codes("b: Vec<u8>) -> View<u8> from b",
+                    "let r = part(b)\nmatch r { .ok(_) => {}, .err(_) => {} }\nreturn view_in(r)"),
+              Conflicts{"NX0202 return view_in(r)"});
+    EXPECT_EQ(codes("b: Vec<u8>) -> View<u8> from b",
+                    "let o: Option<Result<View<u8>, Fail>> = .some(part(b))\nreturn deep(o)"),
+              Conflicts{"NX0202 return deep(o)"});
+    EXPECT_EQ(codes("b: Vec<u8>)",
+                    std::format("let r = part(b)\nlet v = view_in(r)\n{}\nview_n(v, 1)", kEnds)),
+              Conflicts{"NX0201 r"});
+    EXPECT_EQ(codes("b: Vec<u8>)",
+                    std::format("let r = part(b)\nlet v = view_in(r)\nview_n(v, 1)\n{}", kEnds)),
+              Conflicts{});
+    EXPECT_EQ(codes("b: Vec<u8>, edit w: ViewMut<View<u8>>)",
+                    std::format("let r = part(b)\nput_in(edit w, r)\n{}", kEnds)),
+              Conflicts{"NX0202 put_in(edit w, r)"});
+    // An error that owns nothing leaves only what the success views.
+    EXPECT_EQ(codes("b: Vec<u8>) -> View<u8> from b",
+                    "let r = payload(b)\nmatch r { .ok(_) => {}, .err(_) => {} }\n"
+                    "return plain(r)"),
+              Conflicts{});
+}
+
+// A call may not edit what it is lent a payload of, whichever of the two parameters comes first.
+TEST(OwnershipLoans, ALentPayloadBesideAnEditOfItsScrutineeIsRejected) {
+    constexpr std::string_view kBody{"fn f(edit v: Vec<Option<Vec<u8>>>) {\n"
+                                     "    match v[0] { .some(b) => "};
+    const auto program = [kBody](std::string_view parameters, std::string_view call) {
+        return std::format("fn grow({}) {{ v.clear() }}\n{}{}, .none => {{}} }}\n}}\n", parameters,
+                           kBody, call);
+    };
+    const std::string first =
+        program("edit v: Vec<Option<Vec<u8>>>, b: Vec<u8>", "grow(edit v, b)");
+    EXPECT_EQ(found_in(first), (Founds{{3, "v", "NX0201"}}));
+    EXPECT_EQ(said_of(first), (Saids{{"v", "`v` is edited while `b` holds a view of it"},
+                                     {"b", "the view starts here"},
+                                     {"b", "`b` is last used here"}}));
+    EXPECT_EQ(found_in(program("b: Vec<u8>, edit v: Vec<Option<Vec<u8>>>", "grow(b, edit v)")),
+              (Founds{{3, "v", "NX0201"}}));
 }
 
 TEST(OwnershipLoans, TwoFieldMovesDoNotConflict) {

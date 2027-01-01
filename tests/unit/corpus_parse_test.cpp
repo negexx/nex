@@ -9,7 +9,7 @@
 //     parser is silent on all of its files;
 //   - a fail/ case that expects NX0101 to NX0103 is a syntax program: its named file gives exactly
 //     one diagnostic, with that code, on that line, and its other files give none.
-// The corpus has 246 cases in 262 files.
+// The corpus has 254 cases in 270 files.
 #include "file_text.hpp"
 #include "frontend/syntax_codes.hpp"
 #include "parse_fixture.hpp"
@@ -342,16 +342,16 @@ named_file_problems(const CorpusCase& program, std::string_view text,
 
 // ----- The corpus -----
 
-TEST(Corpus, HasTwoHundredFortySixCasesInTwoHundredSixtyTwoFiles) {
+TEST(Corpus, HasTwoHundredFiftyFourCasesInTwoHundredSeventyFiles) {
     const std::vector<CorpusCase> corpus = load_corpus();
     std::size_t files = 0;
     for (const CorpusCase& program : corpus) {
         files += program.files.size();
     }
-    EXPECT_EQ(corpus.size(), 246U);
-    EXPECT_EQ(files, 262U);
-    EXPECT_EQ(std::ranges::count_if(corpus, [](const CorpusCase& c) { return c.pass; }), 81);
-    EXPECT_EQ(std::ranges::count_if(corpus, [](const CorpusCase& c) { return !c.pass; }), 165);
+    EXPECT_EQ(corpus.size(), 254U);
+    EXPECT_EQ(files, 270U);
+    EXPECT_EQ(std::ranges::count_if(corpus, [](const CorpusCase& c) { return c.pass; }), 83);
+    EXPECT_EQ(std::ranges::count_if(corpus, [](const CorpusCase& c) { return !c.pass; }), 171);
 }
 
 TEST(Corpus, EveryEntryIsACaseAndEveryFileIsReadInFull) {
@@ -384,7 +384,7 @@ TEST(Corpus, NineProgramsAreSyntaxProgramsAndEveryOtherOneIsSemantic) {
     EXPECT_EQ(programs_expecting(corpus, 103), 1U);
     const auto semantic = std::ranges::count_if(
         corpus, [](const CorpusCase& c) { return !c.pass && !is_syntax_program(c); });
-    EXPECT_EQ(semantic, 156);
+    EXPECT_EQ(semantic, 162);
 }
 
 TEST(Corpus, TheNx0101ProgramsAreTheThreeThatGiveTheLexicalDiagnosticAlone) {

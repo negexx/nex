@@ -1101,7 +1101,14 @@ inline constexpr std::string_view kRows{
                    "fn read() -> u8 { return c.items[1] + c.more[0] + rows[0].n }\n",
          .runs = {on("main.read", none, "10", {"S.more", "S.n", "S.more"}),
                   on("main.given", none, "view [1, 2]", {"all"}),
-                  on("main.cut", none, "view [2]")}}};
+                  on("main.cut", none, "view [2]")}},
+        {.test = "LowerAggregates.AViewOfAPayloadOfAnOmittedDefaultIsNotLowered",
+         .source = "struct S { n: u8, o: Option<Option<[u8; 2]>> = .some(.some([7, 8])) }\n"
+                   "const c = S { n: 1 }\n"
+                   "const g = S { n: 1, o: .some(.some([5, 6])) }\n"
+                   "fn given() -> View<u8> => match g.o { .some(.some(a)) => a[..], _ => [] }\n"
+                   "fn read() -> u8 => match c.o { .some(.some(a)) => a[1], _ => 0 }\n",
+         .runs = {on("main.read", none, "8", {"S.o"}), on("main.given", none, "view [5, 6]")}}};
 }
 
 // ----- Of lower_builtins_test.cpp -----
@@ -1753,6 +1760,8 @@ inline constexpr std::string_view kByHand{
         copied("LowerAggregates.AConstantArgumentIsMadeInItsPlace", "default_programs"),
         copied("LowerAggregates.AViewOfAConstantWithAnOmittedDefaultIsNotLowered",
                "default_programs", kNoIr),
+        copied("LowerAggregates.AViewOfAPayloadOfAnOmittedDefaultIsNotLowered", "default_programs",
+               kNoIr),
         copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs"),
         copied("LowerAggregates.PartsOfVoid", "aggregate_programs", kNoIr)};
     all.append_range(left_out("LowerAggregates", kTestBlock,
@@ -1760,7 +1769,9 @@ inline constexpr std::string_view kByHand{
     all.append_range(
         left_out("LowerAggregates", kNoRun,
                  {"AFreshValueIsBuiltInTheResult", "TheTypesAreInSourceOrder",
-                  "LongTypesHaveNamesOfTheirOwn", "ADeepStruct", "AGenericStructIsNotLowered"}));
+                  "LongTypesHaveNamesOfTheirOwn", "ADeepStruct", "AGenericStructIsNotLowered",
+                  "ACallThatMayStoreAViewOfAnOmittedDefaultIsNotLowered",
+                  "ACallThatStoresNoViewOfAnOmittedDefaultIsLowered"}));
     return all;
 }
 
@@ -1963,6 +1974,14 @@ inline constexpr std::string_view kByHand{
                           {"a field taken"}));
     all.push_back(cleanup("AFieldMovedOutOfAPatternBindingIsCleanedOnce", "match_take_programs",
                           {"a field of a binding", "a field of a binding, left early"}));
+    all.push_back(cleanup("AMatchOnAPlaceLendsItsPayloads", "match_lend_programs",
+                          {"the end of an arm that is lent", "a return under a lent payload",
+                           "a throw under a lent payload", "a failing ? under a lent payload",
+                           "a trap under a lent payload"}));
+    all.push_back(cleanup("AMatchOnAPlaceKeepsNoLoanBetweenPasses", "match_lend_programs",
+                          {"a lent payload in a loop"}));
+    all.push_back(cleanup("WhatIsMatchedIsCleanedByItsOwnerAlone", "match_lend_programs",
+                          {"a lent field and a part of a temporary"}));
     return all;
 }
 

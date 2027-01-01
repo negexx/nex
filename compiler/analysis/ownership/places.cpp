@@ -112,6 +112,8 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
             case ProjectionKind::payload:
                 break;
         }
+        // A pattern lends such a payload or unpacks it, so no source gives one. It is refused all
+        // the same, and not taken for one that ? consumes.
         if (read.pattern) {
             return violation(kPartialMove, at,
                              "a pattern cannot move out a payload that is not `Copy`");

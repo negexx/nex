@@ -169,7 +169,7 @@ TEST(NativeCorpus, EveryBuiltProgramAgrees) {
     });
     EXPECT_EQ(built, std::ranges::count(kPrograms, std::string_view{}, &Listed::first));
     // Another number says that runs were added or taken out on purpose.
-    EXPECT_EQ(ran, 216U);
+    EXPECT_EQ(ran, 227U);
 }
 
 // ----- The list finds what is wrong -----

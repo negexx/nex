@@ -1,0 +1,20 @@
+//! expect: NX0202 line 19
+//! covers: rule.match-lends-rejected
+// ADR 0056 row 14: the error of a `Result` may own storage beside a success that is a view. A call may give back a view of it, so the caller keeps the whole `Result` lent.
+
+enum Fail {
+    because(Vec<u8>),
+}
+
+fn bytes(of: Result<View<u8>, Fail>) -> View<u8> from of => match of {
+    .ok(view) => view
+    .err(.because(reason)) => reason[..]
+}
+
+fn read(input: Vec<u8>) -> View<u8> throws(Fail) => input
+
+fn f(input: Vec<u8>) -> View<u8> {
+    let result = read(input)
+    match result { .ok(_) => {}, .err(_) => {} }
+    return bytes(result)
+}

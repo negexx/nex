@@ -451,9 +451,11 @@ void Lowerer::start_body(const flow::Graph& graph, const ir::Function& declared)
         }
     }
     for (std::size_t at = 0; at < graph.locals.size(); ++at) {
-        const std::optional<ir::TypeId> type = slot_type(graph.locals[at].type);
+        const flow::Local& local = graph.locals[at];
+        const std::optional<ir::TypeId> type = slot_type(local.type);
         if (type && !placed[at]) {
-            locals_[at] = new_slot(*type, std::string{graph.locals[at].name});
+            locals_[at] = new_slot(local.kind == flow::LocalKind::lent ? lent(*type) : *type,
+                                   std::string{local.name});
         }
     }
     for (const flow::Temp& temp : graph.temps) {

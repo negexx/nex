@@ -44,7 +44,7 @@ private:
         const Graph& graph = graph_.get();
         for (std::uint32_t at = 0; at < graph.locals.size(); ++at) {
             check_type(graph.locals[at].type);
-            check_mode(LocalId{.index = at});
+            check_lent(LocalId{.index = at});
         }
         for (const Temp& temp : graph.temps) {
             check_type(temp.type);
@@ -65,15 +65,54 @@ private:
         }
     }
 
-    // What a lent binding allows is its mode, which no other mode than these can say.
-    void check_mode(LocalId id) {
+    // What a lent binding allows is its mode, which no other mode than these can say. A payload
+    // that is Copy is copied: a loan of it would lend the scrutinee for what the copy views.
+    void check_lent(LocalId id) {
         const Local& local = graph_.get().locals[id.index];
-        if (local.kind == LocalKind::lent && local.mode != AccessMode::read &&
-            local.mode != AccessMode::edit) {
+        if (local.kind != LocalKind::lent) {
+            return;
+        }
+        if (local.type.index < types_.get().size() && is_copy(local.type)) {
+            findings_.get().add(Rule::structure,
+                                std::format("{} is lent what is Copy", local_text(id)));
+        }
+        if (local.mode != AccessMode::read && local.mode != AccessMode::edit) {
             findings_.get().add(
                 Rule::structure,
                 std::format("{} is lent neither to read nor to edit", local_text(id)));
         }
+    }
+
+    // Whether its kinds alone say that the type is Copy. Those of an enum and of a generic
+    // parameter do not.
+    [[nodiscard]] bool is_copy(TypeRef type) const {
+        std::vector<TypeRef> waiting{type};
+        while (!waiting.empty()) {
+            const TypeRef at = waiting.back();
+            waiting.pop_back();
+            switch (types_.get().get(at).kind) {
+                case TypeKind::option:
+                case TypeKind::result:
+                    for (std::size_t part = 0; part < types_.get().arity(at); ++part) {
+                        waiting.push_back(types_.get().argument(at, part));
+                    }
+                    break;
+                case TypeKind::error:
+                case TypeKind::handed_off:
+                case TypeKind::string:
+                case TypeKind::view_mut:
+                case TypeKind::vec:
+                case TypeKind::array:
+                case TypeKind::file:
+                case TypeKind::structure:
+                case TypeKind::enumeration:
+                case TypeKind::generic_param:
+                    return false;
+                default:
+                    break;  // the scalars, the shared views, the error types and the allocator
+            }
+        }
+        return true;
     }
 
     void check_type(TypeRef type) {
@@ -168,7 +207,29 @@ private:
         if (!loan) {
             findings_.get().add(Rule::structure, where,
                                 std::format("{} is given no loan", local_text(init.local)));
+        } else if (!lends_payload(init, where)) {
+            findings_.get().add(Rule::structure, where,
+                                std::format("{} is not given the loan of a payload, in its mode, "
+                                            "right after that is made",
+                                            local_text(init.local)));
         }
+    }
+
+    // Whether the instruction before it borrows a payload of what is matched, in the mode of the
+    // binding, for it. Nothing stands between the two, which the loans of sibling bindings rely on.
+    [[nodiscard]] bool lends_payload(const Init& init, Position where) const {
+        const std::vector<Instruction>& all = graph_.get().blocks[where.block.index].instructions;
+        const std::size_t at = where.at - 1;  // a position counts from 1
+        const auto* read = at > 0 ? std::get_if<Read>(&all[at - 1].data) : nullptr;
+        const Access access = graph_.get().locals[init.local.index].mode == AccessMode::edit
+                                  ? Access::borrow_edit
+                                  : Access::borrow_read;
+        return read != nullptr && read->result == init.value && read->access == access &&
+               std::holds_alternative<TempId>(read->place.root) &&
+               !read->place.projections.empty() &&
+               std::ranges::all_of(read->place.projections, [](const Projection& step) {
+                   return step.kind == ProjectionKind::payload;
+               });
     }
 
     void check_data(const Store& store, Position where) { check_place(store.place, where); }

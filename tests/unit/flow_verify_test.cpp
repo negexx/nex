@@ -120,10 +120,10 @@ using Found = std::vector<std::string>;
     return {.root = root, .projections = std::move(steps)};
 }
 
-// A table with one type, so that what is drafted without a type has one.
+// A table with one type, which is not Copy, so that what is drafted without a type has one.
 [[nodiscard]] TypeTable one_type() {
     TypeTable types;
-    types.of(TypeKind::boolean);
+    types.of(TypeKind::file);
     return types;
 }
 
@@ -978,13 +978,26 @@ struct Lending {
     TempKind given = TempKind::loan;
     bool has_value = true;
     Wrap wrap = Wrap::none;
+    std::optional<nex::AccessMode> bound = std::nullopt;  // the mode of a, where not that
+    bool whole = false;                                   // all of %1 is borrowed in %2
+    bool apart = false;                                   // something stands before the init
+    std::vector<TypeKind> type{TypeKind::file};           // of a, each the argument of the last
 };
 
 [[nodiscard]] Found lending(const Lending& lending) {
+    TypeTable types = one_type();
+    TypeRef type{};
+    for (const TypeKind kind : lending.type | std::views::reverse) {
+        const bool wraps = kind == TypeKind::option || kind == TypeKind::view;
+        nex::analysis::TypeData data{};
+        data.kind = kind;
+        data.arguments = wraps ? types.list({&type, 1}) : data.arguments;
+        type = types.intern(data);
+    }
     Draft draft;
     const LocalId x = draft.add_local(LocalKind::parameter, "x");
-    const LocalId a = draft.add_local(LocalKind::lent, "a");
-    draft.graph().locals[a.index].mode = lending.mode;
+    const LocalId a = draft.add_local(LocalKind::lent, "a", type);
+    draft.graph().locals[a.index].mode = lending.bound ? lending.bound : lending.mode;
     draft.graph().parameters.push_back(x);
     const TempId whole = draft.add_temp({}, false);
     const TempId payload = draft.add_temp({}, false);
@@ -996,17 +1009,21 @@ struct Lending {
     draft.emit(b0, Read{.result = whole, .access = lending.access, .place = bare(x)});
     draft.end(b0, is_case(draft, bare(whole), "some", b1, b2));
     const BlockId arm = lending.on_match ? b1 : b2;
-    draft.emit(arm, Read{.result = payload,
-                         .access = lending.access,
-                         .pattern = true,
-                         .place = inside(whole, {step(lending.taken)})});
+    draft.emit(arm,
+               Read{.result = payload,
+                    .access = lending.access,
+                    .pattern = true,
+                    .place = lending.whole ? bare(whole) : inside(whole, {step(lending.taken)})});
+    if (lending.apart) {
+        draft.emit(arm, Read{.result = draft.add_temp({}, false), .place = bare(whole)});
+    }
     draft.emit(arm, Init{.local = a, .wrap = lending.wrap});
     if (lending.has_value) {
         std::get<Init>(draft.graph().blocks[arm.index].instructions.back().data).value = payload;
     }
     draft.end(b1, ReturnTerminator{});
     draft.end(b2, ReturnTerminator{});
-    return problems(draft.take(), one_type());
+    return problems(draft.take(), types);
 }
 
 TEST(FlowVerify, ALentPayloadNeedsTheTestOfItsEdge) {
@@ -1026,6 +1043,28 @@ TEST(FlowVerify, ALentBindingIsGivenALoan) {
     EXPECT_EQ(lending({.given = TempKind::static_view}), Found{"structure b1"});
     EXPECT_EQ(lending({.has_value = false}), Found{"structure b1"});
     EXPECT_EQ(lending({.wrap = Wrap::ok}), Found{"structure b1"});
+}
+
+// The loan is of a payload, in the mode of the binding, and is made right before it is given.
+TEST(FlowVerify, ALentBindingIsGivenThePayloadInItsMode) {
+    EXPECT_EQ(lending({.bound = nex::AccessMode::edit}), Found{"structure b1"});
+    EXPECT_EQ(lending({.access = Access::borrow_edit}), Found{"structure b1"});
+    EXPECT_EQ(lending({.access = Access::view_read}), Found{"structure b1"});
+    EXPECT_EQ(lending({.whole = true}), Found{"structure b1"});
+    EXPECT_EQ(lending({.apart = true}), Found{"structure b1"});
+}
+
+// A payload that is Copy is copied, and what it views then holds its source and not the scrutinee.
+TEST(FlowVerify, ALentBindingIsOfWhatIsNotCopy) {
+    using enum TypeKind;
+    for (const std::vector<TypeKind>& type : std::vector<std::vector<TypeKind>>{
+             {u8}, {str}, {view, u8}, {view, file}, {option, u8}, {option, view, file}}) {
+        EXPECT_EQ(lending({.type = type}), Found{"structure graph"});
+    }
+    for (const std::vector<TypeKind>& type : std::vector<std::vector<TypeKind>>{
+             {option, file}, {option, option, string}, {structure}, {generic_param}}) {
+        EXPECT_EQ(lending({.type = type}), Found{});
+    }
 }
 
 TEST(FlowVerify, ALentBindingIsReadOrEdit) {
