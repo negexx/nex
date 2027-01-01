@@ -1195,7 +1195,7 @@ fn swap_in(take packet: Vec<u8>, take other: Vec<u8>, flag: bool) {
 
 A binding declared inside the body is new in every pass and moves freely.
 
-One move is reported once. Where a loop brings a move back to itself, or to a use that comes before it in the source, `nex check` reports it at the move. That includes a use in the same pass, such as the assignment in `holder.buf = eat(holder)` inside a loop.
+One move is reported once. Where a loop brings a move back to itself, or to a use that comes before it in the source, `nex check` reports it at the move. That includes a use in the same pass, such as the assignment in `holder.buf = eat(take holder)` inside a loop.
 
 ```nex
 fn reopen(n: usize) throws(IoError) {
