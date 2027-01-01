@@ -231,16 +231,17 @@ public:
     Lowerer& operator=(Lowerer&&) = delete;
     ~Lowerer() = default;
 
-    // None of the three sets the span of the graph: the declaration has it.
+    // None of the four sets the span of the graph: the declaration has it.
     [[nodiscard]] Graph function(names::ModuleId module, FnId fn, std::optional<Receiver> receiver);
     [[nodiscard]] Graph test(names::ModuleId module, DeclId test);
     [[nodiscard]] Graph field_default(names::ModuleId module, MemberId field);
+    [[nodiscard]] Graph drop_block(names::ModuleId module, MemberId member);
 
 private:
     // ----- The graph in hand (lower.cpp) -----
     void start(GraphKind kind, names::ModuleId module, GraphSite site);
     [[nodiscard]] Graph finish();
-    void add_self(const names::Signature& signature, Receiver receiver, Span span);
+    void add_self(names::SymbolId self, Receiver receiver, Span span);
     void add_parameters(const names::Signature& signature, FnId fn);
     // Lowers a body that is one expression, as one statement that returns it.
     void expression_body(ExprId value);

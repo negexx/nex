@@ -20,13 +20,13 @@ namespace nex::analysis::ownership::detail {
 // What the checker and the cleanup of a body know of moving a field out of its value (ADR 0055).
 // Both take it from field_moves_of, so that they cannot disagree. It has no default on purpose.
 struct FieldMoves {
-    // The types of the structs with a drop block, out of which no field moves.
+    // The types of the structs with a drop block, out of which no field moves. Sorted.
     std::span<const TypeRef> with_drop_block;
 };
 
-// Those of the compiler. No struct has a drop block yet.
-[[nodiscard]] constexpr FieldMoves field_moves_of(const Analysis& /*analysis*/) noexcept {
-    return {.with_drop_block = {}};
+// Those of the package. The analysis must outlive them.
+[[nodiscard]] inline FieldMoves field_moves_of(const Analysis& analysis) noexcept {
+    return {.with_drop_block = analysis.with_drop_block};
 }
 
 // A field of a local that is moved out of it. The name is that of the field, which is all that the

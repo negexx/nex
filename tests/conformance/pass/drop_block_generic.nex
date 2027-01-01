@@ -1,0 +1,17 @@
+//! expect: ok
+//! covers: rule.drop-block
+// ADR 0057 row 6: a generic struct may have a block.
+
+struct Shelf<T> {
+    items: Vec<T>,
+    cleared: bool,
+
+    drop {
+        items.clear()
+        cleared = true
+    }
+}
+
+fn hand_over(take shelf: Shelf<u8>) -> Shelf<u8> {
+    return shelf
+}

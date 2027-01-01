@@ -1,0 +1,13 @@
+//! expect: NX0211 line 11
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 13: a `take fn` would clean the value a second time.
+
+struct Guard {
+    count: u32,
+
+    take fn close() { }
+
+    drop {
+        self.close()
+    }
+}

@@ -24,6 +24,7 @@
 #include <print>
 #include <string>
 #include <string_view>
+#include <variant>
 #include <vector>
 
 namespace {
@@ -192,6 +193,70 @@ TEST(OwnershipMutability, SelfIsMutableInAnEditOrATakeMethod) {
         "struct C { n: usize, b: Vec<u8>\n    edit fn set() {\n        n = 1\n"
         "        reset(self.b)\n    }\n    take fn done() {\n        n = 1\n    }\n}\n",
     });
+}
+
+// ADR 0057 rows 9, 11 and 12: the block changes the parts of its self, and never the whole.
+TEST(OwnershipMutability, ADropBlockChangesTheFieldsOfItsSelfAndNotTheWhole) {
+    constexpr std::string_view kWhole{"`self` cannot be changed as a whole in its `drop` block"};
+    const auto in_block = [](std::string_view statements) {
+        return found_in(std::format("struct Own {{ log: Vec<u8>, slot: Option<Vec<u8>>, n: usize\n"
+                                    "fn size() -> usize => n\n"
+                                    "edit fn empty() {{ log.clear() }}\n"
+                                    "drop {{\n{}\n}} }}\n"
+                                    "fn see(own: Own) {{ }}\n"
+                                    "fn change(edit own: Own) {{ }}\n"
+                                    "fn make() -> Own => make()\n",
+                                    statements));
+    };
+    for (const auto& [statement, at] : {
+             std::pair{"change(self)", "self"},
+             std::pair{"change(edit self)", "self"},
+             std::pair{"self.empty()", "self"},
+             std::pair{"_ = replace(edit self, make())", "self"},
+         }) {
+        EXPECT_EQ(in_block(statement), (Founds{immutable(5, at, kWhole)})) << statement;
+    }
+    for (const std::string_view statements : {
+             "n = n + 1",
+             "self.n = self.size()",
+             "log.push(1) catch { }",
+             "log = fresh()",
+             "log[0] = 1",
+             "reset(edit log)",
+             "fill(self.log)",
+             "_ = replace(edit slot, .none)",
+             "match edit slot {\n .some(v) => reset(v)\n .none => { }\n}",
+             "see(self)",
+             // Another value of the same type is an ordinary one.
+             "var other = make()\n change(other)\n other = make()\n other.empty()\n keep(other)",
+         }) {
+        EXPECT_EQ(in_block(statements), Founds{}) << statements;
+    }
+}
+
+// The syntax has no `self = v` (NX0102), so a store to the whole is made of one to a field.
+TEST(OwnershipMutability, ADropBlockDoesNotAssignItsSelf) {
+    namespace flow = nex::analysis::flow;
+    const flow_fixture::Lowered made = flow_fixture::lowered(
+        {{.path = "main", .text = "struct Own { n: usize, drop { n = 0 } }\n"}});
+    ASSERT_EQ(made.graphs.graphs.size(), 1U);
+    flow::Graph graph = made.graphs.graphs.front();
+    const auto refused = [&made, &graph] {
+        return ownership::detail::check_mutability(graph, made.typed.analysis,
+                                                   ownership::detail::facts_of(graph));
+    };
+    EXPECT_TRUE(refused().empty());
+    for (flow::Block& block : graph.blocks) {
+        for (flow::Instruction& instruction : block.instructions) {
+            if (auto* store = std::get_if<flow::Store>(&instruction.data)) {
+                store->place.projections.clear();
+            }
+        }
+    }
+    const auto found = refused();
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_EQ(found.front().code.text(), "NX0207");
+    EXPECT_EQ(found.front().message, "`self` cannot be changed as a whole in its `drop` block");
 }
 
 TEST(OwnershipMutability, ATemporaryOrAConstantIsNotMutable) {

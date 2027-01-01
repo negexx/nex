@@ -1136,6 +1136,11 @@ inline constexpr std::array kPrograms{
     built("pass/copy_take_argument.nex", copy_take_argument),
     built("pass/counter_main.nex", counter_main),
     built("pass/discard_with_underscore.nex", discard_with_underscore),
+    out_of_scope("pass/drop_block_fields.nex", kNotLowered),
+    out_of_scope("pass/drop_block_generic.nex", kNotLowered),
+    out_of_scope("pass/drop_block_names.nex", kNotLowered),
+    out_of_scope("pass/drop_block_reads_self.nex", kNotLowered),
+    out_of_scope("pass/drop_block_return.nex", kNotLowered),
     built("pass/edit_markers.nex", corpus::edit_markers),
     built("pass/error_type_across_modules", error_type_across_modules),
     built_only(

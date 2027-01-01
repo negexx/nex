@@ -1,0 +1,15 @@
+//! expect: NX0210 line 14
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 16: every instance of a generic struct has the block.
+
+fn keep(take bytes: Vec<u8>) { }
+
+struct Shelf<T> {
+    item: T,
+    other: Vec<u8>,
+    drop { }
+}
+
+fn f(take shelf: Shelf<u8>) {
+    keep(shelf.other)
+}

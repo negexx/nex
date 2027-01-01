@@ -1,0 +1,8 @@
+//! expect: NX0102 line 7
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 3: an enum has no block.
+
+enum Step {
+    first,
+    drop { }
+}

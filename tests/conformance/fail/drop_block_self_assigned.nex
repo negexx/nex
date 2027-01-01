@@ -1,0 +1,13 @@
+//! expect: NX0102 line 11
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 12: the old value would be cleaned inside its own block. The syntax has no such
+// assignment in any method, so it is not a place that cannot change (NX0207).
+
+fn make() -> Guard => Guard { count: 0 }
+
+struct Guard {
+    count: u32,
+    drop {
+        self = make()
+    }
+}

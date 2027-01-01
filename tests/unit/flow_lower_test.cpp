@@ -479,6 +479,38 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                           "  jump c3\n");
 }
 
+// ADR 0057 row 26: one graph for each block, in the order of the members, whose self is edited.
+TEST(FlowLower, ADropBlockIsAGraphOfItsOwnKind) {
+    const Lowered made = lowered_main("struct Guard {\n"
+                                      "    n: u8 = 1\n"
+                                      "    drop {\n"
+                                      "        if n == 0 { return }\n"
+                                      "        n = 0\n"
+                                      "    }\n"
+                                      "    fn get() -> u8 => n\n"
+                                      "}\n");
+    using nex::analysis::flow::GraphKind;
+    ASSERT_EQ(made.graphs.graphs.size(), 3U);
+    EXPECT_EQ(made.graphs.graphs[0].kind, GraphKind::field_default);
+    EXPECT_EQ(made.graphs.graphs[1].kind, GraphKind::drop_block);
+    EXPECT_EQ(made.graphs.graphs[2].kind, GraphKind::function);
+    EXPECT_EQ(printed(made, "Guard"), "drop main.Guard\n"
+                                      "  param edit self: Guard\n"
+                                      "b0:\n"
+                                      "  %1: u8 = copy self.n\n"
+                                      "  %2: u8 = const 0\n"
+                                      "  %3: bool = eq %1, %2\n"
+                                      "  branch %3 -> b1 [%1 == %2], b2 [%1 != %2]\n"
+                                      "b1:\n"
+                                      "  jump c1\n"
+                                      "b2:\n"
+                                      "  %4: u8 = const 0\n"
+                                      "  store self.n = %4\n"
+                                      "  jump c1\n"
+                                      "c1:\n"
+                                      "  return\n");
+}
+
 // A call through a constraint names the signature of the interface, and its modes and its result
 // are those that the signature says.
 TEST(FlowLower, ACallThroughAConstraintNamesTheSignature) {

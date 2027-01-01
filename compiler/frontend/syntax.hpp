@@ -58,6 +58,7 @@
 #include <cstdint>
 #include <ranges>
 #include <span>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <variant>
@@ -406,6 +407,13 @@ private:
     std::vector<PatternNode> patterns_;
     Pools pools_;
 };
+
+// The word that a drop block begins with.
+[[nodiscard]] inline Span drop_word(const SyntaxTree& tree, MemberId block) noexcept {
+    Span word = tree.span(tree.member(block).span);
+    word.end = word.begin + static_cast<std::uint32_t>(std::string_view{"drop"}.size());
+    return word;
+}
 
 static_assert(std::ranges::random_access_range<SegmentList>);
 static_assert(std::ranges::sized_range<SegmentList>);

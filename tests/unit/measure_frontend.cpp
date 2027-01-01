@@ -70,7 +70,7 @@ int main(int argc, char** argv) {
     std::optional<nex::ParseResult> kept;
     if (options->keep) {
         std::expected<nex::ParseResult, nex::SourceError> first =
-            nex::parse(map, *file, options->max_errors, nex::DropBlocks::accepted);
+            nex::parse(map, *file, options->max_errors);
         if (!first) {
             std::println(stderr, "nex_frontend_measure: {}", nex::to_string(first.error()));
             return 1;

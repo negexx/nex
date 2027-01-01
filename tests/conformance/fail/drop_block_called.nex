@@ -1,0 +1,12 @@
+//! expect: NX0301 line 11
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 5: the block has no name to call.
+
+struct Guard {
+    count: u32,
+    drop { }
+}
+
+fn f(edit guard: Guard) {
+    guard.drop()
+}

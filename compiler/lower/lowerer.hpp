@@ -46,7 +46,7 @@ struct Unlowered {
 // The kNotLowered of it.
 [[nodiscard]] Diagnostic not_lowered(const Unlowered& found);
 
-// One function, method, test block or field default of the package.
+// One function, method, test block, field default or drop block of the package.
 struct Declared {
     bool generic{};  // it, or the struct that it is in, has type parameters
     Span name{};

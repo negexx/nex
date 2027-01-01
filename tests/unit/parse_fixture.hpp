@@ -105,7 +105,7 @@ template <typename ParseOnce>
 // checked as check_parse checks it.
 [[nodiscard]] inline Parsed parse_checked(std::string text) {
     return check_parse(std::move(text), [](const nex::SourceMap& map, nex::FileId id) {
-        return nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted);
+        return nex::parse(map, id, nex::kNoDiagnosticLimit);
     });
 }
 

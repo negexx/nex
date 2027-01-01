@@ -333,8 +333,11 @@ struct Block {
     bool chain{};  // an exit-chain block, printed c<k>
 };
 
-enum class GraphKind : std::uint8_t { function, test, field_default };
-using GraphSite = std::variant<FnId, DeclId, MemberId>;  // function or method; test; field
+// drop_block: that of a struct, whose one parameter is an edit self (ADR 0057). What may not be
+// done with that self as a whole is asked of the kind.
+enum class GraphKind : std::uint8_t { function, test, field_default, drop_block };
+// function or method; test; field or drop block
+using GraphSite = std::variant<FnId, DeclId, MemberId>;
 enum class DependencyKind : std::uint8_t { function, field_default, constant };
 
 struct Dependency {
@@ -357,11 +360,12 @@ struct Graph {
     GraphKind kind{};
     names::ModuleId module{};
     GraphSite site;
-    std::optional<names::SymbolId> symbol = std::nullopt;  // the function, method or field
-    std::string_view name;                                 // a test's string token, quotes included
-    Span span{};                                           // the declaration's
-    std::vector<LocalId> parameters;                       // self first
-    std::optional<LocalId> result = std::nullopt;          // $ret
+    // The function, method or field, or the struct of a drop block.
+    std::optional<names::SymbolId> symbol = std::nullopt;
+    std::string_view name;                         // a test's string token, quotes included
+    Span span{};                                   // the declaration's
+    std::vector<LocalId> parameters;               // self first
+    std::optional<LocalId> result = std::nullopt;  // $ret
     std::vector<Local> locals;
     std::vector<Temp> temps;
     std::vector<Block> blocks;  // the entry is blocks[0]
@@ -374,6 +378,13 @@ struct Graph {
     // NOLINTNEXTLINE(readability-redundant-member-init): designated initializers leave it out
     std::vector<std::string_view> open_names{};  // by Aggregate::open_name
 };
+
+// Whether the root is the self of a drop block, and not a loan of it.
+[[nodiscard]] inline bool is_dropped_self(const Graph& graph, const Root& root) noexcept {
+    const auto* local = std::get_if<LocalId>(&root);
+    return graph.kind == GraphKind::drop_block && local != nullptr &&
+           graph.locals[local->index].kind == LocalKind::self;
+}
 
 // Module path order, then source order.
 struct GraphSet {

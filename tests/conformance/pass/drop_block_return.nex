@@ -1,0 +1,16 @@
+//! expect: ok
+//! covers: rule.drop-block
+// ADR 0057 row 7: `return` leaves the block, and the fields are cleaned after it.
+
+struct Guard {
+    log: Vec<u8>,
+    active: bool,
+
+    drop {
+        if !active {
+            return
+        }
+        active = false
+        log.clear()
+    }
+}

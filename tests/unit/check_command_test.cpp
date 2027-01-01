@@ -1907,19 +1907,29 @@ TEST(CheckCommand, ReplaceIsNoConstant) {
               std::vector<std::string>{"NX0701"});
 }
 
-// Until its ownership rules are checked (ADR 0057, task 6.2), no program with a `drop` block is
-// accepted.
-TEST(CheckCommand, ADropBlockIsRefusedAtItsWord) {
-    const nex::CheckRun text =
-        check_source("struct S {\n    a: u8\n    drop { a = 0 }\n}\n", false);
-    EXPECT_EQ(text.status, 1);
-    EXPECT_TRUE(text.err.starts_with("error[NX0102]: a `drop` block is not accepted yet\n"))
-        << text.err;
+// ADR 0057 rows 10 and 12: what to write instead is said where there is something.
+TEST(CheckCommand, AMoveInADropBlockSaysHowToTakeTheValueOut) {
+    constexpr std::string_view kHelp{
+        "keep the value in an `Option` field, and take it out with `replace`"};
+    const nex::CheckRun field =
+        check_source("struct S {\n    a: Vec<u8>\n    drop { let b = a }\n}\n", false);
+    EXPECT_EQ(field.status, 1);
+    EXPECT_TRUE(field.err.starts_with("error[NX0210]: a field cannot be moved out of a struct with "
+                                      "a `drop` block\n"))
+        << field.err;
+    EXPECT_TRUE(field.err.contains(kHelp)) << field.err;
 
-    const nex::CheckRun both = check_source("struct S { drop { } }\nstruct R { drop { } }\n", true);
-    EXPECT_EQ(found_in(both.out),
-              (std::vector<Found>{{.code = "NX0102", .offset = 11, .line = 1, .column = 12},
-                                  {.code = "NX0102", .offset = 33, .line = 2, .column = 12}}));
+    // self cannot be replaced, so that is not suggested.
+    const nex::CheckRun whole =
+        check_source("struct S {\n    a: Vec<u8>\n    drop { _ = self }\n}\n", false);
+    EXPECT_TRUE(whole.err.starts_with("error[NX0211]: ")) << whole.err;
+    EXPECT_FALSE(whole.err.contains("replace")) << whole.err;
+}
+
+TEST(CheckCommand, ADropBlockIsAccepted) {
+    const nex::CheckRun run = check_source("struct S {\n    a: u8\n    drop { a = 0 }\n}\n", true);
+    EXPECT_EQ(run.status, 0);
+    EXPECT_EQ(found_in(run.out), std::vector<Found>{});
 }
 
 TEST(CheckCommand, ReplaceAsksForItsMarkerInTheWordsOfTheRule) {

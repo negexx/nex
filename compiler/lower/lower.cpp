@@ -195,8 +195,11 @@ void Lowerer::declare_members(names::ModuleId module, const std::vector<MemberId
             if (field->default_value) {
                 declare_default(module, id, generic_owner, span);
             }
+        } else {
+            // No function yet, as the type of its self has no IR (may_have_ir).
+            declare(module, id, std::nullopt,
+                    {.generic = generic_owner, .name = drop_word(syntax, id)}, {}, span);
         }
-        // A drop block has no graph, so it is no function (flow::visit_graphs).
     }
 }
 
@@ -392,10 +395,13 @@ void Lowerer::lower(const flow::Graph& graph) {
     }
     const auto& [site, declared] = *found;
     if (declared.generic) {
-        report({.at = declared.name,
-                .what = graph.kind == flow::GraphKind::field_default
-                            ? "the default of a field of a generic struct"
-                            : "a generic function"});
+        std::string what = "a generic function";
+        if (graph.kind == flow::GraphKind::field_default) {
+            what = "the default of a field of a generic struct";
+        } else if (graph.kind == flow::GraphKind::drop_block) {
+            what = "the `drop` block of a generic struct";
+        }
+        report({.at = declared.name, .what = std::move(what)});
         return;
     }
     find_parts_read(graph);

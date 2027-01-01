@@ -461,7 +461,7 @@ template <typename ParseOnce>
     return analyse(
         std::move(text),
         [](const nex::SourceMap& map, nex::FileId id) {
-            return nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted);
+            return nex::parse(map, id, nex::kNoDiagnosticLimit);
         },
         Renderers{}, scan_bound);
 }

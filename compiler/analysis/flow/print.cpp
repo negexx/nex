@@ -234,6 +234,8 @@ private:
                 return std::format("test {}", graph.name);
             case field_default:
                 return std::format("default {}", qualified(graph.symbol));
+            case drop_block:
+                return std::format("drop {}", qualified(graph.symbol));
         }
         std::unreachable();
     }

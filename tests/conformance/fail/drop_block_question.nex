@@ -1,0 +1,16 @@
+//! expect: NX0502 line 14
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 8: the block does not throw, so `?` has nowhere to go.
+
+enum Failure {
+    busy,
+}
+
+fn attempt() -> u32 throws(Failure) { return 1 }
+
+struct Guard {
+    count: u32,
+    drop {
+        count = attempt()?
+    }
+}

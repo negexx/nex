@@ -87,7 +87,7 @@ Graph Lowerer::function(names::ModuleId module, FnId fn, std::optional<Receiver>
     state_.throws = declared.signature.throws.has_value();
 
     if (receiver && signature.self_value) {
-        add_self(signature, *receiver, name);
+        add_self(*signature.self_value, *receiver, name);
     }
     add_parameters(signature, fn);
     const TypeTable& types = analysis_.get().types;
@@ -157,6 +157,21 @@ Graph Lowerer::field_default(names::ModuleId module, MemberId field) {
     return finish();
 }
 
+// As an edit fn with no parameters, no result and no throws (ADR 0057).
+Graph Lowerer::drop_block(names::ModuleId module, MemberId member) {
+    start(GraphKind::drop_block, module, member);
+    const names::SymbolId self =
+        given(queries_.declared(module, names::SymbolKind::self_value, member));
+    state_.graph.symbol = names::symbol(resolution_.get(), self).parent;
+    add_self(self, Receiver::edit, drop_word(tree(), member));
+    const StmtId body = std::get<DropBlock>(tree().member(member).data).body;
+    state_.body = body;
+    state_.builder.switch_to(state_.builder.new_block(tree().span(tree().stmt(body).span)));
+    state_.work.emplace_back(StmtFrame{.stmt = body});
+    run();
+    return finish();
+}
+
 void Lowerer::start(GraphKind kind, names::ModuleId module, GraphSite site) {
     state_.module = module;
     state_.graph = Graph{.kind = kind,
@@ -180,13 +195,12 @@ Graph Lowerer::finish() {
     return std::move(state_.graph);
 }
 
-void Lowerer::add_self(const names::Signature& signature, Receiver receiver, Span span) {
-    state_.self = state_.builder.local(
-        {.kind = LocalKind::self,
-         .name = "self",
-         .type = given(analysis_.get().declared[given(signature.self_value).index]),
-         .span = span,
-         .mode = self_mode(receiver)});
+void Lowerer::add_self(names::SymbolId self, Receiver receiver, Span span) {
+    state_.self = state_.builder.local({.kind = LocalKind::self,
+                                        .name = "self",
+                                        .type = given(analysis_.get().declared[self.index]),
+                                        .span = span,
+                                        .mode = self_mode(receiver)});
     state_.graph.parameters.push_back(*state_.self);
 }
 
@@ -377,7 +391,7 @@ void Lowerer::statement(const StmtFrame& frame, const BlockStmt& /*block*/) {
 
 namespace {
 
-// The methods of a struct, an enum or an impl, and the fields of a struct.
+// The methods of a struct, an enum or an impl, and the fields and the drop block of a struct.
 void each_member(const SyntaxTree& tree, const DeclNode& node, const auto& visit) {
     if (const auto* structure = std::get_if<StructId>(&node.data)) {
         std::ranges::for_each(tree.list(tree.struct_decl(*structure).members), visit);
@@ -409,8 +423,9 @@ void visit_graphs(const SourceMap& map, const names::Package& package,
                 if (field->default_value) {
                     add(lowerer.field_default(module, id), member.span);
                 }
+            } else {
+                add(lowerer.drop_block(module, id), member.span);
             }
-            // A drop block has no graph until task 6.2 gives it its kind (ADR 0057).
         };
         for (const DeclId item : tree.items()) {
             const DeclId id = tree.declaration_of(item);

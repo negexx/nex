@@ -199,13 +199,6 @@ void resolve_method(Context& context, ModuleId module, MemberId member, const Me
     resolve_function(context, module, method.fn, std::move(info), receiver);
 }
 
-// The word that the drop block begins with.
-[[nodiscard]] Span drop_word(const Context& context, ModuleId module, MemberId block) {
-    Span word = span_in(context, module, tree(context, module).member(block).span);
-    word.end = word.begin + static_cast<std::uint32_t>(std::string_view{"drop"}.size());
-    return word;
-}
-
 // A struct has one drop block. The first gets a self and no name; a later one is NX0303, gets
 // nothing and is not resolved further.
 void resolve_drop_block(Context& context, ModuleId module, SymbolId type, MemberId block,
@@ -218,8 +211,8 @@ void resolve_drop_block(Context& context, ModuleId module, SymbolId type, Member
     report(context, module,
            error(kDuplicateDeclaration,
                  std::format("`{}` already has a `drop` block", symbol(context.result, type).name),
-                 drop_word(context, module, block),
-                 {RelatedLocation{.span = drop_word(context, module, *first),
+                 drop_word(tree(context, module), block),
+                 {RelatedLocation{.span = drop_word(tree(context, module), *first),
                                   .message = "first declared here"}}));
 }
 

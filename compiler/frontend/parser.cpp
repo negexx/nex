@@ -30,7 +30,6 @@
 #include <string>
 #include <string_view>
 #include <utility>
-#include <variant>
 
 namespace nex {
 namespace detail {
@@ -279,35 +278,8 @@ inline LocalSpan Parser::recover_region(RegionKind kind, const Region& region) {
 
 }  // namespace detail
 
-namespace {
-
-// Nothing checks the ownership rules of a `drop` block until task 6.2, so each one is NX0102, at
-// the word. From the finished tree: a block that recovery rolled back is not in it, so its region
-// keeps its one diagnostic.
-void report_drop_blocks(const SyntaxTree& tree, DiagnosticList& diagnostics) {
-    constexpr std::string_view kWord = "drop";
-    for (std::uint32_t index = 0; index < tree.member_count(); ++index) {
-        const MemberNode& member = tree.member(MemberId{.index = index});
-        if (!std::holds_alternative<DropBlock>(member.data)) {
-            continue;
-        }
-        Span at = tree.span(member.span);
-        at.end = at.begin + static_cast<std::uint32_t>(kWord.size());
-        if (diagnostics.admit(at)) {
-            diagnostics.add(Diagnostic{.code = kUnexpectedToken,
-                                       .severity = Severity::error,
-                                       .message = "a `drop` block is not accepted yet",
-                                       .primary = at,
-                                       .related = {},
-                                       .help = std::nullopt});
-        }
-    }
-}
-
-}  // namespace
-
 std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file,
-                                              std::size_t max_diagnostics, DropBlocks drop_blocks) {
+                                              std::size_t max_diagnostics) {
     const std::expected<std::string_view, SourceError> text = map.text(file);
     if (!text) {
         return std::unexpected(text.error());
@@ -320,9 +292,6 @@ std::expected<ParseResult, SourceError> parse(const SourceMap& map, FileId file,
         return std::unexpected(lexed.error());
     }
     detail::Outcome outcome = detail::Parser{*text, lexed->tokens, file, diagnostics}.run();
-    if (drop_blocks == DropBlocks::refused) {
-        report_drop_blocks(outcome.tree, diagnostics);
-    }
 
     // Stably sorted by begin offset, so an equal offset keeps the lexical one first. The parser can
     // find one before an earlier offset: an NX0103 after the errors inside its statement.

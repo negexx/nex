@@ -160,9 +160,7 @@ void observe(std::string text, Observed& observed) {
     for (const nex::Token& token : nex::lex(fixture.map, fixture.id).value().tokens) {
         ++observed.tokens.at(index_of_kind(token.kind));
     }
-    const nex::ParseResult parsed =
-        nex::parse(fixture.map, fixture.id, nex::kDefaultMaxDiagnostics, nex::DropBlocks::accepted)
-            .value();
+    const nex::ParseResult parsed = nex::parse(fixture.map, fixture.id).value();
     nex_test::expect_valid_tree(fixture.map, fixture.id, parsed);
     const nex::SyntaxTree& tree = parsed.tree;
     const auto tally = [&observed](std::uint32_t count, const auto& node_at) {
@@ -556,8 +554,7 @@ TEST(GrammarHarness, ABrokenProgramHasADiagnosticThatTheGeneratedProgramsMustNot
 TEST(GrammarHarness, ADifferentSecondParseIsReported) {
     int calls = 0;
     const auto stub = [&calls](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         if (calls++ > 0) {
             result.diagnostics.push_back(
                 nex::Diagnostic{.code = nex::kUnexpectedToken,
@@ -579,8 +576,7 @@ TEST(GrammarHarness, ADifferentSecondParseIsReported) {
 analysis_with_syntax_diagnostics_at(std::initializer_list<std::uint32_t> at) {
     const std::vector<std::uint32_t> offsets{at};
     const auto stub = [&offsets](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         for (const std::uint32_t begin : offsets) {
             result.diagnostics.push_back(
                 nex::Diagnostic{.code = nex::kUnexpectedToken,
@@ -607,8 +603,7 @@ TEST(GrammarHarness, ASyntaxDiagnosticOutsideEveryErrorNodeIsReported) {
 
 TEST(GrammarHarness, AnErrorNodeThatStandsForNoTokenIsReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         nex::SyntaxTree tree{id};
         tree.add_item(
             tree.add(nex::DeclNode{.span = nex_test::range_in(0, 5), .data = nex::ErrorDecl{}}));
@@ -623,8 +618,7 @@ TEST(GrammarHarness, AnErrorNodeThatStandsForNoTokenIsReported) {
 
 TEST(GrammarHarness, ADiagnosticOutOfOrderOrOutsideTheTextIsReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         result.diagnostics.push_back(
             nex::Diagnostic{.code = nex::codes::kMalformedToken,
                             .severity = nex::Severity::error,
@@ -660,8 +654,7 @@ TEST(GrammarHarness, ADifferentSecondTreeIsReported) {
     std::vector<std::string> second_problems;
     const auto stub = [&calls, &second_problems](const nex::SourceMap& map,
                                                  nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         if (calls++ > 0) {
             nex::SyntaxTree tree{id};
             tree.add_item(tree.add(
@@ -681,8 +674,7 @@ TEST(GrammarHarness, ADifferentSecondTreeIsReported) {
 
 TEST(GrammarHarness, MoreTokensSkippedThanThereAreAreReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         result.parse_stats.tokens_skipped = 1000;
         return result;
     };
@@ -693,8 +685,7 @@ TEST(GrammarHarness, MoreTokensSkippedThanThereAreAreReported) {
 
 TEST(GrammarHarness, ATreeWithMoreNodesThanWereCreatedIsReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         result.parse_stats.nodes_created = 1;
         return result;
     };
@@ -708,8 +699,7 @@ TEST(GrammarHarness, OnlyTheCodesFromNx0101ToNx0104AreAccepted) {
     const auto with_code = [](std::uint16_t number) {
         const auto stub = [number](const nex::SourceMap& map,
                                    nex::FileId id) -> ParseResultOrError {
-            nex::ParseResult result =
-                nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+            nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
             const nex::DiagnosticCode code =
                 nex::DiagnosticCode::parse(std::format("NX{:04}", number)).value();
             result.diagnostics.push_back(planted_diagnostic(code, id));
@@ -733,7 +723,7 @@ TEST(GrammarHarness, AnEmptyRenderingOfADiagnosticIsReported) {
     const std::string broken{kSmallProgram.substr(0, kSmallProgram.size() - 2)};
     EXPECT_FALSE(reports(analyse(broken), "renderer"));
     const auto parse = [](const nex::SourceMap& map, nex::FileId id) {
-        return nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted);
+        return nex::parse(map, id, nex::kNoDiagnosticLimit);
     };
     EXPECT_TRUE(reports(
         analyse(broken, parse, Renderers{.text = kRenderNothing, .json = &nex::render_json}),
@@ -882,8 +872,7 @@ TEST(GrammarHarness, TheBoundsOnTheWorkAreTight) {
     const auto work = [&text](std::uint64_t steps_per_token, std::uint64_t nodes_per_token) {
         const auto stub = [steps_per_token, nodes_per_token](const nex::SourceMap& map,
                                                              nex::FileId id) -> ParseResultOrError {
-            nex::ParseResult result =
-                nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+            nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
             const std::uint64_t tokens = nex::lex(map, id).value().tokens.size();
             result.parse_stats.cursor_steps = steps_per_token * tokens;
             result.parse_stats.nodes_created = nodes_per_token * tokens;
@@ -898,8 +887,7 @@ TEST(GrammarHarness, TheBoundsOnTheWorkAreTight) {
 
 TEST(GrammarHarness, ARunawayParseIsReported) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         result.parse_stats.cursor_steps = kRunaway;
         result.parse_stats.nodes_created = kRunaway;
         return result;
@@ -911,8 +899,7 @@ TEST(GrammarHarness, ARunawayParseIsReported) {
 
 TEST(GrammarHarness, AnInvalidTreeIsReportedEvenWithDiagnostics) {
     const auto stub = [](const nex::SourceMap& map, nex::FileId id) -> ParseResultOrError {
-        nex::ParseResult result =
-            nex::parse(map, id, nex::kNoDiagnosticLimit, nex::DropBlocks::accepted).value();
+        nex::ParseResult result = nex::parse(map, id, nex::kNoDiagnosticLimit).value();
         nex::SyntaxTree tree{id};
         tree.add_item(
             tree.add(nex::DeclNode{.span = nex_test::range_in(0, 4000), .data = nex::ErrorDecl{}}));

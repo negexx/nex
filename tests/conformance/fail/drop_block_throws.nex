@@ -1,0 +1,14 @@
+//! expect: NX0503 line 12
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 8: the block does not throw.
+
+enum Failure {
+    busy,
+}
+
+struct Guard {
+    count: u32,
+    drop {
+        throw Failure.busy
+    }
+}

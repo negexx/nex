@@ -28,6 +28,9 @@ using flow::LocalId;
 using flow::ProjectionKind;
 using flow::TempId;
 
+constexpr std::string_view kOfDropBlock{
+    "a field cannot be moved out of a struct with a `drop` block"};
+
 [[nodiscard]] Violation violation(DiagnosticCode code, Span at, std::string message) {
     return {.code = code, .at = at, .message = std::move(message), .related = {}};
 }
@@ -77,7 +80,8 @@ std::optional<MovedField> MoveRules::owned_field(const flow::Read& read) const {
 }
 
 bool MoveRules::has_drop_block(flow::LocalId local) const {
-    return std::ranges::contains(fields_.with_drop_block, graph_.get().locals[local.index].type);
+    return std::ranges::binary_search(fields_.with_drop_block,
+                                      graph_.get().locals[local.index].type);
 }
 
 std::optional<MovedField> MoveRules::field_move(const flow::Read& read) const {
@@ -100,12 +104,17 @@ std::optional<Violation> MoveRules::rejected(const flow::Read& read, Span at) co
                                  "an element cannot be moved out of its array or Vec");
             case ProjectionKind::field:
             case ProjectionKind::open_field:
+                if (is_dropped_self(graph_, root)) {
+                    Violation moved = violation(kPartialMove, at, std::string{kOfDropBlock});
+                    moved.help =
+                        "keep the value in an `Option` field, and take it out with `replace`";
+                    return moved;
+                }
                 if (const std::optional<MovedField> moved = owned_field(read)) {
                     if (!has_drop_block(moved->local)) {
                         return std::nullopt;
                     }
-                    return violation(kPartialMove, read, at,
-                                     "a field cannot be moved out of a struct with a `drop` block");
+                    return violation(kPartialMove, read, at, std::string{kOfDropBlock});
                 }
                 return violation(kPartialMove, read, at,
                                  "a field cannot be moved out of its value");

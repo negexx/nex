@@ -190,8 +190,38 @@ void report_related(Context& context, names::ModuleId module, DiagnosticCode cod
                                    .related = std::move(related)});
 }
 
+namespace {
+
+// Lists the types of the structs with a drop block, once every type is interned. The self of the
+// block is the only one that a struct is the parent of.
+void list_drop_blocks(Context& context) {
+    const std::vector<names::Symbol>& symbols = context.resolution.get().symbols;
+    std::vector<names::SymbolId> structs;
+    for (const names::Symbol& symbol : symbols) {
+        if (symbol.kind == names::SymbolKind::self_value && symbol.parent &&
+            symbols[symbol.parent->index].kind == names::SymbolKind::struct_type) {
+            structs.push_back(*symbol.parent);
+        }
+    }
+    if (structs.empty()) {
+        return;
+    }
+    std::ranges::sort(structs);
+    const TypeTable& types = context.result.types;
+    for (std::uint32_t index = 0; index < types.size(); ++index) {
+        const TypeData& data = types.get({.index = index});
+        if (data.kind == TypeKind::structure && data.symbol &&
+            std::ranges::binary_search(structs, *data.symbol)) {
+            context.result.with_drop_block.push_back({.index = index});
+        }
+    }
+}
+
+}  // namespace
+
 Analysis finish(Context context) {
     order_diagnostics(context);
+    list_drop_blocks(context);
     context.result.unreached_arms = std::move(context.unreached_arms);
     context.result.declared = std::move(context.declared.symbols);
     context.result.payloads = std::move(context.declared.payloads);

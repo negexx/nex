@@ -1,0 +1,12 @@
+//! expect: NX0207 line 10
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 12: `replace` changes the whole of its place.
+
+fn make() -> Guard => Guard { count: 0 }
+
+struct Guard {
+    count: u32,
+    drop {
+        _ = replace(edit self, make())
+    }
+}

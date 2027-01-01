@@ -1,0 +1,37 @@
+//! expect: ok
+//! covers: rule.drop-block
+// ADR 0057 row 9: the block reads, changes, assigns and replaces its fields, calls their edit
+// methods and matches on one with `match edit`. `catch` and `match` work in it.
+
+struct Inner {
+    level: u32,
+
+    edit fn lower() {
+        level = 0
+    }
+}
+
+struct Guard {
+    log: Vec<u8>,
+    spare: Option<Vec<u8>>,
+    inner: Inner,
+    active: bool,
+
+    drop {
+        if active {
+            log.push(1) catch { }
+            self.active = false
+        }
+        inner.lower()
+        match edit spare {
+            .some(bytes) => bytes.clear()
+            .none => { }
+        }
+        match take replace(edit spare, .none) {
+            .some(bytes) => {
+                log = bytes
+            }
+            .none => { }
+        }
+    }
+}

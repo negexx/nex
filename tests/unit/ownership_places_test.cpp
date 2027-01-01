@@ -707,10 +707,8 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
 
 // ----- Field moves (ADR 0055) -----
 
-// The code and message of what is refused in f. The struct of the first parameter has a drop
-// block where that is asked for.
-[[nodiscard]] std::vector<std::string> refused_in_f(std::string_view program,
-                                                    bool drop_block = false) {
+// The code and message of what is refused in f.
+[[nodiscard]] std::vector<std::string> refused_in_f(std::string_view program) {
     const flow_fixture::Lowered made =
         flow_fixture::lowered({{.path = "main", .text = std::format("{}{}", kHelpers, program)}});
     const flow::Graph* graph = flow_fixture::graph_of(made, "f");
@@ -718,13 +716,9 @@ TEST(OwnershipPlaces, TheNoteCountsAValuePastTheLimitOnceBesideAMutation) {
         ADD_FAILURE() << "no graph of f\n" << program;
         return {};
     }
-    std::vector<nex::analysis::TypeRef> blocks;
-    if (drop_block) {
-        blocks.push_back(graph->locals[graph->parameters.front().index].type);
-    }
     const ownership::detail::Findings findings =
         ownership::detail::check_moves(*graph, made.typed.checked.resolution,
-                                       nex::kDefaultMaxDiagnostics, {.with_drop_block = blocks});
+                                       nex::kDefaultMaxDiagnostics, {.with_drop_block = {}});
     std::vector<std::string> refused;
     for (const ownership::detail::Violation& violation : findings.kept) {
         refused.push_back(std::format("{} {}", violation.code.text(), violation.message));
@@ -755,10 +749,130 @@ TEST(OwnershipPlaces, NoOtherPartMovesOut) {
     }
 }
 
+// ----- Structs with a drop block (ADR 0057) -----
+
+constexpr std::string_view kBlocked{"a field cannot be moved out of a struct with a `drop` block"};
+
+// On one line before the function of each program.
+constexpr std::string_view kGuard{"struct Guard { log: Vec<u8>, slot: Option<Vec<u8>>, file: File, "
+                                  "outcome: Result<Vec<u8>, Failure>, size: usize, drop { } "};
+
+// ADR 0055 row 9 and ADR 0057 row 16: by each form of a field move, in any function.
 TEST(OwnershipPlaces, NoFieldMovesOutOfAStructWithADropBlock) {
-    EXPECT_EQ(refused_in_f("fn f(take pair: Pair) { keep(pair.first) }\n", true),
-              std::vector<std::string>{
-                  "NX0210 a field cannot be moved out of a struct with a `drop` block"});
+    struct Row {
+        std::string_view function;
+        std::string_view at;
+    };
+
+    for (
+        const auto& [function, at] : {
+            Row{.function = "fn f(take g: Guard) { keep(g.log) }", .at = "g.log"},
+            Row{.function =
+                    "fn f(take g: Guard, take b: Vec<u8>) {\n var own = g\n keep(own.log)\n own.log = b\n}",
+                .at = "own.log"},
+            Row{.function = "fn f(take g: Guard) -> Vec<u8> { return g.log }", .at = "g.log"},
+            Row{.function = "fn f(take g: Guard) { let log = g.log }", .at = "g.log"},
+            Row{.function = "fn f(take g: Guard) throws(IoError) { g.file.close()? }",
+                .at = "g.file.close"},
+            Row{.function = "fn f(take g: Guard) {\n match take g.slot {\n"
+                            " .some(v) => keep(v)\n .none => { }\n }\n}",
+                .at = "g.slot"},
+            Row{.function = "fn f(take o: Option<Guard>) {\n match take o {\n"
+                            " .some(g) => keep(g.log)\n .none => { }\n }\n}",
+                .at = "g.log"},
+        }) {
+        const Founds found = found_in(std::format("{}}}\n{}\n", kGuard, function));
+        ASSERT_EQ(found.size(), 1U) << function;
+        EXPECT_EQ(found.front().at, at);
+        EXPECT_EQ(found.front().code, "NX0210") << function;
+        EXPECT_EQ(found.front().message, kBlocked) << function;
+    }
+    // Its own take fn, which is no way around the block.
+    for (const std::string_view field : {"log", "self.log"}) {
+        EXPECT_EQ(found_in(std::format("{}\n take fn into() -> Vec<u8> {{ return {} }}\n}}\n",
+                                       kGuard, field)),
+                  (Founds{partial(2, field, kBlocked)}));
+    }
+}
+
+// An operand of `?` and of `catch` is moved as well.
+TEST(OwnershipPlaces, NoPayloadMovesOutOfAFieldOfAStructWithADropBlock) {
+    for (const std::string_view function : {
+             "fn f(take g: Guard) -> Vec<u8> throws(Failure) { return g.outcome? }",
+             "fn f(take g: Guard, take b: Vec<u8>) -> Vec<u8> { return g.outcome catch b }",
+         }) {
+        const Founds found = found_in(std::format("{}}}\n{}\n", kGuard, function));
+        ASSERT_EQ(found.size(), 1U) << function;
+        EXPECT_EQ(found.front().code, "NX0210") << function;
+    }
+}
+
+// The block is a fact of the struct, whatever its type arguments are.
+TEST(OwnershipPlaces, NoFieldMovesOutOfAnInstanceOfAGenericStructWithADropBlock) {
+    constexpr std::string_view kShelf{"struct Shelf<T> { item: T, other: Vec<u8>, drop { } }\n"};
+    for (const auto& [function, at] : {
+             std::pair{"fn f(take s: Shelf<u8>) { keep(s.other) }\n", "s.other"},
+             std::pair{"fn f(take s: Shelf<Vec<u8>>) { keep(s.item) }\n", "s.item"},
+             std::pair{"fn f<U>(take s: Shelf<U>) { keep(s.item) }\n", "s.item"},
+             std::pair{"fn f(take log: Vec<u8>) {\n let s = Shelf { item: true, other: log }\n"
+                       " keep(s.other)\n}\n",
+                       "s.other"},
+         }) {
+        const Founds found = found_in(std::format("{}{}", kShelf, function));
+        ASSERT_EQ(found.size(), 1U) << function;
+        EXPECT_EQ(found.front().at, at);
+        EXPECT_EQ(found.front().message, kBlocked);
+    }
+}
+
+// The whole value moves like any other, out of a field of a struct that has no block too.
+TEST(OwnershipPlaces, AWholeValueWithADropBlockMoves) {
+    for (const std::string_view function : {
+             "fn f(take g: Guard) { keep(g) }\n",
+             "struct Outer { guard: Guard }\nfn f(take o: Outer) { keep(o.guard) }\n",
+             "fn f(edit g: Guard, take h: Guard) {\n let old = replace(edit g, h)\n}\n",
+             "fn f(edit g: Guard) { _ = replace(edit g.slot, .none) }\n",
+             "fn f(take g: Guard) -> usize { return g.size }\n",
+         }) {
+        EXPECT_EQ(found_in(std::format("{}}}\n{}", kGuard, function)), Founds{}) << function;
+    }
+}
+
+// ADR 0057 row 10.
+TEST(OwnershipPlaces, ADropBlockMovesNoFieldOfItsStruct) {
+    for (const auto& [statement, at] : {
+             std::pair{"keep(log)", "log"},
+             std::pair{"keep(self.log)", "self.log"},
+             std::pair{"let taken = log", "log"},
+             std::pair{"match take slot {\n .some(v) => keep(v)\n .none => { }\n }", "slot"},
+             std::pair{"file.close() catch { }", "file.close"},
+         }) {
+        const Founds found = found_in(
+            std::format("struct Own {{ log: Vec<u8>, slot: Option<Vec<u8>>, file: File, drop {{\n"
+                        " {}\n}} }}\n",
+                        statement));
+        EXPECT_EQ(found, (Founds{partial(2, at, kBlocked)})) << statement;
+    }
+    // A payload of a field, which `catch` takes.
+    const Founds caught = found_in("struct Own { outcome: Result<Vec<u8>, Failure>, drop {\n"
+                                   " keep(outcome catch bytes())\n} }\n"
+                                   "fn bytes() -> Vec<u8> => bytes()\n");
+    ASSERT_EQ(caught.size(), 1U);
+    EXPECT_EQ(caught.front().code, "NX0210");
+}
+
+// ADR 0057 row 13.
+TEST(OwnershipPlaces, ADropBlockDoesNotMoveItsSelf) {
+    for (const std::string_view statement :
+         {"keep(self)", "let other = self", "_ = self", "self.shut()"}) {
+        const Founds found = found_in(std::format("struct Own {{ log: Vec<u8>, drop {{\n {}\n}}\n"
+                                                  "take fn shut() {{ }} }}\n",
+                                                  statement));
+        ASSERT_EQ(found.size(), 1U) << statement;
+        EXPECT_EQ(found.front().at, "self") << statement;
+        EXPECT_EQ(found.front().code, "NX0211") << statement;
+        EXPECT_EQ(found.front().message, lent("self")) << statement;
+    }
 }
 
 // ----- Lent bindings (ADR 0056), written into a lowered graph -----

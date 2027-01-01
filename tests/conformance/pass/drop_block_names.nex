@@ -1,0 +1,30 @@
+//! expect: ok
+//! covers: rule.drop-block
+// ADR 0057 row 1: `drop` opens a block only at the start of a struct member and before `{`. It is
+// an ordinary name everywhere else.
+
+struct Flagged {
+    drop: bool,
+
+    drop {
+        drop = false
+    }
+}
+
+struct Named {
+    count: u32,
+
+    edit fn drop() {
+        count = 0
+    }
+}
+
+enum Step {
+    drop,
+    keep,
+}
+
+fn drop(edit named: Named, flagged: Flagged) -> bool {
+    named.drop()
+    return flagged.drop
+}

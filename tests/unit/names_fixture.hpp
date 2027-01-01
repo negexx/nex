@@ -53,8 +53,7 @@ struct Checked {
             ADD_FAILURE() << path << ": " << nex::to_string(file.error());
             continue;
         }
-        auto result =
-            nex::parse(map, *file, nex::kDefaultMaxDiagnostics, nex::DropBlocks::accepted);
+        auto result = nex::parse(map, *file);
         if (!result) {
             ADD_FAILURE() << path << ": " << nex::to_string(result.error());
             continue;

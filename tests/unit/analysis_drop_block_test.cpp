@@ -1,11 +1,8 @@
-// The `drop` block of a struct (ADR 0057, task 6.1): its names, and its body typed as an `edit fn`
-// with no parameters, no result and no throws. nex check refuses a block until its ownership rules
-// are checked, so these tests parse with DropBlocks::accepted (names_fixture.hpp).
+// The `drop` block of a struct (ADR 0057): its names, its body typed as an `edit fn` with no
+// parameters, no result and no throws, and what the lowering makes of it.
 #include "analysis/analysis.hpp"
-#include "analysis/flow/flow.hpp"
-#include "analysis/flow/graph.hpp"
 #include "analysis_fixture.hpp"
-#include "lower/lower.hpp"
+#include "lower_fixture.hpp"
 #include "names/resolution.hpp"
 #include "names_fixture.hpp"
 #include "support/diagnostic.hpp"
@@ -196,26 +193,75 @@ TEST(DeclarationDropBlock, TheInstancesThatItReachesAreListed) {
               "fn main.twice<u16>\nfn main.twice<u8>\ntype main.Box<u8>\n");
 }
 
-// Until task 6.2 the block has no graph, and the readers of the members step over it.
-TEST(DeclarationDropBlock, ItHasNoGraphAndNoFunctionYet) {
-    const Typed typed = type_check({{.path = "main",
-                                     .text = "struct S {\n"
-                                             "    a: bool = true\n"
-                                             "    drop { a = false }\n"
-                                             "    fn get() -> bool { return a }\n"
-                                             "}\n"}},
-                                   {.keep_constants = true});
-    const Checked& checked = typed.checked;
-    const nex::analysis::flow::GraphSet set = nex::analysis::flow::build_graphs(
-        checked.map, checked.package, checked.resolution, typed.analysis);
-    ASSERT_EQ(set.graphs.size(), 2U);
-    EXPECT_EQ(set.graphs[0].kind, nex::analysis::flow::GraphKind::field_default);
-    EXPECT_EQ(set.graphs[1].kind, nex::analysis::flow::GraphKind::function);
+// ----- Lowering (until the IR has a drop function, task 6.3) -----
 
-    const auto lowered =
-        nex::lower::lower(checked.map, checked.package, checked.resolution, typed.analysis);
-    ASSERT_TRUE(lowered.has_value()) << lowered.error();
-    EXPECT_EQ(lowered->module.functions.size(), 2U);
+// What nex build reports of the program, which passes the check.
+[[nodiscard]] std::vector<std::string> built(std::string_view program) {
+    return lower_fixture::reports(
+        lower_fixture::made_one(std::string{program}, {.for_build = true}));
+}
+
+// No code would run the block, so its struct has no IR, and neither has what holds one.
+TEST(DeclarationDropBlock, AStructWithOneIsNotLowered) {
+    constexpr std::string_view kGuard{"struct Guard {\n    n: u8\n    drop { n = 0 }\n}\n"};
+    constexpr std::string_view kBlock{"NX1001 'drop': a value of type Guard is not lowered yet: "};
+    EXPECT_EQ(built(kGuard).size(), 1U);
+    EXPECT_TRUE(built(kGuard).front().starts_with(kBlock)) << built(kGuard).front();
+
+    struct Row {
+        std::string_view rest;
+        std::string_view type;
+    };
+
+    for (const auto& [rest, type] : {
+             Row{.rest = "fn f(g: Guard) { }\n", .type = "Guard"},
+             Row{.rest = "fn f() -> Guard => Guard { n: 1 }\n", .type = "Guard"},
+             Row{.rest = "struct Holder { guard: Guard }\nfn f(h: Holder) { }\n", .type = "Holder"},
+             Row{.rest = "struct Holder { guard: Guard }\nstruct Outer { holder: Holder }\n"
+                         "fn f(h: Outer) { }\n",
+                 .type = "Outer"},
+             Row{.rest = "fn f(g: [Guard; 2]) { }\n", .type = "[Guard; 2]"},
+             Row{.rest = "fn f(g: Vec<Guard>) { }\n", .type = "Vec<Guard>"},
+             Row{.rest = "fn f(g: View<Guard>) { }\n", .type = "View<Guard>"},
+             Row{.rest = "fn f(g: Option<Guard>) { }\n", .type = "Option<Guard>"},
+             Row{.rest = "enum Case { one(Guard), none }\nfn f(c: Case) { }\n", .type = "Case"},
+             Row{.rest = "struct Box<T> { v: T }\nfn f(b: Box<Guard>) { }\n", .type = "Box<Guard>"},
+             Row{.rest = "const G: Guard = Guard { n: 1 }\nfn f() -> u8 => G.n\n", .type = "Guard"},
+         }) {
+        const std::vector<std::string> found = built(std::format("{}{}", kGuard, rest));
+        ASSERT_EQ(found.size(), 2U) << rest;
+        EXPECT_TRUE(found[0].starts_with(kBlock)) << found[0];
+        EXPECT_TRUE(found[1].starts_with("NX1001 ")) << found[1];
+        EXPECT_TRUE(found[1].contains(std::format("a value of type {} is not", type))) << found[1];
+    }
+}
+
+// A field that is left to its default, in a constant whose type has no IR.
+TEST(DeclarationDropBlock, AConstantOfOneThatLeavesOutADefaultIsNotLowered) {
+    const std::vector<std::string> found =
+        built("struct Guard {\n    n: u8 = 3\n    drop { }\n}\n"
+              "const G: Guard = Guard { }\nfn f() -> u8 => G.n\n");
+    EXPECT_EQ(found.size(), 2U);
+    EXPECT_TRUE(std::ranges::all_of(
+        found, [](const std::string& one) { return one.starts_with("NX1001 "); }));
+}
+
+TEST(DeclarationDropBlock, TheBlockOfAGenericStructIsNotLowered) {
+    const std::vector<std::string> found = built("struct Box<T> {\n    v: T\n    drop { }\n}\n"
+                                                 "fn f(b: Box<u8>) { }\n");
+    ASSERT_EQ(found.size(), 2U);
+    EXPECT_TRUE(found[0].starts_with("NX1001 'drop': the `drop` block of a generic struct is not "
+                                     "lowered yet: "))
+        << found[0];
+    EXPECT_TRUE(found[1].contains("a value of type Box<u8> is not")) << found[1];
+}
+
+// A drop block has no effect on what does not hold its struct.
+TEST(DeclarationDropBlock, WhatDoesNotHoldOneIsLowered) {
+    EXPECT_EQ(built("struct Guard { drop { } }\nstruct Plain { n: u8 }\n"
+                    "fn f(p: Plain) -> u8 => p.n\n")
+                  .size(),
+              1U);
 }
 
 }  // namespace

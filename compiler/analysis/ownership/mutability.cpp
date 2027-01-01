@@ -38,6 +38,7 @@ using flow::TempKind;
 
 constexpr std::string_view kTemporary{"a temporary value or a constant cannot be changed"};
 constexpr std::string_view kShared{"nothing can be changed through a `View` or a `str`"};
+constexpr std::string_view kDropped{"`self` cannot be changed as a whole in its `drop` block"};
 constexpr std::string_view kPart{
     "a part of a `ViewMut` can only be an `edit` argument, or be read, written or measured in place"};
 
@@ -199,7 +200,9 @@ private:
 
     // Whether what is stored at the place may be changed.
     [[nodiscard]] Refusal storage(Place place) const {
+        bool whole = true;  // the place is all of its root, through each loan
         for (;;) {
+            whole = whole && place.projections.empty();
             if (through_element(place)) {
                 const TempId base = std::get<TempId>(place.root);
                 if (is_shared(temp(base).type)) {
@@ -212,6 +215,9 @@ private:
                 place = {.root = base, .projections = {}};
             }
             if (const auto* root = std::get_if<LocalId>(&place.root)) {
+                if (whole && flow::is_dropped_self(graph_, place.root)) {
+                    return refused(kDropped);
+                }
                 return storage_of_local(*root);
             }
             const TempId id = std::get<TempId>(place.root);

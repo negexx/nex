@@ -182,7 +182,10 @@ bool Lowerer::may_have_ir(TypeRef type) const {
         return kind_of(types.argument(type, 0)) != TypeKind::void_type;
     }
     if (kind == TypeKind::structure || kind == TypeKind::enumeration) {
-        return types.arity(type) == 0;
+        // Nothing runs a drop block yet (ADR 0057), so its struct, and all that holds one, has no
+        // IR. Slice 12, task 6.7, takes this out.
+        return types.arity(type) == 0 &&
+               !std::ranges::binary_search(analysis_.get().with_drop_block, type);
     }
     return is_named(kind) || ir_kind(kind).has_value();
 }
