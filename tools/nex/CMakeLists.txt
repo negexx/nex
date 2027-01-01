@@ -2,7 +2,8 @@
 # file or a package directory (package_root.cpp finds its sources and package_load.cpp loads them,
 # with the manifest and module paths from nex_names; source_input.cpp reads each file), parses it
 # with nex_frontend, resolves its names with nex_names and checks types and ownership with
-# nex_analysis. For --emit=ir it lowers the bodies with nex_lower and prints them with nex_ir.
+# nex_analysis. The rules of @export are in nex_lower, which also lowers the bodies for --emit=ir;
+# nex_ir prints them.
 # main.cpp is the thin process boundary. The platform-specific files are picked here rather than by
 # a macro in the sources: Windows sets binary mode on the standard streams and converts a path
 # argument from the active code page, POSIX has no text mode and takes the bytes as the path. The
