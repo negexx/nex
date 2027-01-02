@@ -1,6 +1,6 @@
 # 0045. Returnable view structs
 
-- Status: accepted by the owner on 30 December 2026. Not implemented. Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md)
+- Status: refused (superseded by [ADR 0060](0060-language-surface-and-ownership-simplification.md), section 2B). Previously accepted by the owner on 30 December 2026.
 - Date: 2026-12-29
 
 ## Context

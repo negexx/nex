@@ -1,6 +1,6 @@
 # 0054. `edit` at a call argument, the interim form
 
-- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Implemented: every row
+- Status: accepted by the owner on 31 December 2026 ("accept"), with the recommended answer to every open question. Implemented: every row; amended by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (`edit` becomes `mut`)
 - Date: 2026-12-31
 - Amends: nothing in [ADR 0018](0018-move-checking.md), [0024](0024-cleanup-plan.md), [0025](0025-ir-form-and-interpreter.md) or [0028](0028-native-code.md)
 - Follows: [ADR 0021](0021-feature-audit-rulings.md) (ruling 1 and its clarification), [ADR 0036](0036-replace-through-exclusive-access.md), the [slice 12 spec](../specs/2026-12-30-slice-12-resources.md)

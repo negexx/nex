@@ -1,6 +1,6 @@
 # 0041. What crosses a module boundary
 
-- Status: accepted by the owner on 29 December 2026. Implemented in part: NX0307, the `impl` edges of `--emit=deps` and the checked interface. The rule on `impl` methods was changed on 30 December 2026 after [a second review](../reviews/evaluations/adr-0038-0041-friction-fixes.md). Inside a package it is today's behaviour. Its part on other packages waits for package dependencies. Revised earlier after [review](../reviews/evaluations/adr-review-new-decisions.md)
+- Status: accepted by the owner on 29 December 2026; amended by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (optional parameter defaults and `@must_finish` leave the checked interface). Implemented in part: NX0307, the `impl` edges of `--emit=deps` and the checked interface. The rule on `impl` methods was changed on 30 December 2026 after [a second review](../reviews/evaluations/adr-0038-0041-friction-fixes.md). Inside a package it is today's behaviour. Its part on other packages waits for package dependencies. Revised earlier after [review](../reviews/evaluations/adr-review-new-decisions.md)
 - Date: 2026-12-29
 - Amends [ADR 0011](0011-names-and-modules.md): decision 5 (when a method of an `impl` in another package can be called) and D1 (the edges of `--emit=deps`)
 

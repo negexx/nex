@@ -1,6 +1,6 @@
 # 0034. `Vec` and the stored allocator
 
-- Status: accepted by the owner on 28 December 2026. The rename and the code are later work
+- Status: refused (superseded by [ADR 0060](0060-language-surface-and-ownership-simplification.md); only the `Buffer` to `Vec` rename stands). Previously accepted by the owner on 28 December 2026.
 - Date: 2026-12-28
 
 ## Context
