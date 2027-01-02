@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <map>
 #include <set>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -105,6 +106,11 @@ struct UseChecks {
 // at a signature place rejects the signatures.
 bool check_use(Context& context, names::ModuleId module, Span at, const GenericUse& use,
                bool owner_from_receiver, Placement placement);
+
+// The view and allocator rules for a type argument of the built-in of that name, which declares no
+// constraint: NX0602 at `at`. A type that is in error or not solved is skipped.
+void check_built_in_argument(Context& context, names::ModuleId module, Span at, TypeRef type,
+                             std::string_view name);
 
 // A written type with type arguments, of a struct, an enum, `Vec`, `View` or `ViewMut`: checked
 // where it is written, and once, at its own place. Before the declarations are typed it waits for

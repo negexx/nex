@@ -5,7 +5,7 @@ status: partly
 summary: What a call may do to its arguments, when a value moves, and which uses `nex check` rejects.
 order: 10
 ---
-Every parameter has one of three modes: `read`, `edit` or `take`. The signature states the mode, and it says at a glance who owns the value after the call and whether the call may change it. A parameter with no written mode is `read`. A call writes no marker today, so the signature alone decides.
+Every parameter has one of three modes: `read`, `edit` or `take`. The signature states the mode, and it says at a glance who owns the value after the call and whether the call may change it. A parameter with no written mode is `read`. A call may write `edit` before an argument that it lends for change, and must do so for `replace`.
 
 A value that is not `Copy` moves when it is handed to a new owner. Nex writes no marker for a move either. After a move the old binding holds nothing, and using it is rejected. Exclusive access (`edit`) and live views add further rules, which [views and origins](views-and-origins.html) completes.
 
@@ -28,8 +28,9 @@ Two kinds of binding matter. An owning binding holds a non-view type, such as a 
 | `NX0204` | Two arguments of one call conflict over one root binding |
 | `NX0207` | An `edit` use of something that is not a mutable place |
 | `NX0209` | An owner is read while a `ViewMut` of it is live |
-| `NX0210` | A field or a payload is moved out |
+| `NX0210` | A field is moved out where it may not be |
 | `NX0211` | A value is moved out of an element or out of a lent binding |
+| `NX0212` | An `edit` or `take` marker at a call is wrong or missing |
 
 ## When one mistake breaks two rules
 
@@ -80,7 +81,7 @@ fn name(edit x: T)
 ```
 Gives the callee exclusive read and write access to the caller's value for the length of the call.
 
-The argument must be a mutable place: a `var` binding, an `edit` or `take` parameter, `self` in an `edit fn` or `take fn`, or a field or element of one of these. The call site writes nothing today. The callee may change the value but may not move it out, because the caller still owns it.
+The argument must be a mutable place: a `var` binding, an `edit` or `take` parameter, `self` in an `edit fn` or `take fn`, or a field or element of one of these. The call may mark the argument with [`edit`](#edit-at-the-call-site). The callee may change the value but may not move it out, because the caller still owns it.
 
 A `View<T>`, `str`, or an `Option` or `Result` of a view cannot be an `edit` parameter (`NX0208`). A `ViewMut<T>` parameter must be `edit`.
 
@@ -114,7 +115,7 @@ fn tidy(packet: Vec<u8>) {
 ### In Rust and C++
 | Rust | C++23 | Difference |
 |---|---|---|
-| `fn f(x: &mut T)` | `void f(T& x)` | Rust marks the call with `&mut`. Nex writes nothing today, and C++ does not check exclusivity |
+| `fn f(x: &mut T)` | `void f(T& x)` | Rust requires `&mut` at the call. In Nex the `edit` marker is optional, and C++ does not check exclusivity |
 
 ## take parameter {status=checks group="Modes"}
 ```sig
@@ -322,14 +323,14 @@ A move gives ownership of a whole non-`Copy` value to another place, at a fixed 
 | Right side of an assignment | `holder.buf = packet` |
 | Operand of `return` or `throw` | `return packet` |
 | Operand of `?`, of `_ =`, and operand and fallback of `catch`, when a bare binding | `r?`, `_ = r` |
-| Value of a `match` arm, when a bare binding | `.some(_) => packet` |
+| Value of a `match` arm, when a bare binding or a movable field | `.some(_) => packet` |
 | Field initializer, array element, case payload | `Holder { buf: packet }`, `[packet]`, `.some(packet)` |
 
-Any other mention is a use and moves nothing: passing to a `read` or `edit` parameter, reading `len`, indexing and forming a view. Parentheses change nothing. A `match` arm and a `catch` fallback pass their position through, so the binding moves when that path is taken. Only a `let` or `var` binding, a `take` parameter and `self` in a `take fn` can be moved from. A scrutinee that is a place is not moved.
+Any other mention is a use and moves nothing: passing to a `read` or `edit` parameter, reading `len`, indexing and forming a view. Parentheses change nothing. A `match` arm and a `catch` fallback pass their position through, so the binding moves when that path is taken. Only a `let` or `var` binding, a `take` parameter and `self` in a `take fn` can be moved from. A scrutinee that is a place is not moved unless [`match take`](types.html#match) is written. A field that may be moved is listed under [partial moves](#partial-moves).
 
 ### Errors
-- `NX0211`: the value is lent to this function (`read` or `edit` parameter), or is an element.
-- `NX0210`: a pattern binds a payload that is not `Copy`, or a field is moved out.
+- `NX0211`: the value is lent to this function (`read` or `edit` parameter) or by a pattern, or is an element.
+- `NX0210`: a field is moved out where it may not be.
 
 ### Example
 ```nex check
@@ -477,18 +478,17 @@ fn drain(take packet: Vec<u8>, n: usize) {
 |---|---|---|
 | `value moved here, in previous iteration of loop` | Not checked | |
 
-## Partial moves {status=partly group="Moves"}
+## Partial moves {status=checks group="Moves"}
 ```sig
-let x = owner.field      // NX0210 when the field is not Copy
+let x = owner.field      // moves one field out of an owned struct
 ```
-Moving a field that is not `Copy` out of a struct is rejected today.
+One field may be moved out of a struct that the function owns ([ADR 0055](https://github.com/negexx/nex/blob/main/docs/decisions/0055-field-moves-and-replace.md)).
 
-The first version rejects it for every struct, so move state is tracked per whole binding. Reading a `Copy` field copies it, and passing a field to a `read` or `edit` parameter is an ordinary use.
-
-Decided, not implemented ([ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md), ruling 13): one field may be moved out of a struct the function owns. The field is unusable, and the struct cannot be used as a whole, until it is assigned again. Borrowed structs, elements and types with a `drop` block do not allow it.
+The owner is a `let`, a `var`, a `take` parameter, an owned pattern binding, or `self` in a `take fn`. The field is unusable, and the struct cannot be used as a whole, until the field is assigned again, which needs a mutable place. The other fields stay usable. Nested fields, fields of a temporary, of an element or of a borrowed struct, and any field of a struct with a `drop` block, do not move. Reading a `Copy` field copies it.
 
 ### Errors
-- `NX0210`.
+- `NX0210`: the field may not be moved.
+- `NX0203`: a moved field, or the whole value, is used.
 
 ### Example
 ```nex check
@@ -504,7 +504,7 @@ fn inspect_first(pair: Pair) {
 ```nex fails=NX0210
 struct Pair { first: Vec<u8>, second: Vec<u8> }
 
-fn split(take pair: Pair) -> Vec<u8> {
+fn split(pair: Pair) -> Vec<u8> {
     return pair.first
 }
 ```
@@ -512,7 +512,33 @@ fn split(take pair: Pair) -> Vec<u8> {
 ### In Rust and C++
 | Rust | C++23 | Difference |
 |---|---|---|
-| Partial moves allowed for types without `Drop` | `std::move(p.first)` leaves the object alive | Nex rejects them today |
+| Partial moves allowed for types without `Drop` | `std::move(p.first)` leaves the object alive | Nex moves one level only, and rejects a later use of the field |
+
+## replace {status=checks group="Moves"}
+```sig
+fn replace<T>(edit place: T, take fresh: T) -> T
+```
+Puts `fresh` into a mutable place and returns the value that the place held.
+
+It takes a value out of a place that the function does not own, such as an `edit` parameter, an element or an `Option` slot. It is a prelude function, and a program's own `replace` hides it. The first argument is written with `edit`. The place is evaluated once, with its index check, before `fresh`, and nothing is cleaned up during the call. `T` may not hold a view or an `Allocator`.
+
+### Errors
+- `NX0212`: the first argument has no `edit`.
+- `NX0207`: the place cannot change.
+- `NX0602`: `T` may not be a type argument.
+
+### Example
+```nex check
+fn rotate(edit current: Vec<u8>, take fresh: Vec<u8>) -> Vec<u8> {
+    return replace(edit current, fresh)
+}
+```
+
+```nex fails=NX0212
+fn rotate(edit current: Vec<u8>, take fresh: Vec<u8>) -> Vec<u8> {
+    return replace(current, fresh)
+}
+```
 
 ## Edit exclusivity {status=checks group="Exclusivity"}
 ```sig
@@ -674,24 +700,40 @@ fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
 |---|---|---|
 | The value is moved into the call | A moved-from object remains | |
 
-## edit at the call site {status=decided group="Decided"}
+## edit at the call site {status=partly group="Calls"}
 ```sig
 f(edit x)
 ```
-The call site will write `edit` for an argument that the callee can change.
+A call may write `edit` before an argument that the callee can change.
 
-Decided in [ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md), ruling 1. Nothing is written for a `read` argument, a method receiver or a `take` argument. Today the grammar has no such form and `nex check` rejects it.
+The marker changes no meaning and may be left out, except on the first argument of `replace` ([ADR 0054](https://github.com/negexx/nex/blob/main/docs/decisions/0054-call-site-edit.md)). Nothing is written for a `read` argument or a method receiver. A `take` parameter has its own marker, `take`, which a named non-`Copy` argument needs ([ADR 0058](https://github.com/negexx/nex/blob/main/docs/decisions/0058-call-site-take.md)). [ADR 0021](https://github.com/negexx/nex/blob/main/docs/decisions/0021-feature-audit-rulings.md), ruling 1, decides that `edit` will be required everywhere; that is not built.
+
+### Errors
+- `NX0212`: the parameter of a marked argument is not `edit`.
 
 ### Example
-```nex
+```nex check
+fn reset(edit packet: Vec<u8>) {
+    packet.clear()
+}
+
 fn run(edit scratch: Vec<u8>) {
     reset(edit scratch)
-    inspect(scratch)
     scratch.clear()      // a receiver takes no marker
+}
+```
+
+```nex fails=NX0212
+fn size(packet: Vec<u8>) -> usize {
+    return packet.len
+}
+
+fn run(edit scratch: Vec<u8>) -> usize {
+    return size(edit scratch)
 }
 ```
 
 ### In Rust and C++
 | Rust | C++23 | Difference |
 |---|---|---|
-| `f(&mut x)` | `f(x)` | The planned Nex form marks only mutation |
+| `f(&mut x)` | `f(x)` | Nex marks only mutation, and does not require it yet |

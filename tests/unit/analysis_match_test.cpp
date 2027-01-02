@@ -753,13 +753,14 @@ TEST(AnalysisMatch, TheUnreachedArmsAreInTheAnalysis) {
 
 // ----- Arms that leave (ADR 0039) -----
 
-constexpr std::string_view kLeaving{"enum C { a, b, c(u8) }\n"
-                                    "enum E { bad }\n"
-                                    "fn id<T>(take v: T) -> T => id(v)\n"
-                                    "fn g() -> u8 throws(E) { return 0 }\n"
-                                    "fn pick<T>(take a: T, take b: T) -> T => pick(a, b)\n"
-                                    "fn opt<T>(take a: Option<T>, take b: T) -> T => opt(a, b)\n"
-                                    "fn two<T>(take a: Option<T>, take b: Option<T>) -> u8 => 0\n"};
+constexpr std::string_view kLeaving{
+    "enum C { a, b, c(u8) }\n"
+    "enum E { bad }\n"
+    "fn id<T>(take v: T) -> T => id(take v)\n"
+    "fn g() -> u8 throws(E) { return 0 }\n"
+    "fn pick<T>(take a: T, take b: T) -> T => pick(take a, take b)\n"
+    "fn opt<T>(take a: Option<T>, take b: T) -> T => opt(take a, take b)\n"
+    "fn two<T>(take a: Option<T>, take b: Option<T>) -> u8 => 0\n"};
 
 TEST(AnalysisMatch, AnArmThatLeavesAddsNoType) {
     expect_rows(
@@ -939,6 +940,20 @@ TEST(AnalysisMatch, TheMissingPatternOfAWidePayloadIsCutShort) {
         << messages.front();
     EXPECT_TRUE(messages.front().ends_with("...`")) << messages.front();
     EXPECT_LT(messages.front().size(), 200U);
+}
+
+// A bare name as a whole arm of `match take` or `match edit` is NX0409 (ADR 0056, question 4).
+// Under a plain match it is a binding still.
+TEST(AnalysisMatch, ABareNameAsAWholeArmOfAMatchWithAModeIsNX0409) {
+    expect_rows({
+        {.statements = "match take x { whole => {} }", .code = "NX0409"},
+        {.statements = "match take x { .a => {}, whole => {} }", .code = "NX0409"},
+        {.statements = "match take x { .c(n) => {}, _ => {} }", .code = ""},
+        {.statements = "match edit x { whole => {} }", .code = "NX0409"},
+        {.statements = "match edit x { .a => {}, whole => {} }", .code = "NX0409"},
+        {.statements = "match edit x { .c(n) => {}, _ => {} }", .code = ""},
+        {.statements = "match x { whole => {} }", .code = ""},
+    });
 }
 
 }  // namespace

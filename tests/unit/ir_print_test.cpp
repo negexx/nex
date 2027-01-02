@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 
 namespace nex::ir::fixture {
 namespace {
@@ -108,6 +109,23 @@ TEST(IrPrint, ConstantsOfEveryShape) {
                                  "enum m.E { two(i8, str) }\n"
                                  "global @m.p: m.P = m.P { a: -128, b: false }\n"
                                  "global @m.e: m.E = m.E.two(-128, \"hi\\t\\r\")\n");
+}
+
+TEST(IrPrint, AStructShowsItsDropFunction) {
+    Builder b;
+    const TypeId nothing = b.type(TypeKind::void_type);
+    const TypeId guard = b.structure("m.Guard", {{.name = "n", .type = b.type(TypeKind::u8)}});
+    const TypeId empty = b.structure("m.Empty", {});
+    for (const auto& [name, type] : {std::pair{"m.a", empty}, std::pair{"m.b", guard}}) {
+        const FunctionId id = b.function(name, nothing);
+        b.get(id).parameters = {b.slot(id, b.reference(type), "self")};
+    }
+    b.module().structs[0].drop = FunctionId{1};
+    b.module().structs[1].drop = FunctionId{0};
+    EXPECT_TRUE(print(b.module())
+                    .starts_with("struct m.Guard { n: u8 } drop m.b\n"
+                                 "struct m.Empty {} drop m.a\n"))
+        << print(b.module());
 }
 
 // Each level spreads the one below twice. Written out in full it would not end.

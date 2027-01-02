@@ -1,0 +1,23 @@
+//! expect: NX0501 line 20
+//! covers: rule.match-take-rejected
+// ADR 0056 question 3: a `Result` that an arm owns is handled like that of a `let`.
+
+enum E {
+    bad,
+}
+
+enum Held {
+    kept(Result<u8, E>),
+    free,
+}
+
+fn make() -> u8 throws(E) {
+    return 1
+}
+
+fn f(take held: Held) {
+    match take held {
+        .kept(r) => {}
+        .free => {}
+    }
+}

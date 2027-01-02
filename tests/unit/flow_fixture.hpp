@@ -6,6 +6,8 @@
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
 #include "analysis_fixture.hpp"
+#include "expect_same.hpp"
+#include "frontend/syntax.hpp"
 #include "names_fixture.hpp"
 #include "support/source_map.hpp"
 
@@ -18,6 +20,7 @@
 #include <functional>
 #include <iterator>
 #include <map>
+#include <optional>
 #include <ranges>
 #include <string>
 #include <string_view>
@@ -181,6 +184,247 @@ struct Lowered {
                                              .spans = false, .work = false}) {
     const nex::analysis::flow::Graph* graph = graph_of(lowered, name);
     return graph != nullptr ? text_of(lowered, *graph, options) : std::string{};
+}
+
+// The first case test of a whole scrutinee or join: what it tests, and the block of its arm.
+struct TestedArm {
+    nex::analysis::flow::CaseSubject subject;
+    nex::analysis::flow::LocalId source;
+    std::size_t arm{};
+};
+
+[[nodiscard]] inline std::optional<TestedArm>
+first_tested_arm(const nex::analysis::flow::Graph& graph) {
+    namespace flow = nex::analysis::flow;
+    for (const flow::Block& block : graph.blocks) {
+        const auto* test = std::get_if<flow::CaseTest>(&block.terminator);
+        if (test == nullptr) {
+            continue;
+        }
+        const flow::CaseSubject& tested = graph.case_subjects[test->subject];
+        const auto* local = std::get_if<flow::LocalId>(&tested.place.root);
+        if (local == nullptr || !tested.place.projections.empty()) {
+            continue;
+        }
+        const flow::LocalKind kind = graph.locals[local->index].kind;
+        if (kind == flow::LocalKind::scrutinee || kind == flow::LocalKind::join) {
+            return TestedArm{.subject = tested, .source = *local, .arm = test->on_match.index};
+        }
+    }
+    return std::nullopt;
+}
+
+// The values that the block initializes the local with.
+[[nodiscard]] inline std::vector<nex::analysis::flow::TempId>
+initializers_of(const nex::analysis::flow::Block& block, nex::analysis::flow::LocalId local) {
+    std::vector<nex::analysis::flow::TempId> values;
+    for (const nex::analysis::flow::Instruction& instruction : block.instructions) {
+        const auto* init = std::get_if<nex::analysis::flow::Init>(&instruction.data);
+        if (init != nullptr && init->local == local && init->value) {
+            values.push_back(*init->value);
+        }
+    }
+    return values;
+}
+
+// The temporary whose scope the instruction begins or ends.
+[[nodiscard]] inline std::optional<nex::analysis::flow::TempId>
+scoped_temp(const nex::analysis::flow::Instruction& instruction) {
+    namespace flow = nex::analysis::flow;
+    std::optional<flow::Item> item;
+    if (const auto* begin = std::get_if<flow::Begin>(&instruction.data)) {
+        item = begin->item;
+    } else if (const auto* end = std::get_if<flow::EndScope>(&instruction.data)) {
+        item = end->item;
+    }
+    const auto* temp = item ? std::get_if<flow::TempId>(&*item) : nullptr;
+    return temp != nullptr ? std::optional{*temp} : std::nullopt;
+}
+
+// Where an Unpack takes the place of an Init.
+struct UnpackSite {
+    std::size_t at{};
+    nex::Span span;
+};
+
+// Takes the initialization of a local with one of the temporaries out of the block, and makes each
+// of them a constant that nothing reads.
+inline void forget(nex::analysis::flow::Block& block,
+                   const std::vector<nex::analysis::flow::TempId>& gone, UnpackSite& site) {
+    namespace flow = nex::analysis::flow;
+    const auto is_gone = [&gone](const std::optional<flow::TempId>& temp) {
+        return temp && std::ranges::contains(gone, *temp);
+    };
+    std::vector<flow::Instruction> kept;
+    for (flow::Instruction& instruction : block.instructions) {
+        const auto* init = std::get_if<flow::Init>(&instruction.data);
+        if (init != nullptr && is_gone(init->value)) {
+            site = {.at = kept.size(), .span = instruction.span};
+            continue;
+        }
+        if (is_gone(scoped_temp(instruction))) {
+            continue;
+        }
+        std::optional<flow::TempId> made;
+        if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
+            made = read->result;
+        } else if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
+            made = call->result;
+        }
+        if (made && is_gone(made)) {
+            instruction.data = flow::Const{.result = *made, .value = false};
+        }
+        kept.push_back(std::move(instruction));
+    }
+    block.instructions = std::move(kept);
+}
+
+// A test writes an Unpack of its own shape (ADR 0056) into a lowered graph, in place of any that
+// the arm of the first case test of a scrutinee or a join has. Payload n of the case goes to the
+// local named names[n], and is cleaned where that is "". With no names, the whole value is cleaned.
+// Each named local is declared in the arm by a `let` of one read or call of no argument, which
+// gives way to a constant that nothing reads; the Unpack stands where its Init was, or else where
+// the arm starts.
+[[nodiscard]] inline nex::analysis::flow::Graph
+with_unpack(nex::analysis::flow::Graph graph, const std::vector<std::string_view>& names,
+            nex::analysis::TypeTable& types) {
+    namespace flow = nex::analysis::flow;
+    const std::optional<TestedArm> tested = first_tested_arm(graph);
+    if (!tested) {
+        ADD_FAILURE() << "no test of a scrutinee";
+        return graph;
+    }
+    flow::Block& arm = graph.blocks[tested->arm];
+    // The one that the lowering wrote for the arm gives way to this one.
+    std::erase_if(arm.instructions, [&tested](const flow::Instruction& instruction) {
+        const auto* lowered = std::get_if<flow::Unpack>(&instruction.data);
+        return lowered != nullptr && lowered->source == tested->source;
+    });
+    flow::Unpack unpack{};
+    unpack.source = tested->source;
+    std::vector<flow::TempId> gone;
+    for (std::uint32_t position = 0; position < names.size(); ++position) {
+        flow::Unpacked part{.path = {{.kind = flow::ProjectionKind::payload,
+                                      .symbol = tested->subject.symbol,
+                                      .name = tested->subject.name,
+                                      .position = position}}};
+        if (!names[position].empty()) {
+            const auto local = std::ranges::find(graph.locals, names[position], &flow::Local::name);
+            const flow::LocalId id{.index =
+                                       static_cast<std::uint32_t>(local - graph.locals.begin())};
+            part.binding = id;
+            gone.append_range(initializers_of(arm, id));
+        }
+        unpack.parts.push_back(std::move(part));
+    }
+    if (names.empty()) {
+        unpack.parts.push_back({.path = {}});
+    }
+    const nex::analysis::TypeRef boolean = types.of(nex::analysis::TypeKind::boolean);
+    for (const flow::TempId temp : gone) {
+        graph.temps[temp.index].type = boolean;
+        graph.temps[temp.index].owned = false;
+    }
+    UnpackSite site{.at = 0, .span = arm.span};
+    for (flow::Block& block : graph.blocks) {
+        forget(block, gone, site);
+    }
+    arm.instructions.insert(arm.instructions.begin() + static_cast<std::ptrdiff_t>(site.at),
+                            {.data = std::move(unpack), .span = site.span});
+    return graph;
+}
+
+// The same graph, which must still verify.
+[[nodiscard]] inline nex::analysis::flow::Graph
+unpacked(Lowered& lowered, std::string_view name, const std::vector<std::string_view>& names) {
+    const nex::analysis::flow::Graph* from = graph_of(lowered, name);
+    if (from == nullptr) {
+        return {};
+    }
+    nex::analysis::flow::Graph graph = with_unpack(*from, names, lowered.typed.analysis.types);
+    for (const nex::analysis::flow::Problem& problem : nex::analysis::flow::verify(
+             graph, lowered.typed.analysis.types, nex::analysis::flow::VerifyMode::resolved)) {
+        ADD_FAILURE() << problem.message << "\n"
+                      << text_of(lowered, graph, {.spans = false, .work = false});
+    }
+    return graph;
+}
+
+// The loans that the named locals are initialized with.
+[[nodiscard]] inline std::vector<nex::analysis::flow::TempId>
+loans_of(const nex::analysis::flow::Graph& graph,
+         const std::vector<nex::analysis::flow::LocalId>& named) {
+    std::vector<nex::analysis::flow::TempId> loans;
+    for (const nex::analysis::flow::Block& block : graph.blocks) {
+        for (const nex::analysis::flow::LocalId local : named) {
+            loans.append_range(initializers_of(block, local));
+        }
+    }
+    return loans;
+}
+
+// Makes each of the loans, and those that they are borrowed of, one to edit.
+inline void lend_to_edit(nex::analysis::flow::Graph& graph,
+                         std::vector<nex::analysis::flow::TempId> loans) {
+    namespace flow = nex::analysis::flow;
+    std::vector<flow::TempId> matched;
+    // Each loan is made after the one that it is borrowed of.
+    for (flow::Block& block : graph.blocks | std::views::reverse) {
+        for (flow::Instruction& instruction : block.instructions | std::views::reverse) {
+            auto* read = std::get_if<flow::Read>(&instruction.data);
+            if (read == nullptr || !std::ranges::contains(loans, read->result)) {
+                continue;
+            }
+            read->access = flow::Access::borrow_edit;
+            read->matched = std::ranges::contains(matched, read->result);
+            const auto* root = std::get_if<flow::TempId>(&read->place.root);
+            if (root == nullptr || graph.temps[root->index].kind != flow::TempKind::loan) {
+                continue;
+            }
+            loans.push_back(*root);
+            if (read->pattern) {
+                matched.push_back(*root);
+            }
+        }
+    }
+}
+
+// The graph of that name, each of whose named pattern bindings is lent. With mode read it is as it
+// was lowered. With mode edit they are lent to edit, as is what the pattern is tested on: what the
+// `match edit` in the place of that `match` lowers to (ADR 0056, row 24), as
+// OwnershipLoans.AMatchEditLowersToBindingsThatAreLentToEdit shows. So a program that is a list of
+// cases for both modes is written once. The names are of one local each. It must still verify.
+[[nodiscard]] inline nex::analysis::flow::Graph lent(const Lowered& lowered, std::string_view name,
+                                                     const std::vector<std::string_view>& bindings,
+                                                     nex::AccessMode mode) {
+    namespace flow = nex::analysis::flow;
+    const flow::Graph* from = graph_of(lowered, name);
+    if (from == nullptr) {
+        return {};
+    }
+    flow::Graph graph = *from;
+    std::vector<flow::LocalId> named;
+    for (const std::string_view binding : bindings) {
+        const auto local = std::ranges::find(graph.locals, binding, &flow::Local::name);
+        if (local == graph.locals.end() || local->kind != flow::LocalKind::lent) {
+            ADD_FAILURE() << "no lent binding " << binding;
+            return graph;
+        }
+        local->mode = mode;
+        named.push_back({.index = static_cast<std::uint32_t>(local - graph.locals.begin())});
+    }
+    if (mode == nex::AccessMode::read) {
+        return graph;
+    }
+    const std::vector<flow::TempId> loans = loans_of(graph, named);
+    expect_same(loans.size(), bindings.size());
+    lend_to_edit(graph, loans);
+    for (const flow::Problem& problem :
+         flow::verify(graph, lowered.typed.analysis.types, flow::VerifyMode::resolved)) {
+        ADD_FAILURE() << problem.message << "\n"
+                      << text_of(lowered, graph, {.spans = false, .work = false});
+    }
+    return graph;
 }
 
 // The lines of each block of a printed graph, the terminator last, by the block's label.

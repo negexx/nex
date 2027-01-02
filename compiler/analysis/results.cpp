@@ -500,14 +500,14 @@ void Walker::statement(const StmtWork& work, const Throw& node) {
 
 // A value of another type than the payload of a thrown case is the mistake of the throw.
 bool Walker::check_thrown_case(ExprId call, const Callee& callee,
-                               std::span<const ExprId> arguments) {
+                               std::span<const CallArg> arguments) {
     const auto found = thrown_calls_.find({body_.module.index, call.index});
     if (found == thrown_calls_.end()) {
         return false;
     }
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const TypeRef payload = callee.params[at];
-        const TypeRef actual = type_of(arguments[at]);
+        const TypeRef actual = type_of(arguments[at].value());
         if (!goes_with(actual, payload)) {
             report_mismatch(kBadThrow, found->second, payload, actual);
             break;

@@ -76,7 +76,8 @@ struct Body {
     // Of a function or method: its symbol, whose parameters and receiver say what a return of a
     // part of one needs, and whose type parameters the names in the body stand for.
     std::optional<names::SymbolId> function = std::nullopt;
-    // Of a field default: the struct, whose type parameters the names in the default stand for.
+    // Of a field default or a drop block: the struct, whose type parameters the names in it stand
+    // for.
     std::optional<names::SymbolId> owner = std::nullopt;
     BodyKind kind{BodyKind::function};
 };
@@ -315,10 +316,17 @@ public:
     // The values of the constants, once all are checked.
     [[nodiscard]] ConstantTable constants() const { return evaluator_.table(); }
 
+    // What has evaluated them, and the lengths and conditions.
+    [[nodiscard]] const Evaluator& evaluator() const noexcept { return evaluator_; }
+
 private:
     // The bodies (walker.cpp).
     void check_item(names::ModuleId module, DeclId id);
     void check_function(names::ModuleId module, FnId fn);
+    void check_drop_block(names::ModuleId module, MemberId member, StmtId block);
+    // Sets conditional_ to the type parameters of the function or the struct, and of the struct
+    // that declares the function, that count as results.
+    void set_conditional(names::SymbolId declared);
     // NX0504 where a path reaches the } of a function body that needs a value.
     void check_closing_brace(StmtId block);
     void check_field_default(names::ModuleId module, MemberId member, ExprId value);
@@ -619,6 +627,42 @@ private:
     void begin_expect_call(const ExprWork& work, const Call& call, names::SymbolId method);
     void begin_checked_call(const ExprWork& work, const Call& call, const Callee& callee,
                             std::string_view name);
+    // Reports each marked argument whose parameter does not have the mode of the word. The modes
+    // are those of the parameters, none for a callee that has no parameter with a mode, and the
+    // name is that of the callee, empty for a conversion. Only for a call with the right number of
+    // arguments.
+    void check_markers(const ExprWork& work, const Call& call, std::span<const AccessMode> modes,
+                       std::string_view name);
+    // Why a word may not stand before the argument at that place.
+    [[nodiscard]] std::string marker_refusal(ExprId call, std::size_t at, ArgMarker marker,
+                                             std::span<const AccessMode> modes,
+                                             std::string_view name);
+    // One argument of a `take` parameter, and what is said where it lacks the word.
+    void check_take_marker(ExprId call, std::size_t at, CallArg argument);
+    [[nodiscard]] std::string missing_take(ExprId call, std::size_t at, ExprId value);
+    void report_marker(Span at, std::string message);
+    // Of the arguments of `take` parameters: reports a `take` that is missing before a named
+    // value that is not Copy, and one before any other value (ADR 0058). Once the arguments are
+    // typed, so that their types are known. The modes are as for check_markers.
+    void check_take_markers(ExprId call, std::span<const AccessMode> modes,
+                            std::span<const CallArg> arguments);
+    // Whether the expression names a constant.
+    [[nodiscard]] bool is_constant(ExprId expr);
+    // Whether the expression is a place: a local, a parameter, `self` or a field of it, then any
+    // fields and indexes.
+    [[nodiscard]] bool is_named_place(ExprId expr);
+    // Whether no word makes a move out of that place legal: an element, a field of a field or of a
+    // struct with a drop block, and what is lent or a field of it. Each is refused by MoveRules
+    // (NX0210, NX0211), which must hold for whatever this accepts: nothing else is reported.
+    [[nodiscard]] bool is_never_movable(ExprId place);
+    // Whether the name, or self, that such a place starts at is lent to this body or by a pattern.
+    [[nodiscard]] bool is_lent_name(ExprId named);
+    // The bindings of the module of this body that a match lends a payload to (ADR 0056). Looked
+    // for once, when a marker is missing: a program without that mistake does not pay for it.
+    [[nodiscard]] const std::set<names::SymbolId>& lent_bindings();
+    [[nodiscard]] bool has_drop_block(TypeRef type);
+    // The name of a parameter of the function that the call names, where one is declared.
+    [[nodiscard]] std::optional<Span> parameter_name(ExprId call, std::size_t at);
     // A call with nothing to check the arguments against: each is typed with that type, which
     // is error or handed_off and is also the type of the call.
     void skip_call(const ExprWork& work, const Call& call, TypeRef type);
@@ -626,7 +670,7 @@ private:
     void finish_wraps(const ExprWork& work, const Call& call);
     // Takes into the type of a call that makes an Option or a Result the lengths that its value
     // knows and the type leaves open.
-    void join_case_lengths(ExprId call, std::span<const ExprId> arguments);
+    void join_case_lengths(ExprId call, std::span<const CallArg> arguments);
     // The second argument of expect, once the first is typed.
     void continue_expect(const ExprWork& work, const Call& call, CallForm form);
     void finish_expect(const Call& call, CallForm form);
@@ -647,24 +691,24 @@ private:
     // Generic calls (generics.cpp).
     // The source of a use of a generic declaration, where the arguments decide it.
     static void generic_shape(Shape& shape, const GenericSignature& signature,
-                              names::ModuleId module, std::span<const ExprId> arguments);
+                              names::ModuleId module, std::span<const CallArg> arguments);
     // The declared type of the field, with the type arguments of the receiver.
     [[nodiscard]] TypeRef member_type(TypeRef receiver, names::SymbolId field);
     // The type of the parameter of a call, with what the inference binds.
     [[nodiscard]] TypeRef parameter_type(const Bindings& from, TypeRef parameter);
     [[nodiscard]] ViewSite view_parameter_site(const Callee& callee, std::size_t at) const noexcept;
     // The arguments of a call, the values of a struct literal or the payload of a case.
-    void begin_generic_call(const ExprWork& work, std::span<const ExprId> arguments,
+    void begin_generic_call(const ExprWork& work, std::span<const CallArg> arguments,
                             const Callee& callee, const GenericSignature& signature);
     // The type of an argument, with each part that was unsolved as it was typed taken from what
     // its values say: a value is typed before a parameter of what is called is fixed.
     [[nodiscard]] TypeRef given_by(ExprId argument);
     // After the arguments that are independent of each other, and after each of the others.
-    void continue_generic_call(const ExprWork& work, std::span<const ExprId> arguments);
+    void continue_generic_call(const ExprWork& work, std::span<const CallArg> arguments);
     // Once the sources of the arguments are found: orders the pending ones and types the others.
-    void arrange_generic_call(const ExprWork& work, std::span<const ExprId> arguments,
+    void arrange_generic_call(const ExprWork& work, std::span<const CallArg> arguments,
                               Inference& inference, const Callee& callee);
-    void solve(const ExprWork& work, std::span<const ExprId> arguments, Inference& inference,
+    void solve(const ExprWork& work, std::span<const CallArg> arguments, Inference& inference,
                const Callee& callee);
     // A case of a generic enum that holds nothing, which has nothing to wait for.
     void infer_case(const ExprWork& work, const CaseUse& use);
@@ -674,11 +718,11 @@ private:
     void report_argument(const Inference& inference, TypeRef parameter, ExprId argument);
     // agree() for the arguments of parameters of one type.
     void agree_arguments(const Callee& callee, const GenericSignature& signature,
-                         std::span<const ExprId> arguments);
-    void finish_generic_call(const ExprWork& work, std::span<const ExprId> arguments);
+                         std::span<const CallArg> arguments);
+    void finish_generic_call(const ExprWork& work, std::span<const CallArg> arguments);
     // Makes each parameter that nothing fixes error, with one NX0405 for the use unless it has a
     // mistake already. What is bound to a type that is deferred elsewhere is left as it is.
-    void close_unfixed(const ExprWork& work, std::span<const ExprId> arguments,
+    void close_unfixed(const ExprWork& work, std::span<const CallArg> arguments,
                        Inference& inference);
     // The NX0405 of a use for the parameter at the position.
     void report_unfixed(const ExprWork& work, const GenericSignature& signature,
@@ -688,10 +732,13 @@ private:
     // Whether the expected type has parts that the use around may still solve.
     [[nodiscard]] bool may_be_solved(std::optional<TypeRef> expected) const;
     // Keeps a use whose expected type is not solved until the fill of the use around it.
-    void suspend(const ExprWork& work, std::span<const ExprId> arguments, bool poisoned);
+    void suspend(const ExprWork& work, std::span<const CallArg> arguments, bool poisoned);
     // Checks and records a use whose expected type is final, and adds its arguments to parts.
     void conclude(const ExprWork& use, const Callee& callee, Inference& inference,
-                  std::span<const ExprId> arguments, std::vector<Filling>& parts);
+                  std::span<const CallArg> arguments, std::vector<Filling>& parts);
+    // Adds the arguments of a concluded use that are still to be filled, the last first.
+    void add_parts(const Callee& callee, const Inference& inference,
+                   std::span<const CallArg> arguments, bool quiet, std::vector<Filling>& parts);
     void resume_use(Suspended& use, const Filling& part, std::vector<Filling>& parts);
     // Takes each solved type to an expression and to what gives it its value: what was typed with
     // a part not solved takes it, a suspended use is concluded and a case that could not be named
@@ -917,7 +964,7 @@ private:
     void skip_thrown(ExprId thrown);
     // False where the call is not of a thrown case; else its values are checked for the throw.
     [[nodiscard]] bool check_thrown_case(ExprId call, const Callee& callee,
-                                         std::span<const ExprId> arguments);
+                                         std::span<const CallArg> arguments);
     // NX0404 where a value of a type parameter that is not Copy is returned from a read or edit
     // parameter, or from a part of one or of self.
     void check_returned(ExprId value);
@@ -997,10 +1044,13 @@ private:
     std::map<std::pair<names::SymbolId, std::size_t>, Agreement> assigned_;
     // Of said_of, by module and expression: where it is not the recorded type.
     std::map<std::pair<std::uint32_t, std::uint32_t>, TypeRef> said_;
+    // Of lent_bindings, by module. No map before it is asked for, since an empty one allocates.
+    std::optional<std::map<names::ModuleId, std::set<names::SymbolId>>> lent_;
     TypedParts typed_parts_;  // of typed_as
     // The span of the throw of each call of a case that is thrown, by module and ExprId.
     std::map<std::pair<std::uint32_t, std::uint32_t>, Span> thrown_calls_;
-    TypeRef boolean_;  // the parameter list of assert
+    TypeRef boolean_;                    // the parameter list of assert
+    std::array<TypeRef, 2> replaced_{};  // that of replace, set where it is called
 };
 
 }  // namespace nex::analysis::detail

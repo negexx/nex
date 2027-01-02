@@ -93,10 +93,6 @@ struct ConstDecl {
     ExprId init;
 };
 
-// The access mode of a parameter. A parameter that writes none is read, and the tree keeps that
-// apart from a written read.
-enum class AccessMode : std::uint8_t { implicit_read, read, edit, take };
-
 // A parameter: [ access_mode ] IDENT ":" type.
 struct Param {
     AccessMode mode{AccessMode::implicit_read};
@@ -315,10 +311,17 @@ struct MethodDecl {
     FnId fn;
 };
 
-using MemberData = std::variant<Field, MethodDecl>;
+// "drop" block, as a member of a struct (ADR 0057). It has no name, and neither pub nor an
+// attribute stands before it: the span of the member begins at the word.
+struct DropBlock {
+    StmtId body;
+};
 
-// A member of a struct (a field or a method) or a method of an impl, with its attributes. The span
-// begins at the first attribute when there is one, as the span of an item does.
+using MemberData = std::variant<Field, MethodDecl, DropBlock>;
+
+// A member of a struct (a field, a method or a drop block) or a method of an impl, with its
+// attributes. The span begins at the first attribute when there is one, as the span of an item
+// does.
 struct MemberNode {
     LocalSpan span;
     AttributeListId attributes;

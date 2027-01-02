@@ -1,0 +1,13 @@
+//! expect: NX0210 line 11
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 16: nor in its own `take fn`. No word gives up the block.
+
+struct Guard {
+    log: Vec<u8>,
+    drop { }
+
+    take fn into_log() -> Vec<u8> {
+        // Only `replace` takes it out.
+        return log
+    }
+}

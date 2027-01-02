@@ -283,6 +283,11 @@ void Walker::bind_patterns(ExprId expr) {
     std::vector<std::uint32_t> arms;
     for (const Arm arm : syntax().list(match->arms)) {
         arms.push_back(type_pattern(arm.pattern, type, typing));
+        // A bare name would take the whole value, whose mode is written before the arms.
+        const PatternNode& pattern = syntax().pattern(arm.pattern);
+        if (match->mode && std::holds_alternative<BindingPattern>(pattern.data)) {
+            report(kBareNameArm, syntax().span(pattern.span), "a bare name cannot be a whole arm");
+        }
     }
     // An enum with no case has no value, so no arm is missing.
     const TypeData& data = data_of(type);

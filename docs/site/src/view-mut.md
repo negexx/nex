@@ -22,7 +22,7 @@ fn clear_first(edit packet: Vec<u8>) {
 }
 ```
 
-A `ViewMut<T>` parameter without `edit` is rejected at the signature (NX0208). The binding cannot be reassigned. ADR 0021 decides that the call also writes `edit`, as in `fill(edit w)`; that is not built, and today a call writes no marker.
+A `ViewMut<T>` parameter without `edit` is rejected at the signature (NX0208). The binding cannot be reassigned. A call may write `edit`, as in `fill(edit w)`. ADR 0021 decides that it must; that is not built.
 
 ## Exclusivity
 

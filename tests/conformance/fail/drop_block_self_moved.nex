@@ -1,0 +1,12 @@
+//! expect: NX0211 line 10
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 13: the value is being cleaned, so it cannot move.
+
+fn keep(take guard: Guard) { }
+
+struct Guard {
+    count: u32,
+    drop {
+        keep(take self)
+    }
+}

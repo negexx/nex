@@ -68,7 +68,13 @@ template <typename T> using Parsed = std::expected<T, Stop>;
 }
 
 // What kind of problem report describes. Each has one code.
-enum class Problem { unexpected_token, not_a_place, nesting_too_deep, expression_statement };
+enum class Problem {
+    unexpected_token,
+    not_a_place,
+    nesting_too_deep,
+    expression_statement,
+    too_many_expressions
+};
 
 // Where a path ends. An import path stops before a "." that is followed by "{", which opens the
 // import list. Every other path takes every ".name" it can.

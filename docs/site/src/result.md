@@ -70,10 +70,10 @@ match r { .ok(v) => a, .err(e) => b }
 ```
 Covers both cases and so handles the result.
 
-A non-`Copy` payload cannot be bound, so use `?` for a `Result` holding a `File`.
+A non-`Copy` payload is lent to its binding, unless the arm owns it ([match](types.html#match)). A `Result` that an arm owns must be handled in turn.
 
 ### Errors
-- `NX0402`, `NX0210`.
+- `NX0402`, `NX0211`.
 
 ### Example
 ```nex check

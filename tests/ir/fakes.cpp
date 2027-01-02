@@ -216,42 +216,19 @@ void Fakes::failed(std::uint32_t failure) {
 }
 
 void Fakes::clean(const Value& value) {
-    struct Visit {
-        const Value* value;
-        bool parts_are_done;
-    };
-
     const auto cleaned = [this](std::uint32_t resource, std::string name) {
         events_.push_back(
             {.kind = EventKind::cleaned, .resource = resource, .name = std::move(name)});
     };
-    // The last one in is the first one out, which is the reverse order.
-    std::vector<Visit> left{{.value = &value, .parts_are_done = false}};
-    while (!left.empty()) {
-        const auto [visited, parts_are_done] = left.back();
-        left.pop_back();
-        if (const auto* file = std::get_if<FakeFile>(&visited->data)) {
-            cleaned(file->resource, file->name);
-            continue;
+    if (const auto* file = std::get_if<FakeFile>(&value.data)) {
+        cleaned(file->resource, file->name);
+    } else if (const auto* string = std::get_if<FakeString>(&value.data)) {
+        cleaned(string->resource, "String");
+    } else if (const auto* vec = std::get_if<FakeVec>(&value.data)) {
+        if (vec->block) {
+            record(EventKind::released, *vec->block, vec->provider);
         }
-        if (const auto* string = std::get_if<FakeString>(&visited->data)) {
-            cleaned(string->resource, "String");
-            continue;
-        }
-        if (const auto* vec = std::get_if<FakeVec>(&visited->data)) {
-            if (parts_are_done) {
-                if (vec->block) {
-                    record(EventKind::released, *vec->block, vec->provider);
-                }
-                events_.push_back(
-                    {.kind = EventKind::vec_cleaned, .resource = vec->resource, .name = {}});
-                continue;
-            }
-            left.push_back({.value = visited, .parts_are_done = true});
-        }
-        for (const Value& part : parts_of(*visited)) {
-            left.push_back({.value = &part, .parts_are_done = false});
-        }
+        events_.push_back({.kind = EventKind::vec_cleaned, .resource = vec->resource, .name = {}});
     }
 }
 

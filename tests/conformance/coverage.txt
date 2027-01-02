@@ -52,7 +52,11 @@ rule.declared-ordered Ordered and Copy cannot be declared for a type
 rule.discard-moves-binding _ = r moves a non-Copy binding, so a later r? is a use after move
 rule.discard-underscore _ = expr discards a result on purpose, with and without ?
 rule.discarded-results A Result that is not handled is rejected
+rule.drop-block A struct may hold one drop block, which changes its fields and reads self, and the word is a name elsewhere
+rule.drop-block-rejected A drop block out of place, a second one, a call of one, an exit with a value or an error, and a move of a field or a change or move of self as a whole are rejected, and so are a field move out of a struct with a block and a constant that builds one
 rule.duplicate-function A second function with the name of an earlier one is rejected
+rule.field-move A field leaves its value at a transfer site, a take fn and its receiver included, and each value is cleaned once
+rule.field-move-state After a field move its field cannot be used, nor the whole value, until it is filled again
 rule.public-signature-types A public signature names only types that a caller can name
 rule.duplicate-import A second import that binds an existing name is rejected
 rule.enum-methods An enum body takes methods after its cases, and none has the name of a case
@@ -60,6 +64,7 @@ rule.error-from-case ? wraps an error through a from case of the error type, and
 rule.leaving-arms A value match takes no type from an arm whose block returns or throws
 rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
 rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations
+rule.edit-marker An edit marker is accepted on an argument for an edit parameter, and may be left out, and is rejected on any other argument
 rule.edit-method-on-view An edit method of an impl on a view type holds a view and is rejected
 rule.edit-param-holds-view An edit parameter cannot hold a view
 rule.error-type-across-modules records.DecodeError and an imported DecodeError are the same error type
@@ -93,6 +98,12 @@ rule.lexical-forms Digit separators, hex, binary and float literals, nested and 
 rule.match-arm-merge A binding moved by a match arm that continues is moved after the merge
 rule.match-arm-moves-binding A bare non-Copy binding as the value of a match arm is moved when the arm is taken
 rule.match-arm-returns-binding A match whose arms are bare take bindings may be returned, each arm moving its own binding
+rule.match-edit match edit lends each payload that is not Copy for changes, and a store through its binding releases the old payload once
+rule.match-edit-rejected match edit of what is no mutable place, a store to a Copy payload, a move of a payload, a use of what is matched or of its owner while a binding is live, and a bare name arm, are rejected
+rule.match-lends A plain match on a place lends each payload that is not Copy for reading, and leaves it with its owner
+rule.match-lends-rejected A move or a change of a lent payload, a change of what is matched while a binding or a view of it is live, and a view of a payload that outlives its owner, are rejected
+rule.match-take match take, and a match on a temporary, give each arm its payloads, and clean the others on entry
+rule.match-take-rejected match take of what the function does not own, a use after it, a bare name arm, and an unhandled Result that an arm owns, are rejected
 rule.match-whole-binding A binding of a whole scrutinee moves a temporary and is rejected on a borrowed place
 rule.module-path A source file whose path is not a module path, such as a name with a hyphen, is rejected
 rule.move-out-of-borrowed A non-Copy value cannot be moved out of an edit parameter or an element
@@ -124,7 +135,9 @@ rule.origin-mixed-local A returned binding that may borrow a local is rejected a
 rule.origin-needs-from Two parameters that hold data need from
 rule.origin-struct-needs-from No origin is inferred from a struct parameter, so borrowing from one needs from
 rule.origin-type-parameter from may name a parameter that holds a type parameter by value, and it is never inferred
-rule.partial-moves Moving a non-Copy field or payload out of its value is rejected
+rule.partial-moves A field moves out of a struct that the function owns; a nested field, a field of a temporary, of an element or of what is lent, and a payload that is not Copy, do not
+rule.replace replace takes the value out of a mutable place and leaves another, and drops nothing
+rule.replace-rejected replace without its marker, of a place that cannot change, is moved or is viewed, or of a view, is rejected
 rule.private-import A name that a module imports without pub is private to that module
 rule.private-items A private item of another module cannot be used
 rule.propagation-operator ? needs a fallible enclosing function

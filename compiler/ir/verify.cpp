@@ -332,6 +332,41 @@ void check_signature(const Module& module, FunctionId id, std::vector<Problem>& 
     }
 }
 
+// The function of a drop block takes a reference to the struct and gives nothing. The signatures
+// must be sound.
+void check_drops(const Module& module, std::vector<Problem>& problems) {
+    for (std::uint32_t at = 0; at < module.structs.size(); ++at) {
+        const Struct& one = module.structs[at];
+        if (!one.drop) {
+            continue;
+        }
+        const auto fail = [&](std::string_view why) {
+            problems.push_back({.message = std::format("struct {}: {}", one.name, why)});
+        };
+        if (one.drop->index >= module.functions.size()) {
+            fail("its drop function is not there");
+            continue;
+        }
+        const Function& function = module.functions[one.drop->index];
+        const auto takes_self = [&] {
+            if (function.parameters.size() != 1) {
+                return false;
+            }
+            const Type& type =
+                module.types.get(function.slots[function.parameters.front().index].type);
+            if (type.kind != TypeKind::reference) {
+                return false;
+            }
+            const Type& self = module.types.get(type.element);
+            return self.kind == TypeKind::structure && self.structure == StructId{at};
+        };
+        if (function.test || !takes_self() ||
+            module.types.get(function.result_type).kind != TypeKind::void_type) {
+            fail("its drop function does not take a reference to it and give nothing");
+        }
+    }
+}
+
 // A program starts with the entry, which takes nothing and gives nothing, an i32 or a Result with
 // no value. The signatures must be sound.
 void check_entry(const Module& module, std::vector<Problem>& problems) {
@@ -999,6 +1034,7 @@ std::vector<Problem> verify(const Module& module) {
         check_signature(module, {at}, problems);
     }
     if (problems.empty()) {
+        check_drops(module, problems);
         check_entry(module, problems);
         check_exports(module, problems);
     }

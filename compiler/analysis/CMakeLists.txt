@@ -14,6 +14,7 @@ add_library(nex_analysis STATIC
     components.cpp
     conditions.cpp
     conformance.cpp
+    constant_blocks.cpp
     constant_table.cpp
     constants.cpp
     constraints.cpp

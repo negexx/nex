@@ -216,26 +216,45 @@ namespace {
     return std::nullopt;
 }
 
-// The place that the instruction moves a payload out of, or out of a part of one; else none.
-[[nodiscard]] const Place* payload_move(const Instruction& instruction) noexcept {
-    const auto* read = std::get_if<Read>(&instruction.data);
-    const bool moves =
-        read != nullptr &&
-        (read->access == Access::move || read->access == Access::transfer_open) &&
-        std::ranges::contains(read->place.projections, ProjectionKind::payload, &Projection::kind);
-    return moves ? &read->place : nullptr;
+// Calls visit with the root and the way of each value that the instruction takes out of a payload,
+// or out of a part of one, or lends there, and with what is done to it: a part of an Unpack that no
+// binding takes is cleaned where it is.
+template <class Visit> void for_each_payload_taken(const Instruction& instruction, Visit visit) {
+    if (const auto* read = std::get_if<Read>(&instruction.data)) {
+        const bool moves = read->access == Access::move || read->access == Access::transfer_open;
+        const bool lends =
+            read->access == Access::borrow_read || read->access == Access::borrow_edit;
+        if ((moves || lends) && std::ranges::contains(read->place.projections,
+                                                      ProjectionKind::payload, &Projection::kind)) {
+            visit(read->place.root, std::span{read->place.projections},
+                  std::string_view{moves ? "moved" : "lent"});
+        }
+    } else if (const auto* unpack = std::get_if<Unpack>(&instruction.data)) {
+        for (const Unpacked& part : unpack->parts) {
+            // Every step of a part is a payload; the whole value is in none.
+            if (!part.path.empty()) {
+                visit(Root{unpack->source}, std::span{part.path},
+                      std::string_view{part.binding ? "moved" : "cleaned"});
+            }
+        }
+    }
 }
 
-[[nodiscard]] bool moves_payload(const Graph& graph, const Dominators& tree) {
+[[nodiscard]] bool takes_payload(const Graph& graph, const Dominators& tree) {
     return std::ranges::any_of(tree.preorder(), [&graph](BlockId block) {
         return std::ranges::any_of(
-            graph.blocks[block.index].instructions,
-            [](const Instruction& instruction) { return payload_move(instruction) != nullptr; });
+            graph.blocks[block.index].instructions, [](const Instruction& instruction) {
+                bool takes = false;
+                for_each_payload_taken(
+                    instruction, [&takes](const Root& /*root*/, std::span<const Projection> /*way*/,
+                                          std::string_view /*done*/) { takes = true; });
+                return takes;
+            });
     });
 }
 
-// Rule 4, the second half: a payload is moved only where the test for its case holds. Places are
-// numbered step by step, and what holds is carried down the dominator tree.
+// Rule 4, the second half: a payload is moved or lent only where the test for its case holds.
+// Places are numbered step by step, and what holds is carried down the dominator tree.
 class Payloads {
 public:
     Payloads(const Graph& graph, const Dominators& tree, Findings& findings,
@@ -323,24 +342,30 @@ private:
         }
     }
 
-    // Each payload on the way to what is moved needs its test.
+    // Each payload on the way to what is taken needs its test.
     void check_moves(BlockId id) {
         const Block& block = graph_.get().blocks[id.index];
         for (std::size_t at = 0; at < block.instructions.size(); ++at) {
-            const Place* moved = payload_move(block.instructions[at]);
-            if (moved == nullptr) {
-                continue;
+            for_each_payload_taken(
+                block.instructions[at],
+                [this, where = Position{.block = id, .at = at + 1}](
+                    const Root& root, std::span<const Projection> way, std::string_view done) {
+                    check_way(root, way, done, where);
+                });
+        }
+    }
+
+    void check_way(const Root& root, std::span<const Projection> way, std::string_view done,
+                   Position where) {
+        std::uint32_t place = root_of(root);
+        for (const Projection& step : way) {
+            if (step.kind == ProjectionKind::payload && holding_[{place, step.name}] == 0) {
+                findings_.get().add(
+                    Rule::consumption, where,
+                    std::format("the payload of .{} is {} where no test has found it", step.name,
+                                done));
             }
-            std::uint32_t place = root_of(moved->root);
-            for (const Projection& step : moved->projections) {
-                if (step.kind == ProjectionKind::payload && holding_[{place, step.name}] == 0) {
-                    findings_.get().add(
-                        Rule::consumption, {.block = id, .at = at + 1},
-                        std::format("the payload of .{} is moved where no test has found it",
-                                    step.name));
-                }
-                place = part_of(place, step);
-            }
+            place = part_of(place, step);
         }
     }
 
@@ -357,10 +382,10 @@ private:
 
 }  // namespace
 
-// A graph that moves no payload, as most do, has nothing to number and to carry, and making the
-// maps of the checker is work of its own.
+// A graph that takes and lends no payload, as most do, has nothing to number and to carry, and
+// making the maps of the checker is work of its own.
 void check_payloads(const Graph& graph, const Dominators& tree, Findings& findings) {
-    if (!moves_payload(graph, tree)) {
+    if (!takes_payload(graph, tree)) {
         return;
     }
     // Of its own, as that of the graph may be used up, and would then take more than is asked for.

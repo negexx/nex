@@ -11,7 +11,7 @@ fn named(take file: File) -> File {
 }
 
 fn direct(take file: File) -> File throws(IoError) {
-    return named(file)
+    return named(take file)
 }
 
 fn maybe_close(flag: bool, name: str) throws(IoError) {

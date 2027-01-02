@@ -147,6 +147,8 @@ void Lowerer::lower(const flow::InstructionData& instruction, Point point) {
         init(*first);
     } else if (const auto* later = std::get_if<flow::Store>(&instruction)) {
         store(*later, point);
+    } else if (const auto* taken = std::get_if<flow::Unpack>(&instruction)) {
+        unpack(*taken);
     } else if (std::holds_alternative<flow::EndScope>(instruction)) {
         emit_drops(point);
     } else if (!std::holds_alternative<flow::Begin>(instruction)) {
@@ -271,6 +273,40 @@ void Lowerer::read(const flow::Read& read) {
             return;
     }
     std::unreachable();
+}
+
+// One move for each binding, then one drop for each part that is cleaned, the last first (ADR
+// 0056, row 26). A part of void has no value, and so no place in the IR.
+void Lowerer::unpack(const flow::Unpack& unpack) {
+    const auto part_of = [&](const flow::Unpacked& part) {
+        return place({.root = unpack.source, .projections = part.path});
+    };
+    for (const flow::Unpacked& part : unpack.parts) {
+        const std::optional<ir::SlotId> slot =
+            part.binding ? locals_[part.binding->index] : std::nullopt;
+        if (slot) {
+            emit(ir::Move{.dst = at_slot(*slot), .source = part_of(part)});
+        }
+    }
+    // The IR has no payload for a part of void, so the place of one is that of another.
+    const auto is_void_part = [this](const flow::Unpacked& part) {
+        if (part.path.empty() || !part.path.back().symbol) {
+            return false;  // a built-in case has no payload after the one of void
+        }
+        const auto found = analysis_.get().payloads.find(*part.path.back().symbol);
+        return found != analysis_.get().payloads.end() &&
+               kind_of(found->second[part.path.back().position]) == analysis::TypeKind::void_type;
+    };
+    for (const flow::Unpacked& part : unpack.parts | std::views::reverse) {
+        if (part.binding || !locals_[unpack.source.index] || is_void_part(part)) {
+            continue;
+        }
+        ir::Place cleaned = part_of(part);
+        const auto type = ir::type_of(module_, body_, cleaned);
+        if (type && ir::needs_cleanup(module_, *type)) {
+            emit(ir::Drop{std::move(cleaned)});
+        }
+    }
 }
 
 // ----- Operators -----

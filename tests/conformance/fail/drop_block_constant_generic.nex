@@ -1,0 +1,10 @@
+//! expect: NX0701 line 10
+//! covers: rule.drop-block-rejected, rule.const-compile-time
+// ADR 0057 row 33: each instance of a generic struct with a block has the block.
+
+struct Shelf<T> {
+    item: T,
+    drop { }
+}
+
+const on: bool = Shelf { item: true }.item

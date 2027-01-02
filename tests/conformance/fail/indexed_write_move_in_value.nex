@@ -7,5 +7,5 @@ fn consume_byte(take packet: Vec<u8>) -> u8 {
 }
 
 fn f(take p: Vec<u8>) {
-    p[0] = consume_byte(p)
+    p[0] = consume_byte(take p)
 }

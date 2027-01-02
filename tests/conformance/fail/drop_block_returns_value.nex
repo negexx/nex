@@ -1,0 +1,10 @@
+//! expect: NX0504 line 8
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 8: the block has no result.
+
+struct Guard {
+    count: u32,
+    drop {
+        return count
+    }
+}

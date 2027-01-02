@@ -556,6 +556,30 @@ TEST_F(NativeBuild, APrintedFormWritesNoHeader) {
     }
 }
 
+// A block that traps shows that it ran, at its place among the others: the status is that of the
+// first that fails its check.
+TEST_F(NativeBuild, AProgramRunsItsDropBlocks) {
+    constexpr std::string_view kBlocks{"struct Last {\n"
+                                       "    n: u8\n"
+                                       "    drop { assert(n != 2) }\n"
+                                       "}\n"
+                                       "fn run(n: u8) { let last = Last { n: n } }\n"
+                                       "fn main() -> i32 {\n"
+                                       "    run(1)\n"
+                                       "    return 7\n"
+                                       "}\n"};
+    for (const Arguments& arguments : {Arguments{L"a.nex"}, Arguments{L"--release", L"a.nex"}}) {
+        write_text(work() / "a.nex", kBlocks);
+        expect_built(arguments);
+        expect_end(work() / "a.exe", {}, 7, "");
+        std::string second{kBlocks};
+        second.replace(second.find("run(1)"), 6, "run(2)");
+        write_text(work() / "a.nex", second);
+        expect_built(arguments);
+        expect_end(work() / "a.exe", {}, kTrapped, "nex: trap: assertion at a.nex:3:12-3:26\n");
+    }
+}
+
 // ----- Packages that are not built -----
 
 TEST_F(NativeBuild, APackageWithADiagnosticIsNotBuilt) {
@@ -568,6 +592,12 @@ TEST_F(NativeBuild, APackageWithADiagnosticIsNotBuilt) {
         Row{.text = "const = 1\n", .said = "error[NX0102]: "},
         Row{.text = "fn main() { gone() }\n", .said = "error[NX0301]: "},
         Row{.text = "fn main() {}\nfn same<T>(x: T) {}\n", .said = "error[NX1001]: "},
+        // No drop block is left out without a word: of a generic struct, or of a constant.
+        Row{.text = "struct Box<T> { v: T, drop { } }\nfn main() { _ = Box { v: true } }\n",
+            .said = "error[NX1001]: "},
+        Row{.text = "struct Box { v: i32, drop { } }\nconst n: i32 = Box { v: 1 }.v\n"
+                    "fn main() -> i32 { return n }\n",
+            .said = "error[NX0701]: "},
         Row{.text = "fn main() -> u8 { return 1 }\n", .said = "error[NX1003]: "},
     };
     for (const auto& [text, said] : kRows) {

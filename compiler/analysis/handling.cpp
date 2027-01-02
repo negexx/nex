@@ -792,6 +792,14 @@ private:
     void read_path(ExprId expr, const PathExpr& path);
     void read_member(const Member& access);
     void read_match(const Match& match, std::optional<std::uint32_t> into);
+    // Whether the scrutinee is no place, so that the arms own what they take of it (ADR 0056).
+    [[nodiscard]] bool is_temporary(ExprId expr) const;
+    // Declares each binding of the pattern of an arm that owns what it takes, where its value is
+    // to be handled.
+    [[nodiscard]] std::vector<std::uint32_t> declare_bound(PatternId pattern);
+    void read_call(ExprId expr, const Call& call);
+    // The local that is the place of a call of the prelude's replace, when it holds a result.
+    [[nodiscard]] std::optional<std::uint32_t> replaced(ExprId expr, const Call& call) const;
     void read_catch(ExprId expr, const CatchExpr& node, std::optional<std::uint32_t> into);
     void report(Span at, std::string message);
     void report_member(Span at);
@@ -1205,10 +1213,7 @@ void ResultReader::read_expression(ExprId expr) {
             then(binary->rhs);
         }
     } else if (const auto* call = std::get_if<Call>(&data)) {
-        then(call->callee);
-        for (const ExprId argument : syntax.list(call->args)) {
-            then(argument);
-        }
+        read_call(expr, *call);
     } else if (const auto* index = std::get_if<Index>(&data)) {
         then(index->base);
         for (const std::optional<ExprId> bound : {index->subscript.lower, index->subscript.upper}) {
@@ -1229,6 +1234,36 @@ void ResultReader::read_expression(ExprId expr) {
             then(field.value);
         }
     }
+}
+
+std::optional<std::uint32_t> ResultReader::replaced(ExprId expr, const Call& call) const {
+    const Context& context = context_;
+    const auto& target = context.result.modules[module_.index].targets[expr.index];
+    if (!target || target->kind != TargetKind::builtin_function || !target->symbol ||
+        names::symbol(context.resolution, *target->symbol).name != "replace") {
+        return std::nullopt;
+    }
+    // No parentheses to look through: "edit (" is a call of a function named edit.
+    const auto arguments = syntax_->list(call.args);
+    return arguments.size() == 2 ? named_variable(arguments.front().value()) : std::nullopt;
+}
+
+// replace hands what its place holds to its result and leaves a new value there, after the second
+// argument: an early exit in that one leaves the place as it was (ADR 0055, question 4).
+void ResultReader::read_call(ExprId expr, const Call& call) {
+    const SyntaxTree& syntax = *syntax_;
+    const auto place = replaced(expr, call);
+    then(call.callee);
+    const auto arguments = syntax.list(call.args);
+    if (!place) {
+        for (const CallArg argument : arguments) {
+            then(argument.value());
+        }
+        return;
+    }
+    then(arguments.back().value());
+    then(FlowKind::use, *place);
+    then(FlowKind::gen, *place);
 }
 
 // The segments of a path that follow a value are its members. The first one of a result is the
@@ -1283,18 +1318,90 @@ void ResultReader::read_member(const Member& access) {
     then(access.base);
 }
 
+bool ResultReader::is_temporary(ExprId expr) const {
+    const Context& context = context_;
+    const SyntaxTree& syntax = *syntax_;
+    while (const auto* paren = std::get_if<Paren>(&syntax.expr(expr).data)) {
+        expr = paren->inner;
+    }
+    const ExprData& data = syntax.expr(expr).data;
+    if (std::holds_alternative<SelfExpr>(data) || std::holds_alternative<Member>(data) ||
+        std::holds_alternative<Index>(data)) {
+        return false;
+    }
+    if (!std::holds_alternative<PathExpr>(data)) {
+        return true;
+    }
+    const std::span<const SegmentInfo> found =
+        context.result.modules[module_.index].paths.find(expr.index);
+    if (found.empty() || !found.front().target) {
+        return true;
+    }
+    const Target& head = *found.front().target;
+    if (head.kind == TargetKind::field) {
+        return false;
+    }
+    if (head.kind != TargetKind::binding || !head.symbol) {
+        return true;
+    }
+    const auto* stmt = std::get_if<StmtId>(&names::symbol(context.resolution, *head.symbol).site);
+    return stmt != nullptr && std::holds_alternative<ConstStmt>(syntax.stmt(*stmt).data);
+}
+
+std::vector<std::uint32_t> ResultReader::declare_bound(PatternId pattern) {
+    const Context& context = context_;
+    const SyntaxTree& syntax = *syntax_;
+    std::vector<std::uint32_t> declared;
+    std::vector<PatternId> left{pattern};
+    while (!left.empty()) {
+        const PatternId next = left.back();
+        left.pop_back();
+        const PatternNode& node = syntax.pattern(next);
+        if (const auto* named = std::get_if<CasePattern>(&node.data)) {
+            left.append_range(syntax.list(named->payload) | std::views::reverse);
+            continue;
+        }
+        const auto* binding = std::get_if<BindingPattern>(&node.data);
+        if (binding == nullptr) {
+            continue;
+        }
+        const std::optional<TypeRef> found =
+            context.result.modules[module_.index].bindings.find(next);
+        if (!found || (kind_of(*found) != TypeKind::result && !condition_of(*found))) {
+            continue;
+        }
+        if (const auto local = context.queries.declared(module_, SymbolKind::local, next)) {
+            const std::uint32_t var =
+                declare_binding(*local, syntax.span(binding->name), condition_of(*found));
+            name(*local, var);
+            declared.push_back(var);
+        }
+    }
+    return declared;
+}
+
 // Each arm that a value reaches is a path, and a match with none ends the path. One that none
 // reaches is read apart from the paths. The variables that it declares are those from here on.
 void ResultReader::read_match(const Match& match, std::optional<std::uint32_t> into) {
     const Context& context = context_;
     const SyntaxTree& syntax = *syntax_;
     const auto before = static_cast<std::uint32_t>(variables_.size());
+    const bool owns = match.mode == AccessMode::take || is_temporary(match.scrutinee);
     then(match.scrutinee);
     then(FlowKind::fork);
     for (const Arm arm : syntax.list(match.arms)) {
         const bool unreached = context.unreached_arms.contains({module_.index, arm.body.index});
         then(unreached ? FlowKind::dead : FlowKind::arm, unreached ? before : 0);
+        // Known by name before the body is read, which asks what its names are.
+        const std::vector<std::uint32_t> bound =
+            owns ? declare_bound(arm.pattern) : std::vector<std::uint32_t>{};
+        for (const std::uint32_t var : bound) {
+            then(FlowKind::gen, var);
+        }
         then(arm.body, unreached ? std::nullopt : into);
+        for (const std::uint32_t var : bound | std::views::reverse) {
+            then(FlowKind::scope_end, var);
+        }
         then(unreached ? FlowKind::dead_end : FlowKind::arm_end);
     }
     then(FlowKind::join);

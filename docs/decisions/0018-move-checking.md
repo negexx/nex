@@ -4,6 +4,8 @@
 
 This record fixes the decisions that the move checker took inside the approved [spec](https://github.com/negexx/nex/blob/765a180/docs/specs/2026-12-22-slice-8-ownership.md) and [ADR 0017](0017-slice-8-rulings.md). The code is in `compiler/analysis/ownership/`. It reports NX0203, NX0210 and NX0211 and tracks no loans. At that time there was no code generation. Nothing here is a benchmark.
 
+Amended by [ADR 0055](0055-field-moves-and-replace.md): a state for each moved field, and [ADR 0056](0056-match-payload-modes.md): pattern bindings. Both are implemented.
+
 ## Context
 
 The [control-flow graphs](0015-control-flow-form.md) give the order of every move and use. The checker has to find the uses that a move reaches, across branches, loops and payloads, without memory that grows with blocks times locals in a valid program. Time grows with (moved values / 64) x blocks in the worst case; if that is too slow, the spec keeps pruned SSA as the fallback.

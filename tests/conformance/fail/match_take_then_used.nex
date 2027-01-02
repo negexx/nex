@@ -1,0 +1,18 @@
+//! expect: NX0203 line 17
+//! covers: rule.match-take-rejected
+// ADR 0056 row 10: the scrutinee is moved after the `match`, also where an arm binds nothing.
+
+enum Job {
+    one(Vec<u8>),
+    idle,
+}
+
+fn eat(take job: Job) { }
+
+fn f(take job: Job) {
+    match take job {
+        .one(_) => {}
+        .idle => {}
+    }
+    eat(take job)
+}

@@ -21,6 +21,7 @@ struct Storage;
 
 // The way into a payload. The case may still have to be made, so its number of payloads is here.
 struct PayloadStep {
+    TypeId type{};  // of the enum
     std::uint32_t case_index{};
     std::uint32_t count{};
 

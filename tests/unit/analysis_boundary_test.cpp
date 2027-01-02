@@ -367,6 +367,12 @@ TEST(BoundaryCheckedInterface, AnEditThatACallerCanDependOnChangesIt) {
         Edit{.what = "private default behind a constant",
              .before = "pub struct S { pub a: u8, b: u8 = 1 }\npub const c = S { a: 0 }\n",
              .after = "pub struct S { pub a: u8, b: u8 = 2 }\npub const c = S { a: 0 }\n"},
+        Edit{.what = "drop block",
+             .before = "pub struct S { n: u8 }\n",
+             .after = "pub struct S { n: u8\n drop { } }\n"},
+        Edit{.what = "drop block of a private struct",
+             .before = "struct S { n: u8 }\npub type A = S\n",
+             .after = "struct S { n: u8\n drop { } }\npub type A = S\n"},
         Edit{.what = "parameter held by value",
              .before = "pub struct W<T> { item: T }\n",
              .after = "pub struct W<T> { n: u8 }\n"},
@@ -398,6 +404,8 @@ TEST(BoundaryCheckedInterface, ANameBoundToAnotherInterfaceChangesIt) {
 TEST(BoundaryCheckedInterface, AnEditOfAPrivateBodyKeepsIt) {
     EXPECT_EQ(interface_of("pub fn f() -> u32 { return 1 }\nfn g() {}\n"),
               interface_of("pub fn f() -> u32 { return 2 }\nfn g() { let x: u8 = 0 }\n"));
+    EXPECT_EQ(interface_of("pub struct S { n: u8\n drop { } }\n"),
+              interface_of("pub struct S { n: u8\n drop { n = 0 } }\n"));
 }
 
 TEST(BoundaryCheckedInterface, OneEntryForEachModule) {

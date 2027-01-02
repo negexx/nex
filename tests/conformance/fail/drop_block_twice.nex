@@ -1,0 +1,15 @@
+//! expect: NX0303 line 12
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 4: a struct has one block.
+
+struct Guard {
+    count: u32,
+
+    drop {
+        count = 0
+    }
+
+    drop {
+        count = 1
+    }
+}

@@ -1,0 +1,45 @@
+//! expect: ok
+//! covers: rule.match-lends
+// ADR 0056 rows 1, 12, 14 and 15: a plain `match` on a place lends each payload for reading. A view
+// of one may go where a view of the scrutinee may.
+
+enum Job {
+    framed(Vec<u8>, usize, Vec<u8>),
+    idle,
+}
+
+fn size(slot: Option<Vec<u8>>) -> usize {
+    return match slot {
+        .some(buffer) => buffer.len
+        .none => 0
+    }
+}
+
+fn rest(slot: Option<Vec<u8>>) -> View<u8> => match slot {
+    .some(buffer) => buffer[1..]
+    .none => []
+}
+
+fn total(slots: View<Option<Vec<u8>>>) -> usize {
+    var sum: usize = 0
+    for at in 0..slots.len {
+        match slots[at] {
+            .some(buffer) => {
+                sum += size(slots[at]) * 10 + buffer.len
+            }
+            .none => {}
+        }
+    }
+    return sum + rest(slots[0]).len
+}
+
+fn nested(slot: Option<Option<Vec<u8>>>) -> u8 => match slot {
+    .some(.some(buffer)) => buffer[0]
+    .some(.none) => 1
+    .none => 2
+}
+
+fn framed(job: Job) -> usize => match job {
+    .framed(head, count, tail) => head.len * 100 + count * 10 + tail.len
+    .idle => 0
+}

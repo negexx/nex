@@ -1,0 +1,16 @@
+//! expect: NX0201 line 14
+//! covers: rule.field-move-state
+// ADR 0055 row 17: a field move moves the whole owner, so a view of another field blocks it.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn f(take pair: Pair) -> usize {
+    let view: View<u8> = pair.second
+    keep(take pair.first)
+    return view.len
+}

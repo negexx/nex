@@ -196,7 +196,10 @@ private:
             fields += std::format("{}{}: {}", fields.empty() ? " " : ", ", field.name,
                                   type_name(field.type));
         }
-        return std::format("struct {} {{{}{}}}\n", one.name, fields, fields.empty() ? "" : " ");
+        const std::string drop =
+            one.drop ? std::format(" drop {}", module_->functions[one.drop->index].name) : "";
+        return std::format("struct {} {{{}{}}}{}\n", one.name, fields, fields.empty() ? "" : " ",
+                           drop);
     }
 
     [[nodiscard]] std::string enum_line(const Enum& one) const {

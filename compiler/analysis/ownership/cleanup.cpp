@@ -10,12 +10,14 @@
 #include "analysis/flow/graph.hpp"
 #include "analysis/flow/mentions.hpp"
 #include "analysis/ownership/events.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "frontend/syntax.hpp"
 #include "names/resolution.hpp"
 #include "support/rows.hpp"
 
 #include <algorithm>
+#include <cassert>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -25,6 +27,7 @@
 #include <ranges>
 #include <set>
 #include <span>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -49,8 +52,10 @@ using flow::TempId;
 
 // How a value takes part in the plan.
 enum class Role : std::uint8_t {
-    ignored,    // no cleanup, a loan, or dropped by nobody here: a read parameter, $ret
-    lent,       // an edit parameter: always held, and dropped only where it is stored to
+    ignored,    // no cleanup, a loan, or dropped by nobody here: a read parameter, a binding that
+                // is lent to read, $ret
+    lent,       // an edit parameter, or a binding that is lent to edit: always held, and dropped
+                // only where it is stored to
     taken,      // a take parameter: held once it begins
     binding,    // held once it is initialized
     statement,  // the same, for a temporary or a hidden local, which ends with its statement
@@ -80,6 +85,8 @@ enum class Role : std::uint8_t {
         case LocalKind::join:
         case LocalKind::scrutinee:
             return Role::statement;
+        case LocalKind::lent:
+            return local.mode == AccessMode::edit ? Role::lent : Role::ignored;
         case LocalKind::counter:
         case LocalKind::result:
             return Role::ignored;
@@ -88,7 +95,8 @@ enum class Role : std::uint8_t {
 }
 
 // The items of a graph by one number each, which is that of their events: the locals, then the
-// temporaries.
+// temporaries, then the fields that have events. A field is no item of the graph, and nothing but
+// the plan of its local drops it.
 class Items {
 public:
     Items(const Graph& graph, CleanupTypes& types)
@@ -106,7 +114,60 @@ public:
         }
     }
 
+    // Takes the fields that have events. Each takes part as its value does, also one with no
+    // cleanup: its value is not dropped as one while it is empty. Only one with cleanup has a
+    // symbol here, and is dropped or has a flag.
+    void add_fields(std::span<const detail::MovedField> moved, CleanupTypes& types) {
+        if (moved.empty()) {
+            return;
+        }
+        of_local_.resize(graph_.get().locals.size());
+        // The fields with cleanup of each type, by name. A local may have many fields moved.
+        std::map<TypeRef, std::map<std::string_view, names::SymbolId>> named_in;
+        for (const detail::MovedField& field : moved) {
+            const std::uint32_t local = field.local.index;
+            const TypeRef type = graph_.get().locals[local].type;
+            const auto [declared, added] = named_in.try_emplace(type);
+            if (added) {
+                for (const CleanupField& found : types.fields_of(type)) {
+                    declared->second.emplace(found.name, found.symbol);
+                }
+            }
+            Flagged named{.item = field.local};
+            const auto slot = static_cast<std::uint32_t>(roles_.size());
+            if (const auto found = declared->second.find(field.field);
+                found != declared->second.end()) {
+                named.field = found->second;
+                slot_of_.emplace(std::pair{local, found->second.index}, slot);
+            }
+            const Role role = roles_[local];
+            of_local_[local].push_back(slot);
+            roles_.push_back(role);
+            fields_.push_back(named);
+        }
+    }
+
+    // The slot of the field of the local, where it has events.
+    [[nodiscard]] std::optional<std::uint32_t> field_slot(std::uint32_t local,
+                                                          names::SymbolId field) const {
+        const auto found = slot_of_.find({local, field.index});
+        return found == slot_of_.end() ? std::nullopt : std::optional{found->second};
+    }
+
     [[nodiscard]] std::size_t count() const noexcept { return roles_.size(); }
+
+    // The values come before the fields.
+    [[nodiscard]] std::size_t values() const noexcept { return roles_.size() - fields_.size(); }
+
+    // The slots of the fields of the value that have events, by the slot of the value.
+    [[nodiscard]] std::span<const std::uint32_t> fields_in(std::size_t slot) const noexcept {
+        return slot < of_local_.size() ? std::span<const std::uint32_t>{of_local_[slot]}
+                                       : std::span<const std::uint32_t>{};
+    }
+
+    [[nodiscard]] Flagged flagged(std::size_t slot) const noexcept {
+        return slot < values() ? Flagged{.item = item(slot)} : fields_[slot - values()];
+    }
 
     [[nodiscard]] std::uint32_t slot(const Item& item) const noexcept {
         if (const auto* local = std::get_if<LocalId>(&item)) {
@@ -129,6 +190,11 @@ public:
 private:
     std::reference_wrapper<const Graph> graph_;
     std::vector<Role> roles_;
+    std::vector<Flagged> fields_;  // by slot, after the values
+    // By LocalId: the slots of its fields. Empty where the body moves no field.
+    std::vector<std::vector<std::uint32_t>> of_local_;
+    // By local and field symbol: the slot of each field that has a symbol here.
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t> slot_of_;
 };
 
 // ----- The order of the drops -----
@@ -164,6 +230,7 @@ public:
                 note_items(block);
             }
         }
+        note_unpacked(reached);
         find_latest();
         find_below();
         for (std::uint32_t block = 0; block < graph.blocks.size(); ++block) {
@@ -211,6 +278,27 @@ private:
                        init != nullptr && init->value) {
                 std::uint64_t& made = made_[init->local.index];
                 made = std::max(made, made_by(*init->value, true));
+            }
+        }
+    }
+
+    // The bindings of an Unpack are made where it is: after its source, and before what the arm
+    // makes. The source is noted whole only once every block is.
+    void note_unpacked(const std::vector<bool>& reached) {
+        for (std::uint32_t block = 0; block < graph_.get().blocks.size(); ++block) {
+            if (!reached[block]) {
+                continue;
+            }
+            for (const flow::Instruction& instruction : graph_.get().blocks[block].instructions) {
+                const auto* unpack = std::get_if<flow::Unpack>(&instruction.data);
+                if (unpack == nullptr) {
+                    continue;
+                }
+                for (const flow::Unpacked& part : unpack->parts) {
+                    if (part.binding) {
+                        made_[part.binding->index] = made_[unpack->source.index];
+                    }
+                }
             }
         }
     }
@@ -354,8 +442,13 @@ private:
                 if (is_entered(point)) {
                     walk_run(point);
                 }
-            } else if (const std::uint32_t slot = items_.get().slot(end->item);
-                       items_.get().role(slot) != Role::ignored) {
+                continue;
+            }
+            // The scope of a lent binding is that of a reference, and whoever lends the value
+            // cleans it.
+            const std::uint32_t slot = items_.get().slot(end->item);
+            const Role role = items_.get().role(slot);
+            if (role != Role::ignored && role != Role::lent) {
                 end_binding(point, slot);
             }
         }
@@ -597,10 +690,12 @@ private:
     std::priority_queue<std::uint32_t, std::vector<std::uint32_t>, std::greater<>> waiting_;
 };
 
-// What the event does to a value of the role; none for a use alone.
-[[nodiscard]] constexpr std::optional<Effect> effect_of(const ValueEvent& event,
-                                                        Role role) noexcept {
-    if (event.initialises || (event.begins && role == Role::taken)) {
+// What the event does to a value of the role; none for a use alone. A field is asked for only where
+// its value is held, so where the storage of that begins it counts as held: it is empty after a
+// move of it, and not on the ways where its value was never made.
+[[nodiscard]] constexpr std::optional<Effect> effect_of(const ValueEvent& event, Role role,
+                                                        bool field) noexcept {
+    if (event.initialises || (event.begins && (field || role == Role::taken))) {
         return Effect::fills;
     }
     if (event.moves || event.begins || event.ends) {
@@ -615,24 +710,35 @@ private:
            std::holds_alternative<flow::Store>(instructions[point.at].data);
 }
 
-// Where a value is asked for: before each drop, by its place among the candidates, and before each
-// store to the whole of it, after those.
+// Where a value is asked for: before each drop, by its place among the candidates, and after those
+// before each store to the whole of it and for each field at a drop or a store of its value.
 struct Questions {
     Rows<Step> steps;  // by slot
-    std::vector<Candidate> stores;
+    std::vector<Candidate> others;
 };
 
 [[nodiscard]] Questions questions_of(const Graph& graph, const Items& items,
                                      const Rows<ValueEvent>& events,
                                      std::span<const Candidate> drops) {
     std::vector<std::pair<std::uint32_t, Step>> found;
-    std::vector<Candidate> stores;
+    std::vector<Candidate> others;
     found.reserve(drops.size());
+    const auto ask = [&](Step& step, std::uint32_t slot) {
+        step.question = static_cast<std::uint32_t>(drops.size() + others.size());
+        others.push_back({.point = step.point, .slot = slot});
+    };
     // A drop comes before what its scope end does.
     for (std::uint32_t at = 0; at < drops.size(); ++at) {
         found.emplace_back(
             drops[at].slot,
             Step{.point = drops[at].point, .effect = Effect::empties, .question = at});
+        for (const std::uint32_t field : items.fields_in(drops[at].slot)) {
+            if (items.role(field) != Role::ignored) {
+                Step step{.point = drops[at].point, .effect = Effect::empties};
+                ask(step, field);
+                found.emplace_back(field, step);
+            }
+        }
     }
     for (std::uint32_t slot = 0; slot < items.count(); ++slot) {
         const Role role = items.role(slot);
@@ -640,19 +746,18 @@ struct Questions {
             continue;
         }
         for (const ValueEvent& event : events[slot]) {
-            const std::optional<Effect> effect = effect_of(event, role);
+            const std::optional<Effect> effect = effect_of(event, role, slot >= items.values());
             if (!effect) {
                 continue;
             }
             Step step{.point = event.point, .effect = *effect};
             if (event.initialises && is_store(graph, event.point)) {
-                step.question = static_cast<std::uint32_t>(drops.size() + stores.size());
-                stores.push_back({.point = event.point, .slot = slot});
+                ask(step, slot);
             }
             found.emplace_back(slot, step);
         }
     }
-    Questions questions{.steps = {items.count(), found}, .stores = std::move(stores)};
+    Questions questions{.steps = {items.count(), found}, .others = std::move(others)};
     for (std::size_t slot = 0; slot < items.count(); ++slot) {
         std::ranges::stable_sort(questions.steps[slot], {}, &Step::point);
     }
@@ -662,7 +767,7 @@ struct Questions {
 // The answer to each question.
 [[nodiscard]] std::vector<Held> answers_to(const Questions& questions, const Items& items,
                                            const Edges& edges, std::size_t drops) {
-    std::vector<Held> answers(drops + questions.stores.size(), Held::empty);
+    std::vector<Held> answers(drops + questions.others.size(), Held::empty);
     HeldAnalysis analysis{edges};
     std::vector<Steps> batch;
     const auto run = [&] {
@@ -708,6 +813,8 @@ CleanupTypes::CleanupTypes(const names::Resolution& resolution, const Analysis& 
         if (symbol.kind == names::SymbolKind::field) {
             if (const std::optional<TypeRef>& type = analysis.declared[index]) {
                 members_[*symbol.parent].push_back(*type);
+                fields_[*symbol.parent].emplace_back(
+                    CleanupField{.symbol = {.index = index}, .name = symbol.name}, *type);
             }
         } else if (symbol.kind == names::SymbolKind::enum_case) {
             if (const auto payload = analysis.payloads.find({.index = index});
@@ -748,6 +855,23 @@ std::vector<TypeRef> CleanupTypes::held_by(TypeRef type) const {
     return parts;
 }
 
+std::vector<CleanupField> CleanupTypes::fields_of(TypeRef type) {
+    const TypeTable& types = analysis_.get().types;
+    std::vector<CleanupField> found;
+    const TypeData& data = types.get(type);
+    if (data.kind != TypeKind::structure || !data.symbol) {
+        return found;
+    }
+    if (const auto fields = fields_.find(*data.symbol); fields != fields_.end()) {
+        for (const auto& [field, declared] : fields->second) {
+            if (types.arity(type) > 0 || needs(declared)) {
+                found.push_back(field);
+            }
+        }
+    }
+    return found;
+}
+
 // A walk in depth over what the type holds, with its own stack, as that of CleanupMemo in the IR.
 // No type of an accepted package holds itself by value, so one that is met again while it is open
 // adds nothing.
@@ -765,7 +889,8 @@ bool CleanupTypes::needs(TypeRef type) {
         if (const auto known = answers_.find(asked); known != answers_.end()) {
             return known->second;
         }
-        if (is_owner(analysis_.get().types.get(asked).kind)) {
+        if (is_owner(analysis_.get().types.get(asked).kind) ||
+            std::ranges::binary_search(analysis_.get().with_drop_block, asked)) {
             answers_.emplace(asked, true);
             return true;
         }
@@ -807,48 +932,194 @@ Held CleanupPlan::old_value(Point point) const noexcept {
     return found == stores_.end() || found->first != point ? Held::empty : found->second;
 }
 
-CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types) {
-    CleanupPlan plan;
-    const Items items{graph, types};
-    const auto slots = std::views::iota(std::size_t{0}, items.count());
+std::optional<std::span<const PlannedDrop>>
+CleanupPlan::replaced_fields(Point point) const noexcept {
+    const auto found = std::ranges::lower_bound(replaced_, point, {}, &Ending::point);
+    if (found == replaced_.end() || found->point != point) {
+        return std::nullopt;
+    }
+    return std::span{drops_}.subspan(found->first, found->size);
+}
+
+namespace {
+
+// What is known at the scope ends and the stores. There may be an answer for each field and each
+// store, so they are sorted once and searched.
+class Answers {
+public:
+    using Asked = std::pair<std::pair<Point, std::uint32_t>, Held>;
+
+    // One answer for each question.
+    Answers(std::span<const Candidate> questions, std::span<const Held> answers) {
+        all_.reserve(questions.size());
+        for (const auto& [asked, held] : std::views::zip(questions, answers)) {
+            all_.push_back({{asked.point, asked.slot}, held});
+        }
+        std::ranges::sort(all_, {}, &Asked::first);
+    }
+
+    [[nodiscard]] Held of(Point point, std::uint32_t slot) const {
+        const auto found =
+            std::ranges::lower_bound(all_, std::pair{point, slot}, {}, &Asked::first);
+        assert(found != all_.end() && (found->first == std::pair{point, slot}));
+        return found->second;
+    }
+
+    [[nodiscard]] std::span<const Asked> all() const noexcept { return all_; }
+
+private:
+    std::vector<Asked> all_;
+};
+
+}  // namespace
+
+namespace detail {
+
+// Writes the plan from the answers. What it is given must outlive it.
+class PlanBuilder {
+public:
+    PlanBuilder(const Graph& graph, CleanupTypes& types, const Items& items, const Answers& answers)
+        : graph_{graph}, types_{types}, items_{items}, answers_{answers}, flagged_(items.count()) {}
+
+    // A drop before a scope end, in order.
+    void add_drop(const Candidate& drop, Held held) {
+        if (held == Held::empty) {
+            return;
+        }
+        if (plan_.endings_.empty() || plan_.endings_.back().point != drop.point) {
+            plan_.endings_.push_back({.point = drop.point, .first = plan_.drops_.size()});
+        }
+        const std::size_t before = plan_.drops_.size();
+        if (in_parts(drop.point, drop.slot)) {
+            add_fields(drop.point, drop.slot, held);
+        } else {
+            plan_.drops_.push_back({.item = items_.get().item(drop.slot), .held = held});
+            note(drop.slot, held);
+        }
+        plan_.endings_.back().size += plan_.drops_.size() - before;
+    }
+
+    // What the store at the point replaces, if there is one.
+    void add_store(Point point, std::uint32_t slot, Held held) {
+        if (!is_store(graph_, point)) {
+            return;
+        }
+        const std::size_t first = plan_.drops_.size();
+        if (slot < items_.get().values() ? replace_whole(point, slot, held)
+                                         : replace_field(point, slot, held)) {
+            plan_.replaced_.push_back(
+                {.point = point, .first = first, .size = plan_.drops_.size() - first});
+        }
+    }
+
+    [[nodiscard]] CleanupPlan take() {
+        for (std::size_t slot = 0; slot < flagged_.size(); ++slot) {
+            if (flagged_[slot]) {
+                plan_.flagged_.push_back(items_.get().flagged(slot));
+            }
+        }
+        return std::move(plan_);
+    }
+
+private:
+    void note(std::size_t slot, Held held) {
+        flagged_[slot] = flagged_[slot] || held == Held::maybe;
+    }
+
+    // Whether a field of the value may be empty at the point, so that it is not dropped as one.
+    [[nodiscard]] bool in_parts(Point point, std::uint32_t slot) const {
+        return std::ranges::any_of(items_.get().fields_in(slot), [&](std::uint32_t field) {
+            return items_.get().role(field) != Role::ignored &&
+                   answers_.get().of(point, field) != Held::held;
+        });
+    }
+
+    // The fields that are still held, the last declared first.
+    void add_fields(Point point, std::uint32_t slot, Held whole) {
+        const TypeRef type = graph_.get().locals[slot].type;
+        for (const CleanupField& field : types_.get().fields_of(type) | std::views::reverse) {
+            Held held = Held::held;
+            if (const std::optional<std::uint32_t> tracked =
+                    items_.get().field_slot(slot, field.symbol)) {
+                held = answers_.get().of(point, *tracked);
+                note(*tracked, held);
+            }
+            if (held != Held::empty) {
+                plan_.drops_.push_back(
+                    {.item = items_.get().item(slot),
+                     .held = whole,
+                     .field = PlannedField{.symbol = field.symbol, .held = held}});
+                note(slot, whole);
+            }
+        }
+    }
+
+    // Each says whether the store drops what it replaces field by field.
+    [[nodiscard]] bool replace_whole(Point point, std::uint32_t slot, Held held) {
+        plan_.stores_.emplace_back(point, held);
+        if (held == Held::empty) {
+            return false;
+        }
+        if (!in_parts(point, slot)) {
+            note(slot, held);
+            return false;
+        }
+        add_fields(point, slot, held);
+        return true;
+    }
+
+    // A store to the field: its value is held, else the store would be refused.
+    [[nodiscard]] bool replace_field(Point point, std::uint32_t slot, Held held) {
+        const auto& store =
+            std::get<flow::Store>(graph_.get().blocks[point.block].instructions[point.at].data);
+        const auto [item, field] = items_.get().flagged(slot);
+        if (store.place.projections.empty() || held == Held::held || !field) {
+            return false;
+        }
+        if (held == Held::maybe) {
+            plan_.drops_.push_back({.item = item,
+                                    .held = Held::held,
+                                    .field = PlannedField{.symbol = *field, .held = held}});
+            note(slot, held);
+        }
+        return true;
+    }
+
+    std::reference_wrapper<const Graph> graph_;
+    std::reference_wrapper<CleanupTypes> types_;
+    std::reference_wrapper<const Items> items_;
+    std::reference_wrapper<const Answers> answers_;
+    CleanupPlan plan_;
+    std::vector<bool> flagged_;  // by slot
+};
+
+}  // namespace detail
+
+CleanupPlan plan_cleanup(const Graph& graph, CleanupTypes& types, detail::FieldMoves fields) {
+    Items items{graph, types};
+    const auto values = std::views::iota(std::size_t{0}, items.count());
     if (std::ranges::none_of(
-            slots, [&items](std::size_t slot) { return items.role(slot) != Role::ignored; })) {
-        return plan;
+            values, [&items](std::size_t slot) { return items.role(slot) != Role::ignored; })) {
+        return {};
     }
     const std::vector<bool> reached = flow::reachable(graph);
     const Edges edges = detail::edges_of(graph, reached);
     const std::vector<Candidate> drops = DropOrder{graph, reached, edges, items}.candidates();
-    const detail::ValueEvents events{graph, reached, std::nullopt};
+    const detail::ValueEvents events{graph, reached, fields, std::nullopt};
+    items.add_fields(events.fields(), types);
     const Questions questions = questions_of(graph, items, events.all(), drops);
-    const std::vector<Held> answers = answers_to(questions, items, edges, drops.size());
+    const std::vector<Held> held = answers_to(questions, items, edges, drops.size());
 
-    std::vector<bool> flagged(items.count());
-    for (std::size_t at = 0; at < drops.size(); ++at) {
-        const Candidate& drop = drops[at];
-        const Held held = answers[at];
-        if (held == Held::empty) {
-            continue;
-        }
-        if (plan.endings_.empty() || plan.endings_.back().point != drop.point) {
-            plan.endings_.push_back({.point = drop.point, .first = plan.drops_.size()});
-        }
-        ++plan.endings_.back().size;
-        plan.drops_.push_back({.item = items.item(drop.slot), .held = held});
-        flagged[drop.slot] = flagged[drop.slot] || held == Held::maybe;
+    // The answers for the drops come first, then those for the fields and the stores.
+    const Answers answers{questions.others, std::span{held}.subspan(drops.size())};
+    detail::PlanBuilder builder{graph, types, items, answers};
+    for (const auto& [drop, answer] : std::views::zip(drops, held)) {
+        builder.add_drop(drop, answer);
     }
-    for (std::size_t at = 0; at < questions.stores.size(); ++at) {
-        const Candidate& store = questions.stores[at];
-        const Held held = answers[drops.size() + at];
-        plan.stores_.emplace_back(store.point, held);
-        flagged[store.slot] = flagged[store.slot] || held == Held::maybe;
+    for (const auto& [asked, answer] : answers.all()) {
+        builder.add_store(asked.first, asked.second, answer);
     }
-    std::ranges::sort(plan.stores_, {}, &std::pair<Point, Held>::first);
-    for (const std::size_t slot : slots) {
-        if (flagged[slot]) {
-            plan.flagged_.push_back(items.item(slot));
-        }
-    }
-    return plan;
+    return builder.take();
 }
 
 }  // namespace nex::analysis::ownership

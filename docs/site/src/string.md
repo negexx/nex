@@ -11,7 +11,7 @@ Today `nex check` knows the type name, moves and cleanup. `String` has no member
 
 ## Ownership and cleanup
 
-A `String` value moves. `let t = s` moves it, and a use of `s` afterwards is rejected (NX0203). A `take` parameter consumes it, even when the call fails. A `read` or `edit` parameter lends it, and moving out of one is rejected (NX0211). Bindings are cleaned up in reverse order at the end of the scope. No struct field can be moved out, because `String` has cleanup (NX0210 today).
+A `String` value moves. `let t = s` moves it, and a use of `s` afterwards is rejected (NX0203). A `take` parameter consumes it, even when the call fails. A `read` or `edit` parameter lends it, and moving out of one is rejected (NX0211). Bindings are cleaned up in reverse order at the end of the scope. A `String` field may be moved out of a struct that the function owns ([partial moves](access-modes.html#partial-moves)).
 
 ```nex check
 fn keep(take s: String) -> String {

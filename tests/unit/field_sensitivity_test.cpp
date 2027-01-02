@@ -590,6 +590,14 @@ constexpr std::array kRows{
         .before = "fn f() {\n    match a { _ => 1 }\n}",
         .after = "fn f() {\n    match b { _ => 1 }\n}",
         .label = "scrutinee"},
+    Row{.field = "Match.mode (none to take)",
+        .before = "fn f() {\n    match a { _ => 1 }\n}",
+        .after = "fn f() {\n    match take a { _ => 1 }\n}",
+        .label = "mode"},
+    Row{.field = "Match.mode (take to edit)",
+        .before = "fn f() {\n    match take a { _ => 1 }\n}",
+        .after = "fn f() {\n    match edit a { _ => 1 }\n}",
+        .label = "mode"},
     Row{.field = "Match.arms count",
         .before = "fn f() {\n    match a { _ => 1 }\n}",
         .after = "fn f() {\n    match a { _ => 1, _ => 1 }\n}",
@@ -849,6 +857,11 @@ constexpr std::array kRows{
         .before = "struct S { fn f() { return } }",
         .after = "struct S { fn f() { return 1 } }",
         .label = "body"},
+    // DropBlock: its body.
+    Row{.field = "DropBlock.body",
+        .before = "struct S { drop { return } }",
+        .after = "struct S { drop { f() } }",
+        .label = "body"},
     // EnumDecl and EnumCase: pub, name, generics, conformance and the cases (name, count, order,
     // payload count, type and order).
     Row{.field = "EnumDecl.pub", .before = "enum E { }", .after = "pub enum E { }", .label = "pub"},
@@ -1044,6 +1057,15 @@ TEST(FieldSensitivity, TheSameProgramGivesTheSameDump) {
     for (const Row& row : kRows) {
         EXPECT_EQ(dump_of(row.after), dump_of(row.after)) << "field " << row.field;
     }
+}
+
+// The marker of a call argument (ADR 0054). Not a row: until it is checked, a marker is reported.
+TEST(FieldSensitivity, TheEditMarkerOfACallArgumentIsShown) {
+    constexpr std::string_view kPlain = "const c = f(x, y)";
+    constexpr std::string_view kMarked = "const c = f(x, edit y)";
+    const nex_test::DumpOptions shape{.offsets = false, .header = false, .omit = {}};
+    EXPECT_NE(dump_program(kPlain, shape), dump_program(kMarked, shape));
+    EXPECT_EQ(dump_program(kPlain, without("marks")), dump_program(kMarked, without("marks")));
 }
 
 // A comptime assert is one node kind in two places: an item at module level (a decl) and a

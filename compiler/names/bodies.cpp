@@ -191,7 +191,23 @@ void walk_function(Context& context, BodyFacts& facts, ModuleId module, FnId fn)
     return scopes.open(TypeScope{}, std::move(declared));
 }
 
-// The method bodies, and the field defaults, which are in module scope.
+// The body of the drop block of a struct: that of an edit fn with no parameters.
+void walk_drop_block(Context& context, BodyFacts& facts, ModuleId module, SymbolId type,
+                     TypeScope types, MemberId member, const DropBlock& block) {
+    const std::optional<SymbolId> self =
+        declared_symbol(context, module, SymbolKind::self_value, member);
+    if (!self) {
+        return;  // a second block, which is not resolved
+    }
+    context.symbol_types[self->index] = KnownType{.type = type, .written = std::nullopt};
+    BodyContext body = module_scope(module, types);
+    body.self_type = type;
+    body.self_value = self;
+    BodyWalker walker{context, body, facts};
+    walker.walk_body(block.body);
+}
+
+// The method bodies and the drop block, and the field defaults, which are in module scope.
 void walk_struct(Context& context, BodyFacts& facts, ModuleId module, StructId id) {
     const std::optional<SymbolId> own =
         declared_symbol(context, module, SymbolKind::struct_type, id);
@@ -210,6 +226,8 @@ void walk_struct(Context& context, BodyFacts& facts, ModuleId module, StructId i
                 live_member(context, *own, module, SymbolKind::field, member)) {
                 defaults.walk_expression(*field->default_value);
             }
+        } else if (const auto* block = std::get_if<DropBlock>(&data)) {
+            walk_drop_block(context, facts, module, *own, types, member, *block);
         }
     }
 }

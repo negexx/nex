@@ -1,0 +1,16 @@
+//! expect: NX0203 line 14
+//! covers: rule.field-move-state
+// ADR 0055 row 16: a field moved in a loop and not filled again is moved on the next pass.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn f(take pair: Pair) {
+    for _ in 0..2 {
+        keep(take pair.first)
+    }
+}

@@ -1,0 +1,45 @@
+//! expect: ok
+//! covers: rule.match-lends
+// ADR 0056 rows 12, 15 and 17: what is matched keeps its payloads. Its owner cleans them, and may
+// change it or move it on once the bindings are used.
+
+import std.fs.{File}
+
+enum Job {
+    pair(File, File),
+    done,
+}
+
+fn look(file: File) { }
+
+fn keep(take job: Job) { }
+
+fn seen(take job: Job) {
+    match job {
+        .pair(first, second) => {
+            look(first)
+            look(second)
+        }
+        .done => {}
+    }
+}
+
+fn finish(edit job: Job) {
+    match job {
+        .pair(first, _) => {
+            look(first)
+            job = .done
+        }
+        .done => {}
+    }
+}
+
+fn passed(take job: Job) {
+    match job {
+        .pair(_, second) => {
+            look(second)
+            keep(take job)
+        }
+        .done => {}
+    }
+}

@@ -1,0 +1,16 @@
+//! expect: NX0210 line 11
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 10: `match take` moves a field as well. `replace` takes the value out.
+
+fn keep(take bytes: Vec<u8>) { }
+
+struct Guard {
+    log: Option<Vec<u8>>,
+
+    drop {
+        match take log {
+            .some(bytes) => keep(take bytes)
+            .none => { }
+        }
+    }
+}

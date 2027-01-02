@@ -891,6 +891,86 @@ TEST(IrVerify, AViewAReferenceOrAVecBreaksTheCycle) {
     EXPECT_TRUE(found.empty()) << all(found);
 }
 
+// The function of a drop block takes a reference to its struct and gives nothing.
+TEST(IrVerify, TheDropFunctionOfAStruct) {
+    struct Row {
+        std::string_view name;
+        std::vector<TypeId> parameters;
+        TypeId result;
+        bool test;
+        bool sound;
+    };
+
+    Builder types;
+    const TypeId nothing = types.type(TypeKind::void_type);
+    const TypeId u8 = types.type(TypeKind::u8);
+    const TypeId guard = types.structure("m.Guard", {});
+    const TypeId other = types.structure("m.Other", {});
+    const TypeId self = types.reference(guard);
+    for (const Row& row : {
+             Row{.name = "good",
+                 .parameters = {self},
+                 .result = nothing,
+                 .test = false,
+                 .sound = true},
+             Row{.name = "no parameter",
+                 .parameters = {},
+                 .result = nothing,
+                 .test = false,
+                 .sound = false},
+             Row{.name = "two parameters",
+                 .parameters = {self, self},
+                 .result = nothing,
+                 .test = false,
+                 .sound = false},
+             Row{.name = "a value",
+                 .parameters = {guard},
+                 .result = nothing,
+                 .test = false,
+                 .sound = false},
+             Row{.name = "a view",
+                 .parameters = {types.view(guard)},
+                 .result = nothing,
+                 .test = false,
+                 .sound = false},
+             Row{.name = "another struct",
+                 .parameters = {types.reference(other)},
+                 .result = nothing,
+                 .test = false,
+                 .sound = false},
+             Row{.name = "no struct",
+                 .parameters = {types.reference(u8)},
+                 .result = nothing,
+                 .test = false,
+                 .sound = false},
+             Row{.name = "a result",
+                 .parameters = {self},
+                 .result = u8,
+                 .test = false,
+                 .sound = false},
+             Row{.name = "a test",
+                 .parameters = {self},
+                 .result = nothing,
+                 .test = true,
+                 .sound = false},
+         }) {
+        Builder b = types;
+        const FunctionId drop = b.function("m.drop", row.result);
+        b.get(drop).test = row.test;
+        for (const TypeId parameter : row.parameters) {
+            const SlotId slot = b.slot(drop, parameter);
+            b.get(drop).parameters.push_back(slot);
+        }
+        b.module().structs[0].drop = drop;
+        const std::vector<Problem> found = verify(b.module());
+        EXPECT_EQ(found.size(), row.sound ? 0U : 1U) << row.name << "\n" << all(found);
+    }
+    types.module().structs[1].drop = FunctionId{0};
+    const std::vector<Problem> found = verify(types.module());
+    ASSERT_EQ(found.size(), 1U) << all(found);
+    EXPECT_EQ(found[0].message, "struct m.Other: its drop function is not there");
+}
+
 TEST(IrVerify, ProblemsComeInFunctionAndBlockOrder) {
     Tiny tiny;
     const BlockId later = tiny.b.block(tiny.f);
@@ -939,7 +1019,16 @@ TEST(IrVerify, WhatNeedsCleanup) {
         "Option<File>", {{.name = "some", .payloads = {file}}, {.name = "none", .payloads = {}}});
     const TypeId outer = b.structure("m.Outer", {{.name = "h", .type = b.array(maybe, 2)}});
 
+    const TypeId guard = b.structure("m.Guard", {{.name = "a", .type = u8}});
+    b.module().structs.back().drop = FunctionId{0};
+    const TypeId keeper = b.structure("m.Keeper", {{.name = "g", .type = guard}});
+
     const std::vector<std::pair<TypeId, bool>> rows{
+        {guard, true},
+        {keeper, true},
+        {b.array(guard, 2), true},
+        {b.view(guard), false},
+        {b.reference(guard), false},
         {file, true},
         {b.type(TypeKind::string), true},
         {bytes, true},

@@ -295,7 +295,7 @@ struct Program {
                   "    let cased = Box { item: .none, list: [.none, Option.some(g()?)] }\n"
                   "    let n = Ones.extra(1)\n"
                   "    let made_by = Ones.extra(Ones.extra(n))\n"
-                  "    let h: u8 = id(box).item\n"
+                  "    let h: u8 = id(take box).item\n"
                   "    for i in 0..box.list.len { _ = box.list[i] }\n"
                   "    return box.item + made.item\n"
                   "}\n"}},
@@ -316,7 +316,7 @@ struct Program {
           .text = "struct Box<T> { v: T }\n"
                   "struct Pair<T, S> { t: T, s: S }\n"
                   "enum Two<T> { one(T), none }\n"
-                  "fn mk<A, B>(take a: A) -> Pair<A, B> { return mk(a) }\n"
+                  "fn mk<A, B>(take a: A) -> Pair<A, B> { return mk(take a) }\n"
                   "fn opts<T>(take a: Option<T>, take b: Pair<T, u8>) {}\n"
                   "fn arrs<T>(take a: [T; 1], take b: Pair<T, u8>) {}\n"
                   "fn boxes<T>(take a: Box<T>, take b: Pair<T, u8>) {}\n"

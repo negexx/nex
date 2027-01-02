@@ -75,6 +75,8 @@ template <class Visit> [[nodiscard]] Lines each_instruction(const flow::Graph& g
             return "self";
         case binding:
             return "binding";
+        case lent:
+            return "lent";
         case join:
             return "join";
         case counter:
@@ -400,8 +402,8 @@ TEST(FlowFields, ACallSaysHowItTakesWhatItIsGiven) {
                      "fn see(v: View<u8>) {}\n"
                      "fn f(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>,\n"
                      "     take d: Vec<u8>, take x: Frame) {\n"
-                     "    mix(a, b, c)\n"
-                     "    x.put(1, d)\n"
+                     "    mix(a, b, take c)\n"
+                     "    x.put(1, take d)\n"
                      "    see(Frame.of(1, x.all()))\n"
                      "    x.end()\n"
                      "}\n");

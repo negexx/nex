@@ -5,6 +5,7 @@
 
 #include "analysis/flow/graph.hpp"
 #include "analysis/ownership/findings.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "names/resolution.hpp"
 
@@ -22,12 +23,12 @@ namespace nex::analysis::ownership::detail {
 // Rejected moves and misused values are taken together, in the order of the first bad place. A
 // misused value that the limit leaves out counts once, as what it would report is not worked out.
 [[nodiscard]] Findings check_moves(const flow::Graph& graph, const names::Resolution& resolution,
-                                   std::size_t limit,
+                                   std::size_t limit, FieldMoves fields,
                                    std::optional<ViewTypes> views = std::nullopt);
 
 // The same, with the facts of the graph already found.
 [[nodiscard]] Findings check_moves(const flow::Graph& graph, const GraphFacts& facts,
                                    const names::Resolution& resolution, std::size_t limit,
-                                   std::optional<ViewTypes> views);
+                                   FieldMoves fields, std::optional<ViewTypes> views);
 
 }  // namespace nex::analysis::ownership::detail

@@ -84,11 +84,12 @@ struct Hold {
     RootId root;
     // Of holds that are united, the path of which each is part.
     PathId path{};
-    bool exclusive{};   // it is borrowed to edit, or viewed by a ViewMut
-    bool named{};       // a view that a parameter or a binding holds supplies it
-    bool reborrowed{};  // the root is only what holds a ViewMut, and does not own what is viewed
-    bool edited{};      // a call that was given it to edit gave the ViewMut, and is its edit
-    Span formed{};      // where it was first borrowed
+    bool exclusive{};  // it is borrowed to edit, or viewed by a ViewMut
+    bool named{};      // a view that a parameter or a binding holds supplies it
+    // The root is only what holds a ViewMut, or a lent binding, and does not own what is viewed.
+    bool reborrowed{};
+    bool edited{};  // a call that was given it to edit gave the ViewMut, and is its edit
+    Span formed{};  // where it was first borrowed
 };
 
 // A set of holds, in the order of their roots and with each root once.
@@ -109,9 +110,12 @@ struct Held {
 struct Source {
     HoldSet formed;  // the storage that a view is formed of there
     // Whether they are also those of what it reads or is a range of, or of the origin argument.
+    // That of a lent binding, or of a part of one, always has those of the binding.
     bool carried{};
     // The view that leads to the place, where that is inside an element of one.
     CompactOptional<flow::TempId> through = std::nullopt;
+    // Whether the place is in a lent binding, whose scrutinee it keeps lent.
+    bool of_lent{};
 };
 
 // What a call may store of one of its arguments, or in it: after the call, each edit argument that
@@ -174,6 +178,9 @@ public:
     [[nodiscard]] TypeKind unwrapped_kind_of(TypeRef type) const;
     // Whether a value of the type may hold a view.
     [[nodiscard]] bool has_view(TypeRef type) const;
+    // Whether it is a ViewMut, or an Option of one at any depth, whose storage owns nothing that
+    // can be viewed. The error of a Result may.
+    [[nodiscard]] bool only_holds_view_mut(TypeRef type) const;
 
     [[nodiscard]] Root root(RootId id) const noexcept;
     [[nodiscard]] static RootId storage(flow::LocalId local) noexcept;
@@ -182,7 +189,8 @@ public:
 
     // Whether it is storage that ends with its statement.
     [[nodiscard]] bool is_temporary(RootId id) const;
-    // Whether it is storage that the caller lends, which outlives the call.
+    // Whether it is storage that the caller lends, which outlives the call. That of a lent binding
+    // is not: a view of it is one of the scrutinee too, which says so.
     [[nodiscard]] bool is_lent(RootId id) const;
 
     // Of two whose scopes hold one point, the one with the higher number begins later and ends
@@ -205,6 +213,9 @@ private:
     // The storage that a view is formed of which a callee borrows from the argument. None where the
     // type of the argument has no storage, so that no view can be of it.
     [[nodiscard]] std::optional<HoldSet> lent_by(flow::TempId argument);
+    // Whether it is a Result, or an Option or a Result of one at any depth, whose error may have
+    // storage.
+    [[nodiscard]] bool error_may_lend(TypeRef type);
     // Whether it is a ViewMut of views.
     [[nodiscard]] bool takes_views(const flow::Argument& argument) const;
     // Whether an element of the ViewMut is a ViewMut, or an Option, a Result or a view of one.
@@ -221,8 +232,8 @@ private:
     [[nodiscard]] HoldSet add(Hold hold);
     // The one that was added to sets_ last.
     [[nodiscard]] HoldSet last_set() const noexcept;
-    // The same, as a call that edits them gives them back.
-    [[nodiscard]] HoldSet edited(HoldSet set);
+    // The same, each with that mark.
+    [[nodiscard]] HoldSet marked(HoldSet set, bool Hold::* mark);
     [[nodiscard]] HoldSet unite(std::vector<HoldSet> sets);
 
     std::reference_wrapper<const flow::Graph> graph_;

@@ -70,6 +70,17 @@ public:
     // takes time linear in the values that have been evaluated.
     [[nodiscard]] ConstantTable table() const;
 
+    // What has been evaluated to a value, in that order, and a few more than once: an initializer,
+    // a length or a condition.
+    [[nodiscard]] const std::vector<std::pair<names::ModuleId, ExprId>>&
+    evaluated() const noexcept {
+        return evaluated_;
+    }
+
+    // Whether the node may stand in a constant; adds to parts those of it that must too.
+    [[nodiscard]] bool is_constant_form(names::ModuleId module, ExprId expr,
+                                        std::vector<ExprId>& parts) const;
+
 private:
     // A part of an array: an element, or a spread array, and the number of elements up to and
     // including it.
@@ -158,9 +169,6 @@ private:
     void check_form(names::ModuleId module, ExprId root);
     void check_open_forms();
     [[nodiscard]] bool names_case(names::ModuleId module, ExprId callee) const;
-    // Whether the node may stand in a constant; adds to parts those of it that must too.
-    [[nodiscard]] bool is_constant_form(names::ModuleId module, ExprId expr,
-                                        std::vector<ExprId>& parts) const;
     [[nodiscard]] bool is_constant_path(std::span<const SegmentInfo> segments) const noexcept;
     // Whether the symbol is a module constant or a const of a block.
     [[nodiscard]] bool names_constant(names::SymbolId symbol) const noexcept;
@@ -229,6 +237,7 @@ private:
     std::vector<Frame> frames_;     // of the evaluation under way, the next one last
     std::vector<ValueId> results_;  // of the frames that are done, not yet taken
     Frame root_{};
+    std::vector<std::pair<names::ModuleId, ExprId>> evaluated_;
     bool failed_{};
     bool left_open_{};  // of the evaluation that last failed
 };

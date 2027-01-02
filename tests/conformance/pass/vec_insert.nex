@@ -4,5 +4,5 @@
 
 fn both(edit numbers: Vec<u32>, edit groups: Vec<Vec<u8>>, take group: Vec<u8>) throws(AllocError) {
     numbers.insert(numbers.len, 7)?
-    groups.insert(0, group)?
+    groups.insert(0, take group)?
 }

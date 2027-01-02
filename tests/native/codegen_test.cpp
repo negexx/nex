@@ -670,7 +670,7 @@ TEST(NativeCodegen, AnExportHasTheLineOfItsFunction) {
 TEST(NativeCodegen, AValueInMemoryIsCopiedByTheCalleeAndGivenThroughATemporary) {
     const std::string ir = llvm_ir_of("struct P { a: u64, b: u8 }\n"
                                       "fn swap(take p: P) -> P { return p }\n"
-                                      "fn twice(take p: P) -> P { return swap(p) }\n");
+                                      "fn twice(take p: P) -> P { return swap(take p) }\n");
     const std::string swap = definition(ir, "nex$main$swap");
     EXPECT_TRUE(has(swap, "define void @\"nex$main$swap\"(ptr %, ptr %)"));
     EXPECT_TRUE(has_in_order(
@@ -722,6 +722,19 @@ TEST(NativeCodegen, EachTypeIsCleanedByOneInternalFunction) {
         linkages.push_back((*next)[1].str());
     }
     EXPECT_EQ(linkages, (Strings{"internal ", "internal "})) << ir;
+}
+
+// The block is called first, with the address of the struct.
+TEST(NativeCodegen, TheDropOfAStructCallsItsBlockBeforeItsFields) {
+    const std::string ir = emitted(made_one("import std.fs.{File}\n"
+                                            "struct Guard { file: File\n drop { } }\n"
+                                            "fn f(take g: Guard) { }\n"),
+                                   options_for(Form::llvm_ir));
+    const std::size_t begin = ir.find("\ndefine internal void @\"drop$");
+    ASSERT_NE(begin, std::string::npos) << ir;
+    const std::string drop = without_numbers(ir.substr(begin, ir.find("\n}\n", begin) - begin));
+    EXPECT_TRUE(has_in_order(
+        drop, {"call void @\"nex$main$Guard", "(ptr %)", "call void @nex_rt_file_drop("}));
 }
 
 // ----- The whole module -----

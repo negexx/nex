@@ -93,6 +93,15 @@ void name_in(const Store& store, Mentions& mentions) {
     add_place(mentions, store.place);
 }
 
+void name_in(const Unpack& unpack, Mentions& mentions) {
+    mentions.locals.push_back(unpack.source);
+    for (const Unpacked& part : unpack.parts) {
+        if (part.binding) {
+            mentions.locals.push_back(*part.binding);
+        }
+    }
+}
+
 void name_in(const FailTest& fail, Mentions& mentions) { mentions.read.assign({fail.error}); }
 
 void name_in(const Begin& /*begin*/, Mentions& /*mentions*/) {}

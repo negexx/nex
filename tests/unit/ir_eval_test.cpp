@@ -1,5 +1,6 @@
 // The test interpreter on hand-built IR. Expected values and event orders are written by hand from
 // the reference (Cleanup order, Traps and runtime failure), never taken from a run.
+#include "expect_same.hpp"
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"
 #include "ir/ir.hpp"
@@ -614,6 +615,181 @@ TEST(IrEval, ADropFollowsTheActiveCase) {
               (Lines{"called m.f", "cleaned 1 b", "cleaned 0 a"}));
 }
 
+// ----- The drop block of a struct (ADR 0057, rows 14, 19, 20, 24 and 30) -----
+
+// The function of the block of m.Guard { n: u8, file: File }, which calls m.seen and then does what
+// the test adds to it.
+struct GuardedParts : Body {
+    TypeId guard =
+        b.structure("m.Guard", {{.name = "n", .type = u8}, {.name = "file", .type = file}});
+    FunctionId seen = b.function("m.seen", nothing);
+    FunctionId drop = b.function("m.drop", nothing);
+    SlotId self = b.slot(drop, b.reference(guard), "self");
+    BlockId block = b.block(drop);
+};
+
+struct Guarded : GuardedParts {
+    Guarded() {
+        b.end(seen, b.block(seen), Return{});
+        b.get(drop).parameters = {self};
+        b.emit(drop, block, Call{.dst = std::nullopt, .callee = seen, .arguments = {}});
+        b.end(drop, block, Return{});
+        b.module().structs[0].drop = drop;
+    }
+};
+
+Value guard(std::uint32_t resource, std::string name) {
+    return eval::parts({plus(1), file(resource, std::move(name))});
+}
+
+// The function returns before the fields are cleaned up, and each value has its own run.
+TEST(IrEval, ADropRunsTheBlockOfEachStructBeforeItsFields) {
+    Guarded body;
+    const TypeId outer = body.b.structure(
+        "m.Outer", {{.name = "one", .type = body.guard},
+                    {.name = "some", .type = body.b.vec(body.b.array(body.guard, 2))},
+                    {.name = "last",
+                     .type = body.b.enumeration(
+                         "m.E", {{.name = "none", .payloads = {}},
+                                 {.name = "two", .payloads = {body.file, body.guard}}})}});
+    EXPECT_EQ(drops(body, outer,
+                    eval::parts({guard(0, "a"),
+                                 eval::vec(1, {eval::parts({guard(2, "b"), guard(3, "c")})}),
+                                 eval::chosen(1, {file(4, "d"), guard(5, "e")})})),
+              (Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 5 e", "cleaned 4 d",
+                     "called m.drop", "called m.seen", "cleaned 3 c", "called m.drop",
+                     "called m.seen", "cleaned 2 b", "released 0 provider 0 size 32 align 8",
+                     "cleaned 1 Vec", "called m.drop", "called m.seen", "cleaned 0 a"}));
+}
+
+// The block works on the value itself: the file that it stores is the one that is cleaned up.
+TEST(IrEval, ADropBlockChangesTheValueThatIsCleaned) {
+    Guarded body;
+    const SlotId fresh = body.b.slot(body.drop, body.opened);
+    const SlotId name = body.b.slot(body.drop, body.str);
+    const Place held = at(body.self, {deref(), field(1)});
+    for (const InstructionData& data : {
+             InstructionData{Const{.dst = name, .value = "new"}},
+             InstructionData{
+                 CallBuiltin{.dst = at(fresh), .builtin = Builtin::file_open, .arguments = {name}}},
+             InstructionData{Drop{held}},
+             InstructionData{Move{.dst = held, .source = at(fresh, {payload(kResultOk, 0)})}},
+         }) {
+        body.b.emit(body.drop, body.block, data);
+    }
+    EXPECT_EQ(drops(body, body.guard, guard(0, "old")),
+              (Lines{"called m.f", "called m.drop", "called m.seen", "opened 1 new",
+                     "cleaned 0 old", "cleaned 1 new"}));
+}
+
+TEST(IrEval, ATrapInADropBlockCleansNothingMore) {
+    Guarded body;
+    const SlotId no = body.b.slot(body.drop, body.boolean);
+    body.b.emit(body.drop, body.block, Const{.dst = no, .value = false});
+    body.b.emit(body.drop, body.block, CheckAssert{.condition = no});
+    const SlotId x = body.parameter(body.guard);
+    body.emit(Drop{at(x)});
+    const Outcome outcome = body.run({guard(0, "a")});
+    EXPECT_EQ(summary(outcome), "trap assertion");
+    EXPECT_EQ(lines(outcome), (Lines{"called m.f", "called m.drop", "called m.seen"}));
+}
+
+// What a built-in cleans up has its block run too.
+TEST(IrEval, ABuiltinRunsTheDropBlocksOfWhatItCleans) {
+    Guarded clear;
+    const TypeId guards = clear.b.vec(clear.guard);
+    const SlotId held = clear.parameter(clear.b.reference(guards));
+    clear.emit(
+        CallBuiltin{.dst = std::nullopt, .builtin = Builtin::vec_clear, .arguments = {held}});
+    const auto vec = eval::store(eval::vec(0, {guard(1, "a"), guard(2, "b")}));
+    const Outcome cleared = clear.run({eval::reference_to(vec)});
+    expect_same(summary(cleared), "nothing");
+    expect_same(lines(cleared), Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 2 b",
+                                      "called m.drop", "called m.seen", "cleaned 1 a"});
+    expect_same(vec->value, eval::vec(0, {}, 2));
+
+    for (const Builtin builtin : {Builtin::vec_push, Builtin::vec_insert}) {
+        Guarded body;
+        std::vector<SlotId> arguments{body.parameter(body.b.reference(body.b.vec(body.guard)))};
+        std::vector<Value> values{eval::reference_to(eval::store(eval::vec(0)))};
+        if (builtin == Builtin::vec_insert) {
+            arguments.push_back(body.parameter(body.usize));
+            values.push_back(plus(0));
+        }
+        arguments.push_back(body.parameter(body.guard));
+        values.push_back(guard(1, "a"));
+        const SlotId result = body.result(body.done);
+        body.emit(CallBuiltin{.dst = at(result), .builtin = builtin, .arguments = arguments});
+        const Outcome failed = body.run(std::move(values), {.failing_allocations = {0}});
+        expect_same(summary(failed), "a value");
+        expect_same(lines(failed),
+                    Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 1 a"});
+    }
+}
+
+// The failure keeps the error as it was before its cleanup.
+TEST(IrEval, AFailTestRunsTheDropBlockOfItsError) {
+    Guarded body;
+    body.b.get(body.f).test = true;
+    const SlotId error = body.parameter(body.guard);
+    body.emit(FailTest{.error = error});
+    const Outcome outcome = body.run({guard(0, "a")});
+    EXPECT_EQ(lines(outcome),
+              (Lines{"called m.f", "called m.drop", "called m.seen", "cleaned 0 a", "failed 0"}));
+    ASSERT_EQ(outcome.failures.size(), 1U);
+    EXPECT_EQ(outcome.failures[0].values, std::vector<Value>{guard(0, "a")});
+}
+
+// A struct whose block is its only cleanup is an owner: losing one is a fault, in a payload too.
+TEST(IrEval, AStructWithADropBlockIsNotLost) {
+    struct SmallParts : Body {
+        TypeId mark = b.structure("m.Mark", {{.name = "n", .type = u8}});
+        TypeId option = b.enumeration(
+            "m.Option", {{.name = "some", .payloads = {mark}}, {.name = "none", .payloads = {}}});
+    };
+
+    struct Small : SmallParts {
+        Small() {
+            const FunctionId drop = b.function("m.drop", nothing);
+            b.get(drop).parameters = {b.slot(drop, b.reference(mark), "self")};
+            b.end(drop, b.block(drop), Return{});
+            b.module().structs[0].drop = drop;
+        }
+    };
+
+    const Value one = eval::parts({plus(1)});
+
+    Small left;
+    left.parameter(left.mark, "x");
+    expect_fault(left.run({one}), "the function returns while x holds a value");
+
+    Small stored;
+    const SlotId to = stored.parameter(stored.mark, "to");
+    const SlotId from = stored.parameter(stored.mark, "from");
+    stored.emit(Move{.dst = at(to), .source = at(from)});
+    expect_fault(stored.run({one, one}), "to is overwritten while it holds a value");
+
+    Small changed;
+    const SlotId held = changed.parameter(changed.option, "held");
+    changed.emit(SetCase{.dst = at(held), .case_index = 1});
+    expect_fault(changed.run({eval::chosen(0, {one})}),
+                 "held is overwritten while it holds a value");
+}
+
+TEST(IrEval, FaultsOfADropBlock) {
+    Guarded bodiless;
+    bodiless.b.get(bodiless.drop).blocks.clear();
+    const SlotId x = bodiless.parameter(bodiless.guard);
+    bodiless.emit(Drop{at(x)});
+    expect_fault(bodiless.run({guard(0, "a")}), "m.drop has no body");
+
+    Guarded moved;
+    moved.b.emit(moved.drop, moved.block, Drop{at(moved.self, {deref(), field(1)})});
+    const SlotId y = moved.parameter(moved.guard);
+    moved.emit(Drop{at(y)});
+    expect_fault(moved.run({guard(0, "a")}), "m.drop leaves a value that is not whole");
+}
+
 // ----- Parts -----
 
 struct Pairs : Body {
@@ -662,7 +838,7 @@ TEST(IrEval, AValueWithoutOneOfItsPartsIsNotWhole) {
     expect_fault(empty.run({file(0, "a")}), "nothing has no such part");
 }
 
-TEST(IrEval, AMoveOutOfAPayloadEmptiesTheWholeRoot) {
+TEST(IrEval, AMoveOfTheOnlyPayloadEmptiesTheRoot) {
     Body body;
     const SlotId r = body.parameter(body.opened, "r");
     const SlotId x = body.slot(body.file, "x");
@@ -679,15 +855,80 @@ TEST(IrEval, AMoveOutOfAPayloadEmptiesTheWholeRoot) {
     expect_fault(body.run({eval::chosen(kResultErr, {eval::chosen(0)})}), "r has no such part");
 }
 
-// The other File would be neither held nor cleaned up.
-TEST(IrEval, AMoveOutOfAPayloadLeavesNoOwnerBehind) {
-    Body body;
-    const TypeId both =
-        body.b.enumeration("m.E", {{.name = "both", .payloads = {body.file, body.file}}});
-    const SlotId r = body.parameter(both, "r");
+Value twins() { return eval::chosen(0, {file(0, "a"), file(1, "b")}); }
+
+struct Twins : Body {
+    TypeId both = b.enumeration("m.E", {{.name = "both", .payloads = {file, file}}});
+};
+
+TEST(IrEval, EachPayloadMovesOutOnItsOwn) {
+    Twins body;
+    const SlotId r = body.parameter(body.both, "r");
+    const SlotId x = body.slot(body.file);
+    const SlotId y = body.slot(body.file);
+    body.emit(Move{.dst = at(x), .source = at(r, {payload(0, 0)})});
+    body.emit(Move{.dst = at(y), .source = at(r, {payload(0, 1)})});
+    body.emit(Drop{at(y)});
+    body.emit(Drop{at(x)});
+    const Outcome outcome = body.run({twins()});
+    EXPECT_EQ(summary(outcome), "nothing");
+    EXPECT_EQ(lines(outcome), (Lines{"called m.f", "cleaned 1 b", "cleaned 0 a"}));
+
+    // No part of it is held, so the whole is empty.
+    body.emit(Drop{at(r)});
+    expect_fault(body.run({twins()}), "r is dropped");
+}
+
+TEST(IrEval, APayloadThatIsNeverCleanedFaultsAtTheReturn) {
+    Twins body;
+    const SlotId r = body.parameter(body.both, "r");
     const SlotId x = body.slot(body.file);
     body.emit(Move{.dst = at(x), .source = at(r, {payload(0, 0)})});
-    expect_fault(body.run({eval::chosen(0, {file(0, "a"), file(1, "b")})}), "leaves a value in r");
+    body.emit(Drop{at(x)});
+    expect_fault(body.run({twins()}), "returns while r holds a value");
+
+    body.emit(Drop{at(r, {payload(0, 1)})});
+    const Outcome outcome = body.run({twins()});
+    EXPECT_EQ(summary(outcome), "nothing");
+    EXPECT_EQ(lines(outcome), (Lines{"called m.f", "cleaned 0 a", "cleaned 1 b"}));
+}
+
+TEST(IrEval, AMovedPayloadIsNotThereAgain) {
+    const auto again = [](const auto& use) {
+        Twins body;
+        const SlotId r = body.parameter(body.both, "r");
+        const SlotId x = body.slot(body.file);
+        const SlotId y = body.slot(body.file);
+        body.emit(Move{.dst = at(x), .source = at(r, {payload(0, 0)})});
+        body.emit(use(r, y));
+        return body.run({twins()});
+    };
+    expect_fault(again([](SlotId r, SlotId y) -> InstructionData {
+                     return Move{.dst = at(y), .source = at(r, {payload(0, 0)})};
+                 }),
+                 "r is moved while it is empty");
+    expect_fault(again([](SlotId r, SlotId /*y*/) -> InstructionData {
+                     return Drop{at(r, {payload(0, 0)})};
+                 }),
+                 "r is dropped while it is empty");
+    expect_fault(again([](SlotId r, SlotId /*y*/) -> InstructionData { return Drop{at(r)}; }),
+                 "r is dropped while it is empty");
+}
+
+// An enum in a payload that has nothing left counts as nothing for the one around it.
+TEST(IrEval, AnEnumWithNoPayloadLeftIsEmptyInTheOneAroundItToo) {
+    Twins body;
+    const TypeId outer = body.b.enumeration("m.O", {{.name = "one", .payloads = {body.both}}});
+    const SlotId held = body.parameter(body.b.reference(outer));
+    const SlotId x = body.slot(body.file);
+    const SlotId y = body.slot(body.file);
+    body.emit(Move{.dst = at(x), .source = at(held, {deref(), payload(0, 0), payload(0, 0)})});
+    body.emit(Move{.dst = at(y), .source = at(held, {deref(), payload(0, 0), payload(0, 1)})});
+    body.emit(Drop{at(y)});
+    body.emit(Drop{at(x)});
+    const std::shared_ptr<eval::Storage> nested = eval::store(eval::chosen(0, {twins()}));
+    EXPECT_EQ(summary(body.run({eval::reference_to(nested)})), "nothing");
+    EXPECT_EQ(nested->value, Value{});
 }
 
 TEST(IrEval, APayloadIsBuiltInPlaceAndCountsFromSetCaseOn) {

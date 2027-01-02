@@ -252,6 +252,9 @@ void declare_struct(Context& context, ModuleId module, StructId id, Nominals& no
                 Held{.type = type, .at = syntax.span(syntax.type(field->type).span)});
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
             declare_function(context, module, method->fn, self, *symbol, method->receiver);
+        } else if (std::holds_alternative<DropBlock>(data)) {
+            set_type(context, context.queries.declared(module, SymbolKind::self_value, member),
+                     self);
         }
     }
     nominals.declarations.push_back(

@@ -1,0 +1,15 @@
+//! expect: NX0102 line 14
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 3: an impl has no block.
+
+interface Closes {
+    fn closed() -> bool
+}
+
+struct Guard {
+    count: u32,
+}
+
+impl Closes for Guard {
+    drop { }
+}

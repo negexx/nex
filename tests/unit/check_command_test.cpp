@@ -2,6 +2,7 @@
 // status, for a valid file, an unreadable file, a file that is not UTF-8 and a usage error. Each
 // golden string is the whole output. The 4 GiB limit is tested through its size seam, because no
 // file that large is created.
+#include "expect_same.hpp"
 #include "nex/check.hpp"
 #include "nex/native_path.hpp"
 #include "nex/source_input.hpp"
@@ -792,6 +793,27 @@ TEST(CheckCommand, TheInterfaceSaysFromStatic) {
                         "    pub fn tag() -> str from static\n");
 }
 
+// A caller depends on the block, and not on what is in it (ADR 0057, question 3).
+TEST(CheckCommand, TheInterfaceSaysThatAStructHasADropBlock) {
+    const TempDirectory dir;
+    write_bytes(dir.file("t.nex"), "pub struct S {\n"
+                                   "    pub n: u8\n"
+                                   "    m: u8\n"
+                                   "    drop { m = 0 }\n"
+                                   "    pub fn f() { }\n"
+                                   "}\n"
+                                   "struct Hidden { drop { } }\n");
+
+    const nex::CheckRun emit = run({"check", "--emit=interface", dir.file("t.nex")});
+
+    EXPECT_EQ(emit.status, 0);
+    EXPECT_EQ(emit.out, "module t\n"
+                        "  pub struct S\n"
+                        "    pub n: u8\n"
+                        "    drop\n"
+                        "    pub fn f() -> void\n");
+}
+
 // A checker diagnostic with a related location: the place where the generic drops its parameter.
 TEST(CheckCommand, ResultThroughATypeParameterIsNx0501WithTheDropAsARelatedLocation) {
     constexpr std::string_view kSource{"import std.fs.{File, IoError}\n"
@@ -825,6 +847,413 @@ TEST(CheckCommand, ResultThroughATypeParameterIsNx0501WithTheDropAsARelatedLocat
     EXPECT_NE(text.err.find("--> t.nex:5:5"), std::string::npos) << text.err;
     EXPECT_NE(text.err.find("note: "), std::string::npos) << text.err;
     EXPECT_NE(text.err.find("--> t.nex:3:1"), std::string::npos) << text.err;
+}
+
+// ----- The edit marker of a call argument (ADR 0054) -----
+
+// The codes of a JSON document, each with the text of its source from where it starts.
+[[nodiscard]] std::vector<std::string> marked_findings(std::string_view source) {
+    std::vector<std::string> findings;
+    for (const Found& found : found_in(check_source(source, true).out)) {
+        const std::string_view rest = source.substr(found.offset);
+        findings.push_back(
+            std::format("{} {}", found.code, rest.substr(0, rest.find_first_of(",)\n"))));
+    }
+    return findings;
+}
+
+// Each source has one marked argument whose parameter is not `edit`, and it is named `marked`.
+TEST(CheckCommand, AMarkerOnAnArgumentThatIsNotLentForChangeIsNx0212) {
+    for (const std::string_view source : {
+             // A declared function, a method and a signature of an interface.
+             "fn g(read a: u32) { }\nfn f(marked: u32) { g(edit marked) }\n",
+             "struct S { fn m(a: u32) { } }\nfn f(s: S, marked: u32) { s.m(edit marked) }\n",
+             "struct S { static fn m(a: u32) { } }\nfn f(marked: u32) { S.m(edit marked) }\n",
+             "interface I { fn m(a: u32) }\n"
+             "fn f<T: I>(t: T, marked: u32) { t.m(edit marked) }\n",
+             // Generic: a function, a method of a generic struct and one of a built-in type.
+             "fn g<T>(a: T) { }\nfn f(marked: u32) { g(edit marked) }\n",
+             "struct B<T> { v: T\n    fn m(a: T) { } }\n"
+             "fn f(b: B<u32>, marked: u32) { b.m(edit marked) }\n",
+             "fn f(edit v: Vec<u32>, marked: u32) throws(AllocError) "
+             "{ v.push(edit marked)? }\n",
+             // Cases, of a built-in type, of an enum and written with a dot.
+             "fn f(marked: u32) { let a: Result<u32, u8> = .ok(edit marked)\n    _ = a }\n",
+             "fn f(marked: u32) { let a: Option<u32> = Option.some(edit marked)\n    _ = a }\n",
+             "enum E { one(u32) }\nfn f(marked: u32) { _ = E.one(edit marked) }\n",
+             "enum E<T> { one(T) }\nfn f(marked: u32) { _ = E.one(edit marked) }\n",
+             "enum E { one(u32) }\n"
+             "fn f(marked: u32) throws(E) { throw .one(edit marked) }\n",
+             // The callers that are no function.
+             "fn f(marked: str) { print(edit marked) }\n",
+             "test \"t\" { let marked: u32 = 1\n    expect.equal(1, edit marked) }\n",
+             "test \"t\" { let marked: Result<u8, u8> = .err(1)\n"
+             "    expect.error(edit marked, 1) }\n",
+             "test \"t\" { let marked: u8 = 1\n    let r: Result<u8, u8> = .err(1)\n"
+             "    expect.error(r, edit marked) }\n",
+             // Calls that are not statements of a function: constants, a length, a field default.
+             "const marked: u8 = 1\nconst wide = u32(edit marked)\n",
+             "const marked: u8 = 1\nfn f(a: [u8; usize(edit marked)]) { }\n",
+             "const marked: u8 = 1\nstruct S { a: u32 = u32(edit marked) }\n",
+             // Calls inside a struct literal and inside an argument.
+             "struct S { a: u32 }\n"
+             "fn f(marked: u8) { let s = S { a: u32(edit marked) }\n    _ = s.a }\n",
+             "fn g(a: u32) { }\nfn f(marked: u8) { g(u32(edit marked)) }\n",
+         }) {
+        EXPECT_EQ(marked_findings(source), std::vector<std::string>{"NX0212 marked"}) << source;
+    }
+}
+
+TEST(CheckCommand, AnEditParameterTakesAnArgumentMarkedOrNot) {
+    for (const std::string_view source : {
+             "fn fill(edit dst: Vec<u8>, src: View<u8>) { }\n"
+             "fn run(edit out: Vec<u8>, src: View<u8>) {\n"
+             "    fill(edit out, src)\n    fill(out, src)\n}\n",
+             // A ViewMut is formed from the argument.
+             "fn zero(edit dst: ViewMut<u8>) { }\n"
+             "fn f(edit v: Vec<u8>) { zero(edit v)\n    zero(edit v[1..]) }\n",
+             "fn g<T>(edit a: T) { }\nfn f(edit a: u32) { g(edit a)\n    g(a) }\n",
+             "struct S { fn m(edit a: u32) { } }\n"
+             "fn f(s: S, edit a: u32) { s.m(edit a) }\n",
+             "interface I { fn m(edit a: u32) }\n"
+             "fn f<T: I>(t: T, edit a: u32) { t.m(edit a) }\n",
+             "struct S { n: u32\n    edit fn m() { g(edit self) } }\nfn g(edit s: S) { }\n",
+         }) {
+        EXPECT_EQ(marked_findings(source), std::vector<std::string>{}) << source;
+    }
+}
+
+// Nothing is said about a marker where no parameter is known for it.
+TEST(CheckCommand, AMarkerIsNotReportedForAnUnknownCalleeOrAWrongCount) {
+    struct Row {
+        std::string_view source;
+        std::string_view code;
+    };
+
+    for (const Row& row : {
+             Row{.source = "fn f(a: u32) { missing(edit a) }\n", .code = "NX0301"},
+             Row{.source = "fn g() { }\nfn f(a: u32) { g(edit a) }\n", .code = "NX0401"},
+             Row{.source = "fn f(a: u8) { _ = u32(edit a, edit a) }\n", .code = "NX0403"},
+             Row{.source = "fn f(a: u32) { a(edit a) }\n", .code = "NX0401"},
+             Row{.source = "test \"t\" { let a: u8 = 1\n    expect.equal(edit a) }\n",
+                 .code = "NX0401"},
+         }) {
+        const std::vector<Found> found = found_in(check_source(row.source, true).out);
+        ASSERT_EQ(found.size(), 1U) << row.source;
+        EXPECT_EQ(found.front().code, row.code) << row.source;
+    }
+}
+
+TEST(CheckCommand, TheNx0212MessageNamesTheArgumentAndWhatIsCalled) {
+    const nex::CheckRun declared =
+        check_source("fn append(edit dst: Vec<u8>, src: View<u8>) { }\n"
+                     "fn f(edit out: Vec<u8>, x: View<u8>) { append(edit out, edit x) }\n",
+                     false);
+    const nex::CheckRun built_in = check_source("fn f(a: u32) { print(edit a) }\n", false);
+
+    EXPECT_TRUE(declared.err.starts_with(
+        "error[NX0212]: `x` is not lent for change here: parameter `src` of `append` is `read`\n"))
+        << declared.err;
+    EXPECT_TRUE(built_in.err.starts_with(
+        "error[NX0212]: `a` is not lent for change here: `print` takes no `edit` argument\n"))
+        << built_in.err;
+}
+
+// Spaces stand where the unmarked program has no word, so the positions are equal too.
+TEST(CheckCommand, TheMarkerChangesNothingThatIsEmitted) {
+    constexpr std::string_view kHead{"fn set(edit dst: u32, src: u32) { dst = src }\n"
+                                     "fn run(edit out: u32, src: u32) {\n    set("};
+    const TempDirectory dir;
+    for (const std::string_view form : {"--emit=cfg", "--emit=ir"}) {
+        write_bytes(dir.file("t.nex"), std::format("{}edit out, src)\n}}\n", kHead));
+        const nex::CheckRun marked = run({"check", form, dir.file("t.nex")});
+        write_bytes(dir.file("t.nex"), std::format("{}     out, src)\n}}\n", kHead));
+        const nex::CheckRun unmarked = run({"check", form, dir.file("t.nex")});
+
+        EXPECT_EQ(marked.status, 0) << form << marked.err;
+        EXPECT_EQ(unmarked.status, 0) << form << unmarked.err;
+        EXPECT_NE(marked.out, "") << form;
+        EXPECT_EQ(marked.out, unmarked.out) << form;
+    }
+}
+
+// ----- The take marker of a call argument (ADR 0058) -----
+
+constexpr std::string_view kTakers{"fn destroy(take data: Vec<u8>) { }\n"
+                                   "fn pair(take n: u32, m: u32) { }\n"
+                                   "fn peek(data: Vec<u8>) { }\n"};
+
+// The findings of a program that follows kTakers, each with the text of its argument.
+[[nodiscard]] std::vector<std::string> take_findings(std::string_view body) {
+    return marked_findings(std::format("{}{}", kTakers, body));
+}
+
+// Each source has one argument, named marked, that needs the word or must not have it.
+TEST(CheckCommand, AMissingOrWrongTakeMarkerIsNx0212) {
+    for (
+        const std::string_view body : {
+            // A named value that is not Copy needs the word, in any parentheses.
+            "fn f(take marked: Vec<u8>) { destroy(marked) }\n",
+            "fn f(take marked: Vec<u8>) { destroy((marked)) }\n",
+            "struct S { v: Vec<u8> }\nfn f(take marked: S) { destroy(marked.v) }\n",
+            R"(fn f(edit v: Vec<Vec<u8>>, take marked: Vec<u8>) throws(AllocError) { v.push(marked)? }
+)",
+            "fn keep<T>(take x: T) { }\nfn f<T>(take marked: T) { keep(marked) }\n",
+            "struct S { take fn m() { end(self) } }\nfn end(take s: S) { }\n",
+            // Not on a Copy value or on a value with no name.
+            "fn f(marked: u32) { pair(take marked, 1) }\n",
+            "fn marked_of() -> u32 { return 1 }\nfn f() { pair(take marked_of(), 1) }\n",
+            // Not where the parameter does not take, or there is no parameter with a mode.
+            "fn f(take marked: Vec<u8>) { peek(take marked) }\n",
+            "fn f(take marked: Vec<u8>) { let a = Option.some(take marked)\n    _ = a }\n",
+            "fn f(marked: u32) { print(take marked) }\n",
+        }) {
+        const std::vector<std::string> found = take_findings(body);
+        ASSERT_EQ(found.size(), 1U) << body;
+        EXPECT_TRUE(found.front().starts_with("NX0212 marked") ||
+                    found.front().starts_with("NX0212 (marked") ||
+                    found.front().starts_with("NX0212 self"))
+            << body << found.front();
+    }
+}
+
+TEST(CheckCommand, ATakeMarkerIsRequiredOnlyForANamedValueThatIsNotCopy) {
+    for (const std::string_view body : {
+             "fn f(take a: Vec<u8>) { destroy(take a) }\n",
+             R"(fn make() -> Vec<u8> { return Vec.new() }
+fn f() { destroy(make())
+    destroy(Vec.new()) }
+)",
+             "fn f(n: u32) { pair(n, n) }\n",
+             "fn unwrap(take r: Result<Vec<u8>, u8>) throws(u8) { destroy(r?) }\n",
+             "struct S { v: Vec<u8> }\nfn f(take s: S) { destroy(take s.v) }\n",
+             "fn keep<T>(take x: T) { }\nfn f<T>(take value: T) { keep(take value) }\n",
+             "fn keep<T>(take x: T) { }\nfn f<T: Copy>(value: T) { keep(value) }\n",
+             // A name that is the word stays a name.
+             "fn take(a: u32) -> u32 { return a }\nfn f() { pair(take(1), take(2)) }\n",
+             "fn f(take: u32) { pair(take, take) }\n",
+             "struct S { take: u32 }\nfn f(s: S) { pair(s.take, 1) }\n",
+         }) {
+        EXPECT_EQ(take_findings(body), std::vector<std::string>{}) << body;
+    }
+}
+
+// The marker does not stand in for the move rules.
+TEST(CheckCommand, AMarkedValueThatCannotBeMovedIsStillNx0211) {
+    const std::vector<std::string> found = take_findings("fn f(a: Vec<u8>) { destroy(take a) }\n");
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_TRUE(found.front().starts_with("NX0211")) << found.front();
+}
+
+// Writing the word would not help, so the move rule is what is reported, with and without it
+// (ADR 0058, ruling 7 as amended).
+TEST(CheckCommand, AnArgumentThatCanNeverBeMovedIsAMoveErrorWithOrWithoutTake) {
+    struct Row {
+        std::string_view before;
+        std::string_view after;  // `take ` or nothing stands between the two
+        std::string_view found;
+    };
+
+    for (const Row& row : {
+             Row{.before = "struct S { log: Vec<u8>\n    drop { destroy(",
+                 .after = "self.log) } }\n",
+                 .found = "NX0210 self.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { destroy(",
+                 .after = "log) } }\n",
+                 .found = "NX0210 log"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { end(",
+                 .after = "self) } }\nfn end(take s: S) { }\n",
+                 .found = "NX0211 self"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { } }\nfn f(take s: S) { destroy(",
+                 .after = "s.log) }\n",
+                 .found = "NX0210 s.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    drop { }\n    take fn m() { destroy(",
+                 .after = "log) } }\n",
+                 .found = "NX0210 log"},
+             Row{.before = "struct S<T> { log: T\n    drop { } }\n"
+                           "fn f(take a: S<Vec<u8>>) { let s = a\n    destroy(",
+                 .after = "s.log) }\n",
+                 .found = "NX0210 s.log"},
+             Row{.before = "fn f(a: Vec<u8>) { destroy(", .after = "a) }\n", .found = "NX0211 a"},
+             Row{.before = "fn f(edit a: Vec<u8>) { destroy(",
+                 .after = "a) }\n",
+                 .found = "NX0211 a"},
+             Row{.before = "struct S { log: Vec<u8> }\nfn f(s: S) { destroy(",
+                 .after = "s.log) }\n",
+                 .found = "NX0210 s.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    fn m() { destroy(",
+                 .after = "self.log) } }\n",
+                 .found = "NX0210 self.log"},
+             Row{.before = "struct S { log: Vec<u8>\n    edit fn m() { end(",
+                 .after = "self) } }\nfn end(take s: S) { }\n",
+                 .found = "NX0211 self"},
+             Row{.before = "fn f(take a: Option<Vec<u8>>) { match a { .some(x) => destroy(",
+                 .after = "x), .none => { } } }\n",
+                 .found = "NX0211 x"},
+             Row{.before = "fn f(edit a: Option<Vec<u8>>) { match edit a { .some(x) => destroy(",
+                 .after = "x), .none => { } } }\n",
+                 .found = "NX0211 x"},
+             Row{.before = "fn f(take a: Vec<Vec<u8>>) { destroy(",
+                 .after = "a[0]) }\n",
+                 .found = "NX0211 a[0]"},
+             Row{.before = "struct S { log: Vec<u8> }\nfn f(take a: Vec<S>) { destroy(",
+                 .after = "a[0].log) }\n",
+                 .found = "NX0210 a[0].log"},
+             Row{.before = "struct I { v: Vec<u8> }\nstruct O { i: I }\n"
+                           "fn f(take o: O) { destroy(",
+                 .after = "o.i.v) }\n",
+                 .found = "NX0210 o.i.v"},
+             Row{.before = "fn keep<T>(take x: T) { }\nfn f<T>(a: T) { keep(",
+                 .after = "a) }\n",
+                 .found = "NX0211 a"},
+         }) {
+        for (const std::string_view word : {"", "take "}) {
+            const std::string body = std::format("{}{}{}", row.before, word, row.after);
+            EXPECT_EQ(take_findings(body), std::vector<std::string>{std::string{row.found}})
+                << body;
+        }
+    }
+}
+
+// A match edit lends whatever it is given, a temporary too, which is a mistake of its own.
+TEST(CheckCommand, WhatAMatchEditLendsGetsNoAdviceToTakeIt) {
+    for (const std::string_view word : {"", "take "}) {
+        EXPECT_EQ(take_findings(std::format("fn make() -> Option<Vec<u8>> {{ return .none }}\n"
+                                            "fn f() {{ match edit make() {{ "
+                                            ".some(x) => destroy({}x), .none => {{ }} }} }}\n",
+                                            word)),
+                  (std::vector<std::string>{"NX0207 make(", "NX0211 x"}));
+    }
+}
+
+// What the arm or the function owns can be moved, so the word is still what is missing.
+TEST(CheckCommand, AnArgumentThatCanBeMovedStillNeedsTake) {
+    for (
+        const std::string_view body : {
+            "fn f(take a: Option<Vec<u8>>) { match take a { .some(x) => destroy(x), "
+            ".none => { } } }\n",
+            "fn make() -> Option<Vec<u8>> { return .none }\n"
+            "fn f() { match make() { .some(x) => destroy(x), .none => { } } }\n",
+            "fn f(take a: Vec<u8>) { let x = a\n    destroy(x) }\n",
+            "struct D { n: u32\n    drop { } }\nfn end(take d: D) { }\nfn f(take x: D) { end(x) }\n",
+        }) {
+        EXPECT_EQ(take_findings(body), std::vector<std::string>{"NX0212 x"}) << body;
+    }
+}
+
+// The ownership rules run on a program with no type error, so the move is reported once the other
+// mistake is gone. No advice that cannot work is given meanwhile.
+TEST(CheckCommand, AnArgumentThatCanNeverBeMovedGivesNoAdviceBesideATypeError) {
+    EXPECT_EQ(take_findings("fn f(a: Vec<u8>) { let n: u32 = true\n    destroy(a) }\n"),
+              std::vector<std::string>{"NX0401 true"});
+}
+
+TEST(CheckCommand, ATakeMarkerStartsAnArgumentAndNothingElse) {
+    const std::vector<std::string> found =
+        take_findings("fn f(take b: Vec<u8>) { destroy((take b)) }\n");
+    ASSERT_FALSE(found.empty());
+    EXPECT_TRUE(found.front().starts_with("NX0102")) << found.front();
+}
+
+TEST(CheckCommand, TheTakeMarkerMessagesSayWhatToType) {
+    const nex::CheckRun missing = check_source(
+        std::format("{}fn f(take packet: Vec<u8>) {{ destroy(packet) }}\n", kTakers), false);
+    const nex::CheckRun copied =
+        check_source(std::format("{}fn f(n: u32) {{ pair(take n, 1) }}\n", kTakers), false);
+
+    EXPECT_TRUE(missing.err.starts_with(
+        "error[NX0212]: write `take packet`: `destroy` takes ownership of `data`, so `packet` cannot be used after this call\n"))
+        << missing.err;
+    EXPECT_TRUE(copied.err.starts_with(
+        "error[NX0212]: remove `take`: `n` is `u32`, which is copied, so `n` stays usable\n"))
+        << copied.err;
+}
+
+// `take (packet)` would call a function named `take`, so the message drops the parentheses.
+TEST(CheckCommand, TheMessageForAParenthesizedArgumentDropsTheParentheses) {
+    const nex::CheckRun missing = check_source(
+        std::format("{}fn f(take packet: Vec<u8>) {{ destroy(((packet))) }}\n", kTakers), false);
+
+    EXPECT_TRUE(missing.err.starts_with("error[NX0212]: write `take packet`: ")) << missing.err;
+}
+
+// One mistake, one report: the wrong word is also the missing `edit`.
+TEST(CheckCommand, ATakeMarkerOnThePlaceOfReplaceIsOneReport) {
+    const std::vector<std::string> found =
+        marked_findings("fn f(edit v: u32) { _ = replace(take v, 1) }\n");
+
+    EXPECT_EQ(found, std::vector<std::string>{"NX0212 v"});
+}
+
+TEST(CheckCommand, AMissingTakeMarkerHidesNoOtherErrorOfAGenericCall) {
+    const std::vector<std::string> found =
+        take_findings("fn only<T: Copy>(take x: Vec<u8>, y: T) { }\n"
+                      "fn f(take a: Vec<u8>, take b: Vec<u8>) { only(a, b) }\n");
+
+    ASSERT_EQ(found.size(), 2U);
+    EXPECT_TRUE(found.front().starts_with("NX0212") || found.back().starts_with("NX0212"));
+    EXPECT_TRUE(found.front().starts_with("NX06") || found.back().starts_with("NX06"));
+}
+
+TEST(CheckCommand, ATakeMarkerIsCheckedWhereverANameIsPassed) {
+    for (
+        const std::string_view body : {
+            "fn f(edit v: Vec<Vec<u8>>, take marked: Vec<u8>) throws(AllocError) "
+            "{ v.insert(0, marked)? }\n",
+            "fn f(edit v: Vec<Vec<u8>>, take marked: Vec<u8>) { v.push_reserved(marked) }\n",
+            "fn f(take held: Option<Vec<u8>>) { match take held { .some(marked) => destroy(marked), "
+            ".none => { } } }\n",
+            "fn f(edit v: Vec<Vec<u8>>) { for marked in u32(0)..u32(1) { pair(take marked, 1) } }\n",
+            "struct S { marked: Vec<u8>\n    take fn m() { destroy(marked) } }\n",
+        }) {
+        const std::vector<std::string> found = take_findings(body);
+        ASSERT_FALSE(found.empty()) << body;
+        EXPECT_TRUE(found.front().starts_with("NX0212 marked")) << body << found.front();
+    }
+}
+
+// The suggestion must be text that marks: a name or `self` follows the word.
+TEST(CheckCommand, TheSuggestionNeverStartsWithAParenthesis) {
+    const nex::CheckRun missing = check_source(
+        std::format("{}struct S {{ v: Vec<u8> }}\nfn f(take s: S) {{ destroy((s).v) }}\n", kTakers),
+        false);
+
+    EXPECT_EQ(missing.err.find("take ("), std::string::npos) << missing.err;
+    EXPECT_NE(missing.err.find("write `take` before"), std::string::npos) << missing.err;
+}
+
+// A constant stays usable, so it is written bare, and the message says what it is.
+TEST(CheckCommand, AConstantIsPassedWithoutTake) {
+    const std::string_view head{"const table: [u8; 2] = [1, 2]\nfn eat(take a: [u8; 2]) { }\n"};
+    EXPECT_EQ(marked_findings(std::format("{}fn f() {{ eat(table) }}\n", head)),
+              std::vector<std::string>{});
+    const nex::CheckRun marked =
+        check_source(std::format("{}fn f() {{ eat(take table) }}\n", head), false);
+
+    EXPECT_NE(marked.err.find("`table` is a constant, which stays usable"), std::string::npos)
+        << marked.err;
+}
+
+// What is partly unknown has its own error, and nothing is said about the marker.
+TEST(CheckCommand, ATakeMarkerOnAPartlyUnknownTypeIsNotReported) {
+    const std::vector<std::string> found =
+        take_findings("fn keep<T>(take x: T) { }\n"
+                      "fn f() { let a: Option<Missing> = .none\n    keep(take a) }\n");
+
+    ASSERT_EQ(found.size(), 1U);
+    EXPECT_TRUE(found.front().starts_with("NX0301")) << found.front();
+}
+
+TEST(CheckCommand, TheTakeMarkerChangesNothingThatIsEmitted) {
+    constexpr std::string_view kHead{"fn destroy(take data: Vec<u8>) { }\n"
+                                     "fn run(take a: Vec<u8>) {\n    destroy("};
+    const TempDirectory dir;
+    for (const std::string_view form : {"--emit=cfg", "--emit=ir"}) {
+        write_bytes(dir.file("t.nex"), std::format("{}take a)\n}}\n", kHead));
+        const nex::CheckRun marked = run({"check", form, dir.file("t.nex")});
+        EXPECT_EQ(marked.status, 0) << form << marked.err;
+        EXPECT_NE(marked.out, "") << form;
+    }
 }
 
 // The graphs are text for people: the functions in order, with spans, work counts and dependencies.
@@ -861,12 +1290,12 @@ TEST(CheckCommand, EmitsTheGraphs) {
 // function, and once in the second.
 constexpr std::string_view kMovedTwice{"fn consume(take packet: Vec<u8>) { }\n"
                                        "fn first(take a: Vec<u8>) {\n"
-                                       "    consume(a)\n"
-                                       "    consume(a)\n"
+                                       "    consume(take a)\n"
+                                       "    consume(take a)\n"
                                        "}\n"
                                        "fn second(take b: Vec<u8>) {\n"
-                                       "    consume(b)\n"
-                                       "    consume(b)\n"
+                                       "    consume(take b)\n"
+                                       "    consume(take b)\n"
                                        "}\n"};
 
 TEST(CheckCommand, UseAfterMoveIsNx0203WithTheMoveAsARelatedLocation) {
@@ -1677,3 +2106,230 @@ TEST(NativePath, EmptyPathIsAnEmptyPath) {
 }
 
 }  // namespace
+
+// ----- replace (ADR 0036, ADR 0055) -----
+
+namespace {
+
+[[nodiscard]] std::vector<std::string> codes_of(std::string_view source) {
+    std::vector<std::string> codes;
+    for (const Found& found : found_in(check_source(source, true).out)) {
+        codes.push_back(found.code);
+    }
+    return codes;
+}
+
+}  // namespace
+
+TEST(CheckCommand, ReplaceAcceptsEveryMutablePlace) {
+    for (
+        const std::string_view source : {
+            "fn f() { var a: u32 = 1\n    _ = replace(edit a, 2) }\n",
+            "fn f(edit a: Vec<u8>, take b: Vec<u8>) -> Vec<u8> { return replace(edit a, take b) }\n",
+            "fn f(take a: u32) { _ = replace(edit a, 2) }\n",
+            "struct S { v: Vec<u8> }\n"
+            "fn f(edit s: S, take b: Vec<u8>) { _ = replace(edit s.v, take b) }\n",
+            "fn f(edit v: Vec<Vec<u8>>, take b: Vec<u8>) { _ = replace(edit v[0], take b) }\n",
+            "fn f(edit v: ViewMut<u32>) { _ = replace(edit v[0], 1) }\n",
+            "fn f(edit o: Option<Vec<u8>>) -> Option<Vec<u8>> {\n"
+            "    return replace(edit o, .none)\n}\n",
+        }) {
+        EXPECT_EQ(codes_of(source), std::vector<std::string>{}) << source;
+    }
+}
+
+TEST(CheckCommand, ReplaceHasTheRulesOfAnEditAndATakeArgument) {
+    struct Row {
+        std::string_view source;
+        std::string_view code;
+    };
+
+    for (const Row& row : {
+             Row{.source = "fn f(marked: u32) { _ = replace(marked, 1) }\n", .code = "NX0212"},
+             Row{.source = "fn f(edit a: u32, b: u32) { _ = replace(edit a, edit b) }\n",
+                 .code = "NX0212"},
+             Row{.source = "fn f(a: u32) { _ = replace(edit a, 1) }\n", .code = "NX0207"},
+             Row{.source = "fn f() { let a: u32 = 1\n    _ = replace(edit a, 2) }\n",
+                 .code = "NX0207"},
+             Row{.source = "fn g() -> u32 { return 0 }\nfn f() { _ = replace(edit g(), 1) }\n",
+                 .code = "NX0207"},
+             Row{.source = "fn g(take v: Vec<u8>) { }\n"
+                           "fn f(take a: Vec<u8>, take b: Vec<u8>) {\n"
+                           "    g(take a)\n    _ = replace(edit a, take b) }\n",
+                 .code = "NX0203"},
+             Row{.source = "fn f(take a: Vec<u8>) { _ = replace(edit a, take a) }\n",
+                 .code = "NX0204"},
+             Row{.source = "fn w(take v: Vec<u8>) -> Vec<u8> { return v }\n"
+                           "fn f(take a: Vec<u8>) { _ = replace(edit a, w(take a)) }\n",
+                 .code = "NX0203"},
+         }) {
+        EXPECT_EQ(codes_of(row.source), std::vector<std::string>{std::string{row.code}})
+            << row.source;
+    }
+}
+
+TEST(CheckCommand, AProgramsOwnReplaceHidesThePreludeOne) {
+    EXPECT_EQ(codes_of("fn replace(a: u32, b: u32) -> u32 { return a }\n"
+                       "fn f() { let v: u32 = replace(1, 2)\n    _ = v }\n"),
+              std::vector<std::string>{});
+    EXPECT_EQ(codes_of("fn replace(a: u32) { }\nfn f(edit n: u32) { replace(edit n) }\n"),
+              std::vector<std::string>{"NX0212"});
+}
+
+TEST(CheckCommand, ReplaceIsLoweredButNotInAGenericFunction) {
+    const TempDirectory dir;
+    const auto emitted = [&dir](std::string_view source) {
+        write_bytes(dir.file("t.nex"), source);
+        return run({"check", "--emit=ir", dir.file("t.nex")});
+    };
+    const nex::CheckRun direct =
+        emitted("fn f(edit a: u32) -> u32 { return replace(edit a, 1) }\n");
+    expect_same(direct.status, 0, direct.err);
+    expect_same(direct.err, "");
+
+    const nex::CheckRun generic =
+        emitted("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, take b) }\n"
+                "fn f(edit n: u32) { _ = put(edit n, 2) }\n");
+    expect_same(generic.status, 1);
+    EXPECT_TRUE(generic.err.contains("error[NX1001]: a generic function is not lowered yet"))
+        << generic.err;
+    EXPECT_TRUE(generic.err.contains("error[NX1001]: a call of a generic function")) << generic.err;
+
+    // An instance of a generic struct has no IR: a report, not a fault.
+    const nex::CheckRun instance =
+        emitted("struct Box<T> { item: T }\n"
+                "fn f(edit b: Box<u8>, take n: Box<u8>) { _ = replace(edit b, take n) }\n");
+    expect_same(instance.status, 1);
+    EXPECT_TRUE(instance.err.starts_with("error[NX1001]: a value of type Box<u8>")) << instance.err;
+}
+
+// A constant has no place to lend and no call to evaluate.
+TEST(CheckCommand, ReplaceIsNoConstant) {
+    EXPECT_EQ(codes_of("const C: u32 = replace(edit 1, 2)\n"), std::vector<std::string>{"NX0102"});
+    EXPECT_EQ(codes_of("const A: u32 = 1\nconst C: u32 = replace(edit A, 2)\n"),
+              std::vector<std::string>{"NX0701"});
+}
+
+// ADR 0057 rows 10 and 12: what to write instead is said where there is something.
+TEST(CheckCommand, AMoveInADropBlockSaysHowToTakeTheValueOut) {
+    constexpr std::string_view kHelp{
+        "keep the value in an `Option` field, and take it out with `replace`"};
+    const nex::CheckRun field =
+        check_source("struct S {\n    a: Vec<u8>\n    drop { let b = a }\n}\n", false);
+    EXPECT_EQ(field.status, 1);
+    EXPECT_TRUE(field.err.starts_with("error[NX0210]: a field cannot be moved out of a struct with "
+                                      "a `drop` block\n"))
+        << field.err;
+    EXPECT_TRUE(field.err.contains(kHelp)) << field.err;
+
+    // The operand of `catch` is moved too.
+    const nex::CheckRun caught = check_source("struct S {\n"
+                                              "    a: Result<Vec<u8>, bool>\n"
+                                              "    drop { let b = a catch { return } }\n"
+                                              "}\n",
+                                              false);
+    EXPECT_TRUE(caught.err.starts_with("error[NX0210]: a field cannot be moved out of a struct "
+                                       "with a `drop` block\n"))
+        << caught.err;
+    EXPECT_TRUE(caught.err.contains(kHelp)) << caught.err;
+
+    // self cannot be replaced, so that is not suggested.
+    const nex::CheckRun whole =
+        check_source("struct S {\n    a: Vec<u8>\n    drop { _ = self }\n}\n", false);
+    EXPECT_TRUE(whole.err.starts_with("error[NX0211]: ")) << whole.err;
+    EXPECT_FALSE(whole.err.contains("replace")) << whole.err;
+}
+
+TEST(CheckCommand, ADropBlockIsAccepted) {
+    const nex::CheckRun run = check_source("struct S {\n    a: u8\n    drop { a = 0 }\n}\n", true);
+    EXPECT_EQ(run.status, 0);
+    EXPECT_EQ(found_in(run.out), std::vector<Found>{});
+}
+
+TEST(CheckCommand, ReplaceAsksForItsMarkerInTheWordsOfTheRule) {
+    const std::string out = check_source("fn f(edit a: u32) { _ = replace(a, 1) }\n", true).out;
+    EXPECT_TRUE(out.contains("write `edit` before the place that `replace` changes")) << out;
+}
+
+TEST(CheckCommand, ReplaceKeepsTheRulesOfItsPlaceAndItsValues) {
+    struct Row {
+        std::string_view source;
+        std::vector<std::string> codes;
+    };
+
+    for (const Row& row : {
+             // A path that leaves by `?` is not counted (reference), here as anywhere.
+             Row{.source = "enum E { bad }\n"
+                           "fn r() -> u8 throws(E) { return 1 }\n"
+                           "fn use(o: Result<u8, E>) { }\n"
+                           "fn f() throws(E) {\n    var a = r()\n"
+                           "    _ = replace(edit a, .ok(r()?))\n    use(a)\n}\n",
+                 .codes = {}},
+             // The value that the call leaves in the place is a result to handle.
+             Row{.source = "enum E { bad }\n"
+                           "fn r() -> u8 throws(E) { return 1 }\n"
+                           "fn f() throws(E) {\n    var a = r()\n"
+                           "    _ = replace(edit a, .ok(r()?))\n}\n",
+                 .codes = {"NX0501"}},
+             Row{.source = "struct S { v: Vec<u8>, w: Vec<u8> }\n"
+                           "fn g(take v: Vec<u8>) { }\n"
+                           "fn f(take s: S, take b: Vec<u8>) {\n"
+                           "    g(take s.v)\n    _ = replace(edit s.v, take b) }\n",
+                 .codes = {"NX0203"}},
+             Row{.source =
+                     "fn peek(v: View<u8>) { }\n"
+                     "fn f(take a: Vec<u8>, take b: Vec<u8>) {\n"
+                     "    let v: View<u8> = a\n    _ = replace(edit a, take b)\n    peek(v) }\n",
+                 .codes = {"NX0201"}},
+             Row{.source =
+                     "struct H { v: Vec<u8>\n"
+                     "    edit fn swap(take other: H) -> H => replace(edit self, take other)\n}\n",
+                 .codes = {}},
+             Row{.source = "struct H { v: Vec<u8>\n"
+                           "    fn swap(take other: H) -> H => replace(edit self, take other)\n}\n",
+                 .codes = {"NX0207"}},
+             // A `Copy` value is copied before the call, as for any `edit` and `take` pair.
+             Row{.source = "fn f(take n: u32) { _ = replace(edit n, n) }\n", .codes = {}},
+         }) {
+        EXPECT_EQ(codes_of(row.source), row.codes) << row.source;
+    }
+}
+
+// NX0210 and NX0211 name `replace` where the place may be changed (ADR 0055).
+TEST(CheckCommand, AMoveOutOfAMutablePlaceSuggestsReplace) {
+    struct Row {
+        std::string_view source;
+        std::string_view code;
+        bool hinted{};
+    };
+
+    constexpr std::string_view kHead{"struct S { v: Vec<u8> }\n"
+                                     "fn g(take v: Vec<u8>) { }\n"
+                                     "fn make() -> S { return S { v: Vec.new() } }\n"};
+    for (const Row& row : {
+             Row{.source = "fn f(edit v: Vec<Vec<u8>>) { g(take v[0]) }\n",
+                 .code = "NX0211",
+                 .hinted = true},
+             Row{.source = "fn f(v: Vec<Vec<u8>>) { g(take v[0]) }\n", .code = "NX0211"},
+             Row{.source = "fn f() { var v: [Vec<u8>; 1] = [Vec.new()]\n    g(take v[0]) }\n",
+                 .code = "NX0211",
+                 .hinted = true},
+             Row{.source = "fn f() { let v: [Vec<u8>; 1] = [Vec.new()]\n    g(take v[0]) }\n",
+                 .code = "NX0211"},
+             Row{.source = "fn f(edit s: S) { g(take s.v) }\n", .code = "NX0210", .hinted = true},
+             Row{.source = "fn f(s: S) { g(take s.v) }\n", .code = "NX0210"},
+             Row{.source = "fn f() { g(make().v) }\n", .code = "NX0210"},
+             Row{.source = "fn f(edit p: Vec<u8>) { g(take p) }\n",
+                 .code = "NX0211",
+                 .hinted = true},
+             Row{.source = "fn f(p: Vec<u8>) { g(take p) }\n", .code = "NX0211"},
+             // No `replace` of a view.
+             Row{.source = "fn f(edit w: ViewMut<u8>) -> ViewMut<u8> { return w }\n",
+                 .code = "NX0211"},
+         }) {
+        const std::string source = std::format("{}{}", kHead, row.source);
+        EXPECT_EQ(codes_of(source), std::vector<std::string>{std::string{row.code}}) << source;
+        const std::string out = check_source(source, true).out;
+        EXPECT_EQ(out.contains("`replace` takes the value out"), row.hinted) << out;
+    }
+}

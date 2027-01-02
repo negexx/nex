@@ -1,0 +1,8 @@
+//! expect: NX0102 line 7
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 2: no `pub` before the block.
+
+struct Guard {
+    count: u32,
+    pub drop { }
+}

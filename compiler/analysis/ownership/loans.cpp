@@ -14,6 +14,7 @@
 #include "analysis/ownership/loan_cover.hpp"
 #include "analysis/ownership/loan_reports.hpp"
 #include "analysis/ownership/loan_scan.hpp"
+#include "analysis/ownership/places.hpp"
 #include "analysis/ownership/roots.hpp"
 #include "analysis/ownership/walk.hpp"
 #include "analysis/storage.hpp"
@@ -151,9 +152,9 @@ void keep_one_for_each_owner(const Graph& graph, const Scan& scan, std::vector<O
 }  // namespace
 
 Loans::Loans(const Graph& graph, const Analysis& analysis, const names::Resolution& resolution,
-             const GraphFacts& facts, Classify classify)
+             const GraphFacts& facts, Classify classify, FieldMoves fields)
     : graph_{graph}, analysis_{analysis}, resolution_{resolution},
-      origin_{origin_of(graph, analysis)}, facts_{facts},
+      origin_{origin_of(graph, analysis)}, facts_{facts}, fields_{fields},
       roots_{graph, analysis, facts.edges, classify}, holders_{graph, roots_, facts.edges} {}
 
 bool Loans::says_static() const noexcept {
@@ -191,7 +192,7 @@ std::vector<Loans::Other> Loans::others_of(std::span<const Handover> handovers,
 }
 
 std::vector<Violation> Loans::conflicts() {
-    Scan scan{graph_, roots_, facts_.get().reached};
+    Scan scan{graph_, roots_, facts_.get().reached, fields_};
     Reports reports{graph_, resolution_, roots_};
     blocked_.clear();
     late_.clear();

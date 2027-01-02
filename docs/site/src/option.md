@@ -76,11 +76,11 @@ match o { .some(x) => a, .none => b }
 ```
 Takes the value out of an `Option`, covering both cases.
 
-A `Copy` payload is copied. A non-`Copy` payload cannot be bound (`NX0210`). Patterns nest, as in `.some(.ok(x))`. The `match x`, `match edit x` and `match take x` forms are decided, not built.
+A `Copy` payload is copied. A non-`Copy` payload is lent by `match x` and `match edit x`, and moved to the arm by `match take x` or a match on a call ([match](types.html#match)). Patterns nest, as in `.some(.ok(x))`.
 
 ### Errors
 - `NX0402`: a case is missing.
-- `NX0210`: binding a non-`Copy` payload.
+- `NX0211`: moving a lent payload out of its arm.
 
 ### Example
 ```nex check

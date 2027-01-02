@@ -1029,6 +1029,12 @@ private:
     void struct_member(Out& out, Ctx ctx) {
         use(Prod::struct_member);
         spend();
+        if (rng_.get().chance(10)) {
+            use(Prod::drop_block);
+            out.tok("drop");
+            out.sym(Sym::block, ctx);
+            return;
+        }
         if (rng_.get().chance(12)) {
             out.sym(Sym::attributes, ctx);
         }
@@ -1530,6 +1536,7 @@ private:
         use(Prod::args);
         const std::size_t count = lean(ctx) ? 1 : 1 + rng_.get().below(3);
         for (std::size_t index = 0; index < count; ++index) {
+            use(Prod::arg);
             out.sym(Sym::expr, ctx);
             if (index + 1 < count || rng_.get().chance(20)) {
                 out.glue(",");

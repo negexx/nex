@@ -3,6 +3,7 @@
 - Status: accepted
 - Date: 2026-12-26
 - Amended by [ADR 0050](0050-vec-and-allocator-lowering.md): the layout of a `Vec`, its drop functions, and `Vec` leaves the unsupported list.
+- Amended by [ADR 0057](0057-drop-block.md): drop functions. Not implemented.
 
 ## Context
 

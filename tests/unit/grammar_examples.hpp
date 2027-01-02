@@ -1,5 +1,5 @@
 // The table of accepting examples of the reference's grammar (slice 3, step 9): one or more rows
-// for each of its 115 productions (see grammar_productions.hpp).
+// for each of its 117 productions (see grammar_productions.hpp).
 //
 // A lexer row holds source text and the token kinds that the lexer must give for it, without the
 // final eof, and no diagnostic. A parser row holds a fragment of source and the context that the
@@ -215,6 +215,7 @@ namespace examples {
         parser_row(Production::struct_body, module, "struct S { a: u8, b: u8 }"),
         parser_row(Production::struct_member, struct_member,
                    "@a pub take fn close() throws(IoError) {\n        handle.close()?\n    }"),
+        parser_row(Production::drop_block, struct_member, "drop {\n        count = 0\n    }"),
         parser_row(Production::field, struct_member, "pub count: usize = 0"),
         parser_row(Production::enum_body, module, "enum E { a, b(u8), pub take fn close() { } }"),
         parser_row(Production::enum_case, enum_case, "found(UserId, u8,)"),
@@ -304,6 +305,7 @@ namespace examples {
         parser_row(Production::postfix_expr, expression, "fetch()?.decode()?"),
         parser_row(Production::suffix, expression, "a.b(c)[0]?.d"),
         parser_row(Production::args, expression, "send(connect()?, read_message()?,)"),
+        parser_row(Production::arg, expression, "move(edit dst, take src, len)"),
         parser_row(Production::subscript, expression, "input[1..] + body[..count] + x[a..b]"),
         parser_row(Production::bound, expression, "tail[^1]"),
         parser_row(Production::primary, expression, "(a) + self + .missing + 4"),

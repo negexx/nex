@@ -1,0 +1,11 @@
+//! expect: ok
+//! covers: rule.replace
+// ADR 0055 row 24: a program's own replace hides that of the prelude and needs no marker.
+
+fn replace(a: u8, b: u8) -> u8 {
+    return a - b
+}
+
+fn f() -> u8 {
+    return replace(9, 4)
+}

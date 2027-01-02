@@ -1,0 +1,18 @@
+//! expect: NX0210 line 17
+//! covers: rule.field-move
+// ADR 0055 row 5: only a field of a value moves, not a field of that field.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+struct Outer {
+    pair: Pair,
+}
+
+fn f(take outer: Outer) {
+    keep(take outer.pair.first)
+}

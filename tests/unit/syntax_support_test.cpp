@@ -1361,7 +1361,7 @@ constexpr std::string_view kEverything =
                  nex::ArrayLiteral{.elements = tree.add_list<nex::ArrayElementKind>(elements)});
     const nex::ExprId g = add_name(tree, file, 49, 50);
     const nex::ExprId one = add_expr(tree, 51, 52, nex::Literal{});
-    const std::vector<nex::ExprId> arguments{one};
+    const std::vector<nex::CallArg> arguments{nex::CallArg{one}};
     const nex::ExprId call = add_expr(
         tree, 49, 53, nex::Call{.callee = g, .args = tree.add_list<nex::CallArgKind>(arguments)});
     const nex::ExprId two = add_expr(tree, 55, 56, nex::Literal{});
@@ -1416,6 +1416,38 @@ TEST(SyntaxSupportExpressions, TheDumpOfEveryExpressionKindIsItsGoldenText) {
     const nex_test::Fixture fixture = nex_test::make_fixture(std::string{kEverything});
     EXPECT_EQ(nex_test::dump(everything_tree(fixture.id), fixture.map.text(fixture.id).value()),
               kEverythingDump);
+}
+
+// The marks are listed only where an argument has one, so a call without a marker reads as before.
+TEST(SyntaxSupportExpressions, TheDumpListsTheEditMarksOfACall) {
+    const nex_test::Parsed parsed = nex_test::parse_checked("const c = f(x, edit y)");
+    const std::string text =
+        nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value());
+    EXPECT_NE(text.find("Call 10..22 args=2 marks=[value,edit]\n"), std::string::npos) << text;
+}
+
+TEST(SyntaxSupportExpressions, TheDumpListsTheTakeMarksOfACall) {
+    const nex_test::Parsed parsed = nex_test::parse_checked("const c = f(take x, edit y)");
+    const std::string text =
+        nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value());
+    EXPECT_NE(text.find("args=2 marks=[take,edit]\n"), std::string::npos) << text;
+}
+
+TEST(SyntaxSupportExpressions, TheDigestTellsAnEditMarkerApart) {
+    const nex_test::Fixture fixture = nex_test::make_fixture("const c = f(a)");
+    const auto digest_with = [&fixture](bool edit) {
+        nex::SyntaxTree tree{fixture.id};
+        const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
+        const std::vector<nex::CallArg> arguments{
+            nex::CallArg{add_name(tree, fixture.id, 12, 13),
+                         edit ? nex::ArgMarker::edit : nex::ArgMarker::none}};
+        add_const(
+            tree, 14,
+            add_expr(tree, 10, 14,
+                     nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)}));
+        return nex_test::digest(tree);
+    };
+    EXPECT_NE(digest_with(false), digest_with(true));
 }
 
 // The parser makes the nodes in the order that it reads them, so the indices differ from the
@@ -1479,7 +1511,7 @@ TEST(SyntaxSupportExpressions, ANameThatIsNotOneIdentifierIsReportedForEveryKind
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = f(a).m");
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
-    const std::vector<nex::ExprId> arguments{add_name(tree, fixture.id, 12, 13)};
+    const std::vector<nex::CallArg> arguments{nex::CallArg{add_name(tree, fixture.id, 12, 13)}};
     const nex::ExprId call = add_expr(
         tree, 10, 14, nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
     // The member's name covers "(a)": three tokens.
@@ -1509,11 +1541,11 @@ TEST(SyntaxSupportExpressions, AListOfEachNewKindThatNoNodeNamesIsReported) {
     nex::SyntaxTree tree{fixture.id};
     const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
     const nex::ExprId a = add_name(tree, fixture.id, 12, 13);
-    const std::vector<nex::ExprId> arguments{a};
+    const std::vector<nex::CallArg> arguments{nex::CallArg{a}};
     const nex::ExprId call = add_expr(
         tree, 10, 14, nex::Call{.callee = f, .args = tree.add_list<nex::CallArgKind>(arguments)});
     add_const(tree, 14, call);
-    const std::vector<nex::ExprId> orphan_arguments{a};
+    const std::vector<nex::CallArg> orphan_arguments{nex::CallArg{a}};
     static_cast<void>(tree.add_list<nex::CallArgKind>(orphan_arguments));
     const std::vector<nex::ArrayElement> orphan_elements{
         nex::ArrayElement{.value = a, .spread = false}};
@@ -1538,10 +1570,11 @@ TEST(SyntaxSupportExpressions, AListThatTwoNodesShareIsReported) {
     const nex::ArrayElementListId shared = tree.add_list<nex::ArrayElementKind>(elements);
     const nex::ExprId first = add_expr(tree, 10, 13, nex::ArrayLiteral{.elements = shared});
     const nex::ExprId second = add_expr(tree, 14, 17, nex::ArrayLiteral{.elements = shared});
-    const nex::ExprId call = add_expr(
-        tree, 10, 17,
-        nex::Call{.callee = first,
-                  .args = tree.add_list<nex::CallArgKind>(std::vector<nex::ExprId>{second})});
+    const nex::ExprId call =
+        add_expr(tree, 10, 17,
+                 nex::Call{.callee = first,
+                           .args = tree.add_list<nex::CallArgKind>(
+                               std::vector<nex::CallArg>{nex::CallArg{second}})});
     add_const(tree, 17, call);
     const std::vector<std::string> messages = messages_of(fixture, tree);
     EXPECT_TRUE(reported(messages, "shares a list element with another node")) << listing(messages);
@@ -2071,6 +2104,15 @@ TEST(SyntaxSupportControlFlow, AnArmListBeyondItsPoolIsReported) {
     EXPECT_TRUE(
         reported(messages, "Match #1 at offset 10: names a list beyond the storage of its kind"))
         << listing(messages);
+}
+
+TEST(SyntaxTree, ACallArgumentRefusesAnIdItsMarkerBitsWouldCut) {
+    constexpr nex::ExprId kLast{.index = (std::uint32_t{1} << 30U) - 1U};
+    constexpr nex::ExprId kPast{.index = std::uint32_t{1} << 30U};
+
+    static_assert(nex::CallArg::holds(kLast));
+    static_assert(!nex::CallArg::holds(kPast));
+    EXPECT_EQ(nex::CallArg(kLast, nex::ArgMarker::take).value().index, kLast.index);
 }
 
 }  // namespace

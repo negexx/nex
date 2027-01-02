@@ -350,6 +350,11 @@ private:
         bool hidden_required = false;
         for (const MemberId member : syntax.list(declaration.members)) {
             const MemberNode& node = syntax.member(member);
+            if (std::holds_alternative<DropBlock>(node.data)) {
+                // What is in it is not for a caller, but that there is one decides what may move.
+                out_ += "drop\n";
+                continue;
+            }
             const auto* field = std::get_if<Field>(&node.data);
             if (field == nullptr) {
                 method(member);

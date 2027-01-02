@@ -481,14 +481,14 @@ TEST(AnalysisGenerics, AViewParameterTakesItsElementFromAnOwner) {
 TEST(AnalysisGenerics, AGenericBodyCallsItselfAndOthers) {
     EXPECT_EQ(type_errors("fn id<T>(take x: T) -> T { return x }\n"
                           "fn f<T>(x: T, n: u8) -> T {\n"
-                          "    let a: T = id(x)\n"
+                          "    let a: T = id(take x)\n"
                           "    let b: u8 = f(n, n)\n"
                           "    return f(a, b)\n"
                           "}\n"),
               std::vector<Reported>{});
     EXPECT_EQ(type_errors("fn pick<T>(take a: T, b: T) -> T { return a }\n"
                           "fn f<U>(x: U, n: u8) {\n"
-                          "    _ = pick(x, n)\n"
+                          "    _ = pick(take x, n)\n"
                           "}\n"),
               (std::vector<Reported>{{"NX0401", "main", 3}}));
 }
@@ -1210,3 +1210,45 @@ TEST(AnalysisGenerics, AStaticOfABuiltInTypeIsNoGenericUse) {
 }
 
 }  // namespace
+
+// ----- replace (ADR 0036, ADR 0055) -----
+
+TEST(AnalysisGenerics, ReplaceTakesItsTypeFromThePlace) {
+    expect_rows(
+        {
+            {.statements = "var s: Option<Vec<u8>> = .none\nlet o = replace(edit s, .none)",
+             .code = ""},
+            {.statements = "var a: u8 = 1\nlet v: u8 = replace(edit a, 2)", .code = ""},
+            {.statements = "var a: u8 = 1\nlet v: u8 = id(replace(edit a, 2))", .code = ""},
+            {.statements = "var a: Vec<u8> = Vec.new()\n_ = replace(edit a, Vec.new())",
+             .code = ""},
+            {.statements = "var a: u8 = 1\n_ = replace(edit a, 300)", .code = "NX0403"},
+            {.statements = "var a: u8 = 1\nlet n: u16 = 2\n_ = replace(edit a, n)",
+             .code = "NX0401"},
+            {.statements = "var a: u8 = 1\nlet v: u16 = replace(edit a, 2)", .code = "NX0401"},
+            {.statements = "var a: u8 = 1\n_ = replace(edit a)", .code = "NX0401"},
+            {.statements = "var a: u8 = 1\n_ = replace(a, 2)", .code = "NX0212"},
+        },
+        kGenerics);
+}
+
+// Every rule on type arguments holds for the T of replace.
+TEST(AnalysisGenerics, ReplaceTakesNoViewAndNoAllocator) {
+    expect_rows(
+        {
+            {.statements = "var s: str = \"a\"\n_ = replace(edit s, \"b\")", .code = "NX0602"},
+            {.statements = "var a: Option<str> = .none\n_ = replace(edit a, .none)",
+             .code = "NX0602"},
+            {.statements = "var a = Allocator.heap()\nlet b = Allocator.heap()\n"
+                           "_ = replace(edit a, b)",
+             .code = "NX0602"},
+            {.statements = "var a: Option<Allocator> = .none\n_ = replace(edit a, .none)",
+             .code = "NX0602"},
+        },
+        kGenerics);
+}
+
+TEST(AnalysisGenerics, ReplaceOfATypeParameterChecks) {
+    expect_clean("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, take b) }\n"
+                 "fn f(edit n: u8) { _ = put(edit n, 2) }\n");
+}

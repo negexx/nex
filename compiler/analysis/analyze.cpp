@@ -3,6 +3,7 @@
 #include "analysis/boundary.hpp"
 #include "analysis/codes.hpp"
 #include "analysis/conditions.hpp"
+#include "analysis/constant_blocks.hpp"
 #include "analysis/context.hpp"
 #include "analysis/declarations.hpp"
 #include "analysis/needs.hpp"
@@ -39,6 +40,7 @@ Analysis analyze(const SourceMap& map, const names::Package& package,
         }
         if (!context.result.signatures_rejected) {
             walker.check_bodies();
+            detail::check_constant_blocks(context, walker.evaluator());
             detail::solve_conditions(context);
             // A constant without an annotation has its type only now.
             detail::check_written_views(context);

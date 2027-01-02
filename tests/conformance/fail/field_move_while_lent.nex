@@ -1,0 +1,17 @@
+//! expect: NX0204 line 16
+//! covers: rule.field-move-state
+// ADR 0055 row 17: a field is a direct take argument while its owner is lent to an earlier one.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn both(edit pair: Pair, take bytes: Vec<u8>) { }
+
+fn f(take pair: Pair) {
+    var own = pair
+    both(edit own, take own.first)
+}

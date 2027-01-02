@@ -4,6 +4,7 @@
 // tests, which were written by hand too, so they are no second derivation.
 #pragma once
 
+#include "drop_block_matrix.hpp"
 #include "ir/eval.hpp"
 #include "ir/fakes.hpp"
 #include "native/harness.hpp"
@@ -474,7 +475,7 @@ inline constexpr std::string_view kStructs{
     "    return v\n"
     "}\n"
     "fn kept(take v: Two) -> u32 {\n"
-    "    let w = changed(v, 10)\n"
+    "    let w = changed(take v, 10)\n"
     "    return w.a.z * 1000 + w.b.z\n"
     "}\n"
     "fn many(a: u8, take b: Big, c: u16, take d: Big, edit e: Big, f: View<u8>, g: str) -> Big {\n"
@@ -1029,8 +1030,8 @@ inline constexpr std::string_view kFileHelpers{
     "fn pick(x: File, take y: File) -> File => y\n"};
 
 // The events of a run of main.f, from words: "+3 x" for a call of open that opens x as file 3, "-"
-// for one that fails, "~3 x" for a cleanup, "opened ..." and "closed ..." as they are, and any
-// other is the function that is called.
+// for one that fails, "~3 x" for a cleanup, "opened ...", "closed ...", "allocated ..." and
+// "released ..." as they are, and any other is the function that is called.
 [[nodiscard]] inline Events steps(const std::vector<std::string_view>& words) {
     Events events{"called main.f"};
     for (const std::string_view word : words) {
@@ -1041,7 +1042,8 @@ inline constexpr std::string_view kFileHelpers{
             events.push_back(std::format("opened {}", word.substr(1)));
         } else if (word.starts_with('~')) {
             events.push_back(std::format("cleaned {}", word.substr(1)));
-        } else if (word.starts_with("opened ") || word.starts_with("closed ")) {
+        } else if (word.starts_with("opened ") || word.starts_with("closed ") ||
+                   word.starts_with("allocated ") || word.starts_with("released ")) {
             events.emplace_back(word);
         } else if (word != "-") {
             events.push_back(std::format("called main.{}", word));
@@ -1052,7 +1054,7 @@ inline constexpr std::string_view kFileHelpers{
 
 // One run of main.f. The Files of the arguments have the first numbers, and an open takes the next.
 struct FileRun {
-    std::string_view name;
+    std::string name;
     Arguments arguments;
     ir::eval::Script script;
     Events events;
@@ -1069,7 +1071,7 @@ struct FileProgram {
 [[nodiscard]] inline FileRun file_run(std::string_view name, Arguments arguments,
                                       const std::vector<std::string_view>& words,
                                       std::string_view end, Strings storage = {}) {
-    return {.name = name,
+    return {.name = std::string{name},
             .arguments = std::move(arguments),
             .script = {},
             .events = steps(words),
@@ -1097,7 +1099,7 @@ struct FileProgram {
     std::vector<Case> all;
     all.reserve(runs.size());
     for (const FileRun& run : runs) {
-        all.push_back({.name = std::string{run.name},
+        all.push_back({.name = run.name,
                        .source = std::string{source},
                        .function = "main.f",
                        .arguments = run.arguments,
@@ -1203,7 +1205,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    var c = a\n"
                     "    c.peek()\n"
                     "    c.change()\n"
-                    "    c.end(b)\n"
+                    "    c.end(take b)\n"
                     "    touch(open(\"last\") catch { return })\n"
                     "}\n",
          .runs = {file_run(
@@ -1231,7 +1233,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
     const Value opened = success(file(0, "r"));
     return {
         {.program = "fn f(flag: bool, take p: File, take q: File) {\n"
-                    "    if flag { keep(p) }\n"
+                    "    if flag { keep(take p) }\n"
                     "    touch(q)\n"
                     "}\n",
          .runs = {file_run("moved on this branch", two(true), {"keep", "~0 p", "touch", "~1 q"},
@@ -1241,7 +1243,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f(n: usize) throws(IoError) {\n"
                     "    for i in 0..n {\n"
                     "        let x = open(\"x\")?\n"
-                    "        if i % 2 == 0 { keep(x) }\n"
+                    "        if i % 2 == 0 { keep(take x) }\n"
                     "        touch(open(\"t\")?)\n"
                     "    }\n"
                     "}\n",
@@ -1261,7 +1263,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    for i in 0..n {\n"
                     "        if i == leave { return }\n"
                     "        x = open(\"y\")?\n"
-                    "        if i % 2 == 1 { keep(x) }\n"
+                    "        if i % 2 == 1 { keep(take x) }\n"
                     "    }\n"
                     "}\n",
          .runs = {file_run("left in the first pass", passes(3, 0), {"+0 x", "~0 x"}, kDone),
@@ -1336,7 +1338,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                               kIoError))}},
         // What pick gives is made after the temporary of pass(a).
         {.program = "fn f(take r: Result<File, IoError>, take a: File, take b: File) {\n"
-                    "    touch(r catch pick(pass(a), b))\n"
+                    "    touch(r catch pick(pass(take a), take b))\n"
                     "}\n",
          .runs = {file_run("a joined value of the handler",
                            given({io_error(), file(1, "a"), file(2, "b")}),
@@ -1365,17 +1367,22 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "        .ok(_) => look(open(\"a\")?, open(\"b\")?)\n"
                     "        .err(_) => touch(p)\n"
                     "    }\n"
-                    "    match open(\"w\") { whole => touch(p) }\n"
+                    "    match open(\"w\") {\n"
+                    "        whole => {\n"
+                    "            touch(p)\n"
+                    "            _ = whole\n"
+                    "        }\n"
+                    "    }\n"
                     "}\n",
          .runs = {file_run("a scrutinee after its arm", one,
-                           {"+1 s", "+2 a", "+3 b", "look", "~3 b", "~2 a", "~1 s", "+4 w", "touch",
+                           {"+1 s", "~1 s", "+2 a", "+3 b", "look", "~3 b", "~2 a", "+4 w", "touch",
                             "~4 w", "~0 p"},
                            kDone),
                   failing_opens({0}, file_run("a scrutinee that is an error", one,
                                               {"-", "touch", "+1 w", "touch", "~1 w", "~0 p"},
                                               kDone)),
                   failing_opens({2}, file_run("an exit from an arm",
-                                              one, {"+1 s", "+2 a", "-", "~2 a", "~1 s", "~0 p"},
+                                              one, {"+1 s", "~1 s", "+2 a", "-", "~2 a", "~0 p"},
                                               kIoError))}},
         {.program = "fn f(n: usize, take p: File) throws(IoError) {\n"
                     "    for i in 0..n {\n"
@@ -1412,7 +1419,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
     const Arguments one = given({file(0, "p")});
     const Arguments two = given({file(0, "p"), file(1, "q")});
     return {{.program = "fn f(take p: File) throws(IoError) {\n"
-                        "    touch(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?))\n"
+                        "    touch(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?))\n"
                         "}\n",
              .runs = {file_run("the error ends with its handler", one,
                                {"lose", "+1 a", "+2 b", "pick", "~0 p", "touch", "~2 b", "~1 a"},
@@ -1422,7 +1429,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                       failing_opens({0}, file_run("an exit with the error alone", one,
                                                   {"lose", "-", "~0 p"}, kIoError))}},
             {.program = "fn f(take p: File) throws(IoError) {\n"
-                        "    look(lose(p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
+                        "    look(lose(take p) catch |e| pick(open(\"a\")?, open(\"b\")?),"
                         " open(\"c\")?)\n"
                         "}\n",
              .runs = {file_run("an argument after the handler", one,
@@ -1436,7 +1443,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                                    "~2 b", "~1 a"},
                                                   kIoError))}},
             {.program = "fn f(take p: File, take q: File) throws(IoError) {\n"
-                        "    look(lose(p) catch |e| pick(pass(q), open(\"b\")?),"
+                        "    look(lose(take p) catch |e| pick(pass(take q), open(\"b\")?),"
                         " open(\"c\")?)\n"
                         "}\n",
              .runs = {failing_opens({0}, file_run("the one exit from the handler", two,
@@ -1480,7 +1487,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "fn f(take a: File, take b: File) {\n"
                     "    var s = S { n: 1, file: .some(a) }\n"
                     "    s.n = 2\n"
-                    "    s.reset(b)\n"
+                    "    s.reset(take b)\n"
                     "    s.drop_it()\n"
                     "    s.file = .none\n"
                     "}\n",
@@ -1489,14 +1496,14 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                            {"S.reset", "~0 a", "S.drop_it", "~1 b"}, "nothing")}},
         {.program = "fn f(take p: File) {\n"
                     "    var x = p\n"
-                    "    x = pass(x)\n"
+                    "    x = pass(take x)\n"
                     "    touch(x)\n"
                     "}\n",
          .runs = {file_run("a store to what its value was made of", given({file(0, "p")}),
                            {"pass", "touch", "~0 p"}, "nothing")}},
         {.program = "fn f(flag: bool, take p: File, take q: File) {\n"
                     "    var x = p\n"
-                    "    if flag { keep(x) }\n"
+                    "    if flag { keep(take x) }\n"
                     "    x = q\n"
                     "    touch(x)\n"
                     "}\n",
@@ -1614,12 +1621,12 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                   failing_opens({0}, file_run("the converted error", none, {"open_records"},
                                               "case 1(case 0)"))}},
         {.program = "fn f(take p: File, take q: File) throws(Fault) {\n"
-                    "    let x = lose(p)?\n"
+                    "    let x = lose(take p)?\n"
                     "}\n",
          .runs = {file_run("an error that owns a File is passed on", two, {"lose", "~1 q"},
                            "case 1(case 0(file 0 p))")}},
         {.program = "fn f(take p: File, take q: File) {\n"
-                    "    let x = lose(p) catch |e| {\n"
+                    "    let x = lose(take p) catch |e| {\n"
                     "        touch(q)\n"
                     "        return\n"
                     "    }\n"
@@ -1627,13 +1634,13 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
          .runs = {file_run("it is cleaned with its binding", two, {"lose", "touch", "~0 p", "~1 q"},
                            "nothing")}},
         {.program = "fn f(take p: File, take q: File) {\n"
-                    "    touch(lose(p) catch q)\n"
+                    "    touch(lose(take p) catch q)\n"
                     "}\n",
          .runs = {file_run("it is cleaned without a name", two, {"lose", "touch", "~1 q", "~0 p"},
                            "nothing")}},
         {.program = "enum Outer { plain, wrapped(Fault) }\n"
                     "fn f(take p: File, take q: File) throws(Outer) {\n"
-                    "    touch(lose(p) catch |e| { throw .wrapped(e) })\n"
+                    "    touch(lose(take p) catch |e| { throw .wrapped(e) })\n"
                     "}\n",
          .runs = {file_run("it is wrapped in another", two, {"lose", "~1 q"},
                            "case 1(case 1(case 0(file 0 p)))")}},
@@ -1641,16 +1648,16 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    return File.open(name)\n"
                     "}\n"
                     "fn wrapped(take p: File) -> File throws(IoError) {\n"
-                    "    return pass(p)\n"
+                    "    return pass(take p)\n"
                     "}\n"
                     "fn named(take p: File) -> File {\n"
-                    "    let x = pass(p)\n"
+                    "    let x = pass(take p)\n"
                     "    return x\n"
                     "}\n"
                     "fn f(take p: File) throws(IoError) {\n"
                     "    let a = fresh(\"a\")?\n"
-                    "    let b = wrapped(a)?\n"
-                    "    look(named(b), p)\n"
+                    "    let b = wrapped(take a)?\n"
+                    "    look(named(take b), p)\n"
                     "    _ = fresh(\"c\")\n"
                     "}\n",
          .runs = {file_run("results that are built in place or moved", one,
@@ -1674,7 +1681,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
          .runs = {file_run("a File that is not there", none, {}, "case 1")}},
         // Of LowerBuiltins, whose other programs with a File have a Vec or a test.
         {.program = "fn give(take file: File) -> File throws(Fault) { return file }\n"
-                    "fn f(take p: File) -> File throws(Fault) { return give(p)? }\n",
+                    "fn f(take p: File) -> File throws(Fault) { return give(take p)? }\n",
          .runs = {file_run("a File in a Result", one, {"give"}, "case 0(file 0 p)")}}};
 }
 
@@ -1758,11 +1765,1100 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                "trap assertion at main.nex:15:5-15:18"),
                       file_run("the same without the trap", one(1),
                                {"+1 x", "touch", "~1 x", "~0 p"}, kDone)}},
-            {.program = "fn deep(take file: File, n: u8) -> u8 { return 10 / n }\n"
-                        "fn f(take p: File, take q: File, n: u8) -> u8 { return deep(p, n) }\n",
+            {.program =
+                 "fn deep(take file: File, n: u8) -> u8 { return 10 / n }\n"
+                 "fn f(take p: File, take q: File, n: u8) -> u8 { return deep(take p, n) }\n",
              .runs = {file_run("a trap in a callee", two(0), {"deep"},
                                "trap zero divisor at main.nex:12:48-12:54"),
                       file_run("a callee without one", two(2), {"deep", "~0 p", "~1 q"}, "5")}}};
+}
+
+// Of LowerCleanup, Field moves (ADR 0055). f(how: u8) makes t of three files and then does the
+// rest.
+[[nodiscard]] inline FileProgram with_three(std::string_view rest, std::vector<FileRun> runs) {
+    return {.program = std::format(
+                "struct Three {{ a: File, b: File, c: File }}\n"
+                "enum E {{ bad }}\n"
+                "fn eat(take t: Three) {{ }}\n"
+                "fn f(how: u8) throws(IoError) {{\n"
+                "    var t = Three {{ a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }}\n"
+                "{}}}\n",
+                rest),
+            .runs = std::move(runs)};
+}
+
+[[nodiscard]] inline std::vector<FileProgram> field_programs() {
+    // A run of such an f, of which the events after the three opens are given.
+    const auto three = [](std::string_view name, std::uint64_t how,
+                          const std::vector<std::string_view>& then, std::string_view end = kDone) {
+        std::vector<std::string_view> words{"+0 a", "+1 b", "+2 c"};
+        words.append_range(then);
+        return file_run(name, given({number(how)}), words, end);
+    };
+    return {
+        with_three("    keep(take t.b)\n",
+                   {three("one field moved", 0, {"keep", "~1 b", "~2 c", "~0 a"})}),
+        with_three("    keep(take t.a)\n    keep(take t.c)\n",
+                   {three("two fields moved", 0, {"keep", "~0 a", "keep", "~2 c", "~1 b"})}),
+        with_three(
+            "    keep(take t.a)\n    keep(take t.c)\n    keep(take t.b)\n",
+            {three("every field moved", 0, {"keep", "~0 a", "keep", "~2 c", "keep", "~1 b"})}),
+        with_three("    let d = open(\"d\")?\n    keep(take t.b)\n    t.b = d\n    touch(t.a)\n",
+                   {three("a moved field filled", 0,
+                          {"+3 d", "keep", "~1 b", "touch", "~2 c", "~3 d", "~0 a"})}),
+        with_three(
+            "    t.b = open(\"d\")?\n    keep(take t.b)\n",
+            {three("a held field replaced", 0, {"+3 d", "~1 b", "keep", "~3 d", "~2 c", "~0 a"})}),
+        with_three("    keep(take t.b)\n"
+                   "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n",
+                   {three("a store to the whole", 0,
+                          {"keep", "~1 b", "+3 x", "+4 y", "+5 z", "~2 c", "~0 a", "~5 z", "~4 y",
+                           "~3 x"})}),
+        with_three("    if how == 1 { keep(take t.b) }\n"
+                   "    if how == 2 { keep(take t.c) }\n"
+                   "    if how == 3 { t.b = open(\"d\")? }\n",
+                   {three("no way taken", 0, {"~2 c", "~1 b", "~0 a"}),
+                    three("b moved on a way", 1, {"keep", "~1 b", "~2 c", "~0 a"}),
+                    three("c moved on a way", 2, {"keep", "~2 c", "~1 b", "~0 a"}),
+                    three("b replaced on a way", 3, {"+3 d", "~1 b", "~2 c", "~3 d", "~0 a"})}),
+        with_three(
+            "    if how == 1 { keep(take t.b) }\n    t.b = open(\"d\")?\n",
+            {three("a field that is held", 0, {"+3 d", "~1 b", "~2 c", "~3 d", "~0 a"}),
+             three("a field that was moved", 1, {"keep", "~1 b", "+3 d", "~2 c", "~3 d", "~0 a"})}),
+        with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n"
+                   "    t = Three { a: open(\"x\")?, b: open(\"y\")?, c: open(\"z\")? }\n",
+                   {three("a whole that is held", 0,
+                          {"+3 x", "+4 y", "+5 z", "~2 c", "~1 b", "~0 a", "~5 z", "~4 y", "~3 x"}),
+                    three("a whole with a field moved", 1,
+                          {"keep", "~1 b", "+3 x", "+4 y", "+5 z", "~2 c", "~0 a", "~5 z", "~4 y",
+                           "~3 x"}),
+                    three("a whole that was moved", 2,
+                          {"eat", "~2 c", "~1 b", "~0 a", "+3 x", "+4 y", "+5 z", "~5 z", "~4 y",
+                           "~3 x"})}),
+        with_three("    if how == 1 { keep(take t.b) } else if how == 2 { eat(take t) }\n",
+                   {three("neither", 0, {"~2 c", "~1 b", "~0 a"}),
+                    three("a field on one way", 1, {"keep", "~1 b", "~2 c", "~0 a"}),
+                    three("the whole on one way", 2, {"eat", "~2 c", "~1 b", "~0 a"})}),
+        with_three("    keep(take t.b)\n    t.b = open(\"d\")?\n",
+                   {failing_opens({3}, three("a ? after a move", 0,
+                                             {"keep", "~1 b", "-", "~2 c", "~0 a"}, kIoError))}),
+        with_three(
+            "    for _ in 0..how {\n"
+            "        keep(take t.b)\n"
+            "        t.b = open(\"d\")?\n"
+            "    }\n",
+            {three("a loop that refills", 2,
+                   {"keep", "~1 b", "+3 d", "keep", "~3 d", "+4 d", "~2 c", "~4 d", "~0 a"})}),
+        {.program = "fn f(n: u8) throws(IoError) {\n"
+                    "    for i in 0..n {\n"
+                    "        let t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "        if i == 1 { keep(take t.x) }\n"
+                    "    }\n"
+                    "}\n",
+         .runs = {file_run("a binding of a loop body", given({number(3)}),
+                           {"+0 x", "+1 y", "~1 y", "~0 x", "+2 x", "+3 y", "keep", "~2 x", "~3 y",
+                            "+4 x", "+5 y", "~5 y", "~4 x"},
+                           kDone)}},
+        {.program = "struct Three { a: File, b: File, c: File }\n"
+                    "struct S { x: File, y: File\n"
+                    "    take fn first(take other: File) -> File => self.x\n"
+                    "}\n"
+                    "fn split(take t: Three) -> File => t.b\n"
+                    "fn f() throws(IoError) {\n"
+                    "    let t = Three { a: open(\"a\")?, b: open(\"b\")?, c: open(\"c\")? }\n"
+                    "    let got = split(take t)\n"
+                    "    let s = S { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "    let x = s.first(open(\"o\")?)\n"
+                    "}\n",
+         .runs = {file_run("a take parameter and self", given({}),
+                           {"+0 a", "+1 b", "+2 c", "split", "~2 c", "~0 a", "+3 x", "+4 y", "+5 o",
+                            "S.first", "~5 o", "~4 y", "~3 x", "~1 b"},
+                           kDone)}},
+        {.program = "struct P { n: u8 }\n"
+                    "struct S { p: P, file: File }\n"
+                    "fn eat(take p: P) { }\n"
+                    "fn f(how: u8) throws(IoError) {\n"
+                    "    var s = S { p: P { n: 1 }, file: open(\"a\")? }\n"
+                    "    if how == 1 { eat(take s.p) }\n"
+                    "    if how == 2 { s.p = P { n: 2 } }\n"
+                    "}\n",
+         .runs = {file_run("nothing done", given({number(0)}), {"+0 a", "~0 a"}, kDone),
+                  file_run("moved", given({number(1)}), {"+0 a", "eat", "~0 a"}, kDone),
+                  file_run("replaced", given({number(2)}), {"+0 a", "~0 a"}, kDone)}}};
+}
+
+// Every exit between a move and its refill.
+[[nodiscard]] inline std::vector<FileProgram> field_exit_programs() {
+    const auto run = [](std::string_view name, std::uint64_t how, bool some,
+                        const std::vector<std::string_view>& then, std::string_view end) {
+        std::vector<std::string_view> words{"+0 a", "+1 b", "+2 c", "keep", "~1 b"};
+        words.append_range(then);
+        return file_run(
+            name,
+            [how, some] {
+                return std::vector{number(how), lent(some ? chosen(0, {number(1)}) : chosen(1))};
+            },
+            words, end,
+            end.starts_with("trap") ? Strings{} : Strings{some ? "case 0(1)" : "case 1"});
+    };
+    constexpr std::string_view kBad{"case 1(case 0)"};
+    return {
+        {.program = "struct Three { a: File, b: File, c: File }\n"
+                    "enum E { bad }\n"
+                    "fn f(how: u8, pick: Option<u8>) throws(E) {\n"
+                    "    var t = Three { a: open(\"a\") catch { throw .bad }, b: open(\"b\") "
+                    "catch { throw .bad }, c: open(\"c\") catch { throw .bad } }\n"
+                    "    keep(take t.b)\n"
+                    "    if how == 1 { return }\n"
+                    "    if how == 2 { throw .bad }\n"
+                    "    let w = open(\"w\") catch { return }\n"
+                    "    let n = match pick { .some(x) => x, .none => { return } }\n"
+                    "    assert(how != 3)\n"
+                    "    t.b = open(\"d\") catch { throw .bad }\n"
+                    "}\n",
+         .runs = {run("the end", 0, true, {"+3 w", "+4 d", "~3 w", "~2 c", "~4 d", "~0 a"}, kDone),
+                  run("return", 1, true, {"~2 c", "~0 a"}, kDone),
+                  run("throw", 2, true, {"~2 c", "~0 a"}, kBad),
+                  failing_opens(
+                      {3}, run("a return from a catch", 0, true, {"-", "~2 c", "~0 a"}, kDone)),
+                  run("a leaving arm", 0, false, {"+3 w", "~3 w", "~2 c", "~0 a"}, kDone),
+                  failing_opens({4}, run("a throw from a catch", 0, true,
+                                         {"+3 w", "-", "~3 w", "~2 c", "~0 a"}, kBad)),
+                  run("a trap cleans nothing", 3, true, {"+3 w"},
+                      "trap assertion at main.nex:21:5-21:21")}}};
+}
+
+// Of LowerCleanup, a plain match on a place (ADR 0056): nothing leaves what is matched, and its
+// owner cleans it once.
+[[nodiscard]] inline std::vector<FileProgram> match_lend_programs() {
+    constexpr std::string_view kJobs{
+        "enum Job { all(File, File, File), nest(Option<File>, File), tagged(u8, File), done }\n"
+        "fn file(name: str) -> File throws(Fault) {\n"
+        "    return File.open(name) catch |e| { throw .other }\n"
+        "}\n"
+        "fn job() -> Job throws(Fault) {\n"
+        "    return .all(file(\"a\")?, file(\"b\")?, file(\"c\")?)\n"
+        "}\n"
+        "fn nest() -> Job throws(Fault) { return .nest(.some(file(\"s\")?), file(\"n\")?) }\n"
+        "fn fail() throws(Fault) { throw .other }\n"};
+    constexpr std::string_view kOther{"case 1(case 1)"};
+    const auto exit = [](std::string_view name, std::uint64_t value,
+                         const std::vector<std::string_view>& then, std::string_view end) {
+        std::vector<std::string_view> words{"job",        "file", "opened 0 a", "file",
+                                            "opened 1 b", "file", "opened 2 c", "look"};
+        words.append_range(then);
+        return file_run(name, given({number(value)}), words, end);
+    };
+    return {{.program = std::format("{}fn f(how: u8) throws(Fault) {{\n"
+                                    "    let j = job()?\n"
+                                    "    match j {{\n"
+                                    "        .all(a, _, c) => {{\n"
+                                    "            look(a, c)\n"
+                                    "            if how == 1 {{ return }}\n"
+                                    "            if how == 2 {{ throw .other }}\n"
+                                    "            if how == 3 {{ fail()? }}\n"
+                                    "            assert(how != 4)\n"
+                                    "            touch(a)\n"
+                                    "        }}\n"
+                                    "        _ => {{}}\n"
+                                    "    }}\n"
+                                    "    seen(j)\n"
+                                    "}}\n"
+                                    "fn seen(j: Job) {{ }}\n",
+                                    kJobs),
+             .runs = {exit("the end of an arm that is lent", 0,
+                           {"touch", "seen", "~2 c", "~1 b", "~0 a"}, kDone),
+                      exit("a return under a lent payload", 1, {"~2 c", "~1 b", "~0 a"}, kDone),
+                      exit("a throw under a lent payload", 2, {"~2 c", "~1 b", "~0 a"}, kOther),
+                      exit("a failing ? under a lent payload", 3, {"fail", "~2 c", "~1 b", "~0 a"},
+                           kOther),
+                      exit("a trap under a lent payload", 4, {},
+                           "trap assertion at main.nex:29:13-29:29")}},
+            {.program = std::format("{}fn show(n: u8) {{ }}\n"
+                                    "fn f() throws(Fault) {{\n"
+                                    "    var j = job()?\n"
+                                    "    for i in 0..3 {{\n"
+                                    "        match j {{\n"
+                                    "            .all(_, b, _) => {{\n"
+                                    "                touch(b)\n"
+                                    "                j = nest()?\n"
+                                    "            }}\n"
+                                    "            .nest(.some(s), n) => {{\n"
+                                    "                look(s, n)\n"
+                                    "                j = .tagged(7, file(\"t\")?)\n"
+                                    "            }}\n"
+                                    "            .tagged(n, t) => {{\n"
+                                    "                show(n)\n"
+                                    "                touch(t)\n"
+                                    "            }}\n"
+                                    "            _ => {{}}\n"
+                                    "        }}\n"
+                                    "    }}\n"
+                                    "}}\n",
+                                    kJobs),
+             .runs = {file_run("a lent payload in a loop", given({}),
+                               {"job",        "file",  "opened 0 a", "file", "opened 1 b", "file",
+                                "opened 2 c", "touch", "nest",       "file", "opened 3 s", "file",
+                                "opened 4 n", "~2 c",  "~1 b",       "~0 a", "look",       "file",
+                                "opened 5 t", "~4 n",  "~3 s",       "show", "touch",      "~5 t"},
+                               kDone)}},
+            {.program = "struct Holder { slot: Option<File>, other: File }\n"
+                        "fn holder() -> Holder throws(IoError) {\n"
+                        "    return Holder { slot: .some(open(\"s\")?), other: open(\"o\")? }\n"
+                        "}\n"
+                        "fn eat(take o: Option<File>) { }\n"
+                        "fn f() throws(IoError) {\n"
+                        "    let h = holder()?\n"
+                        "    match h.slot {\n"
+                        "        .some(s) => {\n"
+                        "            touch(s)\n"
+                        "            eat(take h.slot)\n"
+                        "        }\n"
+                        "        .none => {}\n"
+                        "    }\n"
+                        "    match holder()?.slot {\n"
+                        "        .some(s) => touch(s)\n"
+                        "        .none => {}\n"
+                        "    }\n"
+                        "    touch(h.other)\n"
+                        "}\n",
+             .runs = {file_run("a lent field and a part of a temporary", given({}),
+                               {"holder", "+0 s", "+1 o", "touch", "eat", "~0 s", "holder", "+2 s",
+                                "+3 o", "touch", "~3 o", "~2 s", "touch", "~1 o"},
+                               kDone)}}};
+}
+
+// Of LowerCleanup, match edit (ADR 0056): a store through a binding cleans the old payload once,
+// and the owner cleans the last one.
+[[nodiscard]] inline std::vector<FileProgram> match_edit_programs() {
+    constexpr std::string_view kJobs{
+        "enum Job { all(File, File, File), nest(Option<File>, File), tagged(u8, File), done }\n"
+        "fn file(name: str) -> File throws(Fault) {\n"
+        "    return File.open(name) catch |e| { throw .other }\n"
+        "}\n"
+        "fn job() -> Job throws(Fault) {\n"
+        "    return .all(file(\"a\")?, file(\"b\")?, file(\"c\")?)\n"
+        "}\n"
+        "fn nest() -> Job throws(Fault) { return .nest(.some(file(\"s\")?), file(\"n\")?) }\n"
+        "fn fail() throws(Fault) { throw .other }\n"};
+    constexpr std::string_view kOther{"case 1(case 1)"};
+    const auto exit = [](std::string_view name, std::uint64_t value,
+                         const std::vector<std::string_view>& then, std::string_view end) {
+        std::vector<std::string_view> words{"job",        "file", "opened 0 a", "file",
+                                            "opened 1 b", "file", "opened 2 c", "file"};
+        words.append_range(then);
+        return file_run(name, given({number(value)}), words, end);
+    };
+    return {
+        {.program = std::format("{}fn f(how: u8) throws(Fault) {{\n"
+                                "    var j = job()?\n"
+                                "    match edit j {{\n"
+                                "        .all(a, _, c) => {{\n"
+                                "            a = file(\"x\")?\n"
+                                "            if how == 1 {{ return }}\n"
+                                "            if how == 2 {{ throw .other }}\n"
+                                "            if how == 3 {{ fail()? }}\n"
+                                "            assert(how != 4)\n"
+                                "            c = file(\"y\")?\n"
+                                "            a = file(\"z\")?\n"
+                                "        }}\n"
+                                "        _ => {{}}\n"
+                                "    }}\n"
+                                "    seen(j)\n"
+                                "}}\n"
+                                "fn seen(j: Job) {{ }}\n",
+                                kJobs),
+         .runs = {exit("a store through a binding", 0,
+                       {"opened 3 x", "~0 a", "file", "opened 4 y", "~2 c", "file", "opened 5 z",
+                        "~3 x", "seen", "~4 y", "~1 b", "~5 z"},
+                       kDone),
+                  exit("a return after a store", 1, {"opened 3 x", "~0 a", "~2 c", "~1 b", "~3 x"},
+                       kDone),
+                  exit("a throw after a store", 2, {"opened 3 x", "~0 a", "~2 c", "~1 b", "~3 x"},
+                       kOther),
+                  exit("a failing ? after a store", 3,
+                       {"opened 3 x", "~0 a", "fail", "~2 c", "~1 b", "~3 x"}, kOther),
+                  exit("a trap after a store", 4, {"opened 3 x", "~0 a"},
+                       "trap assertion at main.nex:29:13-29:29"),
+                  failing_opens(
+                      {3}, exit("a right side that fails", 0, {"~2 c", "~1 b", "~0 a"}, kOther)),
+                  failing_opens({4}, exit("the next right side that fails", 0,
+                                          {"opened 3 x", "~0 a", "file", "~2 c", "~1 b", "~3 x"},
+                                          kOther))}},
+        {.program = std::format("{}fn f() throws(Fault) {{\n"
+                                "    var j = nest()?\n"
+                                "    for i in 0..3 {{\n"
+                                "        match edit j {{\n"
+                                "            .nest(.some(s), _) => {{\n"
+                                "                s = file(\"p\")?\n"
+                                "                match edit j {{\n"
+                                "                    .nest(slot, _) => {{ slot = .none }}\n"
+                                "                    _ => {{}}\n"
+                                "                }}\n"
+                                "            }}\n"
+                                "            .nest(slot, n) => {{\n"
+                                "                slot = .some(file(\"r\")?)\n"
+                                "                match edit slot {{\n"
+                                "                    .some(r) => touch(r)\n"
+                                "                    .none => {{}}\n"
+                                "                }}\n"
+                                "                n = file(\"q\")?\n"
+                                "            }}\n"
+                                "            _ => {{}}\n"
+                                "        }}\n"
+                                "    }}\n"
+                                "}}\n",
+                                kJobs),
+         .runs = {file_run("stores in a loop", given({}),
+                           {"nest",       "file",       "opened 0 s", "file",       "opened 1 n",
+                            "file",       "opened 2 p", "~0 s",       "~2 p",       "file",
+                            "opened 3 r", "touch",      "file",       "opened 4 q", "~1 n",
+                            "file",       "opened 5 p", "~3 r",       "~5 p",       "~4 q"},
+                           kDone)}},
+        {.program = std::format("{}fn swap(edit slot: File, take n: File) -> File {{\n"
+                                "    return replace(edit slot, take n)\n"
+                                "}}\n"
+                                "fn f() throws(Fault) {{\n"
+                                "    var j = job()?\n"
+                                "    match edit j {{\n"
+                                "        .all(a, b, _) => {{\n"
+                                "            let old = replace(edit a, file(\"x\")?)\n"
+                                "            touch(a)\n"
+                                "            keep(swap(edit b, file(\"y\")?))\n"
+                                "            b = old\n"
+                                "        }}\n"
+                                "        _ => {{}}\n"
+                                "    }}\n"
+                                "}}\n",
+                                kJobs),
+         .runs = {file_run("replace of a payload", given({}),
+                           {"job", "file", "opened 0 a", "file", "opened 1 b", "file", "opened 2 c",
+                            "file", "opened 3 x", "touch", "file", "opened 4 y", "swap", "keep",
+                            "~1 b", "~4 y", "~2 c", "~0 a", "~3 x"},
+                           kDone)}},
+        {.program = std::format("{}struct Shelf {{ pair: Option<Two>, n: u8 }}\n"
+                                "fn change(edit s: Shelf, edit w: ViewMut<Option<File>>)"
+                                " throws(Fault) {{\n"
+                                "    match edit s.pair {{\n"
+                                "        .some(t) => {{\n"
+                                "            t.x = file(\"x2\")?\n"
+                                "            s.n = 1\n"
+                                "        }}\n"
+                                "        .none => {{}}\n"
+                                "    }}\n"
+                                "    match edit w[1] {{\n"
+                                "        .some(g) => {{ g = file(\"g2\")? }}\n"
+                                "        .none => {{}}\n"
+                                "    }}\n"
+                                "}}\n"
+                                "fn f() throws(Fault) {{\n"
+                                "    var s = Shelf {{ pair: .some(Two {{ x: file(\"x\")?, "
+                                "y: file(\"y\")? }}), n: 0 }}\n"
+                                "    var w: [Option<File>; 2] = [.none, .some(file(\"g\")?)]\n"
+                                "    change(edit s, edit w)?\n"
+                                "    assert(s.n == 1)\n"
+                                "}}\n",
+                                kJobs),
+         .runs = {file_run("a field, an element and a parameter", given({}),
+                           {"file", "opened 0 x", "file", "opened 1 y", "file", "opened 2 g",
+                            "change", "file", "opened 3 x2", "~0 x", "file", "opened 4 g2", "~2 g",
+                            "~4 g2", "~1 y", "~3 x2"},
+                           kDone)}}};
+}
+
+// Of LowerCleanup, match take (ADR 0056): each payload is cleaned once by every exit.
+[[nodiscard]] inline std::vector<FileProgram> match_take_programs() {
+    struct Shape {
+        std::string_view name;
+        std::string_view arms;  // the pattern of the first arm, and what is after it
+        std::string_view use;
+        std::vector<std::string_view> events;  // of the arm, from its entry to its end
+    };
+
+    const std::array shapes{
+        Shape{.name = "all bound",
+              .arms = ".all(a, b, c)",
+              .use = "touch(b)",
+              .events = {"touch", "~2 c", "~1 b", "~0 a"}},
+        Shape{.name = "the first bound",
+              .arms = ".all(a, _, _)",
+              .use = "touch(a)",
+              .events = {"~2 c", "~1 b", "touch", "~0 a"}},
+        Shape{.name = "the last bound",
+              .arms = ".all(_, _, c)",
+              .use = "touch(c)",
+              .events = {"~1 b", "~0 a", "touch", "~2 c"}},
+        Shape{.name = "none bound",
+              .arms = ".all(_, _, _)",
+              .use = "",
+              .events = {"~2 c", "~1 b", "~0 a"}},
+        Shape{.name = "the whole cleaned",
+              .arms = "_",
+              .use = "",
+              .events = {"~2 c", "~1 b", "~0 a"}},
+        Shape{.name = "one moved on",
+              .arms = ".all(a, _, c)",
+              .use = "keep(take c)",
+              .events = {"~1 b", "keep", "~2 c", "~0 a"}},
+    };
+    const auto how = [](std::uint64_t value) { return given({number(value)}); };
+    std::vector<FileProgram> all;
+    for (const Shape& shape : shapes) {
+        std::vector<std::string_view> words{"+0 a", "+1 b", "+2 c"};
+        words.append_range(shape.events);
+        const auto named = [&shape](std::string_view exit) {
+            return std::format("{}, {}", shape.name, exit);
+        };
+        all.push_back({.program = std::format("enum Job {{ all(File, File, File), done }}\n"
+                                              "fn f(how: u8) throws(IoError) {{\n"
+                                              "    let j: Job = .all(open(\"a\")?, open(\"b\")?, "
+                                              "open(\"c\")?)\n"
+                                              "    match take j {{\n"
+                                              "        {} => {{\n"
+                                              "            {}\n"
+                                              "            if how == 1 {{ return }}\n"
+                                              "            if how == 2 {{ let z = open(\"z\")? }}\n"
+                                              "        }}\n"
+                                              "        .done => {{}}\n"
+                                              "    }}\n"
+                                              "}}\n",
+                                              shape.arms, shape.use),
+                       .runs = {file_run(named("the end of the arm"), how(0), words, kDone),
+                                file_run(named("return"), how(1), words, kDone)}});
+        std::vector<std::string_view> failed{"+0 a", "+1 b", "+2 c"};
+        // What the arm does before the open, then the failure, then what is still held.
+        std::size_t at = 0;
+        while (at < shape.events.size() && shape.events[at].starts_with('~') &&
+               !shape.use.empty()) {
+            failed.push_back(shape.events[at++]);
+        }
+        if (!shape.use.empty()) {
+            failed.push_back(shape.events[at++]);
+            // keep cleans what it takes before it returns.
+            if (shape.use == "keep(take c)") {
+                failed.push_back(shape.events[at++]);
+            }
+            failed.emplace_back("-");
+        } else {
+            while (at < shape.events.size()) {
+                failed.push_back(shape.events[at++]);
+            }
+            failed.emplace_back("-");
+        }
+        while (at < shape.events.size()) {
+            failed.push_back(shape.events[at++]);
+        }
+        all.back().runs.push_back(
+            failing_opens({3}, file_run(named("a failing ?"), how(2), failed, kIoError)));
+    }
+
+    // A nested payload, by each exit and a trap.
+    struct Nested {
+        std::string_view name;
+        std::string_view arm;
+        std::string_view use;
+        std::vector<std::string_view> entry;  // cleaned on entry
+        std::vector<std::string_view> used;
+        std::vector<std::string_view> held;  // cleaned at the exit
+    };
+
+    const std::array nested{
+        Nested{.name = "a nested part bound",
+               .arm = ".nest(.some(inner), _)",
+               .use = "touch(inner)",
+               .entry = {"~1 n"},
+               .used = {"touch"},
+               .held = {"~0 s"}},
+        Nested{.name = "a nested part cleaned",
+               .arm = ".nest(_, _)",
+               .use = "",
+               .entry = {"~1 n", "~0 s"},
+               .used = {},
+               .held = {}},
+    };
+    for (const Nested& shape : nested) {
+        std::vector<std::string_view> before{"+0 s", "+1 n"};
+        before.append_range(shape.entry);
+        before.append_range(shape.used);
+        const auto exit = [&](std::string_view name, std::uint64_t value, std::string_view end,
+                              bool failing = false) {
+            std::vector<std::string_view> words = before;
+            if (failing) {
+                words.emplace_back("fail");
+            }
+            if (!end.starts_with("trap")) {
+                words.append_range(shape.held);
+            }
+            return file_run(std::format("{}, {}", shape.name, name), how(value), words, end);
+        };
+        constexpr std::string_view kOther{"case 1(case 1)"};
+        all.push_back({.program = std::format(
+                           "enum Job {{ nest(Option<File>, File), done }}\n"
+                           "fn fail() throws(Fault) {{ throw .other }}\n"
+                           "fn f(how: u8) throws(Fault) {{\n"
+                           "    let j: Job = .nest(.some(open(\"s\") catch {{ throw .other "
+                           "}}), open(\"n\") catch {{ throw .other }})\n"
+                           "    match take j {{\n"
+                           "        {} => {{\n"
+                           "            {}\n"
+                           "            if how == 1 {{ return }}\n"
+                           "            if how == 2 {{ throw .other }}\n"
+                           "            if how == 3 {{ fail()? }}\n"
+                           "            assert(how != 4)\n"
+                           "        }}\n"
+                           "        _ => {{}}\n"
+                           "    }}\n"
+                           "}}\n",
+                           shape.arm, shape.use),
+                       .runs = {exit("the end of the arm", 0, kDone), exit("return", 1, kDone),
+                                exit("a throw", 2, kOther), exit("a failing ?", 3, kOther, true),
+                                exit("a trap", 4, "trap assertion at main.nex:22:13-22:29")}});
+    }
+    all.push_back({.program = "enum Job { all(File, File, File), done }\n"
+                              "fn f() throws(IoError) {\n"
+                              "    let j: Job = .all(open(\"a\")?, open(\"b\")?, open(\"c\")?)\n"
+                              "    match Job.all(open(\"d\")?, open(\"e\")?, open(\"g\")?) {\n"
+                              "        .all(_, b, _) => touch(b)\n"
+                              "        .done => {}\n"
+                              "    }\n"
+                              "}\n",
+                   .runs = {file_run("a temporary", given({}),
+                                     {"+0 a", "+1 b", "+2 c", "+3 d", "+4 e", "+5 g", "~5 g",
+                                      "~3 d", "touch", "~4 e", "~2 c", "~1 b", "~0 a"},
+                                     kDone)}});
+    all.push_back({.program = "enum Job { nest(Option<File>, File), tagged(u8, File), done }\n"
+                              "fn show(n: u8) { }\n"
+                              "fn made(how: u8) -> Job throws(IoError) {\n"
+                              "    if how == 1 { return .nest(.none, open(\"n\")?) }\n"
+                              "    if how == 2 { return .tagged(7, open(\"t\")?) }\n"
+                              "    return .nest(.some(open(\"s\")?), open(\"n\")?)\n"
+                              "}\n"
+                              "fn f(how: u8) throws(IoError) {\n"
+                              "    let j = made(how)?\n"
+                              "    match take j {\n"
+                              "        .nest(.some(inner), _) => { touch(inner) }\n"
+                              "        .nest(.none, outer) => { touch(outer) }\n"
+                              "        .nest(_, _) => {}\n"
+                              "        .tagged(n, t) => {\n"
+                              "            show(n)\n"
+                              "            touch(t)\n"
+                              "        }\n"
+                              "        .done => {}\n"
+                              "    }\n"
+                              "}\n",
+                   .runs = {file_run("a nested payload", how(0),
+                                     {"made", "+0 s", "+1 n", "~1 n", "touch", "~0 s"}, kDone),
+                            file_run("a nested case with none", how(1),
+                                     {"made", "+0 n", "touch", "~0 n"}, kDone),
+                            file_run("a Copy payload", how(2),
+                                     {"made", "+0 t", "show", "touch", "~0 t"}, kDone)}});
+    all.push_back(
+        {.program = "enum Job { all(File, File, File), done }\n"
+                    "fn job() -> Job throws(IoError) {\n"
+                    "    return .all(open(\"a\")?, open(\"b\")?, open(\"c\")?)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var j = job()?\n"
+                    "    for i in 0..2 {\n"
+                    "        match take j {\n"
+                    "            .all(_, b, _) => touch(b)\n"
+                    "            .done => {}\n"
+                    "        }\n"
+                    "        j = job()?\n"
+                    "    }\n"
+                    "}\n",
+         .runs = {file_run("a loop", given({}),
+                           {"job", "+0 a", "+1 b", "+2 c", "~2 c", "~0 a", "touch", "~1 b",
+                            "job", "+3 a", "+4 b", "+5 c", "~5 c", "~3 a", "touch", "~4 b",
+                            "job", "+6 a", "+7 b", "+8 c", "~8 c", "~7 b", "~6 a"},
+                           kDone)}});
+    all.push_back({.program =
+                       "struct Holder { slot: Option<File>, other: File }\n"
+                       "fn f() throws(IoError) {\n"
+                       "    let pair = Holder { slot: .some(open(\"s\")?), other: open(\"o\")? }\n"
+                       "    match take pair.slot {\n"
+                       "        .some(s) => touch(s)\n"
+                       "        .none => {}\n"
+                       "    }\n"
+                       "    touch(pair.other)\n"
+                       "}\n",
+                   .runs = {file_run("a field taken", given({}),
+                                     {"+0 s", "+1 o", "touch", "~0 s", "touch", "~1 o"}, kDone)}});
+    all.push_back({.program =
+                       "fn f(early: bool) throws(IoError) {\n"
+                       "    let o: Option<Two> = .some(Two { x: open(\"x\")?, y: open(\"y\")? })\n"
+                       "    match take o {\n"
+                       "        .some(two) => {\n"
+                       "            keep(take two.x)\n"
+                       "            if early { return }\n"
+                       "            touch(two.y)\n"
+                       "        }\n"
+                       "        .none => {}\n"
+                       "    }\n"
+                       "}\n",
+                   .runs = {file_run("a field of a binding", given({boolean(false)}),
+                                     {"+0 x", "+1 y", "keep", "~0 x", "touch", "~1 y"}, kDone),
+                            file_run("a field of a binding, left early", given({boolean(true)}),
+                                     {"+0 x", "+1 y", "keep", "~0 x", "~1 y"}, kDone)}});
+    return all;
+}
+
+// Of LowerCleanup, replace (ADR 0036, ADR 0055).
+[[nodiscard]] inline std::vector<FileProgram> replace_programs() {
+    const auto done = [](std::string_view name, Arguments arguments,
+                         const std::vector<std::string_view>& words) {
+        return file_run(name, std::move(arguments), words, kDone);
+    };
+    const auto nothing = [] { return given({}); };
+    const auto how = [](std::uint64_t value) { return given({number(value)}); };
+    const auto option = [](bool some) -> Arguments {
+        return [some] { return std::vector{lent(some ? chosen(0, {number(1)}) : chosen(1))}; };
+    };
+    return {
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    let n = open(\"b\")?\n"
+                    "    touch(x)\n"
+                    "    let old = replace(edit x, take n)\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a local", nothing(), {"+0 a", "+1 b", "touch", "touch", "~0 a", "~1 b"})}},
+        {.program = "fn swap(edit slot: File, take fresh: File) -> File throws(IoError) {\n"
+                    "    return replace(edit slot, take fresh)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    let old = swap(edit x, open(\"b\")?)?\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("an edit parameter", nothing(),
+                       {"+0 a", "+1 b", "swap", "touch", "~0 a", "~1 b"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "    let old = replace(edit t.x, open(\"n\")?)\n"
+                    "    touch(t.x)\n"
+                    "}\n",
+         .runs = {done("a field", nothing(),
+                       {"+0 x", "+1 y", "+2 n", "touch", "~0 x", "~1 y", "~2 n"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
+                    "    let old = replace(edit v[1], open(\"n\")?)\n"
+                    "    touch(v[1])\n"
+                    "}\n",
+         .runs = {done("an element", nothing(),
+                       {"+0 a", "+1 b", "+2 n", "touch", "~1 b", "~2 n", "~0 a"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var o: Option<File> = .some(open(\"a\")?)\n"
+                    "    let old = replace(edit o, .none)\n"
+                    "    keep(open(\"m\")?)\n"
+                    "}\n",
+         .runs = {done("an Option", nothing(), {"+0 a", "+1 m", "keep", "~1 m", "~0 a"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    _ = replace(edit x, open(\"b\")?)\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a discarded result", nothing(),
+                       {"+0 a", "+1 b", "~0 a", "touch", "~1 b"})}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    x = replace(edit x, open(\"b\")?)\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a result stored to its place", nothing(),
+                       {"+0 a", "+1 b", "~1 b", "touch", "~0 a"})}},
+        {.program = "fn swap(edit slot: File) throws(IoError) {\n"
+                    "    _ = replace(edit slot, open(\"b\")?)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var x = open(\"a\")?\n"
+                    "    swap(edit x)?\n"
+                    "}\n",
+         .runs = {failing_opens({1}, file_run("a second argument that fails", nothing(),
+                                              {"+0 a", "swap", "-", "~0 a"}, kIoError))}},
+        {.program = "fn f(i: usize) throws(IoError) {\n"
+                    "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
+                    "    _ = replace(edit v[i], open(\"n\")?)\n"
+                    "}\n",
+         .runs = {file_run("an index out of range", how(2), {"+0 a", "+1 b"},
+                           "trap index at main.nex:14:22-14:26")}},
+        {.program =
+             "struct Holder { file: File\n"
+             "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
+             "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
+             "}\n"
+             "fn f() throws(IoError) {\n"
+             "    var h = Holder { file: open(\"a\")? }\n"
+             "    let old = h.swap(open(\"b\")?)\n"
+             "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+             "    touch(h.file)\n"
+             "}\n",
+         .runs = {done("self", nothing(),
+                       {"+0 a", "+1 b", "Holder.swap", "+2 c", "Holder.reset", "touch", "~1 b",
+                        "~0 a", "~2 c"})}},
+        {.program = "fn f(how: u8) throws(IoError) {\n"
+                    "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
+                    "    if how == 1 { keep(take t.y) }\n"
+                    "    let old = replace(edit t.x, open(\"n\")?)\n"
+                    "    if how == 2 { keep(take old) }\n"
+                    "}\n",
+         .runs = {done("beside a held field", how(0),
+                       {"+0 x", "+1 y", "+2 n", "~0 x", "~1 y", "~2 n"}),
+                  done("beside a moved field", how(1),
+                       {"+0 x", "+1 y", "keep", "~1 y", "+2 n", "~0 x", "~2 n"}),
+                  done("an old value that moves on", how(2),
+                       {"+0 x", "+1 y", "+2 n", "keep", "~0 x", "~1 y", "~2 n"}),
+                  failing_opens({2}, file_run("a failure beside a moved field", how(1),
+                                              {"+0 x", "+1 y", "keep", "~1 y", "-", "~0 x"},
+                                              kIoError))}},
+        {.program = "fn f() throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    var y = open(\"y\")?\n"
+                    "    let old = replace(edit x, replace(edit y, open(\"n\")?))\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {done("a call in the second argument", nothing(),
+                       {"+0 x", "+1 y", "+2 n", "touch", "~0 x", "~2 n", "~1 y"})}},
+        {.program = "fn f(n: u8) throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    for _ in 0..n {\n"
+                    "        _ = replace(edit x, open(\"n\")?)\n"
+                    "        touch(x)\n"
+                    "    }\n"
+                    "}\n",
+         .runs = {done("in a loop", how(2),
+                       {"+0 x", "+1 n", "~0 x", "touch", "+2 n", "~1 n", "touch", "~2 n"})}},
+        {.program = "fn f(how: u8) throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    let n = open(\"n\")?\n"
+                    "    if how == 1 { _ = replace(edit x, take n) }\n"
+                    "    touch(x)\n"
+                    "    if how == 2 { keep(take x) }\n"
+                    "}\n",
+         .runs = {done("not on the branch", how(0), {"+0 x", "+1 n", "touch", "~1 n", "~0 x"}),
+                  done("on the branch", how(1), {"+0 x", "+1 n", "~0 x", "touch", "~1 n"}),
+                  done("a place that moves later", how(2),
+                       {"+0 x", "+1 n", "touch", "keep", "~0 x", "~1 n"})}},
+        {.program = "fn f(pick: Option<u8>) throws(IoError) {\n"
+                    "    var x = open(\"x\")?\n"
+                    "    let old = replace(edit x, match pick {\n"
+                    "        .some(_) => open(\"n\")?,\n"
+                    "        .none => { return },\n"
+                    "    })\n"
+                    "    touch(x)\n"
+                    "}\n",
+         .runs = {file_run("an arm that leaves", option(false), {"+0 x", "~0 x"}, kDone,
+                           {"case 1"}),
+                  file_run("an arm that gives", option(true),
+                           {"+0 x", "+1 n", "touch", "~0 x", "~1 n"}, kDone, {"case 0(1)"})}},
+        {.program = "fn swap(edit w: ViewMut<File>, take n: File) -> File {\n"
+                    "    return replace(edit w[0], take n)\n"
+                    "}\n"
+                    "fn f() throws(IoError) {\n"
+                    "    var v: [File; 1] = [open(\"a\")?]\n"
+                    "    let old = swap(v, open(\"n\")?)\n"
+                    "    touch(v[0])\n"
+                    "}\n",
+         .runs = {done("an element of a ViewMut", nothing(),
+                       {"+0 a", "+1 n", "swap", "touch", "~0 a", "~1 n"})}}};
+}
+
+// Of LowerCleanup, the drop block of a struct (ADR 0057). The block of a Mark opens the file of its
+// id, so the events say which value it ran on.
+inline constexpr std::string_view kMarks{
+    "const marks: str = \"m0m1m2m3\"\n"
+    "struct Mark {\n"
+    "    id: usize\n"
+    "    drop { let m = open(marks[id * 2..id * 2 + 2]) catch { return } }\n"
+    "}\n"};
+
+[[nodiscard]] inline std::vector<FileProgram> drop_block_programs() {
+    const auto with_marks = [](std::string_view program) {
+        return std::format("{}{}", kMarks, program);
+    };
+    const auto nothing = [] { return given({}); };
+    FileRun push_fails =
+        file_run("a push that fails", nothing(),
+                 {"allocated 0 provider 0 size 8 align 8", "Mark.{drop}", "+0 m1", "~0 m1",
+                  "Mark.{drop}", "+1 m0", "~1 m0", "released 0 provider 0 size 8 align 8"},
+                 kIoError);
+    push_fails.script.failing_allocations = {1};
+    return {{.program = with_marks("fn hold(take m: Mark) { }\n"
+                                   "fn f(give: bool) {\n"
+                                   "    let a = Mark { id: 0 }\n"
+                                   "    var b = Mark { id: 1 }\n"
+                                   "    b = Mark { id: 2 }\n"
+                                   "    _ = Mark { id: 3 }\n"
+                                   "    if give { hold(take b) }\n"
+                                   "}\n"),
+             .runs = {file_run("a block for each value", given({boolean(false)}),
+                               {"Mark.{drop}", "+0 m1", "~0 m1", "Mark.{drop}", "+1 m3", "~1 m3",
+                                "Mark.{drop}", "+2 m2", "~2 m2", "Mark.{drop}", "+3 m0", "~3 m0"},
+                               "nothing"),
+                      file_run("a block at the last owner", given({boolean(true)}),
+                               {"Mark.{drop}", "+0 m1", "~0 m1", "Mark.{drop}", "+1 m3", "~1 m3",
+                                "hold", "Mark.{drop}", "+2 m2", "~2 m2", "Mark.{drop}", "+3 m0",
+                                "~3 m0"},
+                               "nothing")}},
+            {.program = with_marks("struct Pair {\n"
+                                   "    first: Mark, file: File, second: Mark\n"
+                                   "    drop { let m = open(\"pair\") catch { return } }\n"
+                                   "}\n"
+                                   "fn f() throws(IoError) {\n"
+                                   "    let p = Pair { first: Mark { id: 1 }, file: open(\"f\")?,"
+                                   " second: Mark { id: 2 } }\n"
+                                   "}\n"),
+             .runs = {file_run("a block before the fields", nothing(),
+                               {"+0 f", "Pair.{drop}", "+1 pair", "~1 pair", "Mark.{drop}", "+2 m2",
+                                "~2 m2", "~0 f", "Mark.{drop}", "+3 m1", "~3 m1"},
+                               kDone),
+                      failing_opens({0},
+                                    file_run("no block of a struct that was never built", nothing(),
+                                             {"-", "Mark.{drop}", "+0 m1", "~0 m1"}, kIoError))}},
+            {.program = with_marks("enum Held { two(Mark, Mark), none }\n"
+                                   "fn f() {\n"
+                                   "    let a = [Mark { id: 0 }, Mark { id: 1 }]\n"
+                                   "    let h = Held.two(Mark { id: 2 }, Mark { id: 3 })\n"
+                                   "    let n = Held.none\n"
+                                   "}\n"),
+             .runs = {file_run("blocks of elements and payloads", nothing(),
+                               {"Mark.{drop}", "+0 m3", "~0 m3", "Mark.{drop}", "+1 m2", "~1 m2",
+                                "Mark.{drop}", "+2 m1", "~2 m1", "Mark.{drop}", "+3 m0", "~3 m0"},
+                               "nothing")}},
+            {.program = with_marks("fn f() throws(AllocError) {\n"
+                                   "    var v: Vec<Mark> = Vec.new()\n"
+                                   "    v.push(Mark { id: 0 })?\n"
+                                   "    v.push(Mark { id: 1 })?\n"
+                                   "    v.clear()\n"
+                                   "    v.push(Mark { id: 2 })?\n"
+                                   "}\n"),
+             .runs = {file_run("blocks of the elements of a Vec", nothing(),
+                               {"allocated 0 provider 0 size 8 align 8",
+                                "allocated 1 provider 0 size 16 align 8",
+                                "released 0 provider 0 size 8 align 8", "Mark.{drop}", "+0 m1",
+                                "~0 m1", "Mark.{drop}", "+1 m0", "~1 m0", "Mark.{drop}", "+2 m2",
+                                "~2 m2", "released 1 provider 0 size 16 align 8"},
+                               kDone),
+                      push_fails}},
+            {.program = "struct Empty { drop { } }\n"
+                        "fn f() { let e = [Empty { }, Empty { }, Empty { }] }\n",
+             .runs = {file_run("blocks of elements of size zero", nothing(),
+                               {"Empty.{drop}", "Empty.{drop}", "Empty.{drop}"}, "nothing")}},
+            {.program = "struct Holder {\n"
+                        "    file: File\n"
+                        "    drop { file = open(\"new\") catch { return } }\n"
+                        "}\n"
+                        "fn f(take h: Holder) { }\n",
+             .runs = {file_run("a block that stores a field", given({parts({file(0, "old")})}),
+                               {"Holder.{drop}", "+1 new", "~0 old", "~1 new"}, "nothing"),
+                      failing_opens({0}, file_run("a block that returns early",
+                                                  given({parts({file(0, "old")})}),
+                                                  {"Holder.{drop}", "-", "~0 old"}, "nothing"))}},
+            {.program = "struct Bad {\n"
+                        "    file: File, n: u8\n"
+                        "    drop { n = n - 1 }\n"
+                        "}\n"
+                        "fn f(take b: Bad) { }\n",
+             .runs = {file_run("a trap in a block", given({parts({file(0, "a"), number(0)})}),
+                               {"Bad.{drop}"}, "trap overflow at main.nex:14:16-14:21")}},
+            {.program = "struct Again {\n"
+                        "    left: u8\n"
+                        "    drop { if left > 0 { let next = Again { left: left - 1 } } }\n"
+                        "}\n"
+                        "fn f(take a: Again) { }\n",
+             .runs = {file_run("a block that makes its own type", given({parts({number(2)})}),
+                               {"Again.{drop}", "Again.{drop}", "Again.{drop}"}, "nothing")}}};
+}
+
+// An error with a drop block, by the way that it is handled.
+[[nodiscard]] inline std::vector<FileProgram> drop_block_error_programs() {
+    const auto of = [](std::string_view name, std::uint64_t how,
+                       const std::vector<std::string_view>& words, std::string_view end) {
+        return file_run(name, given({number(how)}), words, end);
+    };
+    return {{.program = "struct Refused {\n"
+                        "    id: usize\n"
+                        "    drop { let m = open(\"refused\") catch { return } }\n"
+                        "}\n"
+                        "fn ask() throws(Refused) { throw Refused { id: 1 } }\n"
+                        "fn pass_on() throws(Refused) { ask()? }\n"
+                        "fn f(how: u8) throws(Refused) {\n"
+                        "    if how == 0 { pass_on()? }\n"
+                        "    if how == 1 { ask() catch { } }\n"
+                        "    if how == 2 { ask() catch |e| { return } }\n"
+                        "    if how == 3 { _ = ask() }\n"
+                        "}\n",
+             .runs = {of("an error that is passed on", 0, {"pass_on", "ask"}, "case 1([1])"),
+                      of("an error that a handler drops", 1,
+                         {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone),
+                      of("an error that a handler binds", 2,
+                         {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone),
+                      of("an error that is discarded", 3,
+                         {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone)}}};
+}
+
+// Drop blocks beside field moves, `match take`, `match edit`, `replace` and `pop`: each block runs
+// once, where its value is cleaned (ADR 0055, ADR 0056 rows 17 to 21, and ADR 0057 rows 19 to 22).
+// beep shows what comes before the end of a scope.
+[[nodiscard]] inline std::vector<FileProgram> drop_block_mixed_programs() {
+    const auto with_marks = [](std::string_view program) {
+        return std::format("{}struct Marks {{ g: Mark, v: Mark }}\n"
+                           "fn hold(take m: Mark) {{ }}\n"
+                           "fn beep() {{ }}\n{}",
+                           kMarks, program);
+    };
+    const auto nothing = [] { return given({}); };
+    return {
+        {.program = with_marks("enum Item { held(Marks), idle }\n"
+                               "fn f(early: bool) {\n"
+                               "    let x = Item.held(Marks { g: Mark { id: 1 },"
+                               " v: Mark { id: 2 } })\n"
+                               "    match take x {\n"
+                               "        .held(t) => {\n"
+                               "            hold(take t.v)\n"
+                               "            if early { return }\n"
+                               "            beep()\n"
+                               "        }\n"
+                               "        .idle => {}\n"
+                               "    }\n"
+                               "}\n"),
+         .runs = {file_run("a field moved out of a taken payload", given({boolean(false)}),
+                           {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "beep", "Mark.{drop}", "+1 m1",
+                            "~1 m1"},
+                           "nothing"),
+                  file_run(
+                      "a field moved out of a taken payload, then a return", given({boolean(true)}),
+                      {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "Mark.{drop}", "+1 m1", "~1 m1"},
+                      "nothing")}},
+        {.program = with_marks("fn f() {\n"
+                               "    var x: Option<Mark> = .some(Mark { id: 1 })\n"
+                               "    match edit x {\n"
+                               "        .some(g) => {\n"
+                               "            let old = replace(edit g, Mark { id: 2 })\n"
+                               "            g = Mark { id: 3 }\n"
+                               "        }\n"
+                               "        .none => {}\n"
+                               "    }\n"
+                               "}\n"),
+         .runs = {file_run("a payload replaced and then overwritten", nothing(),
+                           {"Mark.{drop}", "+0 m2", "~0 m2", "Mark.{drop}", "+1 m1", "~1 m1",
+                            "Mark.{drop}", "+2 m3", "~2 m3"},
+                           "nothing")}},
+        {.program = with_marks("enum Bad { bad }\n"
+                               "fn make(fails: bool) -> usize throws(Bad) {\n"
+                               "    if fails { throw .bad }\n"
+                               "    return 3\n"
+                               "}\n"
+                               "fn f(fails: bool) throws(Bad) {\n"
+                               "    var t = Marks { g: Mark { id: 1 }, v: Mark { id: 2 } }\n"
+                               "    hold(take t.v)\n"
+                               "    t.v = Mark { id: make(fails)? }\n"
+                               "}\n"),
+         .runs = {file_run("a moved field whose refill fails", given({boolean(true)}),
+                           {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "make", "Mark.{drop}", "+1 m1",
+                            "~1 m1"},
+                           "case 1(case 0)"),
+                  file_run("a moved field that is refilled", given({boolean(false)}),
+                           {"hold", "Mark.{drop}", "+0 m2", "~0 m2", "make", "Mark.{drop}", "+1 m3",
+                            "~1 m3", "Mark.{drop}", "+2 m1", "~2 m1"},
+                           kDone)}},
+        {.program = with_marks("enum Slot { held(Mark), idle }\n"
+                               "fn f() throws(AllocError) {\n"
+                               "    var v: Vec<Slot> = Vec.new()\n"
+                               "    v.push(.held(Mark { id: 1 }))?\n"
+                               "    v.push(.idle)?\n"
+                               "    v.push(.held(Mark { id: 3 }))?\n"
+                               "    match v.pop() {\n"
+                               "        .some(.held(g)) => beep()\n"
+                               "        _ => {}\n"
+                               "    }\n"
+                               "}\n"),
+         .runs = {file_run(
+             "a popped payload and the elements that stay", nothing(),
+             {"allocated 0 provider 0 size 16 align 8", "allocated 1 provider 0 size 32 align 8",
+              "released 0 provider 0 size 16 align 8", "allocated 2 provider 0 size 64 align 8",
+              "released 1 provider 0 size 32 align 8", "beep", "Mark.{drop}", "+0 m3", "~0 m3",
+              "Mark.{drop}", "+1 m1", "~1 m1", "released 2 provider 0 size 64 align 8"},
+             kDone)}}};
+}
+
+// Each place where a value with a drop block is cleaned, by each way out.
+[[nodiscard]] inline std::vector<Case> drop_block_matrix_cases() {
+    std::vector<Case> all;
+    for (const drop_block_matrix::Run& run : drop_block_matrix::runs()) {
+        all.push_back({.name = run.name,
+                       .source = std::format("{}{}", kFileHelpers, run.program),
+                       .function = "main.f",
+                       .arguments = given({number(run.how)}),
+                       .script = {.failing_allocations = run.failing_allocations},
+                       .expected_end = std::string{run.end},
+                       .expected_events = run.events,
+                       .expected_storage = {}});
+    }
+    return all;
+}
+
+// The blocks of two Vec, which are released where their owners end: old, then v.
+inline constexpr std::string_view kReplacedVec{"fn mark() { }\n"
+                                               "fn f() throws(AllocError) {\n"
+                                               "    var v: Vec<u8> = Vec.new()\n"
+                                               "    v.push(1)?\n"
+                                               "    var n: Vec<u8> = Vec.new()\n"
+                                               "    n.push(2)?\n"
+                                               "    let old = replace(edit v, take n)\n"
+                                               "    mark()\n"
+                                               "    assert(old[0] == 1 && v[0] == 2)\n"
+                                               "}\n"};
+
+inline constexpr std::string_view kReplacedCopies{
+    "const pair: [u8; 2] = [3, 4]\n"
+    "fn swap(edit a: u8, take b: u8) -> u8 => replace(edit a, b)\n"
+    "fn f() {\n"
+    "    var a: u8 = 1\n"
+    "    let old = swap(edit a, 2)\n"
+    "    assert(old == 1 && a == 2)\n"
+    "    let same = replace(edit a, a + 1)\n"
+    "    assert(same == 2 && a == 3)\n"
+    "    let kept = replace(edit a, a)\n"
+    "    assert(kept == 3 && a == 3)\n"
+    "    var b: [u8; 2] = [1, 2]\n"
+    "    let was = replace(edit b, pair)\n"
+    "    assert(was[0] == 1 && was[1] == 2 && b[0] == 3 && b[1] == 4)\n"
+    "}\n"};
+
+inline constexpr std::string_view kOwnReplace{"fn replace(a: u8, b: u8) -> u8 => a - b\n"
+                                              "fn f() { assert(replace(9, 4) == 5) }\n"};
+
+inline constexpr std::string_view kReplacedVoid{
+    "struct S { v: void }\n"
+    "fn mark() { }\n"
+    "fn last() { }\n"
+    "fn param(edit a: void, take b: void) { _ = replace(edit a, b) }\n"
+    "fn field(edit s: S) { replace(edit s.v, mark()) }\n"
+    "fn f() {\n"
+    "    var a: void = mark()\n"
+    "    let old = replace(edit a, last())\n"
+    "    param(edit a, mark())\n"
+    "    var s = S { v: mark() }\n"
+    "    field(edit s)\n"
+    "}\n"};
+
+[[nodiscard]] inline std::vector<Case> replace_cases() {
+    std::vector<Case> all;
+    all.push_back(scalar_case("blocks of a Vec", kReplacedVec, "main.f", {}, kDone,
+                              {"called main.f", "allocated 0 provider 0 size 1 align 1",
+                               "allocated 1 provider 0 size 1 align 1", "called main.mark",
+                               "released 0 provider 0 size 1 align 1",
+                               "released 1 provider 0 size 1 align 1"}));
+    all.push_back(scalar_case("Copy values", kReplacedCopies, "main.f", {}, "nothing",
+                              {"called main.f", "called main.swap"}));
+    all.push_back(scalar_case("void values", kReplacedVoid, "main.f", {}, "nothing",
+                              {"called main.f", "called main.mark", "called main.last",
+                               "called main.mark", "called main.param", "called main.mark",
+                               "called main.field", "called main.mark"}));
+    all.push_back(scalar_case("a replace of the program", kOwnReplace, "main.f", {}, "nothing",
+                              {"called main.f", "called main.replace"}));
+    return all;
 }
 
 // ----- The programs that the comparison is tried on -----
@@ -1940,14 +3036,14 @@ inline constexpr std::string_view kChanges{
     "    return v.clone(mem)?\n"
     "}\n"
     "struct P { a: u8, b: u32 }\n"
-    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, p)? }\n"
+    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, take p)? }\n"
     "fn first(edit v: Vec<P>) -> P { return v.remove(0) }\n"
     "fn group(edit v: Vec<Vec<u8>>, take one: Vec<u8>) throws(AllocError) {\n"
-    "    v.insert(0, one)?\n"
+    "    v.insert(0, take one)?\n"
     "}\n"
     "fn ungroup(edit v: Vec<Vec<u8>>, i: usize) -> Vec<u8> { return v.remove(i) }\n"
     "fn gap(edit v: Vec<[u8; 0]>, i: usize, take g: [u8; 0]) throws(AllocError) {\n"
-    "    v.insert(i, g)?\n"
+    "    v.insert(i, take g)?\n"
     "}\n"
     "fn ungap(edit v: Vec<[u8; 0]>, i: usize) -> [u8; 0] { return v.remove(i) }\n"
     "fn last_gap(edit v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"
@@ -2086,7 +3182,7 @@ inline constexpr std::string_view kChanges{
         of("insert of size zero", "main.gap", at_gap(1), kDone,
            {"vec [[], [], []] capacity 4 provider 0"}),
         of("insert of size zero past the length", "main.gap", at_gap(3),
-           "trap index at main.nex:23:5-23:19"),
+           "trap index at main.nex:23:5-23:24"),
         of("remove of size zero", "main.ungap",
            [two_gaps] { return std::vector{lent(two_gaps()), number(1)}; }, "[]",
            {"vec [[]] capacity 2 provider 0"}),
@@ -2125,10 +3221,10 @@ inline constexpr std::string_view kProviders{
     "    var rows: Vec<Vec<u8>> = Vec.new_in(mem)\n"
     "    var row: Vec<u8> = Vec.new_in(other)\n"
     "    row.push(7)?\n"
-    "    rows.push(row)?\n"
+    "    rows.push(take row)?\n"
     "    var more: Vec<u8> = Vec.new_in(mem)\n"
     "    more.push(8)?\n"
-    "    rows.insert(0, more)?\n"
+    "    rows.insert(0, take more)?\n"
     "    _ = rows.remove(1)\n"
     "}\n"
     "fn build(mem: Allocator) -> Vec<u8> throws(AllocError) {\n"

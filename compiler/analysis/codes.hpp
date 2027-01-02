@@ -26,6 +26,9 @@ inline constexpr DiagnosticCode kHeldView = DiagnosticCode::code<208>();
 // A part of a value moved out of it, and a move of what the function does not own.
 inline constexpr DiagnosticCode kPartialMove = DiagnosticCode::code<210>();
 inline constexpr DiagnosticCode kMoveOfBorrowed = DiagnosticCode::code<211>();
+// An `edit` marker on an argument that is not lent for change (ADR 0054). A code of the ownership
+// group, which the type checker gives once it knows the callee.
+inline constexpr DiagnosticCode kBadMarker = DiagnosticCode::code<212>();
 // Three codes of name resolution, for the lookups and declarations that it left to the checker.
 inline constexpr DiagnosticCode kUnresolvedName = DiagnosticCode::code<301>();
 inline constexpr DiagnosticCode kPrivateName = DiagnosticCode::code<302>();
@@ -42,6 +45,7 @@ inline constexpr DiagnosticCode kBadIndex = DiagnosticCode::code<406>();
 inline constexpr DiagnosticCode kBadLiteral = DiagnosticCode::code<407>();
 // A compiler limit, as NX0104 is.
 inline constexpr DiagnosticCode kMatchTooLarge = DiagnosticCode::code<408>();
+inline constexpr DiagnosticCode kBareNameArm = DiagnosticCode::code<409>();
 inline constexpr DiagnosticCode kUnhandledResult = DiagnosticCode::code<501>();
 inline constexpr DiagnosticCode kBadPropagate = DiagnosticCode::code<502>();
 inline constexpr DiagnosticCode kBadThrow = DiagnosticCode::code<503>();

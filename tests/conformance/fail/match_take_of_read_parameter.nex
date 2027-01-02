@@ -1,0 +1,15 @@
+//! expect: NX0211 line 11
+//! covers: rule.match-take-rejected
+// ADR 0056 row 6: a lent parameter is not taken.
+
+enum Job {
+    one(Vec<u8>),
+    idle,
+}
+
+fn f(job: Job) {
+    match take job {
+        .one(_) => {}
+        .idle => {}
+    }
+}

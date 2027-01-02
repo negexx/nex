@@ -435,6 +435,9 @@ struct Analysis {
     // the ownership checker its result is static data; conformance asks what was written.
     std::vector<bool> static_results;
     StorageHolders storage;
+    // The types of the structs with a drop block (ADR 0057), each instance of a generic one and the
+    // struct over its own parameters included. Sorted.
+    std::vector<TypeRef> with_drop_block;
     bool signatures_rejected{};
     // The instances that the roots reach, in the order first reached. Empty where a diagnostic was
     // reported before the step, or the package has no generic use.

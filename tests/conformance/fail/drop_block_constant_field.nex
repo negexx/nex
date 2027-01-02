@@ -1,0 +1,11 @@
+//! expect: NX0701 line 11
+//! covers: rule.drop-block-rejected, rule.const-compile-time
+// ADR 0057 row 32: the constant is a number, but a struct with a block is built on the way to it,
+// and its block would never run.
+
+struct Guard {
+    n: u8,
+    drop { }
+}
+
+const n: u8 = Guard { n: 1 }.n

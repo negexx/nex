@@ -1,0 +1,12 @@
+//! expect: NX0210 line 10
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 10: the fields are cleaned after the block, so it moves none.
+
+fn keep(take bytes: Vec<u8>) { }
+
+struct Guard {
+    log: Vec<u8>,
+    drop {
+        keep(take log)
+    }
+}

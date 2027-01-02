@@ -175,6 +175,9 @@ struct Field {
 struct Struct {
     std::string name;
     std::vector<Field> fields;
+    // Of a struct with a drop block: the function of the block, which takes a reference to the
+    // struct and gives nothing. It runs before the fields are cleaned up.
+    std::optional<FunctionId> drop = std::nullopt;
 };
 
 struct Case {
@@ -579,9 +582,13 @@ struct Module {
     std::vector<Export> exports;
 };
 
-// Whether a value of a type has something to clean up: a Vec, String or File, or a type that
-// holds one by field, payload or element. It remembers its answers, so the types of the module
-// must not change while it lives.
+// The types that a value of the type holds by value, each of which is cleaned up with it. A view
+// and a reference own nothing, and what a Vec owns is not in the value.
+[[nodiscard]] std::vector<TypeId> held_by(const Module& module, const Type& type);
+
+// Whether a value of a type has something to clean up: a Vec, String or File, a struct with a drop
+// function, or a type that holds one by field, payload or element. It remembers its answers, so the
+// types of the module must not change while it lives.
 class CleanupMemo {
 public:
     explicit CleanupMemo(const Module& module) : module_{&module} {}

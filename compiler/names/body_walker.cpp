@@ -175,9 +175,9 @@ void BodyWalker::enter(const EnterExpr& /*frame*/, const Binary& node) {
 
 void BodyWalker::enter(const EnterExpr& frame, const Call& node) {
     const Context& context = context_;
-    for (const ExprId argument :
+    for (const CallArg argument :
          tree(context, body_.module).list(node.args) | std::views::reverse) {
-        work_.emplace_back(EnterExpr{.expr = argument, .role = {}});
+        work_.emplace_back(EnterExpr{.expr = argument.value(), .role = {}});
     }
     // The throw exception reaches one call: the callee of a callee does not inherit it.
     const bool thrown = frame.role.thrown && !frame.role.callee;

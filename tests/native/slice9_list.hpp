@@ -875,10 +875,10 @@ inline constexpr std::string_view kReturns{
                    "fn look(x: File, y: File) { }\n"
                    "fn wrap(take p: File, take q: File) throws(Outer) {\n"
                    "    let x = open(\"x\")?\n"
-                   "    look(open(\"a\")?, lose(p)?)\n"
+                   "    look(open(\"a\")?, lose(take p)?)\n"
                    "}\n"
                    "fn f(take p: File, take q: File) {\n"
-                   "    wrap(p, q) catch |e| { return }\n"
+                   "    wrap(take p, take q) catch |e| { return }\n"
                    "}\n",
          .runs = {on("main.f", given({file(0, "p"), file(1, "q")}), "nothing",
                      {"wrap", "open", "opened 2 x", "open", "opened 3 a", "lose", "cleaned 3 a",
@@ -1101,7 +1101,32 @@ inline constexpr std::string_view kRows{
                    "fn read() -> u8 { return c.items[1] + c.more[0] + rows[0].n }\n",
          .runs = {on("main.read", none, "10", {"S.more", "S.n", "S.more"}),
                   on("main.given", none, "view [1, 2]", {"all"}),
-                  on("main.cut", none, "view [2]")}}};
+                  on("main.cut", none, "view [2]")}},
+        {.test = "LowerAggregates.AViewOfAPayloadOfAnOmittedDefaultIsNotLowered",
+         .source = "struct S { n: u8, o: Option<Option<[u8; 2]>> = .some(.some([7, 8])) }\n"
+                   "const c = S { n: 1 }\n"
+                   "const g = S { n: 1, o: .some(.some([5, 6])) }\n"
+                   "fn given() -> View<u8> => match g.o { .some(.some(a)) => a[..], _ => [] }\n"
+                   "fn read() -> u8 => match c.o { .some(.some(a)) => a[1], _ => 0 }\n",
+         .runs = {on("main.read", none, "8", {"S.o"}), on("main.given", none, "view [5, 6]")}},
+        {.test = "LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchEdit",
+         .source = "struct S { n: u8, items: [u8; 2] = [7, 8] }\n"
+                   "const c = S { n: 1 }\n"
+                   "fn all(edit o: Option<S>) -> View<u8> from o {\n"
+                   "    match edit o {\n"
+                   "        .some(a) => {\n"
+                   "            a = c\n"
+                   "            return a.items[..]\n"
+                   "        }\n"
+                   "        .none => { return [] }\n"
+                   "    }\n"
+                   "}\n"
+                   "fn f() -> u8 {\n"
+                   "    var o: Option<S> = .some(S { n: 2, items: [1, 2] })\n"
+                   "    let v = all(edit o)\n"
+                   "    return v[0] * 10 + v[1]\n"
+                   "}\n",
+         .runs = {on("main.f", none, "78", {"all", "S.items"})}}};
 }
 
 // ----- Of lower_builtins_test.cpp -----
@@ -1201,9 +1226,9 @@ inline constexpr std::string_view kRows{
          .source = "import std.fs.{File}\n"
                    "fn made(take a: File, take b: File, take c: File) throws(AllocError) {\n"
                    "    var files: Vec<File> = Vec.new()\n"
-                   "    files.push(a)?\n"
-                   "    files.push(b)?\n"
-                   "    files.push(c)?\n"
+                   "    files.push(take a)?\n"
+                   "    files.push(take b)?\n"
+                   "    files.push(take c)?\n"
                    "    _ = files.remove(0)\n"
                    "    _ = files.pop()\n"
                    "}\n",
@@ -1281,7 +1306,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.AnInsertTakesItsValueAlsoWhereItFails",
          .source = with_helpers("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
                                 " throws(AllocError) {\n"
-                                "    files.insert(i, a)?\n"
+                                "    files.insert(i, take a)?\n"
                                 "    touch(b)\n"
                                 "}\n"
                                 "fn g(edit files: Vec<File>, i: usize) -> File {\n"
@@ -1289,7 +1314,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                                 "}\n"),
          .runs = {failing_allocation(0, on("main.f", insert_at(0), std::string{kNoMemory},
                                            {"cleaned 1 a", "cleaned 2 b"}, {std::string{kEmpty}})),
-                  on("main.f", insert_at(1), "trap index at 'files.insert(i, a)'"),
+                  on("main.f", insert_at(1), "trap index at 'files.insert(i, take a)'"),
                   on(
                       "main.g", [] { return std::vector{lent(ir::eval::vec(0)), number(0)}; },
                       "trap index at 'files.remove(i)'")}},
@@ -1321,8 +1346,8 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.APushTakesItsValueAlsoWhereItFails",
          .source = with_helpers("fn f(edit files: Vec<File>, take first: File, take second: File)"
                                 " throws(AllocError) {\n"
-                                "    files.push(first)?\n"
-                                "    files.push(second)?\n"
+                                "    files.push(take first)?\n"
+                                "    files.push(take second)?\n"
                                 "}\n"),
          .runs = {on("main.f", two, std::string{cases::kDone},
                      {kFirst, "allocated 1 provider 0 size 16 align 8",
@@ -1334,8 +1359,8 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                                            {kFirst, "cleaned 2 b"}, {std::string{kOne}}))}});
 
     for (const std::string_view push :
-         {"files.push(file) catch { }", "_ = files.push(file)",
-          "match files.push(file) { .ok() => { }, .err(_) => { } }"}) {
+         {"files.push(take file) catch { }", "_ = files.push(take file)",
+          "match files.push(take file) { .ok() => { }, .err(_) => { } }"}) {
         all.push_back({.test = "LowerBuiltins.TheResultOfAPushIsHandledInEveryWay",
                        .source = with_helpers(
                            std::format("fn f(edit files: Vec<File>, take file: File, "
@@ -1386,8 +1411,8 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
          .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File)"
                                 " throws(AllocError) {\n"
                                 "    files.reserve(2)?\n"
-                                "    files.push_reserved(a)\n"
-                                "    files.push_reserved(b)\n"
+                                "    files.push_reserved(take a)\n"
+                                "    files.push_reserved(take b)\n"
                                 "}\n"),
          .runs = {failing_allocation(0, on("main.f", two, std::string{kNoMemory},
                                            {"cleaned 2 b", "cleaned 1 a"}, {std::string{kEmpty}})),
@@ -1405,10 +1430,10 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.APushReservedWithoutCapacityTraps",
          .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File) {\n"
                                 "    let held = b\n"
-                                "    files.push_reserved(a)\n"
+                                "    files.push_reserved(take a)\n"
                                 "    touch(held)\n"
                                 "}\n"),
-         .runs = {on("main.f", with_spare(0), "trap no capacity at 'files.push_reserved(a)'"),
+         .runs = {on("main.f", with_spare(0), "trap no capacity at 'files.push_reserved(take a)'"),
                   on("main.f", with_spare(1), "nothing", {"touch", "cleaned 2 b"},
                      {"vec [file 3 c, file 1 a] capacity 2 provider 0"})}});
 
@@ -1416,7 +1441,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.AClearCleansTheElementsFromTheLastAndKeepsTheRoom",
          .source = with_helpers("fn f(edit pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
                                 "    pairs.clear()\n"
-                                "    pairs.push(next)?\n"
+                                "    pairs.push(take next)?\n"
                                 "}\n"),
          .runs = {on("main.f",
                      [] {
@@ -1462,7 +1487,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerBuiltins.AVecIsCleanedAfterItsElementsFromTheLast",
          .source = with_helpers("fn f(take rows: Vec<Vec<File>>, take file: File)"
                                 " throws(AllocError) {\n"
-                                "    rows[0].push(file)?\n"
+                                "    rows[0].push(take file)?\n"
                                 "}\n"),
          .runs = {
              on("main.f", rows, std::string{cases::kDone},
@@ -1556,12 +1581,12 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
         {.test = "LowerCorpus.StoreWithEachPushFailingInTurn",
          .source = "import std.fs.{File}\n"
                    "fn store(edit files: Vec<File>, take file: File) throws(AllocError) {\n"
-                   "    files.push(file)?\n"
+                   "    files.push(take file)?\n"
                    "}\n"
                    "fn store_two(edit files: Vec<File>, take first: File, take second: File)"
                    " throws(AllocError) {\n"
-                   "    files.push(first)?\n"
-                   "    files.push(second)?\n"
+                   "    files.push(take first)?\n"
+                   "    files.push(take second)?\n"
                    "}\n",
          .runs = {
              on("main.store", [] { return std::vector{lent(ir::eval::vec(0)), file(1, "a")}; },
@@ -1614,6 +1639,9 @@ inline constexpr std::string_view kTooLarge{"a value that has no room in the nat
 inline constexpr std::string_view kTestBlock{"a test block, which nex build leaves out"};
 inline constexpr std::string_view kNoIr{"a function that has no IR yet (NX1001)"};
 inline constexpr std::string_view kNoRun{"the test runs no program"};
+inline constexpr std::string_view kTwoModules{"a case here has one module"};
+inline constexpr std::string_view kByHand{
+    "a graph that the test writes by hand, which has no source"};
 
 // The names of the runs of one group, for a test of LowerCleanup.
 [[nodiscard]] inline Listed cleanup(std::string_view test, std::string_view group,
@@ -1751,6 +1779,10 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         copied("LowerAggregates.AConstantArgumentIsMadeInItsPlace", "default_programs"),
         copied("LowerAggregates.AViewOfAConstantWithAnOmittedDefaultIsNotLowered",
                "default_programs", kNoIr),
+        copied("LowerAggregates.AViewOfAPayloadOfAnOmittedDefaultIsNotLowered", "default_programs",
+               kNoIr),
+        copied("LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchEdit", "default_programs",
+               kNoIr),
         copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs"),
         copied("LowerAggregates.PartsOfVoid", "aggregate_programs", kNoIr)};
     all.append_range(left_out("LowerAggregates", kTestBlock,
@@ -1758,7 +1790,9 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
     all.append_range(
         left_out("LowerAggregates", kNoRun,
                  {"AFreshValueIsBuiltInTheResult", "TheTypesAreInSourceOrder",
-                  "LongTypesHaveNamesOfTheirOwn", "ADeepStruct", "AGenericStructIsNotLowered"}));
+                  "LongTypesHaveNamesOfTheirOwn", "ADeepStruct", "AGenericStructIsNotLowered",
+                  "ACallThatMayStoreAViewOfAnOmittedDefaultIsNotLowered",
+                  "ACallThatStoresNoViewOfAnOmittedDefaultIsLowered"}));
     return all;
 }
 
@@ -1876,11 +1910,144 @@ inline constexpr std::string_view kNoRun{"the test runs no program"};
         cleanup("ADefaultMakesAValueThatIsCleaned", "error_programs", {"the default of a field"}),
         cleanup("AConstantWithCleanupIsNotLowered", "error_programs", {"a File that is not there"},
                 kNoIr)};
+    all.push_back(cleanup("AMovedFieldIsSkippedAndTheRestAreCleanedInReverse", "field_programs",
+                          {"one field moved", "two fields moved", "every field moved"}));
+    all.push_back(cleanup("AStoreFillsAFieldAgain", "field_programs",
+                          {"a moved field filled", "a held field replaced"}));
+    all.push_back(cleanup("AStoreToTheWholeDropsWhatIsStillHeld", "field_programs",
+                          {"a store to the whole"}));
+    all.push_back(
+        cleanup("AFieldMovedOnOneBranchHasAFlag", "field_programs",
+                {"no way taken", "b moved on a way", "c moved on a way", "b replaced on a way"}));
+    all.push_back(cleanup("AStoreAfterAMoveOnOneBranchDropsOnlyWhatIsHeld", "field_programs",
+                          {"a field that is held", "a field that was moved", "a whole that is held",
+                           "a whole with a field moved", "a whole that was moved"}));
+    all.push_back(cleanup("TheWholeIsTestedBeforeItsFields", "field_programs",
+                          {"neither", "a field on one way", "the whole on one way"}));
+    all.push_back(
+        cleanup("AQuestionMarkAfterAMoveDropsWhatIsHeld", "field_programs", {"a ? after a move"}));
+    all.push_back(cleanup("ALoopCarriesTheStateOfItsFields", "field_programs",
+                          {"a loop that refills", "a binding of a loop body"}));
+    all.push_back(cleanup("ATakeParameterAndSelfAreCleanedFieldByField", "field_programs",
+                          {"a take parameter and self"}));
+    all.push_back(cleanup("AMovedFieldWithNothingToCleanIsNotDroppedWithItsValue", "field_programs",
+                          {"nothing done", "moved", "replaced"}));
+    all.push_back(cleanup("EveryExitBetweenAMoveAndItsRefillDropsWhatIsHeld", "field_exit_programs",
+                          {"the end", "return", "throw", "a return from a catch", "a leaving arm",
+                           "a throw from a catch", "a trap cleans nothing"}));
     all.push_back(copied("LowerCleanup.WhatAVecGivesOrHoldsIsCleanedOnce", "vec_programs"));
     all.push_back(copied("LowerCleanup.AVecIsCleanedAfterItsElements", "vec_programs"));
     all.push_back(copied("LowerCleanup.AnErrorThatOwnsAFileIsWrappedByQuestionAndCleanedOnce",
                          "result_programs"));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
+    all.push_back(cleanup("ReplaceCleansNothingInTheCall", "replace_programs",
+                          {"a local", "an edit parameter", "a field", "an element", "an Option"}));
+    all.push_back(cleanup("TheResultOfReplaceIsATemporaryOfItsOwn", "replace_programs",
+                          {"a discarded result", "a result stored to its place"}));
+    all.push_back(cleanup("AFailingSecondArgumentOfReplaceLeavesThePlaceAsItWas",
+                          "replace_programs", {"a second argument that fails"}));
+    all.push_back(cleanup("ReplaceChecksItsIndexBeforeTheSecondArgument", "replace_programs",
+                          {"an index out of range"}));
+    all.push_back(cleanup("ReplaceTakesSelfAndAFieldOfSelf", "replace_programs", {"self"}));
+    all.push_back(cleanup("ReplaceBesideAMovedField", "replace_programs",
+                          {"beside a held field", "beside a moved field",
+                           "an old value that moves on", "a failure beside a moved field"}));
+    all.push_back(cleanup("ReplaceOfACopyValue", "replace_cases", {"Copy values"}));
+    all.push_back(cleanup("ReplaceNestedRepeatedAndOnABranch", "replace_programs",
+                          {"a call in the second argument", "in a loop", "not on the branch",
+                           "on the branch", "a place that moves later"}));
+    all.push_back(cleanup("AnArmThatLeavesInTheSecondArgumentOfReplaceLeavesThePlace",
+                          "replace_programs", {"an arm that leaves", "an arm that gives"}));
+    all.push_back(cleanup("ReplaceReachesAnElementThroughAViewMut", "replace_programs",
+                          {"an element of a ViewMut"}));
+    all.push_back(cleanup("ReplaceReleasesNoBlock", "replace_cases", {"blocks of a Vec"}));
+    all.push_back(cleanup("ReplaceOfVoidRunsItsSecondArgumentAndMovesNothing", "replace_cases",
+                          {"void values"}));
+    all.push_back(cleanup("AProgramsOwnReplaceIsAnOrdinaryCall", "replace_cases",
+                          {"a replace of the program"}));
+    all.append_range(left_out(
+        "LowerCleanup", kNoRun,
+        {"AMovedFieldOfAGenericStructIsNotLowered", "AStructWithOnlyADropBlockIsDropped",
+         "AStructWithOnlyADropBlockHasAFlagWhereItMayBeMoved",
+         "AStructNamesTheFunctionOfItsDropBlock", "TheAnalysisAndTheIrAgreeOnWhatADropBlockCleans",
+         "AConstantWhoseTypeHoldsADropBlockIsNotLowered",
+         "ADefaultThatNeedsItselfThroughADropBlockIsNotLowered"}));
+    all.push_back(cleanup("ADropBlockRunsOnceForEachValue", "drop_block_programs",
+                          {"a block for each value", "a block at the last owner"}));
+    all.push_back(
+        cleanup("ADropBlockRunsBeforeTheFields", "drop_block_programs",
+                {"a block before the fields", "no block of a struct that was never built"}));
+    all.push_back(cleanup("TheDropBlocksOfElementsAndPayloadsRunInReverse", "drop_block_programs",
+                          {"blocks of elements and payloads"}));
+    all.push_back(cleanup("AVecRunsTheDropBlocksOfWhatItCleans", "drop_block_programs",
+                          {"blocks of the elements of a Vec", "a push that fails"}));
+    all.push_back(cleanup("WhatADropBlockStoresIsCleanedAfterIt", "drop_block_programs",
+                          {"a block that stores a field", "a block that returns early"}));
+    all.push_back(
+        cleanup("ATrapInADropBlockEndsTheRun", "drop_block_programs", {"a trap in a block"}));
+    all.push_back(cleanup("ADropBlockMayMakeAValueOfItsOwnType", "drop_block_programs",
+                          {"a block that makes its own type"}));
+    std::vector<std::string> places;
+    for (const drop_block_matrix::Run& run : drop_block_matrix::runs()) {
+        places.push_back(run.name);
+    }
+    all.push_back(cleanup("ADropBlockRunsOnceInEachPlaceByEachExit", "drop_block_matrix_cases",
+                          {places.begin(), places.end()}));
+    all.push_back(cleanup("AnErrorWithADropBlockIsCleanedWhereItIsHandled",
+                          "drop_block_error_programs",
+                          {"an error that is passed on", "an error that a handler drops",
+                           "an error that a handler binds", "an error that is discarded"}));
+    all.append_range(
+        left_out("LowerCleanup", kTestBlock, {"AFailedTestRunsTheDropBlockOfItsError"}));
+    all.append_range(left_out("LowerCleanup", kTwoModules, {"ADropBlockOfAnotherModuleRuns"}));
+    all.append_range(
+        left_out("LowerCleanup", kByHand,
+                 {"AnUnpackCleansWhatItDoesNotBindAndTheArmCleansTheRest",
+                  "WhatNoBindingTakesIsCleanedLastFirst", "AnUnpackedPartOfVoidIsNotCleaned"}));
+    std::vector<std::string> shaped;
+    for (const std::string_view shape : {"all bound", "the first bound", "the last bound",
+                                         "none bound", "the whole cleaned", "one moved on"}) {
+        for (const std::string_view exit : {"the end of the arm", "return", "a failing ?"}) {
+            shaped.push_back(std::format("{}, {}", shape, exit));
+        }
+    }
+    for (const std::string_view shape : {"a nested part bound", "a nested part cleaned"}) {
+        for (const std::string_view exit :
+             {"the end of the arm", "return", "a throw", "a failing ?", "a trap"}) {
+            shaped.push_back(std::format("{}, {}", shape, exit));
+        }
+    }
+    all.push_back(cleanup("AMatchTakeCleansEachPayloadOnceByEveryExit", "match_take_programs",
+                          {shaped.begin(), shaped.end()}));
+    all.push_back(
+        cleanup("AMatchOnATemporaryOwnsItsPayloads", "match_take_programs", {"a temporary"}));
+    all.push_back(cleanup("AMatchTakeUnpacksNestedAndCopyPayloads", "match_take_programs",
+                          {"a nested payload", "a nested case with none", "a Copy payload"}));
+    all.push_back(
+        cleanup("AMatchTakeInALoopKeepsNoStateBetweenPasses", "match_take_programs", {"a loop"}));
+    all.push_back(cleanup("AMatchTakeMovesAFieldAndABindingGivesOne", "match_take_programs",
+                          {"a field taken"}));
+    all.push_back(cleanup("AFieldMovedOutOfAPatternBindingIsCleanedOnce", "match_take_programs",
+                          {"a field of a binding", "a field of a binding, left early"}));
+    all.push_back(cleanup("AMatchOnAPlaceLendsItsPayloads", "match_lend_programs",
+                          {"the end of an arm that is lent", "a return under a lent payload",
+                           "a throw under a lent payload", "a failing ? under a lent payload",
+                           "a trap under a lent payload"}));
+    all.push_back(cleanup("AMatchOnAPlaceKeepsNoLoanBetweenPasses", "match_lend_programs",
+                          {"a lent payload in a loop"}));
+    all.push_back(cleanup("WhatIsMatchedIsCleanedByItsOwnerAlone", "match_lend_programs",
+                          {"a lent field and a part of a temporary"}));
+    all.push_back(
+        cleanup("AStoreThroughAMatchEditCleansTheOldPayloadOnce", "match_edit_programs",
+                {"a store through a binding", "a return after a store", "a throw after a store",
+                 "a failing ? after a store", "a trap after a store", "a right side that fails",
+                 "the next right side that fails"}));
+    all.push_back(cleanup("AMatchEditInALoopKeepsNoStateBetweenPasses", "match_edit_programs",
+                          {"stores in a loop"}));
+    all.push_back(cleanup("ReplaceOfAPayloadThatIsLentToEdit", "match_edit_programs",
+                          {"replace of a payload"}));
+    all.push_back(cleanup("AMatchEditReachesAFieldAnElementAndAParameter", "match_edit_programs",
+                          {"a field, an element and a parameter"}));
     return all;
 }
 

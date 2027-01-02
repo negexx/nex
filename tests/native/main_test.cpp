@@ -339,6 +339,31 @@ TEST_F(NativeMain, AFileAsTheErrorIsCleaned) {
                   "error File\n");
 }
 
+// A struct as the error, and one in a case: its block runs before the report.
+TEST_F(NativeMain, TheDropBlockOfTheErrorRunsBeforeTheReport) {
+    constexpr std::string_view kRefused{"struct Refused {\n"
+                                        "    code: i32\n"
+                                        "    drop { ran() }\n"
+                                        "}\n"
+                                        "fn ran() { }\n"};
+    expect_events(
+        std::format("{}fn main() throws(Refused) {{ throw Refused {{ code: 5 }} }}\n", kRefused),
+        std::nullopt, 1,
+        "called main.main\n"
+        "called main.Refused.{drop}\n"
+        "called main.ran\n"
+        "error Refused\n");
+    expect_events(
+        std::format("{}enum Fault {{ other, refused(Refused) }}\n"
+                    "fn main() throws(Fault) {{ throw .refused(Refused {{ code: 5 }}) }}\n",
+                    kRefused),
+        std::nullopt, 1,
+        "called main.main\n"
+        "called main.Refused.{drop}\n"
+        "called main.ran\n"
+        "error Fault.refused\n");
+}
+
 // ----- An error that cannot be written -----
 
 struct CloseHandleOf {

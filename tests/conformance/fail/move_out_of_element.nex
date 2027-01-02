@@ -6,5 +6,5 @@ fn consume(take packet: Vec<u8>) { }
 
 fn first(take files: [Vec<u8>; 1]) {
     let g = files[0]
-    consume(g)
+    consume(take g)
 }

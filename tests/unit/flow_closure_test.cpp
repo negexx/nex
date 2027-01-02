@@ -59,8 +59,8 @@ using nex::SyntaxTree;
     return *text;
 }
 
-// The functions, methods, tests and field defaults of a package, counted by the nodes of its trees
-// and not by the walk that builds the graphs. Every FnDecl has a body.
+// The functions, methods, tests, field defaults and drop blocks of a package, counted by the nodes
+// of its trees and not by the walk that builds the graphs. Every FnDecl has a body.
 [[nodiscard]] std::size_t bodies(const nex::names::Package& package) {
     std::size_t found = 0;
     for (const nex::names::ParsedModule& module : package.modules) {
@@ -70,8 +70,11 @@ using nex::SyntaxTree;
             found += std::holds_alternative<nex::TestDecl>(tree.decl({.index = id}).data) ? 1U : 0U;
         }
         for (std::uint32_t id = 0; id < tree.member_count(); ++id) {
-            const auto* field = std::get_if<nex::Field>(&tree.member({.index = id}).data);
-            found += field != nullptr && field->default_value ? 1U : 0U;
+            const nex::MemberData& member = tree.member({.index = id}).data;
+            const auto* field = std::get_if<nex::Field>(&member);
+            const bool body = (field != nullptr && field->default_value) ||
+                              std::holds_alternative<nex::DropBlock>(member);
+            found += body ? 1U : 0U;
         }
     }
     return found;

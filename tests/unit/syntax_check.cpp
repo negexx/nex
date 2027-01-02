@@ -672,6 +672,13 @@ private:
             return;
         }
         for (const MemberId member : tree().list(handle)) {
+            if (!methods_only && tree().contains(member)) {
+                const nex::MemberNode& node = tree().member(member);
+                if (std::holds_alternative<nex::DropBlock>(node.data) &&
+                    node.attributes.count != 0) {
+                    report(group.owner, node.span.begin, "holds a drop block with an attribute");
+                }
+            }
             if (methods_only && tree().contains(member)) {
                 const nex::MemberNode& node = tree().member(member);
                 if (!std::holds_alternative<nex::MethodDecl>(node.data)) {
@@ -695,6 +702,11 @@ private:
 
     // The function of a method is reached through its member, and only once.
     void children(const nex::MethodDecl& method, Group& group) { children(method.fn, group); }
+
+    void children(const nex::DropBlock& block, Group& group) {
+        expect_block(group, block.body);
+        node_child(group, block.body);
+    }
 
     // The generic parameters of a list, each with its name and then its constraint paths.
     void generic_params(nex::GenericListId handle, Group& group) {
@@ -775,8 +787,8 @@ private:
         if (!claim(call_args_used_, call.args, group.owner, group.span.begin)) {
             return;
         }
-        for (const nex::ExprId argument : tree().list(call.args)) {
-            node_child(group, argument);
+        for (const nex::CallArg argument : tree().list(call.args)) {
+            node_child(group, argument.value());
         }
     }
 
@@ -1308,6 +1320,10 @@ private:
         return tree().contains(id) ? tree().expr(id).span.begin : 0U;
     }
 
+    [[nodiscard]] std::uint32_t offset_of(const nex::CallArg& argument) const {
+        return offset_of(argument.value());
+    }
+
     [[nodiscard]] std::uint32_t offset_of(const nex::ArrayElement& element) const {
         return offset_of(element.value);
     }
@@ -1772,10 +1788,19 @@ void digest_data(Digest& hash, const SyntaxTree& /*syntax_tree*/, const nex::Bin
 
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Call& call,
                  std::vector<Work>& stack) {
-    const std::span<const nex::ExprId> arguments = tree.list(call.args);
-    hash.number(arguments.size());
-    for (const nex::ExprId argument : std::views::reverse(arguments)) {
-        stack.emplace_back(argument);
+    const std::span<const nex::CallArg> arguments = tree.list(call.args);
+    // The marks are hashed only for a call that has one, so any other call digests as it did before
+    // there were marks. The bit above the count says that they follow.
+    const bool marked = std::ranges::any_of(
+        arguments, [](nex::CallArg argument) { return argument.marker() != nex::ArgMarker::none; });
+    hash.number(arguments.size() | (marked ? std::uint64_t{1} << 32U : 0U));
+    if (marked) {
+        for (const nex::CallArg argument : arguments) {
+            hash.number(static_cast<std::uint64_t>(argument.marker()));
+        }
+    }
+    for (const nex::CallArg argument : std::views::reverse(arguments)) {
+        stack.emplace_back(argument.value());
     }
     stack.emplace_back(call.callee);
 }
@@ -1912,7 +1937,11 @@ void digest_data(Digest& /*digest*/, const SyntaxTree& /*syntax_tree*/,
 void digest_data(Digest& hash, const SyntaxTree& tree, const nex::Match& match,
                  std::vector<Work>& stack) {
     const std::span<const nex::Arm> arms = tree.list(match.arms);
-    hash.number(arms.size());
+    // The bits above the count say `take` and `edit`, so a match with neither digests as it did
+    // before there were modes.
+    const std::uint64_t take = match.mode == nex::AccessMode::take ? 1U : 0U;
+    const std::uint64_t edit = match.mode == nex::AccessMode::edit ? 2U : 0U;
+    hash.number(arms.size() | ((take | edit) << 32U));
     for (const nex::Arm arm : std::views::reverse(arms)) {
         stack.emplace_back(arm.body);
         stack.emplace_back(arm.pattern);
@@ -2095,6 +2124,11 @@ void digest_data(Digest& hash, const SyntaxTree& tree, const nex::MethodDecl& me
                  std::vector<Work>& stack) {
     hash.number(static_cast<std::uint64_t>(method.receiver));
     digest_data(hash, tree, tree.fn(method.fn), stack);
+}
+
+void digest_data(Digest& /*hash*/, const SyntaxTree& /*syntax_tree*/, const nex::DropBlock& block,
+                 std::vector<Work>& stack) {
+    stack.emplace_back(block.body);
 }
 
 // The node of each arena: its header, then the fields of its alternative.

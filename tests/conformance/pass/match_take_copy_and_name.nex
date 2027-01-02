@@ -1,0 +1,31 @@
+//! expect: ok
+//! covers: rule.match-take
+// ADR 0056 row 8 and the syntax: `match take` copies a `Copy` value, and `take` is a mode only
+// before a name or `self`.
+
+fn take(n: u8) -> Option<u8> => .some(n)
+
+fn copied(held: Option<u8>) -> u8 {
+    let first: u8 = match take held {
+        .some(n) => n,
+        .none => 0,
+    }
+    return match held {
+        .some(n) => n + first,
+        .none => first,
+    }
+}
+
+fn named(take: Option<u8>) -> u8 {
+    return match take {
+        .some(n) => n,
+        .none => 0,
+    }
+}
+
+fn called() -> u8 {
+    return match take(4) {
+        .some(n) => n,
+        .none => 0,
+    }
+}

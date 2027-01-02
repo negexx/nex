@@ -108,6 +108,13 @@ Signatures::of(names::SymbolId declared, bool owner_fixed) {
         }
         return keep(key, made_builtin(named, declared));
     }
+    if (!named.module && named.kind == SymbolKind::function && named.name == "replace") {
+        const Key key{declared, false};
+        if (const auto found = signatures_.find(key); found != signatures_.end()) {
+            return found->second;
+        }
+        return keep(key, made_replace(declared));
+    }
     if (!named.module ||
         (named.kind != SymbolKind::function && named.kind != SymbolKind::method && !is_case)) {
         return std::nullopt;
@@ -185,6 +192,23 @@ std::optional<GenericSignature> Signatures::made_builtin(const names::Symbol& na
     signature.in_result = true;
     signature.result_unfixed = true;
     signature.built_in = true;
+    return signature;
+}
+
+GenericSignature Signatures::made_replace(names::SymbolId declared) {
+    Context& context = context_;
+    TypeTable& types = context.result.types;
+    const TypeRef element = types.intern(
+        TypeData{.kind = TypeKind::generic_param, .arguments = {}, .length = {}, .symbol = {}});
+    GenericSignature signature{};
+    signature.symbol = declared;
+    signature.declared_owner = types.list({});
+    signature.declared = types.list(std::array{element});
+    signature.own = {element};
+    signature.index = {0};
+    signature.built_in = true;
+    signature.replaces = true;
+    classify_parameters(signature, std::array{element, element}, element, false);
     return signature;
 }
 

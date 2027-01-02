@@ -3,6 +3,7 @@
 #include "analysis/analysis.hpp"
 #include "analysis/flow/flow.hpp"
 #include "analysis/flow/graph.hpp"
+#include "analysis/flow/mentions.hpp"
 #include "flow_fixture.hpp"
 #include "frontend/syntax.hpp"
 
@@ -58,6 +59,7 @@ using nex::analysis::flow::Store;
 using nex::analysis::flow::Subview;
 using nex::analysis::flow::TempId;
 using nex::analysis::flow::UnaryInstr;
+using nex::analysis::flow::Unpack;
 using nex::analysis::flow::Unreachable;
 using nex::analysis::flow::Wrap;
 
@@ -233,6 +235,9 @@ TEST(FlowGraph, ConsumedFollowsTheTable) {
                                          {.value = temp(1), .mode = ArgumentMode::read},
                                          {.value = temp(2), .mode = ArgumentMode::open}}},
          .expected = {temp(0)}},
+        {.what = "unpack",
+         .data = Unpack{.source = local, .parts = {{.path = {}, .binding = local}}},
+         .expected = {}},
         {.what = "fail-test", .data = FailTest{.error = temp(4)}, .expected = {temp(4)}},
         {.what = "move %3",
          .data = Read{.result = temp(3), .access = Access::move, .place = bare},
@@ -288,6 +293,22 @@ TEST(FlowGraph, ConsumedFollowsTheTable) {
         const Graph graph = draft.take();
         EXPECT_EQ(consumed(graph.blocks.front().instructions.front()), row.expected);
     }
+}
+
+TEST(FlowGraph, AnUnpackNamesItsSourceAndBindings) {
+    Draft draft;
+    const BlockId block = draft.add_block();
+    draft.emit(block, Unpack{.source = {.index = 2},
+                             .parts = {{.path = {}, .binding = LocalId{.index = 0}},
+                                       {.path = {}},
+                                       {.path = {}, .binding = LocalId{.index = 1}}}});
+    const Graph graph = draft.take();
+    const auto mentions =
+        nex::analysis::flow::detail::mentions_of(graph.blocks.front().instructions.front());
+    EXPECT_EQ((std::vector<LocalId>{mentions.locals.begin(), mentions.locals.end()}),
+              (std::vector<LocalId>{{.index = 2}, {.index = 0}, {.index = 1}}));
+    EXPECT_EQ(mentions.read.size(), 0U);
+    EXPECT_FALSE(mentions.defined.has_value());
 }
 
 TEST(FlowGraph, ReachableIgnoresBlocksWithNoPathFromTheEntry) {

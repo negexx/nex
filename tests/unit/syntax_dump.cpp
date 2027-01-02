@@ -8,6 +8,7 @@
 #include "support/source_map.hpp"
 #include "syntax_kinds.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -547,6 +548,12 @@ private:
         describe(tree().fn(method.fn), entry);
     }
 
+    void describe(const nex::DropBlock& block, Entry& entry) const {
+        if (shown("body")) {
+            entry.children.emplace_back(block.body);
+        }
+    }
+
     void describe(const nex::NamedType& named, Entry& entry) const {
         field(entry, "path", names_of(named.path));
         if (!shown("args")) {
@@ -615,10 +622,26 @@ private:
             entry.line += " args=<bad list>";
             return;
         }
-        const std::span<const ExprId> arguments = tree().list(call.args);
+        const std::span<const nex::CallArg> arguments = tree().list(call.args);
         entry.line += std::format(" args={}", arguments.size());
-        for (const ExprId argument : arguments) {
-            entry.children.emplace_back(argument);
+        std::string marks;
+        for (const nex::CallArg argument : arguments) {
+            marks += marks.empty() ? "" : ",";
+            if (argument.marker() == nex::ArgMarker::edit) {
+                marks += "edit";
+            } else if (argument.marker() == nex::ArgMarker::take) {
+                marks += "take";
+            } else {
+                marks += "value";
+            }
+            entry.children.emplace_back(argument.value());
+        }
+        // Listed only where an argument is marked, so that any other call reads as it did.
+        const bool marked = std::ranges::any_of(arguments, [](nex::CallArg argument) {
+            return argument.marker() != nex::ArgMarker::none;
+        });
+        if (marked && shown("marks")) {
+            entry.line += std::format(" marks=[{}]", marks);
         }
     }
 
@@ -687,6 +710,10 @@ private:
 
     // The scrutinee, then the arms: each arm's pattern and body are children under the label arms.
     void describe(const nex::Match& match, Entry& entry) const {
+        // Listed only where it is written, so that any other match reads as it did.
+        if (match.mode && shown("mode")) {
+            entry.line += match.mode == nex::AccessMode::edit ? " mode=edit" : " mode=take";
+        }
         child(entry, "scrutinee", match.scrutinee);
         if (!shown("arms")) {
             return;

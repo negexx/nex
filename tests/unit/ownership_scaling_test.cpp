@@ -33,6 +33,10 @@
 #include <utility>
 #include <vector>
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 namespace {
 
 namespace ownership = nex::analysis::ownership;
@@ -78,8 +82,8 @@ TEST(OwnershipScaling, ManyBindingsEachMovedOnABranch) {
     }
     text += ") {\n";
     for (std::size_t at = 0; at < kBindings; ++at) {
-        std::format_to(std::back_inserter(text), "    if flag {{\n        consume(p{})\n    }}\n",
-                       at);
+        std::format_to(std::back_inserter(text),
+                       "    if flag {{\n        consume(take p{})\n    }}\n", at);
     }
     text += "}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
@@ -98,7 +102,7 @@ TEST(OwnershipScaling, ManyTakeArguments) {
     // The branch puts the uses in a later block than the writes, so that every value is followed.
     text += "    if flag {\n    }\n    eat(";
     for (std::size_t at = 0; at < kArguments; ++at) {
-        std::format_to(std::back_inserter(text), "{}x{}", at == 0 ? "" : ", ", at);
+        std::format_to(std::back_inserter(text), "{}take x{}", at == 0 ? "" : ", ", at);
     }
     text += ")\n}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
@@ -115,8 +119,8 @@ TEST(OwnershipScaling, LoopsNestedToTheDepthLimit) {
     for (std::size_t nest = 0; nest < kNests; ++nest) {
         for (std::size_t at = 0; at < kDeep; ++at) {
             std::format_to(std::back_inserter(text),
-                           "var x{0}_{1} = fresh()\nfor _ in 0..n {{\nconsume(x{0}_{1})\n", nest,
-                           at);
+                           "var x{0}_{1} = fresh()\nfor _ in 0..n {{\nconsume(take x{0}_{1})\n",
+                           nest, at);
         }
         for (std::size_t at = kDeep; at-- > 0;) {
             std::format_to(std::back_inserter(text), "x{}_{} = fresh()\n}}\n", nest, at);
@@ -130,7 +134,7 @@ TEST(OwnershipScaling, LoopsNestedToTheDepthLimit) {
 // One report, at the first use in the source.
 TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
     constexpr std::size_t kUses = 50'000;
-    std::string text = "fn g(flag: bool, take p: Vec<u8>) {\n    consume(p)\n";
+    std::string text = "fn g(flag: bool, take p: Vec<u8>) {\n    consume(take p)\n";
     for (std::size_t at = 0; at < kUses; ++at) {
         text += "    if flag {\n        peek(p)\n    }\n";
     }
@@ -143,10 +147,11 @@ TEST(OwnershipScaling, OneMoveBeforeManyBranchesThatUseIt) {
 // Every arm moves, and all the moves reach the one use: one report, there.
 TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
     constexpr std::size_t kArms = 50'000;
-    std::string text = "fn g(n: u32, take p: Vec<u8>) {\n    if n == 0 {\n        consume(p)\n";
+    std::string text =
+        "fn g(n: u32, take p: Vec<u8>) {\n    if n == 0 {\n        consume(take p)\n";
     for (std::size_t at = 1; at < kArms; ++at) {
-        std::format_to(std::back_inserter(text), "    }} else if n == {} {{\n        consume(p)\n",
-                       at);
+        std::format_to(std::back_inserter(text),
+                       "    }} else if n == {} {{\n        consume(take p)\n", at);
     }
     text += "    }\n    peek(p)\n}\n";
     // The two lines of the helpers and fn, two lines for each arm, the closing brace, the use.
@@ -664,7 +669,7 @@ TEST(OwnershipScaling, ViewsGivenToEachOtherInALoop) {
         std::format_to(std::back_inserter(text), "        look(v{0})\n        v{0} = v{1}[..]\n",
                        at, (at + 1) % kViewCount);
     }
-    text += "    }\n    consume(p)\n}\n";
+    text += "    }\n    consume(take p)\n}\n";
     EXPECT_EQ(checked_in_time(text), std::vector<Reported>{});
 }
 
@@ -680,6 +685,16 @@ constexpr std::string_view kMade{"enum Fault { bad }\n"
                                  "fn pass(take x: Vec<u8>) -> Vec<u8> => x\n"
                                  "fn pick(x: Vec<u8>, take y: Vec<u8>) -> Vec<u8> => y\n"};
 
+// A plan takes buffers of many megabytes, which glibc gives back to the system when they are freed.
+// Each run of the larger size would then fault its pages in again and those of the smaller would
+// not, so the ratio would measure the memory and not the planner.
+void keep_freed_memory() {
+#ifdef __GLIBC__
+    EXPECT_EQ(mallopt(M_MMAP_MAX, 0), 1);
+    EXPECT_EQ(mallopt(M_TRIM_THRESHOLD, -1), 1);
+#endif
+}
+
 // The shortest of a few runs that plan every graph of the program, which must have as many flags
 // as it says.
 [[nodiscard]] double seconds_to_plan(const Program& program, std::size_t flags) {
@@ -692,13 +707,15 @@ constexpr std::string_view kMade{"enum Fault { bad }\n"
     }
     const nex::analysis::flow::GraphSet set = nex::analysis::flow::build_graphs(
         typed.checked.map, typed.checked.package, typed.checked.resolution, typed.analysis);
+    keep_freed_memory();
     double shortest = std::numeric_limits<double>::max();
     for (int run = 0; run < kRuns; ++run) {
         const auto before = std::chrono::steady_clock::now();
         ownership::CleanupTypes types{typed.checked.resolution, typed.analysis};
         std::size_t found = 0;
         for (const nex::analysis::flow::Graph& graph : set.graphs) {
-            found += ownership::plan_cleanup(graph, types).flagged().size();
+            found +=
+                ownership::plan_cleanup(graph, types, {.with_drop_block = {}}).flagged().size();
         }
         const std::chrono::duration<double> taken = std::chrono::steady_clock::now() - before;
         shortest = std::min(shortest, taken.count());
@@ -827,7 +844,7 @@ TEST(OwnershipScaling, PlanOfManyArmsWithBindingsAndExits) {
     add_parameters(program, parameters, "take ");
     program.add(") {{\n");
     for (std::size_t at = 0; at < parameters; ++at) {
-        program.add("    if flag {{\n        consume(p{})\n    }}\n", at);
+        program.add("    if flag {{\n        consume(take p{})\n    }}\n", at);
     }
     program.add("}}\n");
     return program;
@@ -845,7 +862,7 @@ TEST(OwnershipScaling, PlanOfManyParametersMovedOnBranches) {
         program.add("struct S{} {{ n: u8, item: S{} }}\n", at, at - 1);
     }
     program.add(
-        "fn g(flag: bool, take last: S{0}) {{\n    if flag {{\n        h(last)\n    }}\n}}\n"
+        "fn g(flag: bool, take last: S{0}) {{\n    if flag {{\n        h(take last)\n    }}\n}}\n"
         "fn h(take last: S{0}) {{ }}\n",
         structs);
     return program;
@@ -854,6 +871,97 @@ TEST(OwnershipScaling, PlanOfManyParametersMovedOnBranches) {
 TEST(OwnershipScaling, PlanOfAChainOfStructs) {
     constexpr std::size_t kStructs = 50'000;
     std::println("plan: {} s", seconds_to_plan(chain_of_structs(kStructs), 1));
+}
+
+// ----- Field moves (ADR 0055) -----
+
+// A struct with a field for each of the size, and g, which owns one as `q`.
+void add_struct_owner(Program& program, std::size_t fields) {
+    program.add("struct P {{ ");
+    for (std::size_t at = 0; at < fields; ++at) {
+        program.add("f{}: Vec<u8>, ", at);
+    }
+    program.add("}}\nfn made() -> P => made()\nfn whole(p: P) {{ }}\n"
+                "fn g(flag: bool, take p: P) {{\n    var q = p\n");
+}
+
+// Each field is followed past the branches of the others: quadratic by design, as parameters are.
+[[nodiscard]] Program many_fields_moved_on_branches(std::size_t fields) {
+    Program program;
+    add_struct_owner(program, fields);
+    for (std::size_t at = 0; at < fields; ++at) {
+        program.add("    if flag {{\n        consume(take q.f{})\n    }}\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyFieldsMovedOnBranches) {
+    expect_growth(many_fields_moved_on_branches, 4'000, kQuadratic);
+}
+
+TEST(OwnershipScaling, PlanOfManyFieldsMovedOnBranches) {
+    expect_plan_growth(many_fields_moved_on_branches, 4'000, {.each = 1}, kQuadratic);
+}
+
+// No branches, so the graph and what is done to each field are linear.
+[[nodiscard]] Program many_fields_moved_in_a_row(std::size_t fields) {
+    Program program;
+    add_struct_owner(program, fields);
+    for (std::size_t at = 0; at < fields; ++at) {
+        program.add("    consume(take q.f{})\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyFieldsMovedInARow) {
+    expect_growth(many_fields_moved_in_a_row, 8'000, kLinear);
+}
+
+TEST(OwnershipScaling, PlanOfManyFieldsMovedInARow) {
+    expect_plan_growth(many_fields_moved_in_a_row, 8'000, {}, kLinear);
+}
+
+// Each use of the whole is one of each moved field: quadratic by design.
+[[nodiscard]] Program many_whole_uses_after_field_moves(std::size_t size) {
+    Program program;
+    add_struct_owner(program, size);
+    for (std::size_t at = 0; at < size; ++at) {
+        program.add("    consume(take q.f{0})\n    q.f{0} = fresh()\n", at);
+    }
+    for (std::size_t at = 0; at < size; ++at) {
+        program.add("    whole(q)\n");
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyWholeUsesAfterFieldMoves) {
+    expect_growth(many_whole_uses_after_field_moves, 1'000, kQuadratic);
+}
+
+TEST(OwnershipScaling, PlanOfManyWholeUsesAfterFieldMoves) {
+    expect_plan_growth(many_whole_uses_after_field_moves, 1'000, {}, kQuadratic);
+}
+
+// Each store of the whole fills each moved field, and finds one of them empty: quadratic by design.
+[[nodiscard]] Program many_stores_after_field_moves(std::size_t size) {
+    Program program;
+    add_struct_owner(program, size);
+    for (std::size_t at = 0; at < size; ++at) {
+        program.add("    consume(take q.f{})\n    q = made()\n", at);
+    }
+    program.add("}}\n");
+    return program;
+}
+
+TEST(OwnershipScaling, ManyStoresAfterFieldMoves) {
+    expect_growth(many_stores_after_field_moves, 1'000, kQuadratic);
+}
+
+TEST(OwnershipScaling, PlanOfManyStoresAfterFieldMoves) {
+    expect_plan_growth(many_stores_after_field_moves, 500, {}, kQuadratic);
 }
 
 }  // namespace

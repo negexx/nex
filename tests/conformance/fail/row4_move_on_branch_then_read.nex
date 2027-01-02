@@ -7,7 +7,7 @@ fn peek(packet: Vec<u8>) { }
 
 fn route(take packet: Vec<u8>, flag: bool) {
     if flag {
-        consume(packet)
+        consume(take packet)
     }
     peek(packet)
 }

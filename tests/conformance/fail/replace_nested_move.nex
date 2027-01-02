@@ -1,0 +1,11 @@
+//! expect: NX0203 line 10
+//! covers: rule.replace-rejected
+// ADR 0055, question 1: a move of the place nested in the second argument.
+
+fn wrap(take bytes: Vec<u8>) -> Vec<u8> {
+    return bytes
+}
+
+fn f(take held: Vec<u8>) {
+    _ = replace(edit held, wrap(take held))
+}

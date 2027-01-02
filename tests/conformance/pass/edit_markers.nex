@@ -1,0 +1,40 @@
+//! expect: ok
+//! covers: rule.edit-marker
+// ADR 0054: the marker is accepted where the parameter is edit, edit self included, and may be left
+// out. A function, a local and a field named edit are names as before.
+
+struct Counter {
+    count: u32
+    edit: u32
+
+    edit fn clear() {
+        reset(edit self)
+    }
+}
+
+fn reset(edit counter: Counter) {
+    counter.count = 0
+}
+
+fn store(edit counter: Counter, value: u32) {
+    counter.count = value
+}
+
+fn same(value: u32) -> u32 => value
+
+fn edit(value: u32) -> u32 => value
+
+fn run(edit counter: Counter, value: u32) {
+    store(edit counter, value)
+    store(counter, value)
+    counter.clear()
+}
+
+fn field_and_function(counter: Counter) -> u32 {
+    return same(edit(counter.edit))
+}
+
+fn local(counter: Counter) -> u32 {
+    let edit = counter.count
+    return same(edit)
+}

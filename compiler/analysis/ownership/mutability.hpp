@@ -18,4 +18,9 @@ namespace nex::analysis::ownership::detail {
 [[nodiscard]] std::vector<Violation>
 check_mutability(const flow::Graph& graph, const Analysis& analysis, const GraphFacts& facts);
 
+// Gives each violation that has a replaceable move its hint to use `replace`, where the place of
+// the move may be changed and what it holds is no view (ADR 0055).
+void suggest_replace(const flow::Graph& graph, const Analysis& analysis, const GraphFacts& facts,
+                     ViewTypes views, std::vector<Violation>& found);
+
 }  // namespace nex::analysis::ownership::detail

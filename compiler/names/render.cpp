@@ -307,6 +307,8 @@ void append_struct(std::string& out, const ModuleView& view, const StructDecl& d
             }
         } else if (const auto* method = std::get_if<MethodDecl>(&data)) {
             append_method(out, view, *method);
+        } else {
+            std::format_to(std::back_inserter(out), "{}drop\n", kMemberIndent);
         }
     }
 }

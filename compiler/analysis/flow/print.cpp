@@ -234,6 +234,8 @@ private:
                 return std::format("test {}", graph.name);
             case field_default:
                 return std::format("default {}", qualified(graph.symbol));
+            case drop_block:
+                return std::format("drop {}", qualified(graph.symbol));
         }
         std::unreachable();
     }
@@ -483,6 +485,18 @@ private:
 
     [[nodiscard]] std::string spelled(const Store& store) const {
         return std::format("store {} = {}", place_name(store.place), temp_name(store.value));
+    }
+
+    [[nodiscard]] std::string spelled(const Unpack& unpack) const {
+        std::string out = std::format("unpack {}", locals_[unpack.source.index]);
+        for (std::size_t at = 0; at < unpack.parts.size(); ++at) {
+            const Unpacked& part = unpack.parts[at];
+            const std::string taken = place_name({.root = unpack.source, .projections = part.path});
+            out += at == 0 ? ": " : ", ";
+            out += part.binding ? std::format("{} = {}", locals_[part.binding->index], taken)
+                                : std::format("clean {}", taken);
+        }
+        return out;
     }
 
     [[nodiscard]] static std::string spelled(const FailTest& fail) {

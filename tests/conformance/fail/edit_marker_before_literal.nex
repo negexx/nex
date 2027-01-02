@@ -1,0 +1,9 @@
+//! expect: NX0102 line 8
+//! covers: rule.edit-marker
+// ADR 0054 row 1: edit is a marker only before a name or self.
+
+fn keep(value: u32) { }
+
+fn run() {
+    keep(edit 1)
+}

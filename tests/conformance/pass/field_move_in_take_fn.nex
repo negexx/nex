@@ -1,0 +1,31 @@
+//! expect: ok
+//! covers: rule.field-move
+// ADR 0055 rows 2 and 3: a take fn moves self.f, or f alone, and x.f is the receiver of a take fn.
+
+import std.fs.{File, IoError}
+
+struct Pair {
+    first: File,
+    second: File,
+
+    take fn named(take spare: File) -> File {
+        return self.first
+    }
+
+    take fn bare() -> File {
+        return second
+    }
+}
+
+struct Holder {
+    file: File,
+    other: File,
+
+    take fn shut() throws(IoError) {
+        self.file.close()?
+    }
+}
+
+fn shut_one(take holder: Holder) throws(IoError) {
+    holder.file.close()?
+}

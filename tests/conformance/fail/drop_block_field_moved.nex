@@ -1,0 +1,15 @@
+//! expect: NX0210 line 14
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 16, ADR 0055 row 9: no field moves out of a struct with a block.
+
+fn keep(take bytes: Vec<u8>) { }
+
+struct Guard {
+    log: Vec<u8>,
+    drop { }
+}
+
+fn f(take guard: Guard) {
+    // The block would run on a value without its `log`.
+    keep(take guard.log)
+}

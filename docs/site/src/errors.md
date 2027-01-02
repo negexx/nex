@@ -357,11 +357,11 @@ match result { .ok(value) => ...  .err(error) => ... }
 ```
 A `match` on a `Result` handles it, and must cover `.ok` and `.err` or use `_`.
 
-For `Result<void, E>` the success pattern is `.ok()`. A pattern that binds a payload that is not `Copy` is rejected (`NX0210`), so use `?` for a `File`. All arms have one type, and a block arm is `void`.
+For `Result<void, E>` the success pattern is `.ok()`. A payload that is not `Copy` is lent to its binding, unless the arm owns it ([match](types.html#match)). All arms have one type, and a block arm is `void`.
 
 ### Errors
 - `NX0402`: a case is not covered.
-- `NX0210`: a non-`Copy` payload is bound.
+- `NX0211`: a lent payload is moved.
 
 ### Example
 ```nex check

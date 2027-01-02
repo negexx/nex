@@ -1,0 +1,19 @@
+//! expect: ok
+//! covers: rule.drop-block
+// ADR 0057 row 11: the block reads `self` as a whole, and calls a `fn` that reads it.
+
+struct Guard {
+    count: u32,
+    seen: bool,
+
+    fn is_empty() -> bool {
+        return count == 0
+    }
+
+    drop {
+        seen = self.is_empty()
+        look(self)
+    }
+}
+
+fn look(guard: Guard) { }

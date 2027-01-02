@@ -158,6 +158,8 @@ struct Context {
     // keeps the rest.
     std::size_t muted{};
     std::vector<Report> held;
+    // The take markers that are missing or wrong, which join reports when the run ends.
+    std::vector<Report> markers;
     // Each "expected `A`, found `B`" by the two types: many reports say the same one.
     std::map<std::pair<TypeRef, TypeRef>, std::string> mismatches;
     std::map<TypeRef, std::string> unfixed;   // "nothing fixes `T`" by the parameter, likewise

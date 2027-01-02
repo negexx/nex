@@ -6,8 +6,8 @@ fn consume(take packet: Vec<u8>) { }
 fn peek(packet: Vec<u8>) { }
 
 fn done(take packet: Vec<u8>) {
-    consume(packet)
+    consume(take packet)
     return
     peek(packet)
-    consume(packet)
+    consume(take packet)
 }

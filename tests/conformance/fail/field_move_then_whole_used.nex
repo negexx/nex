@@ -1,0 +1,18 @@
+//! expect: NX0203 line 17
+//! covers: rule.field-move-state
+// ADR 0055 row 12: a value with moved fields cannot be used as a whole, and is reported once.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn take_pair(take pair: Pair) { }
+
+fn f(take pair: Pair) {
+    keep(take pair.first)
+    keep(take pair.second)
+    take_pair(take pair)
+}

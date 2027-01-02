@@ -19,5 +19,5 @@ fn grow(edit packet: Vec<u8>) throws(AllocError) {
 
 fn early_read(take packet: Vec<u8>) {
     let v: View<u8> = packet
-    sized(v.len, packet)
+    sized(v.len, take packet)
 }

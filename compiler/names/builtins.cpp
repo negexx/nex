@@ -23,11 +23,13 @@ constexpr std::array<std::string_view, 1> kUsize{"usize"};
 constexpr std::array<std::string_view, 1> kViewOfElements{"View<T>"};
 constexpr std::array<std::string_view, 2> kUsizeAndElement{"usize", "T"};
 constexpr std::array<std::string_view, 2> kResultAndError{"Result", "E"};
+constexpr std::array<std::string_view, 2> kElementElement{"T", "T"};
 
 constexpr std::array<AccessMode, 1> kRead{AccessMode::read};
 constexpr std::array<AccessMode, 1> kTake{AccessMode::take};
 constexpr std::array<AccessMode, 2> kReadRead{AccessMode::read, AccessMode::read};
 constexpr std::array<AccessMode, 2> kReadTake{AccessMode::read, AccessMode::take};
+constexpr std::array<AccessMode, 2> kEditTake{AccessMode::edit, AccessMode::take};
 
 using Modes = std::span<const AccessMode>;
 
@@ -183,8 +185,10 @@ constexpr std::array kTypes{
 };
 
 constexpr std::array kFunctions{
-    BuiltinFunction{.name = "print", .result = "void", .params = {}},
-    BuiltinFunction{.name = "assert", .result = "void", .params = kBool},
+    BuiltinFunction{.name = "print", .result = "void", .params = {}, .modes = {}},
+    BuiltinFunction{.name = "assert", .result = "void", .params = kBool, .modes = {}},
+    BuiltinFunction{
+        .name = "replace", .result = "T", .params = kElementElement, .modes = kEditTake},
 };
 
 constexpr std::array<std::string_view, 2> kConstraints{"Copy", "Ordered"};

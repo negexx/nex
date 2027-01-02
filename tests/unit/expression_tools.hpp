@@ -204,9 +204,19 @@ private:
     void pieces_of(const nex::Call& call, nex::LocalSpan /*span*/, std::vector<Piece>& out) const {
         out.emplace_back("(call ");
         out.emplace_back(call.callee);
-        for (const nex::ExprId argument : tree_.get().list(call.args)) {
-            out.emplace_back(" ");
-            out.emplace_back(argument);
+        for (const nex::CallArg argument : tree_.get().list(call.args)) {
+            const nex::ArgMarker marker = argument.marker();
+            if (marker == nex::ArgMarker::edit) {
+                out.emplace_back(" (edit ");
+            } else if (marker == nex::ArgMarker::take) {
+                out.emplace_back(" (take ");
+            } else {
+                out.emplace_back(" ");
+            }
+            out.emplace_back(argument.value());
+            if (marker != nex::ArgMarker::none) {
+                out.emplace_back(")");
+            }
         }
         out.emplace_back(")");
     }

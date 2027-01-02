@@ -1,0 +1,15 @@
+//! expect: NX0701 line 15
+//! covers: rule.drop-block-rejected, rule.const-compile-time
+// ADR 0057 row 33: a struct that holds one with a block.
+
+struct Guard {
+    n: u8,
+    drop { }
+}
+
+struct Holder {
+    guards: [Guard; 1],
+    size: u8,
+}
+
+const size: u8 = Holder { guards: [Guard { n: 1 }], size: 2 }.size

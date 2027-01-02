@@ -5,6 +5,6 @@
 fn keep<T>(take value: T) { }
 
 fn twice<T>(take value: T) {
-    keep(value)
-    keep(value)
+    keep(take value)
+    keep(take value)
 }

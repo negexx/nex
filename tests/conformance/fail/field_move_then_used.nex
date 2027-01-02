@@ -1,0 +1,15 @@
+//! expect: NX0203 line 14
+//! covers: rule.field-move-state
+// ADR 0055 row 11: a moved field cannot be used.
+
+struct Pair {
+    first: Vec<u8>,
+    second: Vec<u8>,
+}
+
+fn keep(take bytes: Vec<u8>) { }
+
+fn f(take pair: Pair) -> usize {
+    keep(take pair.first)
+    return pair.first.len
+}

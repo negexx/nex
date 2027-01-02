@@ -3,6 +3,7 @@
 - Status: accepted (by the owner on 26 December 2026)
 - Date: 2026-12-26
 - Amended by [ADR 0050](0050-vec-and-allocator-lowering.md): the interpreter grows a `Vec` by the shared schedule and takes stride and alignment from `ir::Layouts`.
+- Amended by [ADR 0056](0056-match-payload-modes.md): a move out of a payload, and [ADR 0057](0057-drop-block.md): which values are held. Both are implemented.
 
 ## Context
 

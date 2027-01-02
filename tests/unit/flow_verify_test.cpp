@@ -63,7 +63,10 @@ using nex::analysis::flow::Root;
 using nex::analysis::flow::Rule;
 using nex::analysis::flow::Store;
 using nex::analysis::flow::TempId;
+using nex::analysis::flow::TempKind;
 using nex::analysis::flow::UnaryInstr;
+using nex::analysis::flow::Unpack;
+using nex::analysis::flow::Unpacked;
 using nex::analysis::flow::Unreachable;
 using nex::analysis::flow::verify;
 using nex::analysis::flow::VerifyMode;
@@ -117,10 +120,10 @@ using Found = std::vector<std::string>;
     return {.root = root, .projections = std::move(steps)};
 }
 
-// A table with one type, so that what is drafted without a type has one.
+// A table with one type, which is not Copy, so that what is drafted without a type has one.
 [[nodiscard]] TypeTable one_type() {
     TypeTable types;
-    types.of(TypeKind::boolean);
+    types.of(TypeKind::file);
     return types;
 }
 
@@ -818,6 +821,267 @@ TEST(FlowVerify, ANestedPayloadNeedsEachOfItsTests) {
     EXPECT_EQ(problems(nested(types, "some", 1), types), Found{"consumption b3"});
 }
 
+// An Unpack takes payloads too (ADR 0056, rows 25 and 29).
+
+// The scrutinee $1 and two bindings.
+struct Scrutinee {
+    Draft draft{};
+    LocalId source{};
+    LocalId a{};
+    LocalId b{};
+    BlockId b0{};
+};
+
+[[nodiscard]] Scrutinee scrutinee(LocalKind kind = LocalKind::scrutinee) {
+    Scrutinee made;
+    made.source = made.draft.add_local(kind, "");
+    made.a = made.draft.add_local(LocalKind::binding, "a");
+    made.b = made.draft.add_local(LocalKind::binding, "b");
+    made.b0 = made.draft.add_block();
+    return made;
+}
+
+// The problems of one block that only unpacks and returns.
+[[nodiscard]] Found unpacked_without_a_test(Scrutinee made, std::vector<Unpacked> parts) {
+    made.draft.emit(made.b0, Unpack{.source = made.source, .parts = std::move(parts)});
+    made.draft.end(made.b0, ReturnTerminator{});
+    return problems(made.draft.take(), one_type());
+}
+
+TEST(FlowVerify, AnUnpackedPayloadWithoutItsTestIsRefused) {
+    Scrutinee bound = scrutinee();
+    const LocalId a = bound.a;
+    EXPECT_EQ(unpacked_without_a_test(std::move(bound), {{.path = {step("ok")}, .binding = a}}),
+              Found{"consumption b0"});
+    // A part that is cleaned needs its test as one that is bound does.
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {{.path = {step("ok")}}}),
+              Found{"consumption b0"});
+}
+
+TEST(FlowVerify, TheWholeValueAndNoPartNeedNoTest) {
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {{.path = {}}}), Found{});
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {}), Found{});
+}
+
+// b0 tests $1 for name, and the edge in b1 or b2 unpacks the payload of taken.
+[[nodiscard]] Found unpacked_on_an_edge(std::string_view name, std::string_view taken,
+                                        bool on_match) {
+    Scrutinee made = scrutinee();
+    Draft& draft = made.draft;
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    draft.end(made.b0, is_case(draft, bare(made.source), name, b1, b2));
+    draft.emit(on_match ? b1 : b2, Unpack{.source = made.source,
+                                          .parts = {{.path = {step(taken)}, .binding = made.a}}});
+    draft.end(b1, ReturnTerminator{});
+    draft.end(b2, ReturnTerminator{});
+    return problems(draft.take(), one_type());
+}
+
+TEST(FlowVerify, AnUnpackedPayloadNeedsTheTestOfItsEdge) {
+    EXPECT_EQ(unpacked_on_an_edge("ok", "ok", true), Found{});
+    EXPECT_EQ(unpacked_on_an_edge("ok", "err", false), Found{});
+    EXPECT_EQ(unpacked_on_an_edge("ok", "ok", false), Found{"consumption b2"});
+    EXPECT_EQ(unpacked_on_an_edge("ok", "err", true), Found{"consumption b1"});
+}
+
+// b0 finds $1 to be some, and b1 finds its payload to be a, whose two payloads b2 unpacks. Without
+// the second test, b1 goes on to b2 either way.
+[[nodiscard]] Found unpacked_nested(bool inner_test, std::string_view second) {
+    Scrutinee made = scrutinee();
+    Draft& draft = made.draft;
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    const BlockId b3 = draft.add_block();
+    draft.end(made.b0, is_case(draft, bare(made.source), "some", b1, b3));
+    if (inner_test) {
+        draft.end(b1, is_case(draft, inside(made.source, {step("some")}), "a", b2, b3));
+    } else {
+        draft.end(b1, Jump{.target = b2});
+    }
+    draft.emit(b2, Unpack{.source = made.source,
+                          .parts = {{.path = {step("some"), step("a")}, .binding = made.a},
+                                    {.path = {step("some"), step(second, 1)}}}});
+    draft.end(b2, ReturnTerminator{});
+    draft.end(b3, ReturnTerminator{});
+    return problems(draft.take(), one_type());
+}
+
+TEST(FlowVerify, EachUnpackedPayloadNeedsEachOfItsTests) {
+    EXPECT_EQ(unpacked_nested(true, "a"), Found{});
+    EXPECT_EQ(unpacked_nested(false, "a"), (Found{"consumption b2", "consumption b2"}));
+    // The second part alone is of a case that no test has found.
+    EXPECT_EQ(unpacked_nested(true, "other"), Found{"consumption b2"});
+}
+
+TEST(FlowVerify, AnUnpackSourceIsAScrutineeOrAJoin) {
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(LocalKind::join), {}), Found{});
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(LocalKind::binding), {}), Found{"structure b0"});
+    Scrutinee missing = scrutinee();
+    missing.source = {.index = 9};
+    EXPECT_EQ(unpacked_without_a_test(std::move(missing), {}), Found{"structure b0"});
+}
+
+TEST(FlowVerify, AnUnpackBindsDistinctBindings) {
+    Scrutinee twice = scrutinee();
+    const LocalId a = twice.a;
+    EXPECT_EQ(
+        unpacked_without_a_test(std::move(twice), {{.path = {step("both", 0)}, .binding = a},
+                                                   {.path = {step("both", 1)}, .binding = a}}),
+        Found{"structure b0"});
+    Scrutinee itself = scrutinee();
+    const LocalId source = itself.source;
+    EXPECT_EQ(unpacked_without_a_test(std::move(itself), {{.path = {}, .binding = source}}),
+              Found{"structure b0"});
+    EXPECT_EQ(unpacked_without_a_test(scrutinee(), {{.path = {}, .binding = LocalId{.index = 9}}}),
+              Found{"structure b0"});
+}
+
+TEST(FlowVerify, AnUnpackTakesPayloadsThatDoNotOverlap) {
+    const auto found = [](std::vector<Unpacked> parts) {
+        return unpacked_without_a_test(scrutinee(), std::move(parts));
+    };
+    EXPECT_EQ(found({{.path = {{.kind = ProjectionKind::field, .name = "x"}}}}),
+              Found{"structure b0"});
+    // The same part twice, apart in the list.
+    EXPECT_EQ(found({{.path = {step("both", 0)}},
+                     {.path = {step("both", 1)}},
+                     {.path = {step("both", 0)}}}),
+              Found{"structure b0"});
+    // A part and a part of it, in either order.
+    EXPECT_EQ(found({{.path = {step("some"), step("a")}}, {.path = {step("some")}}}),
+              Found{"structure b0"});
+    EXPECT_EQ(found({{.path = {}}, {.path = {step("some")}}}), Found{"structure b0"});
+}
+
+// An Unpack names its locals, so each must be open where it stands.
+TEST(FlowVerify, AnUnpackUsesItsLocals) {
+    for (const bool source : {false, true}) {
+        SCOPED_TRACE(source);
+        Scrutinee made = scrutinee();
+        made.draft.graph().locals[(source ? made.source : made.a).index].marked = true;
+        const LocalId a = made.a;
+        EXPECT_EQ(unpacked_without_a_test(std::move(made), {{.path = {}, .binding = a}}),
+                  Found{"scopes b0"});
+    }
+}
+
+// A lent binding holds a loan of a payload (ADR 0056, row 24).
+
+// The loan %1 of a parameter, which b0 tests for some. The edge in b1 or b2 borrows the payload of
+// taken in %2, which it gives to the binding a.
+struct Lending {
+    std::optional<nex::AccessMode> mode = nex::AccessMode::read;
+    Access access = Access::borrow_read;
+    std::string_view taken = "some";
+    bool on_match = true;
+    TempKind given = TempKind::loan;
+    bool has_value = true;
+    Wrap wrap = Wrap::none;
+    std::optional<nex::AccessMode> bound = std::nullopt;  // the mode of a, where not that
+    bool whole = false;                                   // all of %1 is borrowed in %2
+    bool apart = false;                                   // something stands before the init
+    std::vector<TypeKind> type{TypeKind::file};           // of a, each the argument of the last
+};
+
+[[nodiscard]] Found lending(const Lending& lending) {
+    TypeTable types = one_type();
+    TypeRef type{};
+    for (const TypeKind kind : lending.type | std::views::reverse) {
+        const bool wraps = kind == TypeKind::option || kind == TypeKind::view;
+        nex::analysis::TypeData data{};
+        data.kind = kind;
+        data.arguments = wraps ? types.list({&type, 1}) : data.arguments;
+        type = types.intern(data);
+    }
+    Draft draft;
+    const LocalId x = draft.add_local(LocalKind::parameter, "x");
+    const LocalId a = draft.add_local(LocalKind::lent, "a", type);
+    draft.graph().locals[a.index].mode = lending.bound ? lending.bound : lending.mode;
+    draft.graph().parameters.push_back(x);
+    const TempId whole = draft.add_temp({}, false);
+    const TempId payload = draft.add_temp({}, false);
+    draft.graph().temps[whole.index].kind = TempKind::loan;
+    draft.graph().temps[payload.index].kind = lending.given;
+    const BlockId b0 = draft.add_block();
+    const BlockId b1 = draft.add_block();
+    const BlockId b2 = draft.add_block();
+    draft.emit(b0, Read{.result = whole, .access = lending.access, .place = bare(x)});
+    draft.end(b0, is_case(draft, bare(whole), "some", b1, b2));
+    const BlockId arm = lending.on_match ? b1 : b2;
+    draft.emit(arm,
+               Read{.result = payload,
+                    .access = lending.access,
+                    .pattern = true,
+                    .place = lending.whole ? bare(whole) : inside(whole, {step(lending.taken)})});
+    if (lending.apart) {
+        draft.emit(arm, Read{.result = draft.add_temp({}, false), .place = bare(whole)});
+    }
+    draft.emit(arm, Init{.local = a, .wrap = lending.wrap});
+    if (lending.has_value) {
+        std::get<Init>(draft.graph().blocks[arm.index].instructions.back().data).value = payload;
+    }
+    draft.end(b1, ReturnTerminator{});
+    draft.end(b2, ReturnTerminator{});
+    return problems(draft.take(), types);
+}
+
+TEST(FlowVerify, ALentPayloadNeedsTheTestOfItsEdge) {
+    for (const Access access : {Access::borrow_read, Access::borrow_edit}) {
+        const nex::AccessMode mode =
+            access == Access::borrow_read ? nex::AccessMode::read : nex::AccessMode::edit;
+        EXPECT_EQ(lending({.mode = mode, .access = access}), Found{});
+        EXPECT_EQ(lending({.mode = mode, .access = access, .taken = "other"}),
+                  Found{"consumption b1"});
+        EXPECT_EQ(lending({.mode = mode, .access = access, .on_match = false}),
+                  Found{"consumption b2"});
+    }
+}
+
+TEST(FlowVerify, ALentBindingIsGivenALoan) {
+    EXPECT_EQ(lending({.given = TempKind::value}), Found{"structure b1"});
+    EXPECT_EQ(lending({.given = TempKind::static_view}), Found{"structure b1"});
+    EXPECT_EQ(lending({.has_value = false}), Found{"structure b1"});
+    EXPECT_EQ(lending({.wrap = Wrap::ok}), Found{"structure b1"});
+}
+
+// The loan is of a payload, in the mode of the binding, and is made right before it is given.
+TEST(FlowVerify, ALentBindingIsGivenThePayloadInItsMode) {
+    EXPECT_EQ(lending({.bound = nex::AccessMode::edit}), Found{"structure b1"});
+    EXPECT_EQ(lending({.access = Access::borrow_edit}), Found{"structure b1"});
+    EXPECT_EQ(lending({.access = Access::view_read}), Found{"structure b1"});
+    EXPECT_EQ(lending({.whole = true}), Found{"structure b1"});
+    EXPECT_EQ(lending({.apart = true}), Found{"structure b1"});
+}
+
+// A payload that is Copy is copied, and what it views then holds its source and not the scrutinee.
+TEST(FlowVerify, ALentBindingIsOfWhatIsNotCopy) {
+    using enum TypeKind;
+    for (const std::vector<TypeKind>& type : std::vector<std::vector<TypeKind>>{
+             {u8}, {str}, {view, u8}, {view, file}, {option, u8}, {option, view, file}}) {
+        EXPECT_EQ(lending({.type = type}), Found{"structure graph"});
+    }
+    for (const std::vector<TypeKind>& type : std::vector<std::vector<TypeKind>>{
+             {option, file}, {option, option, string}, {structure}, {generic_param}}) {
+        EXPECT_EQ(lending({.type = type}), Found{});
+    }
+}
+
+TEST(FlowVerify, ALentBindingIsReadOrEdit) {
+    EXPECT_EQ(lending({.mode = std::nullopt}), Found{"structure graph"});
+    EXPECT_EQ(lending({.mode = nex::AccessMode::implicit_read}), Found{"structure graph"});
+    EXPECT_EQ(lending({.mode = nex::AccessMode::take}), Found{"structure graph"});
+}
+
+TEST(FlowVerify, AnUnpackOwnsWhatItBinds) {
+    Scrutinee lent = scrutinee();
+    const LocalId a = lent.a;
+    lent.draft.graph().locals[a.index].kind = LocalKind::lent;
+    lent.draft.graph().locals[a.index].mode = nex::AccessMode::read;
+    EXPECT_EQ(unpacked_without_a_test(std::move(lent), {{.path = {}, .binding = a}}),
+              Found{"structure b0"});
+}
+
 // Rule 5.
 
 TEST(FlowVerify, AnEmptySpan) {
@@ -1155,6 +1419,15 @@ TEST(FlowVerify, FaultsOfTheStructureComeAloneAndInOrder) {
     graph.blocks[b1.index].terminator_span = kEmpty;
     graph.blocks[b3.index].span = kEmpty;
     return graph;
+}
+
+// A part that no binding takes is cleaned and not moved, so the fault says so (ADR 0056).
+TEST(FlowVerify, AnUntestedPartThatNoBindingTakesIsSaidToBeCleaned) {
+    Scrutinee made = scrutinee();
+    made.draft.emit(made.b0, Unpack{.source = made.source, .parts = {{.path = {step("ok")}}}});
+    made.draft.end(made.b0, ReturnTerminator{});
+    EXPECT_EQ(reports(made.draft.take(), one_type(), VerifyMode::built),
+              Found{"consumption b0: the payload of .ok is cleaned where no test has found it"});
 }
 
 // By block and place in it, and in one place by rule. Within a rule, as the rule finds them.

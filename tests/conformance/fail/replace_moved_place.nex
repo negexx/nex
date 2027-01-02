@@ -1,0 +1,12 @@
+//! expect: NX0203 line 11
+//! covers: rule.replace-rejected
+// ADR 0055 row 26: a place that is moved, also on one branch only, holds no value.
+
+fn eat(take bytes: Vec<u8>) { }
+
+fn f(take held: Vec<u8>, take fresh: Vec<u8>, early: bool) {
+    if early {
+        eat(take held)
+    }
+    _ = replace(edit held, take fresh)
+}

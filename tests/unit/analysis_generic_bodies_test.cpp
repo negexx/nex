@@ -192,7 +192,7 @@ TEST(AnalysisGenericBodies, AReturnedMatchThatOwnsWhatItYieldsIsAccepted) {
                           "}\n"
                           "fn local<T>(take x: T, take y: T, c: C) -> T {\n"
                           "    let kept: T = y\n"
-                          "    return match c { .a => taken(x, kept, c), .b => kept }\n"
+                          "    return match c { .a => taken(take x, take kept, c), .b => kept }\n"
                           "}\n"),
               std::vector<Reported>{});
     // An arm that is in error is said where it is, and not again.
@@ -323,10 +323,13 @@ TEST(AnalysisGenericBodies, ASpreadOfElementsSolvedLaterNeedsCopy) {
         EXPECT_EQ(
             type_errors(std::format("{}fn f(take x: u8) {{\n    {}\n}}\n", kDeclarations, call)),
             std::vector<Reported>{});
+        // A String is not Copy, so its last argument is written `take x`.
+        std::string taken{call};
+        taken.insert(taken.rfind("x)"), "take ");
         const Typed typed =
             type_check({{.path = "main",
                          .text = std::format("{}fn f(take x: String) {{\n    {}\n}}\n",
-                                             kDeclarations, call)}});
+                                             kDeclarations, taken)}});
         const std::size_t spreads = call.starts_with("two([..") ? 2U : 1U;
         ASSERT_EQ(typed.analysis.diagnostics.size(), spreads);
         for (const auto& diagnostic : typed.analysis.diagnostics) {

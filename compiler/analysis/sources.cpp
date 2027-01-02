@@ -479,7 +479,7 @@ void Walker::call_shape(Shape& shape, names::ModuleId module, const Call& call) 
         // Option.some(x) has the source of x, unless an alias before it gives T.
         const auto arguments = syntax_tree.list(call.args);
         if (!given_by_alias(context, module, *path) && arguments.size() == 1) {
-            shape.parts.push_back(ExprRef{.module = module, .expr = arguments.front()});
+            shape.parts.push_back(ExprRef{.module = module, .expr = arguments.front().value()});
             shape.wraps = true;
         }
     } else if (const auto function = id ? id : called_function(module, callee, shape)) {
@@ -501,11 +501,11 @@ void Walker::literal_shape(Shape& shape, names::ModuleId module, const StructLit
     const std::vector<std::optional<names::SymbolId>> initialized =
         initialized_fields(*structure, fields);
     std::vector<names::SymbolId> given;
-    std::vector<ExprId> values;
+    std::vector<CallArg> values;  // as the arguments of the constructor, none marked
     for (std::size_t at = 0; at < fields.size(); ++at) {
         if (const std::optional<names::SymbolId> field = initialized[at]) {
             given.push_back(*field);
-            values.push_back(fields[static_cast<std::ptrdiff_t>(at)].value);
+            values.emplace_back(fields[static_cast<std::ptrdiff_t>(at)].value);
         }
     }
     generic_shape(shape, generic_signatures_.constructor(*structure, given).signature, module,

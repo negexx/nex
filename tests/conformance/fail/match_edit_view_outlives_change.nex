@@ -1,0 +1,16 @@
+//! expect: NX0201 line 11
+//! covers: rule.match-edit-rejected
+// ADR 0056 row 14: a change through a binding while a view of it is used later.
+
+fn peek(bytes: View<u8>) { }
+
+fn f(edit slot: Option<Vec<u8>>) {
+    match edit slot {
+        .some(bytes) => {
+            let all: View<u8> = bytes
+            bytes.clear()
+            peek(all)
+        }
+        .none => {}
+    }
+}

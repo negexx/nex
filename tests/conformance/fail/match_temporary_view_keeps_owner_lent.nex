@@ -1,0 +1,15 @@
+//! expect: NX0201 line 10
+//! covers: rule.match-take-rejected
+// ADR 0056: an owned payload that holds a view keeps what it views lent.
+
+fn lend(edit bytes: Vec<u8>) -> Option<ViewMut<u8>> from bytes => lend(bytes)
+
+fn f(edit bytes: Vec<u8>) {
+    match lend(bytes) {
+        .some(view) => {
+            bytes.clear()
+            view[0] = 1
+        }
+        .none => {}
+    }
+}

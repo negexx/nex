@@ -13,25 +13,13 @@
 namespace nex::ir {
 namespace {
 
-// The types that a value of a type holds by value. A view and a reference own nothing.
-[[nodiscard]] std::vector<TypeId> held_by(const Module& module, const Type& type) {
-    std::vector<TypeId> parts;
-    if (type.kind == TypeKind::array) {
-        parts.push_back(type.element);
-    } else if (type.kind == TypeKind::structure) {
-        for (const Field& field : module.structs[type.structure.index].fields) {
-            parts.push_back(field.type);
-        }
-    } else if (type.kind == TypeKind::enumeration) {
-        for (const Case& one : module.enums[type.enumeration.index].cases) {
-            parts.append_range(one.payloads);
-        }
-    }
-    return parts;
-}
-
 [[nodiscard]] constexpr bool is_owner(TypeKind kind) noexcept {
     return kind == TypeKind::vec || kind == TypeKind::string || kind == TypeKind::file;
+}
+
+[[nodiscard]] bool has_drop_function(const Module& module, const Type& type) {
+    return type.kind == TypeKind::structure &&
+           module.structs[type.structure.index].drop.has_value();
 }
 
 [[nodiscard]] std::expected<TypeId, std::string> no(std::string why) {
@@ -46,6 +34,22 @@ namespace {
 }
 
 }  // namespace
+
+std::vector<TypeId> held_by(const Module& module, const Type& type) {
+    std::vector<TypeId> parts;
+    if (type.kind == TypeKind::array) {
+        parts.push_back(type.element);
+    } else if (type.kind == TypeKind::structure) {
+        for (const Field& field : module.structs[type.structure.index].fields) {
+            parts.push_back(field.type);
+        }
+    } else if (type.kind == TypeKind::enumeration) {
+        for (const Case& one : module.enums[type.enumeration.index].cases) {
+            parts.append_range(one.payloads);
+        }
+    }
+    return parts;
+}
 
 TypeId TypeTable::intern(const Type& type) {
     const auto [found, added] =
@@ -75,7 +79,7 @@ bool CleanupMemo::needs(TypeId type) {
             return answer;
         }
         const Type& data = module_->types.get(asked);
-        if (is_owner(data.kind)) {
+        if (is_owner(data.kind) || has_drop_function(*module_, data)) {
             answers_.emplace(asked, true);
             return true;
         }
