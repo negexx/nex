@@ -49,8 +49,8 @@ using names::SymbolKind;
         case implicit_read:
         case read:
             return "read";
-        case edit:
-            return "edit";
+        case mut:
+            return "mut";
         case take:
             return "take";
     }

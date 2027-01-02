@@ -1,0 +1,10 @@
+//! expect: NX0207 line 7
+//! covers: rule.match-mut-rejected
+// ADR 0056 row 2: a `Copy` payload is copied under `match mut` too, so a store would be lost.
+
+fn f(mut slot: Option<u8>) {
+    match mut slot {
+        .some(n) => { n = 1 }
+        .none => {}
+    }
+}

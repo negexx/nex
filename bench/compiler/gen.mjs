@@ -20,14 +20,14 @@ enum Lookup${k} {
 }
 
 interface Sink${k} {
-    edit fn record(celsius: u8)
+    mut fn record(celsius: u8)
 }
 
 struct Report${k}: Sink${k} {
     peak: Option<u8> = .none,
     alerts: usize = 0,
 
-    pub edit fn record(celsius: u8) {
+    pub mut fn record(celsius: u8) {
         let next = match peak {
             .none => celsius,
             .some(previous) => largest${k}(previous, celsius),
@@ -65,7 +65,7 @@ pub fn payload${k}(input: View<u8>) -> View<u8> throws(DecodeError${k}) {
     return body[..count]
 }
 
-fn scan${k}<T: Sink${k}>(packet: View<u8>, edit sink: T) throws(DecodeError${k}) {
+fn scan${k}<T: Sink${k}>(packet: View<u8>, mut sink: T) throws(DecodeError${k}) {
     let readings = payload${k}(packet)?
     for i in 0..readings.len {
         sink.record(readings[i])
@@ -92,7 +92,7 @@ fn sum${k}(input: View<u8>, scale: usize) -> usize {
     return total
 }
 
-fn fill${k}(edit packet: Vec<u8>) {
+fn fill${k}(mut packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     w[0] = 1
     w[1] = 2
@@ -222,7 +222,7 @@ fn use${i}(take x: T${i}, take z: T${i}, y: u32) -> u32 {
   methods: n => `struct M {\n    x: u32,\n\n${R(n, i => `    fn m${i}(a: u32) -> u32 {\n        return x + a\n    }\n`)}}\nfn all(m: M) -> u32 {\n    var t: u32 = 0\n${R(n, i => `    t += m.m${i}(${i})\n`)}    return t\n}\n`,
   impls: n => 'interface Area {\n    fn area() -> u32\n}\nfn twice<T: Area>(x: T) -> u32 { return x.area() + x.area() }\n' + R(n, i => `struct I${i}: Area {\n    v: u32,\n\n    fn area() -> u32 {\n        return v\n    }\n}\nfn z${i}(x: I${i}) -> u32 { return twice(x) }\n`),
   nested: n => R(n, j => `fn n${j}(a: u32) -> u32 {\n    var y = a\n` + R(60, i => `if y > ${i} {\nlet q${i} = y\nfor _ in 0..2 {\ny += q${i}\n`) + R(60, i => '}\n}\n') + '    return y\n}\n'),
-  edit_calls: n => own + 'fn put(edit p: Vec<u8>, n: usize) { }\nfn g(edit p: Vec<u8>, flag: bool) {\n' + R(n, i => `    put(p, ${i})\n    if flag {\n        put(p, p.len)\n    }\n`) + '}\n',
+  edit_calls: n => own + 'fn put(mut p: Vec<u8>, n: usize) { }\nfn g(mut p: Vec<u8>, flag: bool) {\n' + R(n, i => `    put(p, ${i})\n    if flag {\n        put(p, p.len)\n    }\n`) + '}\n',
   array_lit: n => 'fn g() -> usize {\n    let a: [usize; ' + n + '] = [' + R(n, i => (i ? ', ' : '') + (i % 200)) + ']\n    return a.len\n}\n',
   err_move_branch: n => own + 'fn e(flag: bool) {\n' + R(n, i => `    let p${i} = fresh()\n    if flag {\n        consume(p${i})\n    }\n    peek(p${i})\n`) + '}\n',
   err_loan_branch: n => own + 'fn e(flag: bool) {\n' + R(n, i => `    var p${i} = fresh()\n    let v${i} = p${i}[..]\n    if flag {\n        p${i}.clear()\n    }\n    look(v${i})\n`) + '}\n',

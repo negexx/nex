@@ -53,7 +53,7 @@ TEST(DeclarationAccepted, TheReferenceExamples) {
                                         "        return count == 0\n"
                                         "    }\n"
                                         "\n"
-                                        "    edit fn reset() {\n"
+                                        "    mut fn reset() {\n"
                                         "        count = 0\n"
                                         "    }\n"
                                         "}\n"
@@ -110,7 +110,7 @@ TEST(DeclarationAccepted, StructsEnumsInterfacesAndImpls) {
             .program =
                 "enum E {\n    a\n    fn f() { }\n    pub static fn g() -> u8 { return 1 }\n}\n",
             .items = 1},
-        Accepted{.program = "enum E { a, take fn f() { }, edit fn g() { }, read fn h() => 1, }\n",
+        Accepted{.program = "enum E { a, take fn f() { }, mut fn g() { }, read fn h() => 1, }\n",
                  .items = 1},
         Accepted{.program =
                      "enum E { take, read, @m\n    take fn f() { }, @m @n pub fn g() { } }\n",
@@ -163,27 +163,27 @@ TEST(DeclarationAccepted, ReceiversInEveryBody) {
     const std::array rows{
         Accepted{.program = "struct S {\n"
                             "    fn a() { }\n"
-                            "    edit fn b() { }\n"
+                            "    mut fn b() { }\n"
                             "    take fn c() { }\n"
                             "    read fn d() { }\n"
                             "    static fn e() { }\n"
                             "    pub fn f() { }\n"
-                            "    pub edit fn g() { }\n"
+                            "    pub mut fn g() { }\n"
                             "    pub static fn h() { }\n"
                             "}\n",
                  .items = 1},
         Accepted{.program = "interface I {\n"
                             "    fn a()\n"
-                            "    edit fn b() throws(E)\n"
+                            "    mut fn b() throws(E)\n"
                             "    take fn c()\n"
                             "    read fn d()\n"
                             "    static fn e() -> Self\n"
-                            "    fn f<T>(x: T, edit y: u8) -> T\n"
+                            "    fn f<T>(x: T, mut y: u8) -> T\n"
                             "}\n",
                  .items = 1},
         Accepted{.program = "impl I for S {\n"
                             "    fn a() { }\n"
-                            "    edit fn b() { }\n"
+                            "    mut fn b() { }\n"
                             "    take fn c() { }\n"
                             "    read fn d() { }\n"
                             "    static fn e() { }\n"
@@ -196,18 +196,18 @@ TEST(DeclarationAccepted, ReceiversInEveryBody) {
     }
 }
 
-// read, edit and take are receiver words only before fn. Anywhere else they are names: a field
+// read, mut and take are receiver words only before fn. Anywhere else they are names: a field
 // of a struct, a method, a parameter and the method take of an option.
 TEST(DeclarationAccepted, ContextualWordsAreNamesOutsideAReceiverPosition) {
     const std::array rows{
-        Accepted{.program = "struct S {\n    edit: u8\n    read: u8,\n    take: u8\n}\n",
+        Accepted{.program = "struct S {\n    mut: u8\n    read: u8,\n    take: u8\n}\n",
                  .items = 1},
-        Accepted{.program = "struct S { pub take: u8, pub edit: u8, pub read: u8 }\n", .items = 1},
-        Accepted{.program = "struct S { take: u8 = 1, edit: u8 = take }\n", .items = 1},
-        Accepted{.program = "struct S { fn take() { }, fn edit() { }, fn read() { } }\n",
+        Accepted{.program = "struct S { pub take: u8, pub mut: u8, pub read: u8 }\n", .items = 1},
+        Accepted{.program = "struct S { take: u8 = 1, mut: u8 = take }\n", .items = 1},
+        Accepted{.program = "struct S { fn take() { }, fn mut() { }, fn read() { } }\n",
                  .items = 1},
-        Accepted{.program = "struct S { take fn take() { }, edit fn edit() { } }\n", .items = 1},
-        Accepted{.program = "interface I { fn take(), edit fn edit(), take fn read() }\n",
+        Accepted{.program = "struct S { take fn take() { }, mut fn mut() { } }\n", .items = 1},
+        Accepted{.program = "interface I { fn take(), mut fn mut(), take fn read() }\n",
                  .items = 1},
         Accepted{.program = "impl I for S { fn take() { }, take fn take() { } }\n", .items = 1},
         Accepted{.program =
@@ -215,7 +215,7 @@ TEST(DeclarationAccepted, ContextualWordsAreNamesOutsideAReceiverPosition) {
                  .items = 2},
         Accepted{.program = nex_test::in_body("option.take()"), .items = 1},
         Accepted{.program = nex_test::in_body("let x = option.take()"), .items = 1},
-        Accepted{.program = "fn f(read x: u8, edit y: u8, take z: u8) { }\n", .items = 1},
+        Accepted{.program = "fn f(read x: u8, mut y: u8, take z: u8) { }\n", .items = 1},
     };
     for (const Accepted& row : rows) {
         expect_accepted(row);
@@ -256,7 +256,7 @@ TEST(DeclarationAccepted, AttributesOnItemsAndMembers) {
                             "    pub y: u8\n"
                             "    @c(1) @d\n"
                             "    fn f() { }\n"
-                            "    @e pub edit fn g() { }\n"
+                            "    @e pub mut fn g() { }\n"
                             "}\n",
                  .items = 1},
     };
@@ -322,8 +322,8 @@ TEST(DeclarationRejected, TheLinesOfTheReference) {
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected `,`, a line break or `}`, found a name"},
-        Rejected{.program = "edit fn reset() { }\n",
-                 .needle = "edit",
+        Rejected{.program = "mut fn reset() { }\n",
+                 .needle = "mut",
                  .occurrence = 0,
                  .items = 1,
                  .code = kNx0102,
@@ -409,13 +409,13 @@ TEST(DeclarationRejected, StructHeadsAndMembers) {
                  .code = kNx0102,
                  .message = "expected `,`, a line break or `}`, found a name"},
         // A receiver word that is not before fn is the name of a field, and needs its type.
-        Rejected{.program = "struct S { edit x: u8 }\n",
+        Rejected{.program = "struct S { mut x: u8 }\n",
                  .needle = "x",
                  .occurrence = 0,
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected `:`, found a name"},
-        Rejected{.program = "struct S { edit pub fn f() { } }\n",
+        Rejected{.program = "struct S { mut pub fn f() { } }\n",
                  .needle = "pub",
                  .occurrence = 0,
                  .items = 1,
@@ -465,7 +465,7 @@ TEST(DeclarationRejected, DropBlocksOutOfPlace) {
     const std::array rows{
         rejected("struct S { pub drop { } }\n", "{", 1, "expected `:`, found `{`"),
         rejected("struct S { @a drop { } }\n", "{", 1, "expected `:`, found `{`"),
-        rejected("struct S { edit drop { } }\n", "drop", 0, "expected `:`, found a name"),
+        rejected("struct S { mut drop { } }\n", "drop", 0, "expected `:`, found a name"),
         rejected("enum E { drop { } }\n", "{", 1, "expected `,`, a line break or `}`, found `{`"),
         rejected("enum E { a, drop { } }\n", "{", 1,
                  "expected `,`, a line break or `}`, found `{`"),
@@ -709,8 +709,8 @@ TEST(DeclarationRejected, WhatTheGrammarLeavesOut) {
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected a name, found `fn`"},
-        Rejected{.program = "@a edit fn f() { }\n",
-                 .needle = "edit",
+        Rejected{.program = "@a mut fn f() { }\n",
+                 .needle = "mut",
                  .occurrence = 0,
                  .items = 1,
                  .code = kNx0102,
@@ -895,7 +895,7 @@ constexpr std::string_view kEveryConstruct =
     "    @doc(\"x\") @hot\n"
     "    take: T\n"
     "    fn len() -> usize { return 0 }\n"
-    "    edit fn reset() { }\n"
+    "    mut fn reset() { }\n"
     "    pub take fn close() throws(IoError) { }\n"
     "    read fn peek() => 1\n"
     "    static fn make() -> Config { return 0 }\n"
@@ -906,7 +906,7 @@ constexpr std::string_view kEveryConstruct =
     "pub interface Closable {\n"
     "    take fn close() throws(IoError)\n"
     "    fn len() -> usize\n"
-    "    edit fn push<T>(x: T) -> usize\n"
+    "    mut fn push<T>(x: T) -> usize\n"
     "    read fn show()\n"
     "    static fn make() -> Self\n"
     "}\n"
@@ -922,8 +922,8 @@ TEST(DeclarationTree, TheTreeOfEveryConstructIsItsGoldenDump) {
     EXPECT_EQ(
         nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value()),
         R"golden(tree file=0:1 items=6 decls=7 stmts=7 exprs=5 types=18 patterns=0
-decl #1 AttributedDecl 0..316 attributes=[repr@1..5{0..8}(path [C@6..7]),a@10..11{9..25}(path [x@12..13,y@14..15],int 7@17..18,string "s"@20..23)]
-  decl #0 StructDecl 26..316 pub=true name=Config@37..43 generics=[T@44..45:[Ord@47..50]:[Copy@53..57]] conformance=[Base@60..64,Marker@65..71] members=8
+decl #1 AttributedDecl 0..315 attributes=[repr@1..5{0..8}(path [C@6..7]),a@10..11{9..25}(path [x@12..13,y@14..15],int 7@17..18,string "s"@20..23)]
+  decl #0 StructDecl 26..315 pub=true name=Config@37..43 generics=[T@44..45:[Ord@47..50]:[Copy@53..57]] conformance=[Base@60..64,Marker@65..71] members=8
     member #0 Field 78..91 pub=true name=port@82..86
       type #0 NamedType 88..91 path=[u16@88..91] args=0
     member #1 Field 97..112 pub=false name=retries@97..104
@@ -936,44 +936,44 @@ decl #1 AttributedDecl 0..316 attributes=[repr@1..5{0..8}(path [C@6..7]),a@10..1
       stmt #1 BlockStmt 166..178 statements=1
         stmt #0 Return 168..176
           expr #1 Literal 175..176 kind=integer spelling="0"
-    member #4 MethodDecl 183..202 receiver=edit pub=false name=reset@191..196 generics=[] params=[] body=block
-      stmt #2 BlockStmt 199..202 statements=0
-    member #5 MethodDecl 207..246 receiver=take pub=true name=close@219..224 generics=[] params=[] body=block
-      type #4 NamedType 234..241 path=[IoError@234..241] args=0
-      stmt #3 BlockStmt 243..246 statements=0
-    member #6 MethodDecl 251..270 receiver=read pub=false name=peek@259..263 generics=[] params=[] body=expression
-      expr #2 Literal 269..270 kind=integer spelling="1"
-    member #7 MethodDecl 275..314 receiver=static pub=false name=make@285..289 generics=[] params=[] body=block
-      type #5 NamedType 295..301 path=[Config@295..301] args=0
-      stmt #5 BlockStmt 302..314 statements=1
-        stmt #4 Return 304..312
-          expr #3 Literal 311..312 kind=integer spelling="0"
-decl #2 EnumDecl 318..378 pub=true name=Lookup@327..333 generics=[] conformance=none cases=[found@336..341(2),missing@356..363,unavailable@365..376]
-  type #6 NamedType 342..348 path=[UserId@342..348] args=0
-  type #7 NamedType 350..352 path=[u8@350..352] args=0
-decl #3 EnumDecl 379..407 pub=false name=Plain@384..389 generics=[] conformance=[Tag@391..394] cases=[a@397..398,b@400..401(1)]
-  type #8 NamedType 402..404 path=[u8@402..404] args=0
-decl #4 InterfaceDecl 408..575 pub=true name=Closable@422..430 sigs=5
-  sig #0 MethodSig 437..468 receiver=take name=close@445..450 generics=[] params=[]
-    type #9 NamedType 460..467 path=[IoError@460..467] args=0
-  sig #1 MethodSig 473..490 receiver=none name=len@476..479 generics=[] params=[]
-    type #10 NamedType 485..490 path=[usize@485..490] args=0
-  sig #2 MethodSig 495..525 receiver=edit name=push@503..507 generics=[T@508..509] params=[implicit x@511..512]
-    type #11 NamedType 514..515 path=[T@514..515] args=0
-    type #12 NamedType 520..525 path=[usize@520..525] args=0
-  sig #3 MethodSig 530..544 receiver=read name=show@538..542 generics=[] params=[]
-  sig #4 MethodSig 549..573 receiver=static name=make@559..563 generics=[] params=[]
-    type #13 NamedType 569..573 path=[Self@569..573] args=0
-decl #5 ImplDecl 576..602 path=[Closable@581..589] methods=0
-  type #14 NamedType 594..598 path=[File@594..598] args=0
-decl #6 ImplDecl 603..697 path=[a@608..609,Closable@610..618] methods=2
-  type #16 NamedType 623..631 path=[List@623..627] args=1
-    type #15 NamedType 628..630 path=[u8@628..630] args=0
-  member #8 MethodDecl 638..677 receiver=take pub=true name=close@650..655 generics=[] params=[] body=block
-    type #17 NamedType 665..672 path=[IoError@665..672] args=0
-    stmt #6 BlockStmt 674..677 statements=0
-  member #9 MethodDecl 682..695 receiver=none pub=false name=len@685..688 generics=[] params=[] body=expression
-    expr #4 Literal 694..695 kind=integer spelling="0"
+    member #4 MethodDecl 183..201 receiver=mut pub=false name=reset@190..195 generics=[] params=[] body=block
+      stmt #2 BlockStmt 198..201 statements=0
+    member #5 MethodDecl 206..245 receiver=take pub=true name=close@218..223 generics=[] params=[] body=block
+      type #4 NamedType 233..240 path=[IoError@233..240] args=0
+      stmt #3 BlockStmt 242..245 statements=0
+    member #6 MethodDecl 250..269 receiver=read pub=false name=peek@258..262 generics=[] params=[] body=expression
+      expr #2 Literal 268..269 kind=integer spelling="1"
+    member #7 MethodDecl 274..313 receiver=static pub=false name=make@284..288 generics=[] params=[] body=block
+      type #5 NamedType 294..300 path=[Config@294..300] args=0
+      stmt #5 BlockStmt 301..313 statements=1
+        stmt #4 Return 303..311
+          expr #3 Literal 310..311 kind=integer spelling="0"
+decl #2 EnumDecl 317..377 pub=true name=Lookup@326..332 generics=[] conformance=none cases=[found@335..340(2),missing@355..362,unavailable@364..375]
+  type #6 NamedType 341..347 path=[UserId@341..347] args=0
+  type #7 NamedType 349..351 path=[u8@349..351] args=0
+decl #3 EnumDecl 378..406 pub=false name=Plain@383..388 generics=[] conformance=[Tag@390..393] cases=[a@396..397,b@399..400(1)]
+  type #8 NamedType 401..403 path=[u8@401..403] args=0
+decl #4 InterfaceDecl 407..573 pub=true name=Closable@421..429 sigs=5
+  sig #0 MethodSig 436..467 receiver=take name=close@444..449 generics=[] params=[]
+    type #9 NamedType 459..466 path=[IoError@459..466] args=0
+  sig #1 MethodSig 472..489 receiver=none name=len@475..478 generics=[] params=[]
+    type #10 NamedType 484..489 path=[usize@484..489] args=0
+  sig #2 MethodSig 494..523 receiver=mut name=push@501..505 generics=[T@506..507] params=[implicit x@509..510]
+    type #11 NamedType 512..513 path=[T@512..513] args=0
+    type #12 NamedType 518..523 path=[usize@518..523] args=0
+  sig #3 MethodSig 528..542 receiver=read name=show@536..540 generics=[] params=[]
+  sig #4 MethodSig 547..571 receiver=static name=make@557..561 generics=[] params=[]
+    type #13 NamedType 567..571 path=[Self@567..571] args=0
+decl #5 ImplDecl 574..600 path=[Closable@579..587] methods=0
+  type #14 NamedType 592..596 path=[File@592..596] args=0
+decl #6 ImplDecl 601..695 path=[a@606..607,Closable@608..616] methods=2
+  type #16 NamedType 621..629 path=[List@621..625] args=1
+    type #15 NamedType 626..628 path=[u8@626..628] args=0
+  member #8 MethodDecl 636..675 receiver=take pub=true name=close@648..653 generics=[] params=[] body=block
+    type #17 NamedType 663..670 path=[IoError@663..670] args=0
+    stmt #6 BlockStmt 672..675 statements=0
+  member #9 MethodDecl 680..693 receiver=none pub=false name=len@683..686 generics=[] params=[] body=expression
+    expr #4 Literal 692..693 kind=integer spelling="0"
 )golden");
 }
 
@@ -1017,16 +1017,16 @@ TEST(DeclarationTree, EveryArenaOfTheDeclarationsHoldsItsNodes) {
     EXPECT_EQ(tree.fn_count(), 7U);
 }
 
-// The contextual words as names, in a struct and in a call: the fields called edit, read and take,
-// and the methods called take, edit and read, are what they say, and the method take of an option
+// The contextual words as names, in a struct and in a call: the fields called mut, read and take,
+// and the methods called take, mut and read, are what they say, and the method take of an option
 // is a path.
 constexpr std::string_view kContextualWords = "struct S {\n"
-                                              "    edit: u8\n"
+                                              "    mut: u8\n"
                                               "    read: u8,\n"
                                               "    take: u8\n"
                                               "    pub take: u8\n"
                                               "    take fn take() { }\n"
-                                              "    edit fn edit() { }\n"
+                                              "    mut fn mut() { }\n"
                                               "    fn read() { }\n"
                                               "}\n"
                                               "fn f() {\n"
@@ -1039,7 +1039,7 @@ TEST(DeclarationTree, TheContextualWordsAreNamesInTheirGoldenDump) {
     EXPECT_EQ(nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value(),
                              nex_test::DumpOptions{.offsets = false, .header = false, .omit = {}}),
               R"golden(decl StructDecl pub=false name=S generics=[] conformance=none members=7
-  member Field pub=false name=edit
+  member Field pub=false name=mut
     type NamedType path=[u8] args=0
   member Field pub=false name=read
     type NamedType path=[u8] args=0
@@ -1049,7 +1049,7 @@ TEST(DeclarationTree, TheContextualWordsAreNamesInTheirGoldenDump) {
     type NamedType path=[u8] args=0
   member MethodDecl receiver=take pub=false name=take generics=[] params=[] body=block
     stmt BlockStmt statements=0
-  member MethodDecl receiver=edit pub=false name=edit generics=[] params=[] body=block
+  member MethodDecl receiver=mut pub=false name=mut generics=[] params=[] body=block
     stmt BlockStmt statements=0
   member MethodDecl receiver=none pub=false name=read generics=[] params=[] body=block
     stmt BlockStmt statements=0
@@ -1111,7 +1111,7 @@ void expect_interface_receivers(const nex::SyntaxTree& tree, nex::DeclId item,
 TEST(DeclarationTree, TheReceiverOfEachMethodIsItsWord) {
     const nex_test::Parsed parsed = nex_test::parse_checked("struct S {\n"
                                                             "    fn a() { }\n"
-                                                            "    edit fn b() { }\n"
+                                                            "    mut fn b() { }\n"
                                                             "    take fn c() { }\n"
                                                             "    read fn d() { }\n"
                                                             "    static fn e() { }\n"
@@ -1120,16 +1120,16 @@ TEST(DeclarationTree, TheReceiverOfEachMethodIsItsWord) {
                                                             "    static fn a()\n"
                                                             "    read fn b()\n"
                                                             "    take fn c()\n"
-                                                            "    edit fn d()\n"
+                                                            "    mut fn d()\n"
                                                             "    fn e()\n"
                                                             "}\n");
     ASSERT_TRUE(parsed.result.diagnostics.empty());
     const nex::SyntaxTree& tree = parsed.result.tree;
-    constexpr std::array kExpectedStruct{nex::Receiver::none, nex::Receiver::edit,
+    constexpr std::array kExpectedStruct{nex::Receiver::none, nex::Receiver::mut,
                                          nex::Receiver::take, nex::Receiver::read,
                                          nex::Receiver::static_fn};
     constexpr std::array kExpectedInterface{nex::Receiver::static_fn, nex::Receiver::read,
-                                            nex::Receiver::take, nex::Receiver::edit,
+                                            nex::Receiver::take, nex::Receiver::mut,
                                             nex::Receiver::none};
     ASSERT_EQ(tree.items().size(), 2U);
     expect_struct_receivers(tree, tree.items()[0], kExpectedStruct);

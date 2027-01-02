@@ -33,7 +33,7 @@ namespace {
 constexpr std::string_view kText = "@a(b.c, 1, \"s\")\n"
                                    "struct S: I {\n"
                                    "    pub x: u8 = 1,\n"
-                                   "    @m edit fn f() { }\n"
+                                   "    @m mut fn f() { }\n"
                                    "}\n"
                                    "enum E { c(u8), d }\n"
                                    "interface J { take fn g() -> u8 }\n"
@@ -197,7 +197,7 @@ private:
         return tree_.add(
             nex::MemberNode{.span = at("@m", 0, "{ }"),
                             .attributes = method_attributes(),
-                            .data = nex::MethodDecl{.receiver = nex::Receiver::edit, .fn = fn}});
+                            .data = nex::MethodDecl{.receiver = nex::Receiver::mut, .fn = fn}});
     }
 
     [[nodiscard]] nex::DeclId attributed_struct() {
@@ -356,22 +356,22 @@ TEST(DeclarationTree, AHandBuiltTreeOfEveryDeclarationNodeIsValid) {
 // Every kind and every field of the nodes above is in the dump. The offsets are those of kText.
 constexpr std::string_view kDump =
     R"(tree file=0:1 items=4 decls=5 stmts=2 exprs=1 types=4 patterns=0
-decl #1 AttributedDecl 0..73 attributes=[a@1..2{0..15}(path [b@3..4,c@5..6],int 1@8..9,string "s"@11..14)]
-  decl #0 StructDecl 16..73 pub=false name=S@23..24 generics=[] conformance=[I@26..27] members=2
+decl #1 AttributedDecl 0..72 attributes=[a@1..2{0..15}(path [b@3..4,c@5..6],int 1@8..9,string "s"@11..14)]
+  decl #0 StructDecl 16..72 pub=false name=S@23..24 generics=[] conformance=[I@26..27] members=2
     member #0 Field 34..47 pub=true name=x@38..39
       type #0 NamedType 41..43 path=[u8@41..43] args=0
       expr #0 Literal 46..47 kind=integer spelling="1"
-    member #1 MethodDecl 53..71 receiver=edit pub=false name=f@64..65 generics=[] params=[] body=block attributes=[m@54..55{53..55}]
-      stmt #0 BlockStmt 68..71 statements=0
-decl #2 EnumDecl 74..93 pub=false name=E@79..80 generics=[] conformance=none cases=[c@83..84(1),d@90..91]
-  type #1 NamedType 85..87 path=[u8@85..87] args=0
-decl #3 InterfaceDecl 94..127 pub=false name=J@104..105 sigs=1
-  sig #0 MethodSig 108..125 receiver=take name=g@116..117 generics=[] params=[]
-    type #2 NamedType 123..125 path=[u8@123..125] args=0
-decl #4 ImplDecl 128..159 path=[J@133..134] methods=1
-  type #3 NamedType 139..140 path=[S@139..140] args=0
-  member #2 MethodDecl 143..157 receiver=none pub=true name=h@150..151 generics=[] params=[] body=block
-    stmt #1 BlockStmt 154..157 statements=0
+    member #1 MethodDecl 53..70 receiver=mut pub=false name=f@63..64 generics=[] params=[] body=block attributes=[m@54..55{53..55}]
+      stmt #0 BlockStmt 67..70 statements=0
+decl #2 EnumDecl 73..92 pub=false name=E@78..79 generics=[] conformance=none cases=[c@82..83(1),d@89..90]
+  type #1 NamedType 84..86 path=[u8@84..86] args=0
+decl #3 InterfaceDecl 93..126 pub=false name=J@103..104 sigs=1
+  sig #0 MethodSig 107..124 receiver=take name=g@115..116 generics=[] params=[]
+    type #2 NamedType 122..124 path=[u8@122..124] args=0
+decl #4 ImplDecl 127..158 path=[J@132..133] methods=1
+  type #3 NamedType 138..139 path=[S@138..139] args=0
+  member #2 MethodDecl 142..156 receiver=none pub=true name=h@149..150 generics=[] params=[] body=block
+    stmt #1 BlockStmt 153..156 statements=0
 )";
 
 TEST(DeclarationTree, TheDumpIsItsGoldenText) {
@@ -387,7 +387,7 @@ TEST(DeclarationTree, TheDumpIsDeterministicAndNamesEveryNode) {
     EXPECT_EQ(first, nex_test::dump(planted.tree, text));
     for (const std::string_view word :
          {"AttributedDecl", "StructDecl", "EnumDecl", "InterfaceDecl", "ImplDecl", "Field",
-          "MethodDecl", "MethodSig", "conformance=[I@", "receiver=edit", "receiver=take",
+          "MethodDecl", "MethodSig", "conformance=[I@", "receiver=mut", "receiver=take",
           "receiver=none", "cases=[c@", "sigs=1", "methods=1", "members=2", "attributes=[m@"}) {
         EXPECT_TRUE(first.contains(word)) << word << "\n" << first;
     }
@@ -433,7 +433,7 @@ TEST(DeclarationTree, EveryPlantedFaultIsReported) {
         Case{.fault = Fault::wrapper_ends_early,
              .message = "does not end where its declaration ends"},
         Case{.fault = Fault::method_function_listed_twice,
-             .message = "MethodDecl #2 at offset 143: is reachable twice"},
+             .message = "MethodDecl #2 at offset 142: is reachable twice"},
         Case{.fault = Fault::drop_block_has_attribute,
              .message = "holds a drop block with an attribute"},
         Case{.fault = Fault::drop_block_has_no_body, .message = "names no statement node #99"},

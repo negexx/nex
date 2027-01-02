@@ -6,7 +6,7 @@ fn last_index(data: Vec<u8>) -> usize {
     return data.len - 1
 }
 
-fn rotate(edit p: Vec<u8>) -> u8 {
+fn rotate(mut p: Vec<u8>) -> u8 {
     p[0] = p[1]
     p[p.len - 1] = p[last_index(p)]
     return p[p.len - 1]

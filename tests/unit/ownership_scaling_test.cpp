@@ -165,7 +165,7 @@ TEST(OwnershipScaling, ManyMovesOfOneValueInALongElseIfChain) {
 // Before each program of its families, after the lines of kHelpers.
 constexpr std::string_view kViews{"fn look(v: View<u8>) { }\n"
                                   "fn fresh() -> Vec<u8> => fresh()\n"
-                                  "fn empty_out(edit packet: Vec<u8>) -> usize { return 0 }\n"};
+                                  "fn empty_out(mut packet: Vec<u8>) -> usize { return 0 }\n"};
 
 // How much longer twice the size may take: 2 for linear work and 4 for quadratic work, each with
 // room for a logarithm, the cache and a busy machine. Cubic work takes 8.
@@ -420,8 +420,8 @@ TEST(OwnershipScaling, OneViewGivenEachOwnerOnABranchThenEachCleared) {
 // is left with both views, so each clear is refused.
 [[nodiscard]] Program stores_on_branches(std::size_t stores) {
     Program program;
-    program.add("fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Vec<u8>,"
-                " edit q: Vec<u8>) {{\n    h[0] = p[..]\n");
+    program.add("fn g(flag: bool, mut h: ViewMut<View<u8>>, mut p: Vec<u8>,"
+                " mut q: Vec<u8>) {{\n    h[0] = p[..]\n");
     for (std::size_t at = 0; at < stores; ++at) {
         program.add("    if flag {{\n        h[0] = q[..]\n    }}\n");
     }
@@ -523,8 +523,8 @@ TEST(OwnershipScaling, ManyBlockEndsUnderOneView) {
 // holds what the first one views, through all between: quadratic by design, as any chain is.
 [[nodiscard]] Program many_values_of_one_view_mut(std::size_t values) {
     Program program;
-    program.add("fn rows(edit w: ViewMut<Vec<u8>>) -> ViewMut<Vec<u8>> {{ return rows(w) }}\n"
-                "fn g(edit w: ViewMut<Vec<u8>>, n: usize) {{\n    var x = rows(w)\n");
+    program.add("fn rows(mut w: ViewMut<Vec<u8>>) -> ViewMut<Vec<u8>> {{ return rows(w) }}\n"
+                "fn g(mut w: ViewMut<Vec<u8>>, n: usize) {{\n    var x = rows(w)\n");
     for (std::size_t at = 0; at < values; ++at) {
         program.add("    x = rows(x)\n    x[0].clear()\n");
     }
@@ -590,9 +590,9 @@ TEST(OwnershipScaling, AChainOfCalls) { expect_growth(chain_of_calls, 8'000, kQu
 // As ManyStoresThroughOneViewMutOnBranches, with a call that may store in place of each store.
 [[nodiscard]] Program storing_calls_on_branches(std::size_t calls) {
     Program program;
-    program.add("fn store(edit w: ViewMut<View<u8>>, v: View<u8>) {{ w[0] = v }}\n"
-                "fn g(flag: bool, edit h: ViewMut<View<u8>>, edit p: Vec<u8>,"
-                " edit q: Vec<u8>) {{\n    store(h, p[..])\n");
+    program.add("fn store(mut w: ViewMut<View<u8>>, v: View<u8>) {{ w[0] = v }}\n"
+                "fn g(flag: bool, mut h: ViewMut<View<u8>>, mut p: Vec<u8>,"
+                " mut q: Vec<u8>) {{\n    store(h, p[..])\n");
     for (std::size_t at = 0; at < calls; ++at) {
         program.add("    if flag {{\n        store(h, q[..])\n    }}\n");
     }
@@ -612,11 +612,11 @@ TEST(OwnershipScaling, ManyStoringCallsOnBranches) {
     Program program;
     program.add("fn fill(");
     for (std::size_t at = 0; at < count; ++at) {
-        program.add("{0}edit t{1}: ViewMut<View<u8>>, s{1}: View<u8>", at == 0 ? "" : ", ", at);
+        program.add("{0}mut t{1}: ViewMut<View<u8>>, s{1}: View<u8>", at == 0 ? "" : ", ", at);
     }
     program.add(") {{ }}\nfn g(flag: bool");
     for (std::size_t at = 0; at < count; ++at) {
-        program.add(", edit h{0}: ViewMut<View<u8>>, edit p{0}: Vec<u8>", at);
+        program.add(", mut h{0}: ViewMut<View<u8>>, mut p{0}: Vec<u8>", at);
     }
     program.add(") {{\n    fill(");
     for (std::size_t at = 0; at < count; ++at) {
@@ -641,9 +641,9 @@ TEST(OwnershipScaling, OneCallWithManyTargetsAndSources) {
         chain = std::format("rows({})[..]", chain);
     }
     Program program;
-    program.add("fn rows(edit w: ViewMut<Vec<u8>>) -> ViewMut<Vec<u8>> {{ return rows(w) }}\n"
-                "fn row(edit w: ViewMut<Vec<u8>>) -> View<u8> {{ return row(w) }}\n"
-                "fn g(edit w: ViewMut<Vec<u8>>) {{\n");
+    program.add("fn rows(mut w: ViewMut<Vec<u8>>) -> ViewMut<Vec<u8>> {{ return rows(w) }}\n"
+                "fn row(mut w: ViewMut<Vec<u8>>) -> View<u8> {{ return row(w) }}\n"
+                "fn g(mut w: ViewMut<Vec<u8>>) {{\n");
     for (std::size_t at = 0; at < chains; ++at) {
         program.add("    look(row({}))\n", chain);
     }

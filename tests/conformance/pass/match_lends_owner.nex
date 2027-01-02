@@ -24,7 +24,7 @@ fn seen(take job: Job) {
     }
 }
 
-fn finish(edit job: Job) {
+fn finish(mut job: Job) {
     match job {
         .pair(first, _) => {
             look(first)

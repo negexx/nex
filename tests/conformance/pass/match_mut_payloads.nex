@@ -1,0 +1,49 @@
+//! expect: ok
+//! covers: rule.match-mut
+// ADR 0056 rows 2, 16a and 17, and ADR 0055 row 27: `match mut` lends each payload for changes. A
+// store cleans the old payload once, `replace` takes it out, and the owner sees what is left.
+
+import std.fs.{File}
+
+enum Job {
+    pair(File, File),
+    done,
+}
+
+fn look(file: File) { }
+
+fn exchange(mut first: File, take second: File) -> File => replace(mut first, take second)
+
+fn store(mut job: Job, take fresh: File, early: bool) {
+    match mut job {
+        .pair(first, _) => {
+            first = fresh
+            if early {
+                return
+            }
+            look(first)
+        }
+        .done => {}
+    }
+}
+
+fn swap(mut job: Job, take fresh: File) {
+    match mut job {
+        .pair(first, second) => {
+            let old = exchange(mut first, take fresh)
+            look(first)
+            second = old
+        }
+        .done => {}
+    }
+}
+
+fn finish(take job: Job, take fresh: File) {
+    match mut job {
+        .pair(_, second) => {
+            second = fresh
+            job = .done
+        }
+        .done => {}
+    }
+}

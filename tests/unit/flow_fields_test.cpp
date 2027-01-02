@@ -99,8 +99,8 @@ template <class Visit> [[nodiscard]] Lines each_instruction(const flow::Graph& g
             return " implicit";
         case read:
             return " read";
-        case edit:
-            return " edit";
+        case mut:
+            return " mut";
         case take:
             return " take";
     }
@@ -185,8 +185,8 @@ template <class Visit> [[nodiscard]] Lines each_instruction(const flow::Graph& g
             return "take";
         case read:
             return "read";
-        case edit:
-            return "edit";
+        case mut:
+            return "mut";
         case open:
             return "open";
     }
@@ -320,7 +320,7 @@ TEST(FlowFields, ALocalSaysWhatItIsAndWhetherItHasMarkers) {
                      "struct Counter {\n"
                      "    n: u8\n"
                      "    fn get() -> u8 => n\n"
-                     "    take fn drain(a: Vec<u8>, read b: Vec<u8>, edit c: Vec<u8>,\n"
+                     "    take fn drain(a: Vec<u8>, read b: Vec<u8>, mut c: Vec<u8>,\n"
                      "                  take d: Vec<u8>, o: Option<u8>) -> u8 {\n"
                      "        let x: u8 = 1\n"
                      "        var y: u8 = 2\n"
@@ -343,10 +343,10 @@ TEST(FlowFields, ALocalSaysWhatItIsAndWhetherItHasMarkers) {
     EXPECT_EQ(locals_of(*get), (Lines{"self self implicit", "result"}));
     EXPECT_EQ(locals_of(*drain),
               (Lines{"self self take marked", "parameter a implicit", "parameter b read",
-                     "parameter c edit", "parameter d take marked", "parameter o implicit",
-                     "result", "binding x marked", "binding y marked var", "counter",
-                     "binding i marked", "binding z marked", "join marked", "scrutinee marked",
-                     "binding v marked", "join marked", "binding w marked"}));
+                     "parameter c mut", "parameter d take marked", "parameter o implicit", "result",
+                     "binding x marked", "binding y marked var", "counter", "binding i marked",
+                     "binding z marked", "join marked", "scrutinee marked", "binding v marked",
+                     "join marked", "binding w marked"}));
 }
 
 // A value that may not be Copy is owned, and a loan never is, whatever its type. The span is of the
@@ -355,9 +355,9 @@ TEST(FlowFields, ATemporarySaysWhetherItIsALoanAndWhetherItIsOwned) {
     const Lowered made = lowered_main("fn make() -> Vec<u8> => make()\n"
                                       "fn keep(take b: Vec<u8>) {}\n"
                                       "fn peek(b: Vec<u8>) {}\n"
-                                      "fn fill(edit b: Vec<u8>) {}\n"
+                                      "fn fill(mut b: Vec<u8>) {}\n"
                                       "fn see(v: View<u8>) {}\n"
-                                      "fn f(take a: Vec<u8>, edit e: Vec<u8>, n: u8) {\n"
+                                      "fn f(take a: Vec<u8>, mut e: Vec<u8>, n: u8) {\n"
                                       "    _ = (n) + 1\n"
                                       "    keep(make())\n"
                                       "    peek((a))\n"
@@ -394,13 +394,13 @@ TEST(FlowFields, ACallSaysHowItTakesWhatItIsGiven) {
         lowered_main("struct Frame {\n"
                      "    b: Vec<u8>\n"
                      "    fn all() -> View<u8> { return b }\n"
-                     "    edit fn put(n: u8, take c: Vec<u8>) {}\n"
+                     "    mut fn put(n: u8, take c: Vec<u8>) {}\n"
                      "    take fn end() {}\n"
                      "    static fn of(n: u8, v: View<u8>) -> View<u8> { return v }\n"
                      "}\n"
-                     "fn mix(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>) {}\n"
+                     "fn mix(a: Vec<u8>, mut b: Vec<u8>, take c: Vec<u8>) {}\n"
                      "fn see(v: View<u8>) {}\n"
-                     "fn f(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>,\n"
+                     "fn f(a: Vec<u8>, mut b: Vec<u8>, take c: Vec<u8>,\n"
                      "     take d: Vec<u8>, take x: Frame) {\n"
                      "    mix(a, b, take c)\n"
                      "    x.put(1, take d)\n"
@@ -410,7 +410,7 @@ TEST(FlowFields, ACallSaysHowItTakesWhatItIsGiven) {
     const flow::Graph* graph = graph_of(made, "f");
     ASSERT_NE(graph, nullptr);
     EXPECT_EQ(calls_of(made, *graph),
-              (Lines{"0 mix: read edit take", "1 Frame.put on: edit read take",
+              (Lines{"0 mix: read mut take", "1 Frame.put on: mut read take",
                      "2 Frame.all on: read from 0", "3 Frame.of: read read from 1", "4 see: read",
                      "5 Frame.end on: take"}));
 }
@@ -516,7 +516,7 @@ TEST(FlowFields, AGraphNamesItsDeclaration) {
     const Lowered made = flow_fixture::lowered({{.path = "b",
                                                  .text = "struct S {\n"
                                                          "    a: u8 = 1\n"
-                                                         "    edit fn bump(n: u8) -> u8 => n\n"
+                                                         "    mut fn bump(n: u8) -> u8 => n\n"
                                                          "}\n"
                                                          "test \"one\" {}\n"},
                                                 {.path = "a", .text = "fn f(x: u8, y: u8) {}\n"}});

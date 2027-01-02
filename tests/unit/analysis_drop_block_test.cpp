@@ -1,4 +1,4 @@
-// The `drop` block of a struct (ADR 0057): its names, its body typed as an `edit fn` with no
+// The `drop` block of a struct (ADR 0057): its names, its body typed as a `mut fn` with no
 // parameters, no result and no throws, and what the lowering makes of it.
 #include "analysis/analysis.hpp"
 #include "analysis_fixture.hpp"
@@ -49,14 +49,14 @@ using nex::names::SymbolKind;
     return codes;
 }
 
-TEST(DeclarationDropBlock, ItsNamesAreThoseOfAnEditMethod) {
+TEST(DeclarationDropBlock, ItsNamesAreThoseOfAnMutMethod) {
     const Checked checked = check_one("struct S {\n"
                                       "    count: u32\n"
                                       "    drop {\n"
                                       "        let old = count\n"
                                       "        self.reset(old)\n"
                                       "    }\n"
-                                      "    edit fn reset(n: u32) { }\n"
+                                      "    mut fn reset(n: u32) { }\n"
                                       "}\n");
     EXPECT_EQ(reported(checked), std::vector<Reported>{});
     EXPECT_EQ(resolved(checked, use_of(checked, "main", "count", 1)).kind, SymbolKind::field);
@@ -93,11 +93,11 @@ TEST(DeclarationDropBlock, ItHasNoName) {
               std::vector<Reported>{});
     EXPECT_EQ(reported(check_one("struct S { fn drop() { }, drop { self.drop() } }\n")),
               std::vector<Reported>{});
-    EXPECT_EQ(reported(check_one("struct S { drop { } }\nfn f(edit s: S) { s.drop() }\n")),
+    EXPECT_EQ(reported(check_one("struct S { drop { } }\nfn f(mut s: S) { s.drop() }\n")),
               (std::vector<Reported>{{.code = "NX0301", .module = "main", .line = 2}}));
 }
 
-TEST(DeclarationDropBlock, WhatAnEditMethodMayDoIsTyped) {
+TEST(DeclarationDropBlock, WhatAnMutMethodMayDoIsTyped) {
     EXPECT_EQ(type_errors("struct Guard {\n"
                           "    log: Vec<u8>\n"
                           "    active: bool\n"
@@ -109,7 +109,7 @@ TEST(DeclarationDropBlock, WhatAnEditMethodMayDoIsTyped) {
                           "            return\n"
                           "        }\n"
                           "        let was: bool = self.active\n"
-                          "        _ = replace(edit active, was)\n"
+                          "        _ = replace(mut active, was)\n"
                           "    }\n"
                           "}\n"),
               std::vector<Reported>{});
@@ -170,7 +170,7 @@ TEST(DeclarationDropBlock, AValueOfATypeParameterThatItDropsMayBeNoResult) {
                           "struct Box<T> {\n"
                           "    v: Option<T>\n"
                           "    drop {\n"
-                          "        match take replace(edit v, .none) {\n"
+                          "        match take replace(mut v, .none) {\n"
                           "            .some(old) => {\n"
                           "                let kept = same(take old)\n"
                           "            }\n"

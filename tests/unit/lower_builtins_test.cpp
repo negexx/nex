@@ -127,7 +127,7 @@ constexpr std::string_view kHelpers{
 // The value is taken also where the push fails: the callee cleans it up, once, and what was pushed
 // before stays in the Vec.
 TEST(LowerBuiltins, APushTakesItsValueAlsoWhereItFails) {
-    const Made made = lowered("fn f(edit files: Vec<File>, take first: File, take second: File)"
+    const Made made = lowered("fn f(mut files: Vec<File>, take first: File, take second: File)"
                               " throws(AllocError) {\n"
                               "    files.push(take first)?\n"
                               "    files.push(take second)?\n"
@@ -172,7 +172,7 @@ TEST(LowerBuiltins, TheResultOfAPushIsHandledInEveryWay) {
          {"files.push(take file) catch { }", "_ = files.push(take file)",
           "match files.push(take file) { .ok() => { }, .err(_) => { } }"}) {
         const Made made =
-            lowered(std::format("fn f(edit files: Vec<File>, take file: File, "
+            lowered(std::format("fn f(mut files: Vec<File>, take file: File, "
                                 "take other: File) {{\n    {}\n    touch(other)\n}}\n",
                                 push));
         const std::shared_ptr<Storage> files = store(vec(0));
@@ -192,7 +192,7 @@ TEST(LowerBuiltins, TheResultOfAPushIsHandledInEveryWay) {
 }
 
 TEST(LowerBuiltins, ACopyValueStaysUsableAfterAPush) {
-    const Made made = lowered("fn f(edit out: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+    const Made made = lowered("fn f(mut out: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
                               "    out.push(x)?\n"
                               "    out.push(7)?\n"
                               "    return x\n"
@@ -206,7 +206,7 @@ TEST(LowerBuiltins, ACopyValueStaysUsableAfterAPush) {
 
 // An argument that fails after the others are made leaves nothing pushed.
 TEST(LowerBuiltins, APushOfAFreshValue) {
-    const Made made = lowered("fn f(edit pairs: Vec<Two>) throws(IoError) {\n"
+    const Made made = lowered("fn f(mut pairs: Vec<Two>) throws(IoError) {\n"
                               "    _ = pairs.push(Two { x: open(\"x\")?, y: open(\"y\")? })\n"
                               "}\n");
     const std::shared_ptr<Storage> pairs = store(vec(0));
@@ -223,7 +223,7 @@ TEST(LowerBuiltins, APushOfAFreshValue) {
 // ----- reserve and push_reserved -----
 
 TEST(LowerBuiltins, AReserveMakesRoomForPushesThatCannotFail) {
-    const Made made = lowered("fn f(edit files: Vec<File>, take a: File, take b: File)"
+    const Made made = lowered("fn f(mut files: Vec<File>, take a: File, take b: File)"
                               " throws(AllocError) {\n"
                               "    files.reserve(2)?\n"
                               "    files.push_reserved(take a)\n"
@@ -245,7 +245,7 @@ TEST(LowerBuiltins, AReserveMakesRoomForPushesThatCannotFail) {
 
 // No cleanup follows the trap: not of the value, of the other parameter or of the local.
 TEST(LowerBuiltins, APushReservedWithoutCapacityTraps) {
-    const Made made = lowered("fn f(edit files: Vec<File>, take a: File, take b: File) {\n"
+    const Made made = lowered("fn f(mut files: Vec<File>, take a: File, take b: File) {\n"
                               "    let held = b\n"
                               "    files.push_reserved(take a)\n"
                               "    touch(held)\n"
@@ -263,7 +263,7 @@ TEST(LowerBuiltins, APushReservedWithoutCapacityTraps) {
 // ----- clear and the cleanup of a Vec -----
 
 TEST(LowerBuiltins, AClearCleansTheElementsFromTheLastAndKeepsTheRoom) {
-    const Made made = lowered("fn f(edit pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
+    const Made made = lowered("fn f(mut pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
                               "    pairs.clear()\n"
                               "    pairs.push(take next)?\n"
                               "}\n");
@@ -280,9 +280,9 @@ TEST(LowerBuiltins, AVecThatIsAPartIsClearedWhereItIs) {
     const Made made = lowered("struct S {\n"
                               "    n: u8\n"
                               "    files: Vec<File>\n"
-                              "    edit fn reset() { files.clear() }\n"
+                              "    mut fn reset() { files.clear() }\n"
                               "}\n"
-                              "fn f(edit s: S, edit rows: Vec<Vec<File>>, i: usize) {\n"
+                              "fn f(mut s: S, mut rows: Vec<Vec<File>>, i: usize) {\n"
                               "    s.reset()\n"
                               "    rows[i].clear()\n"
                               "}\n");
@@ -362,12 +362,12 @@ TEST(LowerBuiltins, ACloneCopiesThroughTheAllocatorThatItIsGiven) {
 }
 
 TEST(LowerBuiltins, InsertRemoveAndPopMoveTheElements) {
-    const Made made = lowered("fn f(edit v: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+    const Made made = lowered("fn f(mut v: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
                               "    v.insert(v.len, x)?\n"
                               "    v.insert(0, 1)?\n"
                               "    return v.remove(1)\n"
                               "}\n"
-                              "fn last(edit v: Vec<u8>) -> Option<u8> => v.pop()\n");
+                              "fn last(mut v: Vec<u8>) -> Option<u8> => v.pop()\n");
     const std::shared_ptr<Storage> bytes_held = store(byte_vec(0, {10, 20}));
     EXPECT_EQ(value_of(made, run(made, {reference_to(bytes_held), number(30)})),
               chosen(kResultOk, {number(10)}));
@@ -383,12 +383,12 @@ TEST(LowerBuiltins, InsertRemoveAndPopMoveTheElements) {
 // The value that an insert takes is cleaned up once where it fails, and an index that is past the
 // elements traps.
 TEST(LowerBuiltins, AnInsertTakesItsValueAlsoWhereItFails) {
-    const Made made = lowered("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
+    const Made made = lowered("fn f(mut files: Vec<File>, i: usize, take a: File, take b: File)"
                               " throws(AllocError) {\n"
                               "    files.insert(i, take a)?\n"
                               "    touch(b)\n"
                               "}\n"
-                              "fn g(edit files: Vec<File>, i: usize) -> File {\n"
+                              "fn g(mut files: Vec<File>, i: usize) -> File {\n"
                               "    return files.remove(i)\n"
                               "}\n");
     const std::shared_ptr<Storage> files = store(vec(0));
@@ -409,7 +409,7 @@ TEST(LowerBuiltins, AnInsertTakesItsValueAlsoWhereItFails) {
 
 TEST(LowerBuiltins, AnExtendCopiesAVecAnArrayASliceOrAView) {
     const Made made =
-        lowered("fn f(edit out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {\n"
+        lowered("fn f(mut out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {\n"
                 "    let fixed: [u8; 2] = [3, 4]\n"
                 "    out.extend(more)?\n"
                 "    out.extend(fixed)?\n"
@@ -685,7 +685,7 @@ TEST(LowerBuiltins, WhatAnExpectationReadIsCleanedOnce) {
 [[nodiscard]] bool reserves(std::string_view element, std::uint64_t more) {
     const Made made = lowered(std::format("struct Wide {{ a: u64, b: [u32; 6] }}\n"
                                           "struct Gap {{ gap: void }}\n"
-                                          "fn f(edit b: Vec<{}>, n: usize)"
+                                          "fn f(mut b: Vec<{}>, n: usize)"
                                           " throws(AllocError) {{\n    b.reserve(n)?\n}}\n",
                                           element));
     const std::shared_ptr<Storage> storage = store(vec(0));
@@ -714,7 +714,7 @@ TEST(LowerBuiltins, AReserveBeyondAddressableCapacityFails) {
 // An element is as large as its largest case, so this value has no room anywhere.
 TEST(LowerBuiltins, APushBeyondAddressableCapacityFails) {
     const Made made = lowered("enum Large { small(File), large([u8; 0x8000_0000_0000_0000]) }\n"
-                              "fn f(edit b: Vec<Large>, take x: File) throws(AllocError) {\n"
+                              "fn f(mut b: Vec<Large>, take x: File) throws(AllocError) {\n"
                               "    b.push(.small(x))?\n}\n");
     const std::shared_ptr<Storage> storage = store(vec(0));
     const Outcome outcome = run(made, {reference_to(storage), file(1, "a")});

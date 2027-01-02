@@ -563,7 +563,7 @@ void Walker::begin_checked_call(const ExprWork& work, const Call& call, const Ca
         if (callee.generic && callee.generic->get().replaces &&
             arguments.front().marker() == ArgMarker::none) {
             report(kBadMarker, span_of(arguments.front().value()),
-                   "write `edit` before the place that `replace` changes");
+                   "write `mut` before the place that `replace` changes");
         }
     }
     if (counted && callee.generic) {
@@ -607,7 +607,7 @@ void Walker::check_markers(const ExprWork& work, const Call& call,
     const auto arguments = syntax().list(call.args);
     for (std::size_t at = 0; at < arguments.size(); ++at) {
         const ArgMarker marker = arguments[at].marker();
-        const AccessMode asked = marker == ArgMarker::edit ? AccessMode::edit : AccessMode::take;
+        const AccessMode asked = marker == ArgMarker::mut ? AccessMode::mut : AccessMode::take;
         if (marker == ArgMarker::none || (at < modes.size() && modes[at] == asked)) {
             continue;
         }
@@ -615,7 +615,7 @@ void Walker::check_markers(const ExprWork& work, const Call& call,
         const Span written = span_of(arguments[at].value());
         report(kBadMarker, written,
                std::format("`{}` is not {} here: {}", spelling(context, written),
-                           marker == ArgMarker::edit ? "lent for change" : "taken",
+                           marker == ArgMarker::mut ? "lent for change" : "taken",
                            marker_refusal(work.expr, at, marker, modes, name)));
     }
 }
@@ -625,15 +625,15 @@ std::string Walker::marker_refusal(ExprId call, std::size_t at, ArgMarker marker
     if (at >= modes.size()) {
         return std::format("{} takes no `{}` argument",
                            name.empty() ? "a conversion" : std::format("`{}`", name),
-                           marker == ArgMarker::edit ? "edit" : "take");
+                           marker == ArgMarker::mut ? "mut" : "take");
     }
     const Context& context = context_;
     const std::optional<Span> declared = parameter_name(call, at);
     std::string_view mode{"read"};
     if (modes[at] == AccessMode::take) {
         mode = "take";
-    } else if (modes[at] == AccessMode::edit) {
-        mode = "edit";
+    } else if (modes[at] == AccessMode::mut) {
+        mode = "mut";
     }
     return std::format("parameter {} of `{}` is `{}`",
                        declared ? std::format("`{}`", spelling(context, *declared))
@@ -688,7 +688,7 @@ const std::set<names::SymbolId>& Walker::lent_bindings() {
         const auto* match = std::get_if<Match>(&syntax().expr({.index = index}).data);
         // What a temporary holds goes to the arm, as what a match take is given does.
         if (match == nullptr || match->mode == AccessMode::take ||
-            (match->mode != AccessMode::edit && !is_named_place(match->scrutinee))) {
+            (match->mode != AccessMode::mut && !is_named_place(match->scrutinee))) {
             continue;
         }
         const auto add_payload = [this, &left](PatternId pattern) {
@@ -783,8 +783,8 @@ bool Walker::is_never_movable(ExprId place) {
 void Walker::check_take_markers(ExprId call, std::span<const AccessMode> modes,
                                 std::span<const CallArg> arguments) {
     for (std::size_t at = 0; at < arguments.size() && at < modes.size(); ++at) {
-        // check_markers has reported an `edit` on a `take` parameter.
-        if (modes[at] == AccessMode::take && arguments[at].marker() != ArgMarker::edit) {
+        // check_markers has reported a `mut` on a `take` parameter.
+        if (modes[at] == AccessMode::take && arguments[at].marker() != ArgMarker::mut) {
             check_take_marker(call, at, arguments[at]);
         }
     }

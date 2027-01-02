@@ -191,8 +191,8 @@ void Lowerer::check_export_types(names::ModuleId module, FnId fn) {
         const Fit fit = fit_of_parameter(analysis_.get().types, *type);
         if (fit != Fit::yes) {
             unfit_export(at, "parameter", *type, fit == Fit::later || has_c_layout(*type));
-        } else if (parameter.mode == AccessMode::edit) {
-            limit_export(at, "an export with an edit parameter");
+        } else if (parameter.mode == AccessMode::mut) {
+            limit_export(at, "an export with a mut parameter");
         } else if (kind_of(*type) == TypeKind::view && !view) {
             view = at;
         }

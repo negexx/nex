@@ -10,7 +10,7 @@ ex.payload DecodeError and payload, the decoder of "A first program"
 ex.payload-tests The two test blocks in the same file as payload, "Tests in the same file"
 ex.inspect-rejected inspect clears the packet while the view bytes is live, "What the compiler should reject"
 ex.inspect-fixed inspect saves the length before the clear and is accepted
-ex.counter-main Counter with an edit fn, and main with throws(IoError), File.open and file.close, "Calls and bindings"
+ex.counter-main Counter with a mut fn, and main with throws(IoError), File.open and file.close, "Calls and bindings"
 ex.display-code UserId, OrderId, Lookup and display_code with an exhaustive match, "Calls and bindings"
 ex.append-marker append_marker with reserve and push_reserved, "Make growth visible"
 ex.min min with T: Ordered + Copy, "Start with one code generation strategy"
@@ -62,11 +62,11 @@ rule.duplicate-import A second import that binds an existing name is rejected
 rule.enum-methods An enum body takes methods after its cases, and none has the name of a case
 rule.error-from-case ? wraps an error through a from case of the error type, and no two from cases of an enum hold one type
 rule.leaving-arms A value match takes no type from an arm whose block returns or throws
-rule.edit-argument-and-mention An edit argument and a converted mention of its root, with no view binding, is rejected
-rule.edit-exclusivity Edit arguments of one call, accepted and conflicting combinations
-rule.edit-marker An edit marker is accepted on an argument for an edit parameter, and may be left out, and is rejected on any other argument
-rule.edit-method-on-view An edit method of an impl on a view type holds a view and is rejected
-rule.edit-param-holds-view An edit parameter cannot hold a view
+rule.mut-argument-and-mention A mut argument and a converted mention of its root, with no view binding, is rejected
+rule.edit-exclusivity Mut arguments of one call, accepted and conflicting combinations
+rule.mut-marker A mut marker is accepted on an argument for a mut parameter, and may be left out, and is rejected on any other argument
+rule.mut-method-on-view A mut method of an impl on a view type holds a view and is rejected
+rule.mut-param-holds-view A mut parameter cannot hold a view
 rule.error-type-across-modules records.DecodeError and an imported DecodeError are the same error type
 rule.error-type-mismatch-across-modules ? with an error type of another module that is not identical is rejected
 rule.exhaustive-match A match must cover every case of the enum
@@ -98,15 +98,15 @@ rule.lexical-forms Digit separators, hex, binary and float literals, nested and 
 rule.match-arm-merge A binding moved by a match arm that continues is moved after the merge
 rule.match-arm-moves-binding A bare non-Copy binding as the value of a match arm is moved when the arm is taken
 rule.match-arm-returns-binding A match whose arms are bare take bindings may be returned, each arm moving its own binding
-rule.match-edit match edit lends each payload that is not Copy for changes, and a store through its binding releases the old payload once
-rule.match-edit-rejected match edit of what is no mutable place, a store to a Copy payload, a move of a payload, a use of what is matched or of its owner while a binding is live, and a bare name arm, are rejected
+rule.match-mut match mut lends each payload that is not Copy for changes, and a store through its binding releases the old payload once
+rule.match-mut-rejected match mut of what is no mutable place, a store to a Copy payload, a move of a payload, a use of what is matched or of its owner while a binding is live, and a bare name arm, are rejected
 rule.match-lends A plain match on a place lends each payload that is not Copy for reading, and leaves it with its owner
 rule.match-lends-rejected A move or a change of a lent payload, a change of what is matched while a binding or a view of it is live, and a view of a payload that outlives its owner, are rejected
 rule.match-take match take, and a match on a temporary, give each arm its payloads, and clean the others on entry
 rule.match-take-rejected match take of what the function does not own, a use after it, a bare name arm, and an unhandled Result that an arm owns, are rejected
 rule.match-whole-binding A binding of a whole scrutinee moves a temporary and is rejected on a borrowed place
 rule.module-path A source file whose path is not a module path, such as a name with a hyphen, is rejected
-rule.move-out-of-borrowed A non-Copy value cannot be moved out of an edit parameter or an element
+rule.move-out-of-borrowed A non-Copy value cannot be moved out of a mut parameter or an element
 rule.moves-across-branches Moves restored on a branch, or on a branch that returns, merge cleanly
 rule.moves-in-loops A move in a loop body that is restored, new each pass, or followed by return
 rule.multi-module A package of several modules with pub items and a qualified import
@@ -152,7 +152,7 @@ rule.result-member A member of a Result is rejected
 rule.return-forms A path with no value in a function that needs one is rejected
 rule.self-containment A struct that holds itself by value is rejected
 rule.shadowing An inner block may shadow an outer name
-rule.shared-view-not-mutable Nothing is changed through a str or a View, so a part of one cannot be passed for edit
+rule.shared-view-not-mutable Nothing is changed through a str or a View, so a part of one cannot be passed for mut
 rule.spread-copy-elements A spread takes only elements that are Copy
 rule.spread-source-edited A later element that edits the source of an earlier spread is rejected
 rule.static-data A view of static data can be returned on any path
@@ -174,12 +174,12 @@ rule.unused-values Unused parameters, bindings and views are accepted
 rule.view-rebound A view binding that is given another view releases the first owner
 rule.use-after-close A file consumed by close cannot be used again
 rule.usize-width A literal beyond 32 bits is accepted as a usize on a 64-bit target
-rule.viewmut-edit-origin A ViewMut result needs an edit origin
-rule.viewmut-edit-parameter-passed-on An edit ViewMut parameter may be passed on for an edit parameter
+rule.viewmut-mut-origin A ViewMut result needs a mut origin
+rule.viewmut-mut-parameter-passed-on A mut ViewMut parameter may be passed on for a mut parameter
 rule.viewmut-exclusive A live ViewMut blocks a read use of its owner
 rule.viewmut-no-eligible-parameter A ViewMut result with no eligible parameter is rejected at the header
-rule.viewmut-part-as-edit-argument A part of a ViewMut may be passed for an edit parameter
+rule.viewmut-part-as-mut-argument A part of a ViewMut may be passed for a mut parameter
 rule.viewmut-part-bound A part of a ViewMut cannot be bound to a name
-rule.viewmut-parameter-without-edit A ViewMut parameter without edit is rejected
-rule.viewmut-reborrow A ViewMut passed for an edit parameter is a reborrow
+rule.viewmut-parameter-without-mut A ViewMut parameter without mut is rejected
+rule.viewmut-reborrow A ViewMut passed for a mut parameter is a reborrow
 rule.views-through-option The origin passes through Option and match

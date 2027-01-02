@@ -1420,27 +1420,26 @@ TEST(SyntaxSupportExpressions, TheDumpOfEveryExpressionKindIsItsGoldenText) {
 
 // The marks are listed only where an argument has one, so a call without a marker reads as before.
 TEST(SyntaxSupportExpressions, TheDumpListsTheEditMarksOfACall) {
-    const nex_test::Parsed parsed = nex_test::parse_checked("const c = f(x, edit y)");
+    const nex_test::Parsed parsed = nex_test::parse_checked("const c = f(x, mut y)");
     const std::string text =
         nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value());
-    EXPECT_NE(text.find("Call 10..22 args=2 marks=[value,edit]\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("Call 10..21 args=2 marks=[value,mut]\n"), std::string::npos) << text;
 }
 
 TEST(SyntaxSupportExpressions, TheDumpListsTheTakeMarksOfACall) {
-    const nex_test::Parsed parsed = nex_test::parse_checked("const c = f(take x, edit y)");
+    const nex_test::Parsed parsed = nex_test::parse_checked("const c = f(take x, mut y)");
     const std::string text =
         nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value());
-    EXPECT_NE(text.find("args=2 marks=[take,edit]\n"), std::string::npos) << text;
+    EXPECT_NE(text.find("args=2 marks=[take,mut]\n"), std::string::npos) << text;
 }
 
-TEST(SyntaxSupportExpressions, TheDigestTellsAnEditMarkerApart) {
+TEST(SyntaxSupportExpressions, TheDigestTellsAnMutMarkerApart) {
     const nex_test::Fixture fixture = nex_test::make_fixture("const c = f(a)");
     const auto digest_with = [&fixture](bool edit) {
         nex::SyntaxTree tree{fixture.id};
         const nex::ExprId f = add_name(tree, fixture.id, 10, 11);
-        const std::vector<nex::CallArg> arguments{
-            nex::CallArg{add_name(tree, fixture.id, 12, 13),
-                         edit ? nex::ArgMarker::edit : nex::ArgMarker::none}};
+        const std::vector<nex::CallArg> arguments{nex::CallArg{
+            add_name(tree, fixture.id, 12, 13), edit ? nex::ArgMarker::mut : nex::ArgMarker::none}};
         add_const(
             tree, 14,
             add_expr(tree, 10, 14,

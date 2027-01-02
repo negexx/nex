@@ -33,12 +33,12 @@ namespace {
             return "transfer?";
         case borrow_read:
             return "borrow read";
-        case borrow_edit:
-            return "borrow edit";
+        case borrow_mut:
+            return "borrow mut";
         case view_read:
             return "view read";
-        case view_edit:
-            return "view edit";
+        case view_mut:
+            return "view mut";
         case access_open:
             return "access?";
     }
@@ -104,8 +104,8 @@ namespace {
             return "";
         case read:
             return "read ";
-        case edit:
-            return "edit ";
+        case mut:
+            return "mut ";
         case take:
             return "take ";
     }

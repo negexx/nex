@@ -76,7 +76,7 @@ inline constexpr std::uint32_t kOptionNone = 1;
 inline constexpr std::uint32_t kResultOk = 0;
 inline constexpr std::uint32_t kResultErr = 1;
 
-// reference: what an edit or read parameter and a `ref` hold. It owns nothing. allocator: the
+// reference: what a mut or read parameter and a `ref` hold. It owns nothing. allocator: the
 // provider of the memory of a Vec; a copy of it names the same one, and it owns nothing.
 enum class TypeKind : std::uint8_t {
     void_type,

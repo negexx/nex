@@ -126,13 +126,13 @@ TEST(AnalysisGenericBodies, ReturningAReadPartNeedsCopy) {
                           "    }\n"
                           "}\n"),
               one_in_main("NX0404", 4));
-    // An edit parameter, a part of one, and a field that is named bare, read as well.
+    // A mut parameter, a part of one, and a field that is named bare, read as well.
     EXPECT_EQ(type_errors("struct Box<T> {\n"
                           "    v: T\n"
                           "    fn get() -> T {\n"
                           "        return v\n"
                           "    }\n"
-                          "    fn put(edit b: Box<T>) -> T {\n"
+                          "    fn put(mut b: Box<T>) -> T {\n"
                           "        return b.v\n"
                           "    }\n"
                           "}\n"

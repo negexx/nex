@@ -43,7 +43,7 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
         Accepted{.program = "fn main() throws(IoError) {\n    return\n}\n", .items = 1},
         Accepted{.program = "fn min<T: Ordered + Copy>(a: T, b: T) -> T {\n    return a\n}\n",
                  .items = 1},
-        Accepted{.program = "fn add(a: View<f32>, b: View<f32>, edit dst: ViewMut<f32>)\n"
+        Accepted{.program = "fn add(a: View<f32>, b: View<f32>, mut dst: ViewMut<f32>)\n"
                             "    throws(MathError) {\n"
                             "    return\n"
                             "}\n",
@@ -53,7 +53,7 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
                             "}\n",
                  .items = 1},
         Accepted{.program = "fn area() -> f32 => width * height\n", .items = 1},
-        Accepted{.program = "fn select_field(input: View<u8>, edit scratch: Vec<u8>)\n"
+        Accepted{.program = "fn select_field(input: View<u8>, mut scratch: Vec<u8>)\n"
                             "    -> View<u8> from input throws(DecodeError) {\n"
                             "    return input\n"
                             "}\n",
@@ -72,11 +72,11 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
                             "}\n",
                  .items = 1},
         Accepted{.program = "fn name(e: DecodeError) -> str {\n    return\n}\n", .items = 1},
-        Accepted{.program = "fn edit_head(edit buf: Vec<u8>) -> ViewMut<u8> {\n    return\n}\n",
+        Accepted{.program = "fn edit_head(mut buf: Vec<u8>) -> ViewMut<u8> {\n    return\n}\n",
                  .items = 1},
         // Trailing commas, contextual mode words used as names, dotted constraints, empty bodies.
         Accepted{.program = "fn f<T,>(x: T,) {\n}\n", .items = 1},
-        Accepted{.program = "fn f(read x: u8, edit y: u8, take z: u8) {\n}\n", .items = 1},
+        Accepted{.program = "fn f(read x: u8, mut y: u8, take z: u8) {\n}\n", .items = 1},
         Accepted{.program = "fn f(read: u8, take: u8) {\n}\n", .items = 1},
         Accepted{.program = "fn f<A: X.Y, B>(a: A) {\n}\n", .items = 1},
         Accepted{.program = "fn f() {}\n", .items = 1},
@@ -114,7 +114,7 @@ TEST(StatementFunctions, AcceptedSignaturesAndBodies) {
 // block body. The golden dump pins what each field holds and in which order.
 TEST(StatementFunctions, TheTreeOfEveryPartIsItsGoldenDump) {
     const nex_test::Parsed parsed = nex_test::parse_checked(
-        "fn a(read x: u8, edit y: u16, take z: u32, w: u64) -> u8 from x throws(E) => x\n"
+        "fn a(read x: u8, mut y: u16, take z: u32, w: u64) -> u8 from x throws(E) => x\n"
         "fn b(v: u8) -> u8 from self throws(E) {\n"
         "    let p = v\n"
         "    var q: u8 = 2\n"
@@ -130,44 +130,44 @@ TEST(StatementFunctions, TheTreeOfEveryPartIsItsGoldenDump) {
     EXPECT_EQ(
         nex_test::dump(parsed.result.tree, parsed.fixture.map.text(parsed.fixture.id).value()),
         R"golden(tree file=0:1 items=2 decls=2 stmts=10 exprs=16 types=10 patterns=0
-decl #0 FnDecl 0..78 pub=false name=a@3..4 generics=[] params=[read x@10..11,edit y@22..23,take z@35..36,implicit w@43..44] from=x@62..63 body=expression
+decl #0 FnDecl 0..77 pub=false name=a@3..4 generics=[] params=[read x@10..11,mut y@21..22,take z@34..35,implicit w@42..43] from=x@61..62 body=expression
   type #0 NamedType 13..15 path=[u8@13..15] args=0
-  type #1 NamedType 25..28 path=[u16@25..28] args=0
-  type #2 NamedType 38..41 path=[u32@38..41] args=0
-  type #3 NamedType 46..49 path=[u64@46..49] args=0
-  type #4 NamedType 54..56 path=[u8@54..56] args=0
-  type #5 NamedType 71..72 path=[E@71..72] args=0
-  expr #0 PathExpr 77..78 path=[x@77..78]
-decl #1 FnDecl 79..230 pub=false name=b@82..83 generics=[] params=[implicit v@84..85] from=self body=block
-  type #6 NamedType 87..89 path=[u8@87..89] args=0
-  type #7 NamedType 94..96 path=[u8@94..96] args=0
-  type #8 NamedType 114..115 path=[E@114..115] args=0
-  stmt #9 BlockStmt 117..230 statements=9
-    stmt #0 Binding 123..132 kind=let name=p@127..128
-      expr #1 PathExpr 131..132 path=[v@131..132]
-    stmt #1 Binding 137..150 kind=var name=q@141..142
-      type #9 NamedType 144..146 path=[u8@144..146] args=0
-      expr #2 Literal 149..150 kind=integer spelling="2"
-    stmt #2 Assignment 155..160 op==
-      expr #3 PathExpr 155..156 path=[q@155..156]
-      expr #4 Literal 159..160 kind=integer spelling="3"
-    stmt #3 Assignment 165..171 op=+=
-      expr #5 PathExpr 165..166 path=[q@165..166]
-      expr #6 Literal 170..171 kind=integer spelling="4"
-    stmt #4 Assignment 176..182 op=-=
-      expr #7 PathExpr 176..177 path=[q@176..177]
-      expr #8 Literal 181..182 kind=integer spelling="5"
-    stmt #5 Assignment 187..193 op=*=
-      expr #9 PathExpr 187..188 path=[q@187..188]
-      expr #10 Literal 192..193 kind=integer spelling="6"
-    stmt #6 Assignment 198..204 op=/=
-      expr #11 PathExpr 198..199 path=[q@198..199]
-      expr #12 Literal 203..204 kind=integer spelling="7"
-    stmt #7 Assignment 209..215 op=%=
-      expr #13 PathExpr 209..210 path=[q@209..210]
-      expr #14 Literal 214..215 kind=integer spelling="8"
-    stmt #8 Return 220..228
-      expr #15 PathExpr 227..228 path=[q@227..228]
+  type #1 NamedType 24..27 path=[u16@24..27] args=0
+  type #2 NamedType 37..40 path=[u32@37..40] args=0
+  type #3 NamedType 45..48 path=[u64@45..48] args=0
+  type #4 NamedType 53..55 path=[u8@53..55] args=0
+  type #5 NamedType 70..71 path=[E@70..71] args=0
+  expr #0 PathExpr 76..77 path=[x@76..77]
+decl #1 FnDecl 78..229 pub=false name=b@81..82 generics=[] params=[implicit v@83..84] from=self body=block
+  type #6 NamedType 86..88 path=[u8@86..88] args=0
+  type #7 NamedType 93..95 path=[u8@93..95] args=0
+  type #8 NamedType 113..114 path=[E@113..114] args=0
+  stmt #9 BlockStmt 116..229 statements=9
+    stmt #0 Binding 122..131 kind=let name=p@126..127
+      expr #1 PathExpr 130..131 path=[v@130..131]
+    stmt #1 Binding 136..149 kind=var name=q@140..141
+      type #9 NamedType 143..145 path=[u8@143..145] args=0
+      expr #2 Literal 148..149 kind=integer spelling="2"
+    stmt #2 Assignment 154..159 op==
+      expr #3 PathExpr 154..155 path=[q@154..155]
+      expr #4 Literal 158..159 kind=integer spelling="3"
+    stmt #3 Assignment 164..170 op=+=
+      expr #5 PathExpr 164..165 path=[q@164..165]
+      expr #6 Literal 169..170 kind=integer spelling="4"
+    stmt #4 Assignment 175..181 op=-=
+      expr #7 PathExpr 175..176 path=[q@175..176]
+      expr #8 Literal 180..181 kind=integer spelling="5"
+    stmt #5 Assignment 186..192 op=*=
+      expr #9 PathExpr 186..187 path=[q@186..187]
+      expr #10 Literal 191..192 kind=integer spelling="6"
+    stmt #6 Assignment 197..203 op=/=
+      expr #11 PathExpr 197..198 path=[q@197..198]
+      expr #12 Literal 202..203 kind=integer spelling="7"
+    stmt #7 Assignment 208..214 op=%=
+      expr #13 PathExpr 208..209 path=[q@208..209]
+      expr #14 Literal 213..214 kind=integer spelling="8"
+    stmt #8 Return 219..227
+      expr #15 PathExpr 226..227 path=[q@226..227]
 )golden");
 }
 
@@ -227,8 +227,8 @@ TEST(StatementFunctions, RejectedSignatures) {
                  .items = 1,
                  .code = kNx0102,
                  .message = "expected an item, found `static`"},
-        Rejected{.program = "edit fn reset() { }\n",
-                 .needle = "edit",
+        Rejected{.program = "mut fn reset() { }\n",
+                 .needle = "mut",
                  .occurrence = 0,
                  .items = 1,
                  .code = kNx0102,
@@ -642,11 +642,11 @@ TEST(StatementFunctions, LineBreaksAroundTheSignatureTokens) {
     }
 }
 
-// Names that the contextual words of a signature are: read, edit and take are names, not keywords.
+// Names that the contextual words of a signature are: read, mut and take are names, not keywords.
 // The statement read = 1 is an assignment to the name read.
-TEST(StatementFunctions, ReadEditAndTakeAreNamesAndAnAssignmentToReadIsAStatement) {
+TEST(StatementFunctions, ReadMutAndTakeAreNamesAndAnAssignmentToReadIsAStatement) {
     const std::array accepted{
-        Accepted{.program = "fn read() {}\nfn edit() {}\nfn take() {}\n", .items = 3},
+        Accepted{.program = "fn read() {}\nfn mut() {}\nfn take() {}\n", .items = 3},
         Accepted{.program = in_body("read = 1"), .items = 1},
     };
     for (const Accepted& row : accepted) {

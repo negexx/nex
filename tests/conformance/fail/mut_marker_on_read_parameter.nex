@@ -1,0 +1,9 @@
+//! expect: NX0212 line 8
+//! covers: rule.mut-marker
+// ADR 0054 row 6: src is lent to be read, so it is not marked.
+
+fn fill(mut dst: Vec<u8>, src: View<u8>) { }
+
+fn run(mut out: Vec<u8>, src: View<u8>) {
+    fill(mut out, mut src)
+}

@@ -345,7 +345,7 @@ ir::TypeId Lowerer::lent(ir::TypeId type) {
 ir::TypeId Lowerer::parameter_type(ir::TypeId type, AccessMode mode) {
     const ir::TypeKind kind = module_.types.get(type).kind;
     const bool scalar = ir::is_integer(kind) || kind == ir::TypeKind::boolean;
-    if (mode == AccessMode::take || (scalar && mode != AccessMode::edit)) {
+    if (mode == AccessMode::take || (scalar && mode != AccessMode::mut)) {
         return type;
     }
     return lent(type);

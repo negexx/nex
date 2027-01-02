@@ -463,12 +463,12 @@ inline constexpr std::string_view kStructs{
     "    x = turned(x)\n"
     "    return x\n"
     "}\n"
-    "fn in_place(edit v: Big) { v = turned(v) }\n"
-    "fn exchanged(edit v: Two) {\n"
+    "fn in_place(mut v: Big) { v = turned(v) }\n"
+    "fn exchanged(mut v: Two) {\n"
     "    v = Two { a: Big { x: v.b.x, y: v.b.y, z: v.b.z }, b: Big { x: v.a.x, y: v.a.y, z: v.a.z "
     "} }\n"
     "}\n"
-    "fn rotated(edit v: [u16; 3]) { v = [v[1], v[2], v[0]] }\n"
+    "fn rotated(mut v: [u16; 3]) { v = [v[1], v[2], v[0]] }\n"
     "fn changed(take v: Two, by: u32) -> Two {\n"
     "    v.a.z += by\n"
     "    v.b = turned(v.a)\n"
@@ -478,7 +478,7 @@ inline constexpr std::string_view kStructs{
     "    let w = changed(take v, 10)\n"
     "    return w.a.z * 1000 + w.b.z\n"
     "}\n"
-    "fn many(a: u8, take b: Big, c: u16, take d: Big, edit e: Big, f: View<u8>, g: str) -> Big {\n"
+    "fn many(a: u8, take b: Big, c: u16, take d: Big, mut e: Big, f: View<u8>, g: str) -> Big {\n"
     "    assert(g.len == 3)\n"
     "    e = b\n"
     "    return Big { x: d.x + u64(f[1]), y: a, z: u32(c) }\n"
@@ -527,12 +527,12 @@ inline constexpr std::string_view kArrays{
     "    let b = [x, ..a]\n"
     "    return [..b, ..a, x + 1]\n"
     "}\n"
-    "fn doubled(edit a: [u16; 2], edit b: [u16; 4]) { b = [..a, ..[a[1], a[0]]] }\n"
+    "fn doubled(mut a: [u16; 2], mut b: [u16; 4]) { b = [..a, ..[a[1], a[0]]] }\n"
     "fn empty(a: [u16; 0], x: u16) -> [u16; 1] { return [..a, x, ..a] }\n"
     "fn at(a: [[Cell; 3]; 2], i: usize, j: usize) -> Cell {\n"
     "    return Cell { on: a[i][j].on, n: a[i][j].n }\n"
     "}\n"
-    "fn set(edit a: [[Cell; 3]; 2], i: usize, j: usize) {\n"
+    "fn set(mut a: [[Cell; 3]; 2], i: usize, j: usize) {\n"
     "    a[i][j].n += 100\n"
     "    a[i][j].on = !a[i][j].on\n"
     "}\n"
@@ -546,10 +546,10 @@ inline constexpr std::string_view kArrays{
     "}\n"
     "fn whole(a: [u32; 4]) -> View<u32> { return a }\n"
     "fn size(v: View<Cell>) -> usize { return v.len }\n"
-    "fn add(edit w: ViewMut<u32>, by: u32) {\n"
+    "fn add(mut w: ViewMut<u32>, by: u32) {\n"
     "    for i in 0..w.len { w[i] += by }\n"
     "}\n"
-    "fn fill(edit a: [u32; 4]) {\n"
+    "fn fill(mut a: [u32; 4]) {\n"
     "    add(a, 10)\n"
     "    add(a[2..], 1)\n"
     "    a[0] = a[^1]\n"
@@ -679,7 +679,7 @@ inline constexpr std::string_view kEnums{
     "        .named(_, _) => .none\n"
     "    }\n"
     "}\n"
-    "fn grow(edit s: Shape) { s = grown(match s {\n"
+    "fn grow(mut s: Shape) { s = grown(match s {\n"
     "    .none => .none\n"
     "    .square(a) => .square(a + 1)\n"
     "    .rect(a, b) => .rect(a + 1, b)\n"
@@ -963,7 +963,7 @@ inline constexpr std::string_view kNothing{
     "fn passed(take h: Holder, take e: Empty, b: u8) -> u8 { return h.b * 10 + b }\n"
     "fn wrapped(take e: Empty) -> Only { return .it(e) }\n"
     "fn empty() -> Empty { return Empty { } }\n"
-    "fn run(edit h: Holder) -> u8 {\n"
+    "fn run(mut h: Holder) -> u8 {\n"
     "    h = made(h.b)\n"
     "    return passed(made(4), empty(), h.b)\n"
     "}\n"};
@@ -1198,7 +1198,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "struct S {\n"
                     "    file: File\n"
                     "    fn peek() { }\n"
-                    "    edit fn change() { }\n"
+                    "    mut fn change() { }\n"
                     "    take fn end(take other: S) { }\n"
                     "}\n"
                     "fn f(take a: S, take b: S) {\n"
@@ -1469,20 +1469,20 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                            {"+0 a", "+1 y", "+2 b", "~0 a", "touch", "~1 y", "~2 b"}, kDone),
                   failing_opens({2}, file_run("no new value", none,
                                               {"+0 a", "+1 y", "-", "~1 y", "~0 a"}, kIoError))}},
-        {.program = "fn f(take p: File, edit q: File) throws(IoError) {\n"
+        {.program = "fn f(take p: File, mut q: File) throws(IoError) {\n"
                     "    p = open(\"a\")?\n"
                     "    q = open(\"b\")?\n"
                     "}\n",
          .runs = {file_run("stores to parameters", edited, {"+2 a", "~0 p", "+3 b", "~1 q", "~2 a"},
                            kDone, {"file 3 b"}),
                   failing_opens({1},
-                                file_run("an edit parameter that is kept", edited,
+                                file_run("a mut parameter that is kept", edited,
                                          {"+2 a", "~0 p", "-", "~2 a"}, kIoError, {"file 1 q"}))}},
         {.program = "struct S {\n"
                     "    n: u8\n"
                     "    file: Option<File>\n"
-                    "    edit fn reset(take next: File) { file = .some(next) }\n"
-                    "    edit fn drop_it() { self.file = .none }\n"
+                    "    mut fn reset(take next: File) { file = .some(next) }\n"
+                    "    mut fn drop_it() { self.file = .none }\n"
                     "}\n"
                     "fn f(take a: File, take b: File) {\n"
                     "    var s = S { n: 1, file: .some(a) }\n"
@@ -1525,23 +1525,23 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         };
     };
     std::vector<FileProgram> all{
-        {.program = "fn f(edit t: Two, take p: File) throws(IoError) {\n"
+        {.program = "fn f(mut t: Two, take p: File) throws(IoError) {\n"
                     "    t.x = open(\"a\")?\n"
                     "    t.y = p\n"
                     "}\n",
          .runs = {file_run("two fields", [pair] { return std::vector{pair(), file(2, "p")}; },
                            {"+3 a", "~0 x", "~1 y"}, kDone, {"[file 3 a, file 2 p]"})}},
-        {.program = "fn f(edit t: Two) throws(IoError) { t.x = open(\"n\")? }\n",
+        {.program = "fn f(mut t: Two) throws(IoError) { t.x = open(\"n\")? }\n",
          .runs = {failing_opens({0}, file_run("a field without a new value",
                                               [pair] { return std::vector{pair()}; }, {"-"},
                                               kIoError, {"[file 0 x, file 1 y]"}))}},
-        {.program = "fn f(edit files: [File; 2], i: usize) throws(IoError) {\n"
+        {.program = "fn f(mut files: [File; 2], i: usize) throws(IoError) {\n"
                     "    files[i] = open(\"n\")?\n"
                     "}\n",
          .runs = {failing_opens({0}, file_run("an element without a new value",
                                               [pair] { return std::vector{pair(), number(1)}; },
                                               {"-"}, kIoError, {"[file 0 x, file 1 y]"}))}},
-        {.program = "fn f(edit pairs: [Two; 2], i: usize, take p: File) {\n"
+        {.program = "fn f(mut pairs: [Two; 2], i: usize, take p: File) {\n"
                     "    pairs[i].x = p\n"
                     "}\n",
          .runs = {file_run("a field of an element", pairs(1), {"~2 c"}, "nothing",
@@ -1549,7 +1549,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                   file_run("a field of no element", pairs(2), {},
                            "trap index at main.nex:13:5-13:13")}}};
     all.push_back(
-        {.program = "fn f(edit files: Vec<File>, i: usize) throws(IoError) {\n"
+        {.program = "fn f(mut files: Vec<File>, i: usize) throws(IoError) {\n"
                     "    files[i] = open(\"n\")?\n"
                     "}\n",
          .runs = {failing_opens(
@@ -1571,7 +1571,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
             };
         };
         all.push_back(
-            {.program = std::format("fn f(edit files: {}, i: usize, take p: File) {{\n"
+            {.program = std::format("fn f(mut files: {}, i: usize, take p: File) {{\n"
                                     "    files[i] = p\n"
                                     "}}\n",
                                     type),
@@ -2028,7 +2028,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                kDone)}}};
 }
 
-// Of LowerCleanup, match edit (ADR 0056): a store through a binding cleans the old payload once,
+// Of LowerCleanup, match mut (ADR 0056): a store through a binding cleans the old payload once,
 // and the owner cleans the last one.
 [[nodiscard]] inline std::vector<FileProgram> match_edit_programs() {
     constexpr std::string_view kJobs{
@@ -2052,7 +2052,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
     return {
         {.program = std::format("{}fn f(how: u8) throws(Fault) {{\n"
                                 "    var j = job()?\n"
-                                "    match edit j {{\n"
+                                "    match mut j {{\n"
                                 "        .all(a, _, c) => {{\n"
                                 "            a = file(\"x\")?\n"
                                 "            if how == 1 {{ return }}\n"
@@ -2088,17 +2088,17 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = std::format("{}fn f() throws(Fault) {{\n"
                                 "    var j = nest()?\n"
                                 "    for i in 0..3 {{\n"
-                                "        match edit j {{\n"
+                                "        match mut j {{\n"
                                 "            .nest(.some(s), _) => {{\n"
                                 "                s = file(\"p\")?\n"
-                                "                match edit j {{\n"
+                                "                match mut j {{\n"
                                 "                    .nest(slot, _) => {{ slot = .none }}\n"
                                 "                    _ => {{}}\n"
                                 "                }}\n"
                                 "            }}\n"
                                 "            .nest(slot, n) => {{\n"
                                 "                slot = .some(file(\"r\")?)\n"
-                                "                match edit slot {{\n"
+                                "                match mut slot {{\n"
                                 "                    .some(r) => touch(r)\n"
                                 "                    .none => {{}}\n"
                                 "                }}\n"
@@ -2115,16 +2115,16 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                             "opened 3 r", "touch",      "file",       "opened 4 q", "~1 n",
                             "file",       "opened 5 p", "~3 r",       "~5 p",       "~4 q"},
                            kDone)}},
-        {.program = std::format("{}fn swap(edit slot: File, take n: File) -> File {{\n"
-                                "    return replace(edit slot, take n)\n"
+        {.program = std::format("{}fn swap(mut slot: File, take n: File) -> File {{\n"
+                                "    return replace(mut slot, take n)\n"
                                 "}}\n"
                                 "fn f() throws(Fault) {{\n"
                                 "    var j = job()?\n"
-                                "    match edit j {{\n"
+                                "    match mut j {{\n"
                                 "        .all(a, b, _) => {{\n"
-                                "            let old = replace(edit a, file(\"x\")?)\n"
+                                "            let old = replace(mut a, file(\"x\")?)\n"
                                 "            touch(a)\n"
-                                "            keep(swap(edit b, file(\"y\")?))\n"
+                                "            keep(swap(mut b, file(\"y\")?))\n"
                                 "            b = old\n"
                                 "        }}\n"
                                 "        _ => {{}}\n"
@@ -2137,16 +2137,16 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                             "~1 b", "~4 y", "~2 c", "~0 a", "~3 x"},
                            kDone)}},
         {.program = std::format("{}struct Shelf {{ pair: Option<Two>, n: u8 }}\n"
-                                "fn change(edit s: Shelf, edit w: ViewMut<Option<File>>)"
+                                "fn change(mut s: Shelf, mut w: ViewMut<Option<File>>)"
                                 " throws(Fault) {{\n"
-                                "    match edit s.pair {{\n"
+                                "    match mut s.pair {{\n"
                                 "        .some(t) => {{\n"
                                 "            t.x = file(\"x2\")?\n"
                                 "            s.n = 1\n"
                                 "        }}\n"
                                 "        .none => {{}}\n"
                                 "    }}\n"
-                                "    match edit w[1] {{\n"
+                                "    match mut w[1] {{\n"
                                 "        .some(g) => {{ g = file(\"g2\")? }}\n"
                                 "        .none => {{}}\n"
                                 "    }}\n"
@@ -2155,7 +2155,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                                 "    var s = Shelf {{ pair: .some(Two {{ x: file(\"x\")?, "
                                 "y: file(\"y\")? }}), n: 0 }}\n"
                                 "    var w: [Option<File>; 2] = [.none, .some(file(\"g\")?)]\n"
-                                "    change(edit s, edit w)?\n"
+                                "    change(mut s, mut w)?\n"
                                 "    assert(s.n == 1)\n"
                                 "}}\n",
                                 kJobs),
@@ -2419,73 +2419,73 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                     "    var x = open(\"a\")?\n"
                     "    let n = open(\"b\")?\n"
                     "    touch(x)\n"
-                    "    let old = replace(edit x, take n)\n"
+                    "    let old = replace(mut x, take n)\n"
                     "    touch(x)\n"
                     "}\n",
          .runs = {done("a local", nothing(), {"+0 a", "+1 b", "touch", "touch", "~0 a", "~1 b"})}},
-        {.program = "fn swap(edit slot: File, take fresh: File) -> File throws(IoError) {\n"
-                    "    return replace(edit slot, take fresh)\n"
+        {.program = "fn swap(mut slot: File, take fresh: File) -> File throws(IoError) {\n"
+                    "    return replace(mut slot, take fresh)\n"
                     "}\n"
                     "fn f() throws(IoError) {\n"
                     "    var x = open(\"a\")?\n"
-                    "    let old = swap(edit x, open(\"b\")?)?\n"
+                    "    let old = swap(mut x, open(\"b\")?)?\n"
                     "    touch(x)\n"
                     "}\n",
-         .runs = {done("an edit parameter", nothing(),
+         .runs = {done("a mut parameter", nothing(),
                        {"+0 a", "+1 b", "swap", "touch", "~0 a", "~1 b"})}},
         {.program = "fn f() throws(IoError) {\n"
                     "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
-                    "    let old = replace(edit t.x, open(\"n\")?)\n"
+                    "    let old = replace(mut t.x, open(\"n\")?)\n"
                     "    touch(t.x)\n"
                     "}\n",
          .runs = {done("a field", nothing(),
                        {"+0 x", "+1 y", "+2 n", "touch", "~0 x", "~1 y", "~2 n"})}},
         {.program = "fn f() throws(IoError) {\n"
                     "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
-                    "    let old = replace(edit v[1], open(\"n\")?)\n"
+                    "    let old = replace(mut v[1], open(\"n\")?)\n"
                     "    touch(v[1])\n"
                     "}\n",
          .runs = {done("an element", nothing(),
                        {"+0 a", "+1 b", "+2 n", "touch", "~1 b", "~2 n", "~0 a"})}},
         {.program = "fn f() throws(IoError) {\n"
                     "    var o: Option<File> = .some(open(\"a\")?)\n"
-                    "    let old = replace(edit o, .none)\n"
+                    "    let old = replace(mut o, .none)\n"
                     "    keep(open(\"m\")?)\n"
                     "}\n",
          .runs = {done("an Option", nothing(), {"+0 a", "+1 m", "keep", "~1 m", "~0 a"})}},
         {.program = "fn f() throws(IoError) {\n"
                     "    var x = open(\"a\")?\n"
-                    "    _ = replace(edit x, open(\"b\")?)\n"
+                    "    _ = replace(mut x, open(\"b\")?)\n"
                     "    touch(x)\n"
                     "}\n",
          .runs = {done("a discarded result", nothing(),
                        {"+0 a", "+1 b", "~0 a", "touch", "~1 b"})}},
         {.program = "fn f() throws(IoError) {\n"
                     "    var x = open(\"a\")?\n"
-                    "    x = replace(edit x, open(\"b\")?)\n"
+                    "    x = replace(mut x, open(\"b\")?)\n"
                     "    touch(x)\n"
                     "}\n",
          .runs = {done("a result stored to its place", nothing(),
                        {"+0 a", "+1 b", "~1 b", "touch", "~0 a"})}},
-        {.program = "fn swap(edit slot: File) throws(IoError) {\n"
-                    "    _ = replace(edit slot, open(\"b\")?)\n"
+        {.program = "fn swap(mut slot: File) throws(IoError) {\n"
+                    "    _ = replace(mut slot, open(\"b\")?)\n"
                     "}\n"
                     "fn f() throws(IoError) {\n"
                     "    var x = open(\"a\")?\n"
-                    "    swap(edit x)?\n"
+                    "    swap(mut x)?\n"
                     "}\n",
          .runs = {failing_opens({1}, file_run("a second argument that fails", nothing(),
                                               {"+0 a", "swap", "-", "~0 a"}, kIoError))}},
         {.program = "fn f(i: usize) throws(IoError) {\n"
                     "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
-                    "    _ = replace(edit v[i], open(\"n\")?)\n"
+                    "    _ = replace(mut v[i], open(\"n\")?)\n"
                     "}\n",
          .runs = {file_run("an index out of range", how(2), {"+0 a", "+1 b"},
-                           "trap index at main.nex:14:22-14:26")}},
+                           "trap index at main.nex:14:21-14:25")}},
         {.program =
              "struct Holder { file: File\n"
-             "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
-             "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
+             "    mut fn swap(take fresh: File) -> File => replace(mut self.file, take fresh)\n"
+             "    mut fn reset(take fresh: Holder) -> Holder => replace(mut self, take fresh)\n"
              "}\n"
              "fn f() throws(IoError) {\n"
              "    var h = Holder { file: open(\"a\")? }\n"
@@ -2499,7 +2499,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f(how: u8) throws(IoError) {\n"
                     "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
                     "    if how == 1 { keep(take t.y) }\n"
-                    "    let old = replace(edit t.x, open(\"n\")?)\n"
+                    "    let old = replace(mut t.x, open(\"n\")?)\n"
                     "    if how == 2 { keep(take old) }\n"
                     "}\n",
          .runs = {done("beside a held field", how(0),
@@ -2514,7 +2514,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f() throws(IoError) {\n"
                     "    var x = open(\"x\")?\n"
                     "    var y = open(\"y\")?\n"
-                    "    let old = replace(edit x, replace(edit y, open(\"n\")?))\n"
+                    "    let old = replace(mut x, replace(mut y, open(\"n\")?))\n"
                     "    touch(x)\n"
                     "}\n",
          .runs = {done("a call in the second argument", nothing(),
@@ -2522,7 +2522,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f(n: u8) throws(IoError) {\n"
                     "    var x = open(\"x\")?\n"
                     "    for _ in 0..n {\n"
-                    "        _ = replace(edit x, open(\"n\")?)\n"
+                    "        _ = replace(mut x, open(\"n\")?)\n"
                     "        touch(x)\n"
                     "    }\n"
                     "}\n",
@@ -2531,7 +2531,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
         {.program = "fn f(how: u8) throws(IoError) {\n"
                     "    var x = open(\"x\")?\n"
                     "    let n = open(\"n\")?\n"
-                    "    if how == 1 { _ = replace(edit x, take n) }\n"
+                    "    if how == 1 { _ = replace(mut x, take n) }\n"
                     "    touch(x)\n"
                     "    if how == 2 { keep(take x) }\n"
                     "}\n",
@@ -2541,7 +2541,7 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                        {"+0 x", "+1 n", "touch", "keep", "~0 x", "~1 n"})}},
         {.program = "fn f(pick: Option<u8>) throws(IoError) {\n"
                     "    var x = open(\"x\")?\n"
-                    "    let old = replace(edit x, match pick {\n"
+                    "    let old = replace(mut x, match pick {\n"
                     "        .some(_) => open(\"n\")?,\n"
                     "        .none => { return },\n"
                     "    })\n"
@@ -2551,8 +2551,8 @@ inline constexpr std::string_view kIoError{"case 1(case 0)"};
                            {"case 1"}),
                   file_run("an arm that gives", option(true),
                            {"+0 x", "+1 n", "touch", "~0 x", "~1 n"}, kDone, {"case 0(1)"})}},
-        {.program = "fn swap(edit w: ViewMut<File>, take n: File) -> File {\n"
-                    "    return replace(edit w[0], take n)\n"
+        {.program = "fn swap(mut w: ViewMut<File>, take n: File) -> File {\n"
+                    "    return replace(mut w[0], take n)\n"
                     "}\n"
                     "fn f() throws(IoError) {\n"
                     "    var v: [File; 1] = [open(\"a\")?]\n"
@@ -2697,7 +2697,7 @@ inline constexpr std::string_view kMarks{
                          {"ask", "Refused.{drop}", "+0 refused", "~0 refused"}, kDone)}}};
 }
 
-// Drop blocks beside field moves, `match take`, `match edit`, `replace` and `pop`: each block runs
+// Drop blocks beside field moves, `match take`, `match mut`, `replace` and `pop`: each block runs
 // once, where its value is cleaned (ADR 0055, ADR 0056 rows 17 to 21, and ADR 0057 rows 19 to 22).
 // beep shows what comes before the end of a scope.
 [[nodiscard]] inline std::vector<FileProgram> drop_block_mixed_programs() {
@@ -2732,9 +2732,9 @@ inline constexpr std::string_view kMarks{
                       "nothing")}},
         {.program = with_marks("fn f() {\n"
                                "    var x: Option<Mark> = .some(Mark { id: 1 })\n"
-                               "    match edit x {\n"
+                               "    match mut x {\n"
                                "        .some(g) => {\n"
-                               "            let old = replace(edit g, Mark { id: 2 })\n"
+                               "            let old = replace(mut g, Mark { id: 2 })\n"
                                "            g = Mark { id: 3 }\n"
                                "        }\n"
                                "        .none => {}\n"
@@ -2805,24 +2805,24 @@ inline constexpr std::string_view kReplacedVec{"fn mark() { }\n"
                                                "    v.push(1)?\n"
                                                "    var n: Vec<u8> = Vec.new()\n"
                                                "    n.push(2)?\n"
-                                               "    let old = replace(edit v, take n)\n"
+                                               "    let old = replace(mut v, take n)\n"
                                                "    mark()\n"
                                                "    assert(old[0] == 1 && v[0] == 2)\n"
                                                "}\n"};
 
 inline constexpr std::string_view kReplacedCopies{
     "const pair: [u8; 2] = [3, 4]\n"
-    "fn swap(edit a: u8, take b: u8) -> u8 => replace(edit a, b)\n"
+    "fn swap(mut a: u8, take b: u8) -> u8 => replace(mut a, b)\n"
     "fn f() {\n"
     "    var a: u8 = 1\n"
-    "    let old = swap(edit a, 2)\n"
+    "    let old = swap(mut a, 2)\n"
     "    assert(old == 1 && a == 2)\n"
-    "    let same = replace(edit a, a + 1)\n"
+    "    let same = replace(mut a, a + 1)\n"
     "    assert(same == 2 && a == 3)\n"
-    "    let kept = replace(edit a, a)\n"
+    "    let kept = replace(mut a, a)\n"
     "    assert(kept == 3 && a == 3)\n"
     "    var b: [u8; 2] = [1, 2]\n"
-    "    let was = replace(edit b, pair)\n"
+    "    let was = replace(mut b, pair)\n"
     "    assert(was[0] == 1 && was[1] == 2 && b[0] == 3 && b[1] == 4)\n"
     "}\n"};
 
@@ -2833,14 +2833,14 @@ inline constexpr std::string_view kReplacedVoid{
     "struct S { v: void }\n"
     "fn mark() { }\n"
     "fn last() { }\n"
-    "fn param(edit a: void, take b: void) { _ = replace(edit a, b) }\n"
-    "fn field(edit s: S) { replace(edit s.v, mark()) }\n"
+    "fn param(mut a: void, take b: void) { _ = replace(mut a, b) }\n"
+    "fn field(mut s: S) { replace(mut s.v, mark()) }\n"
     "fn f() {\n"
     "    var a: void = mark()\n"
-    "    let old = replace(edit a, last())\n"
-    "    param(edit a, mark())\n"
+    "    let old = replace(mut a, last())\n"
+    "    param(mut a, mark())\n"
     "    var s = S { v: mark() }\n"
-    "    field(edit s)\n"
+    "    field(mut s)\n"
     "}\n"};
 
 [[nodiscard]] inline std::vector<Case> replace_cases() {
@@ -2918,7 +2918,7 @@ inline constexpr std::string_view kVecs{"import std.fs.{File, IoError}\n"
                                         "fn at(v: Vec<u8>, i: usize) -> u8 {\n"
                                         "    return v[i]\n"
                                         "}\n"
-                                        "fn put(edit v: Vec<u8>, i: usize, x: u8) { v[i] = x }\n"
+                                        "fn put(mut v: Vec<u8>, i: usize, x: u8) { v[i] = x }\n"
                                         "fn part(v: Vec<u8>) -> u8 {\n"
                                         "    let s: View<u8> = v\n"
                                         "    return s[1]\n"
@@ -3021,14 +3021,14 @@ inline constexpr std::string_view kVecs{"import std.fs.{File, IoError}\n"
 // [u8; 0] is an element of size zero. It is not Copy, and the one Copy type of size zero, void, is
 // not lowered in a Vec, so no clone or extend has such elements.
 inline constexpr std::string_view kChanges{
-    "fn insert(edit v: Vec<u8>, i: usize, x: u8) throws(AllocError) {\n"
+    "fn insert(mut v: Vec<u8>, i: usize, x: u8) throws(AllocError) {\n"
     "    v.insert(i, x)?\n"
     "}\n"
-    "fn remove(edit v: Vec<u8>, i: usize) -> u8 {\n"
+    "fn remove(mut v: Vec<u8>, i: usize) -> u8 {\n"
     "    return v.remove(i)\n"
     "}\n"
-    "fn pop(edit v: Vec<u8>) -> Option<u8> => v.pop()\n"
-    "fn extend(edit v: Vec<u8>, more: View<u8>) throws(AllocError) { v.extend(more)? }\n"
+    "fn pop(mut v: Vec<u8>) -> Option<u8> => v.pop()\n"
+    "fn extend(mut v: Vec<u8>, more: View<u8>) throws(AllocError) { v.extend(more)? }\n"
     "fn clone(v: Vec<u8>, mem: Allocator) -> Vec<u8> throws(AllocError) {\n"
     "    return v.clone(mem)?\n"
     "}\n"
@@ -3036,18 +3036,18 @@ inline constexpr std::string_view kChanges{
     "    return v.clone(mem)?\n"
     "}\n"
     "struct P { a: u8, b: u32 }\n"
-    "fn pairs(edit v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, take p)? }\n"
-    "fn first(edit v: Vec<P>) -> P { return v.remove(0) }\n"
-    "fn group(edit v: Vec<Vec<u8>>, take one: Vec<u8>) throws(AllocError) {\n"
+    "fn pairs(mut v: Vec<P>, take p: P) throws(AllocError) { v.insert(1, take p)? }\n"
+    "fn first(mut v: Vec<P>) -> P { return v.remove(0) }\n"
+    "fn group(mut v: Vec<Vec<u8>>, take one: Vec<u8>) throws(AllocError) {\n"
     "    v.insert(0, take one)?\n"
     "}\n"
-    "fn ungroup(edit v: Vec<Vec<u8>>, i: usize) -> Vec<u8> { return v.remove(i) }\n"
-    "fn gap(edit v: Vec<[u8; 0]>, i: usize, take g: [u8; 0]) throws(AllocError) {\n"
+    "fn ungroup(mut v: Vec<Vec<u8>>, i: usize) -> Vec<u8> { return v.remove(i) }\n"
+    "fn gap(mut v: Vec<[u8; 0]>, i: usize, take g: [u8; 0]) throws(AllocError) {\n"
     "    v.insert(i, take g)?\n"
     "}\n"
-    "fn ungap(edit v: Vec<[u8; 0]>, i: usize) -> [u8; 0] { return v.remove(i) }\n"
-    "fn last_gap(edit v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"
-    "fn drop_last(edit rows: Vec<Vec<u8>>) { _ = rows.pop() }\n"};
+    "fn ungap(mut v: Vec<[u8; 0]>, i: usize) -> [u8; 0] { return v.remove(i) }\n"
+    "fn last_gap(mut v: Vec<[u8; 0]>) -> Option<[u8; 0]> => v.pop()\n"
+    "fn drop_last(mut rows: Vec<Vec<u8>>) { _ = rows.pop() }\n"};
 
 [[nodiscard]] inline std::vector<Case> vec_change_cases() {
     const auto of = [](std::string_view name, std::string_view function, Arguments arguments,
@@ -3189,7 +3189,7 @@ inline constexpr std::string_view kChanges{
         of(
             "remove of size zero at the length", "main.ungap",
             [two_gaps] { return std::vector{lent(two_gaps()), number(2)}; },
-            "trap index at main.nex:25:62-25:73"),
+            "trap index at main.nex:25:61-25:72"),
         of("pop of size zero", "main.last_gap",
            [two_gaps] { return std::vector{lent(two_gaps())}; }, "case 0([])",
            {"vec [[]] capacity 2 provider 0"}),

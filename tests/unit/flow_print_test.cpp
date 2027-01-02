@@ -87,7 +87,7 @@ constexpr std::string_view kProgram{"struct Point {\n"
                                     "enum E { bad, worse(u8) }\n"
                                     "struct Counter {\n"
                                     "    n: u8\n"
-                                    "    edit fn bump() {}\n"
+                                    "    mut fn bump() {}\n"
                                     "}\n"
                                     "const LIMIT: u8 = 9\n"
                                     "fn f() {\n"
@@ -192,9 +192,9 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     const LocalId ret = draft.add_local(LocalKind::result, "", outcome);
     draft.graph().locals[a.index].mode = nex::AccessMode::implicit_read;
     draft.graph().locals[b.index].mode = nex::AccessMode::read;
-    draft.graph().locals[c.index].mode = nex::AccessMode::edit;
+    draft.graph().locals[c.index].mode = nex::AccessMode::mut;
     draft.graph().locals[d.index].mode = nex::AccessMode::take;
-    draft.graph().locals[self.index].mode = nex::AccessMode::edit;
+    draft.graph().locals[self.index].mode = nex::AccessMode::mut;
 
     const BlockId b0 = draft.add_block();
     const BlockId b1 = draft.add_block();
@@ -216,9 +216,9 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
     const TempId t2 = read(buffer, Access::move, place(d));
     const TempId t3 = read(u8, Access::transfer_open, place(x));
     const TempId t4 = read(u8, Access::borrow_read, place(x));
-    const TempId t5 = read(buffer, Access::borrow_edit, place(d));
+    const TempId t5 = read(buffer, Access::borrow_mut, place(d));
     static_cast<void>(read(view, Access::view_read, place(d)));
-    static_cast<void>(read(view_mut, Access::view_edit, place(d)));
+    static_cast<void>(read(view_mut, Access::view_mut, place(d)));
     const TempId t8 = read(u8, Access::access_open, place(x));
     const TempId t9 =
         read(u8, Access::copy,
@@ -374,9 +374,9 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
         "fn main.f\n"
         "  param a: u8\n"
         "  param read b: u8\n"
-        "  param edit c: u8\n"
+        "  param mut c: u8\n"
         "  param take d: Vec<u8>\n"
-        "  param edit self: Counter\n"
+        "  param mut self: Counter\n"
         "  local x: u8\n"
         "  local $1: u8\n"
         "  local $2: usize\n"
@@ -386,9 +386,9 @@ TEST(FlowPrint, EverySpellingOfTheTable) {
         "  %2: Vec<u8> = move d\n"
         "  %3: u8 = transfer? x\n"
         "  %4: u8 = borrow read x\n"
-        "  %5: Vec<u8> = borrow edit d\n"
+        "  %5: Vec<u8> = borrow mut d\n"
         "  %6: View<u8> = view read d\n"
-        "  %7: ViewMut<u8> = view edit d\n"
+        "  %7: ViewMut<u8> = view mut d\n"
         "  %8: u8 = access? x\n"
         "  %9: u8 = copy self.n\n"
         "  %10: ? = copy %5.v?\n"
@@ -869,13 +869,13 @@ TEST(FlowPrint, ALentBindingHasItsNameAndItsMode) {
     static_cast<void>(draft.add_local(LocalKind::lent, "a", u8));
     draft.graph().locals.back().mode = nex::AccessMode::read;
     static_cast<void>(draft.add_local(LocalKind::lent, "b", u8));
-    draft.graph().locals.back().mode = nex::AccessMode::edit;
+    draft.graph().locals.back().mode = nex::AccessMode::mut;
     draft.end(draft.add_block(), ReturnTerminator{});
     EXPECT_EQ(print(draft.take(), checked.map, checked.resolution, types, kBare),
               "fn ?\n"
               "  local a: u8\n"
               "  local read a#2: u8\n"
-              "  local edit b: u8\n"
+              "  local mut b: u8\n"
               "b0:\n"
               "  return\n");
 }

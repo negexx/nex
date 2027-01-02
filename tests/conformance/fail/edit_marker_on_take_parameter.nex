@@ -1,9 +1,0 @@
-//! expect: NX0212 line 8
-//! covers: rule.edit-marker
-// ADR 0054 row 6: a take parameter is not an edit parameter.
-
-fn consume(take packet: Vec<u8>) { }
-
-fn run(take packet: Vec<u8>) {
-    consume(edit packet)
-}

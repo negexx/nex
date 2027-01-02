@@ -153,7 +153,7 @@ TEST(AnalysisDeclarations, TheWrittenTypesAreSpelledAsTheReferenceWritesThem) {
         {{.path = "main",
           .text = "import std.fs.{File, IoError}\n"
                   "struct Pair<T> { a: T }\n"
-                  "fn f<T>(a: T, b: Pair<Vec<String>>, edit c: ViewMut<f32>,\n"
+                  "fn f<T>(a: T, b: Pair<Vec<String>>, mut c: ViewMut<f32>,\n"
                   "        d: Result<void, AllocError>, e: Option<[[str; 2]; 3]>, g: File,\n"
                   "        h: IoError, i: isize) {}\n"}});
     EXPECT_EQ(spelled(typed, parameters(typed, nex::FnId{.index = 0}, 8)),

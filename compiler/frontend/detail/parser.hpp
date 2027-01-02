@@ -168,8 +168,8 @@ private:
         if (word == "read") {
             return AccessMode::read;
         }
-        if (word == "edit") {
-            return AccessMode::edit;
+        if (word == "mut") {
+            return AccessMode::mut;
         }
         if (word == "take") {
             return AccessMode::take;

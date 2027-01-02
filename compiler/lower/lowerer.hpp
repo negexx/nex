@@ -184,7 +184,7 @@ private:
     [[nodiscard]] std::optional<std::string> view_of_made(const flow::Graph& graph,
                                                           const flow::InstructionData& instruction,
                                                           MadeConstants& made);
-    // Whether the callee may store a view of such a constant: another argument is an `edit` ViewMut
+    // Whether the callee may store a view of such a constant: another argument is a `mut` ViewMut
     // of views (reference, Calls that can store a view). No other parameter can be stored in, as
     // NX0208 refuses it. An argument that can lend no view counts too.
     [[nodiscard]] bool may_store_made(const flow::Graph& graph, const flow::CallInstr& call,

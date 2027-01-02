@@ -117,7 +117,7 @@ private:
     // Any other read of a temporary is of what was read, or borrowed to edit, as it was made.
     void note_read(const flow::Read& read, Span span, Point point);
 
-    // What a `match edit` borrows is read by its tests. Where an arm is lent a payload of it, that
+    // What a `match mut` borrows is read by its tests. Where an arm is lent a payload of it, that
     // is an edit of its own (form).
     void note_matched(const flow::Read& read, Point point);
 
@@ -140,7 +140,7 @@ private:
     };
 
     [[nodiscard]] static bool edits(const flow::Argument& argument) noexcept {
-        return argument.mode == flow::ArgumentMode::edit;
+        return argument.mode == flow::ArgumentMode::mut;
     }
 
     [[nodiscard]] std::optional<Clash> clash_of(const flow::Argument& argument,

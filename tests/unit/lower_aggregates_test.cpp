@@ -161,7 +161,7 @@ constexpr std::string_view kPoint{
     "    x: u8\n"
     "    y: u8\n"
     "    fn sum() -> u8 { return x + self.y }\n"
-    "    edit fn move_by(dx: u8) { self.x += dx }\n"
+    "    mut fn move_by(dx: u8) { self.x += dx }\n"
     "    take fn swapped() -> Point { return Point { x: y, y: x } }\n"
     "    static fn at(x: u8) -> Point { return Point { x: x, y: 0 } }\n"
     "}\n"};
@@ -186,13 +186,13 @@ TEST(LowerAggregates, AStructAndItsMethods) {
 TEST(LowerAggregates, NestedPartsAreReadAndWritten) {
     const Made made = made_one("struct Inner { items: [u8; 2], on: bool }\n"
                                "struct Outer { before: u16, inner: Inner }\n"
-                               "fn f(edit o: Outer, i: usize) -> u8 {\n"
+                               "fn f(mut o: Outer, i: usize) -> u8 {\n"
                                "    o.inner.items[i] += 5\n"
                                "    o.inner.on = o.inner.items[0] == 6\n"
                                "    let v: View<u8> = o.inner.items\n"
                                "    return v[1] + v[0]\n"
                                "}\n"
-                               "fn g(edit o: Outer) { o.inner = Inner { on: false, items: [8, 9] } "
+                               "fn g(mut o: Outer) { o.inner = Inner { on: false, items: [8, 9] } "
                                "}\n");
     const auto outer = [](std::uint64_t a, std::uint64_t b, bool on) {
         return parts({number(1), parts({parts({number(a), number(b)}), Value{on}})});
@@ -231,7 +231,7 @@ TEST(LowerAggregates, TheOrderOfAnAssignment) {
     const Made made = made_one("struct S { a: u8 }\n"
                                "fn next() -> u8 { return 1 }\n"
                                "fn at(i: usize) -> usize { return i }\n"
-                               "fn g(edit p: [S; 2], i: usize) { p[at(i)].a = next() }\n");
+                               "fn g(mut p: [S; 2], i: usize) { p[at(i)].a = next() }\n");
     const auto pair = [] { return store(parts({parts({number(5)}), parts({number(6)})})); };
     const std::shared_ptr<Storage> changed = pair();
     const Outcome written = run(made, "main.g", {reference_to(changed), number(1)});
@@ -847,33 +847,33 @@ TEST(LowerAggregates, AViewOfAPayloadOfAnOmittedDefaultIsNotLowered) {
     EXPECT_TRUE(std::get<Window>(value_of(made, "main.given").data).base.storage->read_only);
 }
 
-// And a call that may store such a view: it has an `edit` ViewMut of views beside the constant. The
+// And a call that may store such a view: it has a `mut` ViewMut of views beside the constant. The
 // callee is not read, and the parameters may be in either order.
 TEST(LowerAggregates, ACallThatMayStoreAViewOfAnOmittedDefaultIsNotLowered) {
     const Made made =
         made_one("struct S {\n"
                  "    n: u8, items: [u8; 2] = [7, 8], o: Option<[u8; 2]> = .some([7, 8])\n"
-                 "    fn keep(edit w: ViewMut<View<u8>>) { w[0] = self.items[..] }\n"
+                 "    fn keep(mut w: ViewMut<View<u8>>) { w[0] = self.items[..] }\n"
                  "}\n"
                  "const c = S { n: 1 }\n"
-                 "fn put(edit w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"
-                 "fn late(a: [u8; 2], edit w: ViewMut<View<u8>>) { w[0] = a[..] }\n"
-                 "fn some(edit w: ViewMut<Option<View<u8>>>, s: S) { w[0] = .some(s.items[..]) }\n"
-                 "fn deep(edit w: ViewMut<ViewMut<View<u8>>>, a: [u8; 2]) { w[0][0] = a[..] }\n"
-                 "fn part(edit w: ViewMut<View<u8>>) { put(edit w, c.items) }\n"
-                 "fn lent(edit w: ViewMut<View<u8>>) {\n"
-                 "    match c.o { .some(a) => put(edit w, a), .none => {} }\n"
+                 "fn put(mut w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"
+                 "fn late(a: [u8; 2], mut w: ViewMut<View<u8>>) { w[0] = a[..] }\n"
+                 "fn some(mut w: ViewMut<Option<View<u8>>>, s: S) { w[0] = .some(s.items[..]) }\n"
+                 "fn deep(mut w: ViewMut<ViewMut<View<u8>>>, a: [u8; 2]) { w[0][0] = a[..] }\n"
+                 "fn part(mut w: ViewMut<View<u8>>) { put(mut w, c.items) }\n"
+                 "fn lent(mut w: ViewMut<View<u8>>) {\n"
+                 "    match c.o { .some(a) => put(mut w, a), .none => {} }\n"
                  "}\n"
-                 "fn other(edit w: ViewMut<View<u8>>) { late(c.items, edit w) }\n"
-                 "fn method(edit w: ViewMut<View<u8>>) { c.keep(edit w) }\n"
-                 "fn whole(edit w: ViewMut<Option<View<u8>>>) { some(edit w, c) }\n"
-                 "fn inner(edit w: ViewMut<ViewMut<View<u8>>>) { deep(edit w, c.items) }\n");
+                 "fn other(mut w: ViewMut<View<u8>>) { late(c.items, mut w) }\n"
+                 "fn method(mut w: ViewMut<View<u8>>) { c.keep(mut w) }\n"
+                 "fn whole(mut w: ViewMut<Option<View<u8>>>) { some(mut w, c) }\n"
+                 "fn inner(mut w: ViewMut<ViewMut<View<u8>>>) { deep(mut w, c.items) }\n");
     constexpr std::string_view kWhat{"a view of a constant that leaves out the default of a field"};
     EXPECT_EQ(
         reports(made),
-        (Strings{left_out("put(edit w, c.items)", kWhat), left_out("put(edit w, a)", kWhat),
-                 left_out("late(c.items, edit w)", kWhat), left_out("c.keep(edit w)", kWhat),
-                 left_out("some(edit w, c)", kWhat), left_out("deep(edit w, c.items)", kWhat)}));
+        (Strings{left_out("put(mut w, c.items)", kWhat), left_out("put(mut w, a)", kWhat),
+                 left_out("late(c.items, mut w)", kWhat), left_out("c.keep(mut w)", kWhat),
+                 left_out("some(mut w, c)", kWhat), left_out("deep(mut w, c.items)", kWhat)}));
 }
 
 // Not a call that stores no view of it: the constant gives every field, the argument is a copy, or
@@ -882,50 +882,50 @@ TEST(LowerAggregates, ACallThatStoresNoViewOfAnOmittedDefaultIsLowered) {
     const Made made = made_one("struct S { n: u8, m: u8 = 3, items: [u8; 2] = [7, 8] }\n"
                                "const c = S { n: 1 }\n"
                                "const g = S { n: 1, items: [5, 6] }\n"
-                               "fn put(edit w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"
-                               "fn count(edit w: ViewMut<View<u8>>, n: u8) { }\n"
+                               "fn put(mut w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"
+                               "fn count(mut w: ViewMut<View<u8>>, n: u8) { }\n"
                                "fn look(w: View<View<u8>>, a: [u8; 2]) { }\n"
-                               "fn fill(edit w: ViewMut<u8>, a: [u8; 2]) { w[0] = a[0] }\n"
-                               "fn given(edit w: ViewMut<View<u8>>) { put(edit w, g.items) }\n"
-                               "fn copied(edit w: ViewMut<View<u8>>) { count(edit w, c.m) }\n"
+                               "fn fill(mut w: ViewMut<u8>, a: [u8; 2]) { w[0] = a[0] }\n"
+                               "fn given(mut w: ViewMut<View<u8>>) { put(mut w, g.items) }\n"
+                               "fn copied(mut w: ViewMut<View<u8>>) { count(mut w, c.m) }\n"
                                "fn read(w: View<View<u8>>) { look(w, c.items) }\n"
-                               "fn bytes(edit w: ViewMut<u8>) { fill(edit w, c.items) }\n");
+                               "fn bytes(mut w: ViewMut<u8>) { fill(mut w, c.items) }\n");
     EXPECT_EQ(reports(made), Strings{});
 }
 
-// A binding that a `match edit` lends may be given such a constant, which is made in it, and may be
+// A binding that a `match mut` lends may be given such a constant, which is made in it, and may be
 // viewed. One that is a ViewMut of views may not store a view of the constant.
-TEST(LowerAggregates, AConstantWithAnOmittedDefaultAndAMatchEdit) {
+TEST(LowerAggregates, AConstantWithAnOmittedDefaultAndAMatchMut) {
     constexpr std::string_view kShared{
         "struct S { n: u8, items: [u8; 2] = [7, 8], o: Option<[u8; 2]> = .some([7, 8]) }\n"
         "const c = S { n: 1 }\n"
-        "fn slots(edit w: ViewMut<View<u8>>) -> Option<ViewMut<View<u8>>> => slots(edit w)\n"
-        "fn put(edit w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"};
+        "fn slots(mut w: ViewMut<View<u8>>) -> Option<ViewMut<View<u8>>> => slots(mut w)\n"
+        "fn put(mut w: ViewMut<View<u8>>, a: [u8; 2]) { w[0] = a[..] }\n"};
     const Made stored = made_one(std::format(
-        "{}fn all(edit o: Option<S>) -> View<u8> from o {{\n"
-        "    match edit o {{\n        .some(a) => {{\n            a = c\n"
+        "{}fn all(mut o: Option<S>) -> View<u8> from o {{\n"
+        "    match mut o {{\n        .some(a) => {{\n            a = c\n"
         "            return a.items[..]\n        }}\n        .none => {{ return [] }}\n    }}\n}}\n"
         "fn f() -> u8 {{\n    var o: Option<S> = .some(S {{ n: 2, items: [1, 2] }})\n"
-        "    let v = all(edit o)\n    return v[0] * 10 + v[1]\n}}\n",
+        "    let v = all(mut o)\n    return v[0] * 10 + v[1]\n}}\n",
         kShared));
     EXPECT_EQ(reports(stored), Strings{});
     EXPECT_EQ(end_of(stored, run(stored, "main.f", {})), "78");
 
     const Made viewed = made_one(
-        std::format("{}fn call(edit w: ViewMut<View<u8>>) {{\n    var m = slots(edit w)\n"
-                    "    match edit m {{ .some(v) => put(edit v, c.items), .none => {{}} }}\n}}\n"
-                    "fn write(edit w: ViewMut<View<u8>>) {{\n    var m = slots(edit w)\n"
-                    "    match edit m {{ .some(v) => {{ v[0] = c.items[..] }}, .none => {{}} }}\n"
+        std::format("{}fn call(mut w: ViewMut<View<u8>>) {{\n    var m = slots(mut w)\n"
+                    "    match mut m {{ .some(v) => put(mut v, c.items), .none => {{}} }}\n}}\n"
+                    "fn write(mut w: ViewMut<View<u8>>) {{\n    var m = slots(mut w)\n"
+                    "    match mut m {{ .some(v) => {{ v[0] = c.items[..] }}, .none => {{}} }}\n"
                     "}}\n"
-                    "fn both(edit w: ViewMut<View<u8>>) {{\n    var m = slots(edit w)\n"
-                    "    match edit m {{\n        .some(v) => {{\n            match c.o {{\n"
-                    "                .some(a) => put(edit v, a)\n                .none => {{}}\n"
+                    "fn both(mut w: ViewMut<View<u8>>) {{\n    var m = slots(mut w)\n"
+                    "    match mut m {{\n        .some(v) => {{\n            match c.o {{\n"
+                    "                .some(a) => put(mut v, a)\n                .none => {{}}\n"
                     "            }}\n        }}\n        .none => {{}}\n    }}\n}}\n",
                     kShared));
     constexpr std::string_view kWhat{"a view of a constant that leaves out the default of a field"};
     EXPECT_EQ(reports(viewed),
-              (Strings{left_out("put(edit v, c.items)", kWhat), left_out("c.items[..]", kWhat),
-                       left_out("put(edit v, a)", kWhat)}));
+              (Strings{left_out("put(mut v, c.items)", kWhat), left_out("c.items[..]", kWhat),
+                       left_out("put(mut v, a)", kWhat)}));
 }
 
 // ----- Types -----

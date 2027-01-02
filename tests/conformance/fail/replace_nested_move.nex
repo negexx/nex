@@ -7,5 +7,5 @@ fn wrap(take bytes: Vec<u8>) -> Vec<u8> {
 }
 
 fn f(take held: Vec<u8>) {
-    _ = replace(edit held, wrap(take held))
+    _ = replace(mut held, wrap(take held))
 }

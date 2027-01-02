@@ -267,15 +267,15 @@ inline Parsed<ExprId> Parser::parse_suffix(std::uint32_t begin, ExprId base) {
     }
 }
 
-// "(" [ arg { "," arg } [ "," ] ] ")", where arg = [ "edit" | "take" ] expr. At "(".
+// "(" [ arg { "," arg } [ "," ] ] ")", where arg = [ "mut" | "take" ] expr. At "(".
 // NOLINTNEXTLINE(misc-no-recursion): bounded by the parser depth guard
 inline Parsed<ExprId> Parser::parse_call(std::uint32_t begin, ExprId callee) {
     cursor_.advance();
     Gathered<CallArg> arguments{scratch_call_args_};
     for (Token first = cursor_.peek(); first.kind != Kind::r_paren; first = cursor_.peek()) {
         ArgMarker marker{ArgMarker::none};
-        if (take_mode_marker(first, AccessMode::edit)) {
-            marker = ArgMarker::edit;
+        if (take_mode_marker(first, AccessMode::mut)) {
+            marker = ArgMarker::mut;
         } else if (take_mode_marker(first, AccessMode::take)) {
             marker = ArgMarker::take;
         }

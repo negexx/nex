@@ -349,8 +349,8 @@ TEST(AnalysisExpressions, WhatIsValidIsNotReported) {
 
 TEST(AnalysisExpressions, AnArrayPassedForAViewIsNotAMismatch) {
     EXPECT_EQ(type_errors("fn read_it(v: View<u8>) {}\n"
-                          "fn edit_it(edit v: ViewMut<u8>) {}\n"
-                          "fn f(a: [u8; 3], edit b: Vec<u8>) {\n"
+                          "fn edit_it(mut v: ViewMut<u8>) {}\n"
+                          "fn f(a: [u8; 3], mut b: Vec<u8>) {\n"
                           "    read_it(a)\n"
                           "    read_it(b)\n"
                           "    edit_it(b)\n"

@@ -39,8 +39,8 @@ namespace {
             return AccessMode::implicit_read;
         case Receiver::read:
             return AccessMode::read;
-        case Receiver::edit:
-            return AccessMode::edit;
+        case Receiver::mut:
+            return AccessMode::mut;
         case Receiver::take:
             return AccessMode::take;
     }
@@ -326,7 +326,7 @@ void Lowerer::declare_drop(names::ModuleId module, MemberId block, bool generic_
     Signature signature{.name = std::format("{}.{{drop}}", qualified(module, *owner)),
                         .parameters = {},
                         .result = module_.types.of(ir::TypeKind::void_type)};
-    add_parameter(signature, *self, AccessMode::edit);
+    add_parameter(signature, *self, AccessMode::mut);
     if (signature.lowerable && !signature.parameters.empty()) {
         const ir::Type& lent_self = module_.types.get(signature.parameters.front().type);
         module_.structs[module_.types.get(lent_self.element).structure.index].drop =

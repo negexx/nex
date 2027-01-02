@@ -1,0 +1,18 @@
+//! expect: NX0201 line 10
+//! covers: rule.match-mut-rejected
+// ADR 0056 row 16b: a `match mut` of a binding keeps what the binding is a part of lent.
+
+fn f(mut slot: Option<Option<Vec<u8>>>) {
+    match mut slot {
+        .some(inner) => {
+            match mut inner {
+                .some(bytes) => {
+                    slot = .none
+                    bytes.clear()
+                }
+                .none => {}
+            }
+        }
+        .none => {}
+    }
+}

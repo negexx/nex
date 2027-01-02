@@ -1,0 +1,12 @@
+//! expect: NX0207 line 10
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 12: who is given `self` to change could replace it.
+
+fn change(mut guard: Guard) { }
+
+struct Guard {
+    count: u32,
+    drop {
+        change(mut self)
+    }
+}

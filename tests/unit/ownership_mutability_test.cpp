@@ -38,16 +38,16 @@ namespace ownership = nex::analysis::ownership;
 constexpr std::string_view kHelpers{"struct Pair { first: Vec<u8>, total: usize }\n"
                                     "fn keep<T>(take value: T) { }\n"
                                     "fn peek(v: View<u8>) { }\n"
-                                    "fn fill(edit w: ViewMut<u8>) { }\n"
-                                    "fn reset(edit b: Vec<u8>) { }\n"
-                                    "fn whole_mut(edit p: Vec<u8>) -> ViewMut<u8> => p\n"
+                                    "fn fill(mut w: ViewMut<u8>) { }\n"
+                                    "fn reset(mut b: Vec<u8>) { }\n"
+                                    "fn whole_mut(mut p: Vec<u8>) -> ViewMut<u8> => p\n"
                                     "fn fresh() -> Vec<u8> => fresh()\n"
                                     "fn pair() -> Pair => pair()\n"};
 
 constexpr std::string_view kTemporary{"a temporary value or a constant cannot be changed"};
 constexpr std::string_view kShared{"nothing can be changed through a `View` or a `str`"};
 constexpr std::string_view kPart{
-    "a part of a `ViewMut` can only be an `edit` argument, or be read, written or measured in place"};
+    "a part of a `ViewMut` can only be a `mut` argument, or be read, written or measured in place"};
 
 [[nodiscard]] std::string fixed(std::string_view name) {
     return std::format("`{}` is not a `var` binding, so it cannot be changed", name);
@@ -179,13 +179,13 @@ TEST(OwnershipMutability, AParameterIsMutableWhenItIsEditOrTake) {
          .found = immutable(2, "b[0] = 1", read_only("b"))},
     });
     expect_clean({
-        "fn f(edit n: usize, take m: usize) {\n    n = 1\n    m = 1\n}\n",
-        "fn f(edit b: Vec<u8>, take c: Vec<u8>) {\n    reset(b)\n    reset(c)\n"
+        "fn f(mut n: usize, take m: usize) {\n    n = 1\n    m = 1\n}\n",
+        "fn f(mut b: Vec<u8>, take c: Vec<u8>) {\n    reset(b)\n    reset(c)\n"
         "    b[0] = 1\n    c[0] = 1\n}\n",
     });
 }
 
-TEST(OwnershipMutability, SelfIsMutableInAnEditOrATakeMethod) {
+TEST(OwnershipMutability, SelfIsMutableInAnMutOrATakeMethod) {
     expect_rejected({
         {.text = "struct C { n: usize\n    fn set() {\n        n = 1\n    }\n}\n",
          .found = immutable(3, "n = 1", read_only("self"))},
@@ -193,7 +193,7 @@ TEST(OwnershipMutability, SelfIsMutableInAnEditOrATakeMethod) {
          .found = immutable(3, "self.b", read_only("self"))},
     });
     expect_clean({
-        "struct C { n: usize, b: Vec<u8>\n    edit fn set() {\n        n = 1\n"
+        "struct C { n: usize, b: Vec<u8>\n    mut fn set() {\n        n = 1\n"
         "        reset(self.b)\n    }\n    take fn done() {\n        n = 1\n    }\n}\n",
     });
 }
@@ -204,18 +204,18 @@ TEST(OwnershipMutability, ADropBlockChangesTheFieldsOfItsSelfAndNotTheWhole) {
     const auto in_block = [](std::string_view statements) {
         return found_in(std::format("struct Own {{ log: Vec<u8>, slot: Option<Vec<u8>>, n: usize\n"
                                     "fn size() -> usize => n\n"
-                                    "edit fn empty() {{ log.clear() }}\n"
+                                    "mut fn empty() {{ log.clear() }}\n"
                                     "drop {{\n{}\n}} }}\n"
                                     "fn see(own: Own) {{ }}\n"
-                                    "fn change(edit own: Own) {{ }}\n"
+                                    "fn change(mut own: Own) {{ }}\n"
                                     "fn make() -> Own => make()\n",
                                     statements));
     };
     for (const auto& [statement, at] : {
              std::pair{"change(self)", "self"},
-             std::pair{"change(edit self)", "self"},
+             std::pair{"change(mut self)", "self"},
              std::pair{"self.empty()", "self"},
-             std::pair{"_ = replace(edit self, make())", "self"},
+             std::pair{"_ = replace(mut self, make())", "self"},
          }) {
         EXPECT_EQ(in_block(statement), (Founds{immutable(5, at, kWhole)})) << statement;
     }
@@ -226,10 +226,10 @@ TEST(OwnershipMutability, ADropBlockChangesTheFieldsOfItsSelfAndNotTheWhole) {
             "log.push(1) catch { }",
             "log = fresh()",
             "log[0] = 1",
-            "reset(edit log)",
+            "reset(mut log)",
             "fill(self.log)",
-            "_ = replace(edit slot, .none)",
-            "match edit slot {\n .some(v) => reset(v)\n .none => { }\n}",
+            "_ = replace(mut slot, .none)",
+            "match mut slot {\n .some(v) => reset(v)\n .none => { }\n}",
             "see(self)",
             // Another value of the same type is an ordinary one.
             "var other = make()\n change(other)\n other = make()\n other.empty()\n keep(take other)",
@@ -295,43 +295,43 @@ TEST(OwnershipMutability, AViewMutBindingThatHoldsItsOwnViewIsWritten) {
          .found = immutable(2, "a", read_only("a"))},
     });
     expect_clean({
-        "fn f(edit a: ViewMut<u8>, edit p: Vec<u8>) {\n    a[0] = 1\n    fill(a)\n"
+        "fn f(mut a: ViewMut<u8>, mut p: Vec<u8>) {\n    a[0] = 1\n    fill(a)\n"
         "    let w: ViewMut<u8> = p\n    w[0] = 1\n    fill(w)\n}\n",
-        "fn f(edit a: ViewMut<u8>) -> usize {\n    keep(a[0])\n    return a.len\n}\n",
+        "fn f(mut a: ViewMut<u8>) -> usize {\n    keep(a[0])\n    return a.len\n}\n",
     });
 }
 
-TEST(OwnershipMutability, AnEditViewMutParameterIsNotAssigned) {
+TEST(OwnershipMutability, AMutViewMutParameterIsNotAssigned) {
     expect_rejected({
-        {.text = "fn f(edit dst: ViewMut<u8>, edit p: Vec<u8>) {\n"
+        {.text = "fn f(mut dst: ViewMut<u8>, mut p: Vec<u8>) {\n"
                  "    let w: ViewMut<u8> = p\n    dst = w\n}\n",
          .found = immutable(3, "dst = w", lent("dst"))},
     });
     // The assignment and the move of what is assigned are two accesses.
-    EXPECT_EQ(found_in("fn f(edit dst: ViewMut<u8>, edit other: ViewMut<u8>) {\n"
+    EXPECT_EQ(found_in("fn f(mut dst: ViewMut<u8>, mut other: ViewMut<u8>) {\n"
                        "    dst = other\n}\n"),
               (Founds{immutable(2, "dst = other", lent("dst")),
                       {.line = 2,
                        .at = "other",
                        .code = "NX0211",
                        .message = "`other` is lent to this function, so it cannot be moved"}}));
-    expect_clean({"fn f(edit p: Vec<u8>, edit q: Vec<u8>) {\n"
+    expect_clean({"fn f(mut p: Vec<u8>, mut q: Vec<u8>) {\n"
                   "    let x: ViewMut<u8> = q\n    var w: ViewMut<u8> = p\n    w = x\n}\n"});
 }
 
 TEST(OwnershipMutability, ACallResultViewMutIsNotAMutablePlace) {
     expect_rejected({
-        {.text = "fn f(edit p: Vec<u8>) {\n    fill(whole_mut(p))\n}\n",
+        {.text = "fn f(mut p: Vec<u8>) {\n    fill(whole_mut(p))\n}\n",
          .found = immutable(2, "whole_mut(p)", kTemporary)},
-        {.text = "fn f(edit p: Vec<u8>) {\n    whole_mut(p)[0] = 1\n}\n",
+        {.text = "fn f(mut p: Vec<u8>) {\n    whole_mut(p)[0] = 1\n}\n",
          .found = immutable(2, "whole_mut(p)[0] = 1", kTemporary)},
     });
-    expect_clean({"fn f(edit p: Vec<u8>) {\n    fill(whole_mut(p)[1..])\n"
+    expect_clean({"fn f(mut p: Vec<u8>) {\n    fill(whole_mut(p)[1..])\n"
                   "    keep(whole_mut(p)[0])\n}\n"});
 }
 
 TEST(OwnershipMutability, TheElementsOfAViewMutThatIsAnElementAreWritten) {
-    expect_clean({"fn f(edit w: ViewMut<ViewMut<u8>>) {\n    w[0][0] = 1\n    fill(w[0])\n"
+    expect_clean({"fn f(mut w: ViewMut<ViewMut<u8>>) {\n    w[0][0] = 1\n    fill(w[0])\n"
                   "    fill(w[0][1..])\n}\n"});
     // Not where it is reached through a View.
     expect_rejected({
@@ -346,19 +346,19 @@ TEST(OwnershipMutability, TheElementsOfAViewMutThatIsAnElementAreWritten) {
 
 TEST(OwnershipMutability, APartOfAViewMutIsUsedOnlyInPlaceOrForEditing) {
     expect_rejected({
-        {.text = "fn f(edit w: ViewMut<u8>) {\n    let x: ViewMut<u8> = w[1..]\n}\n",
+        {.text = "fn f(mut w: ViewMut<u8>) {\n    let x: ViewMut<u8> = w[1..]\n}\n",
          .found = immutable(2, "w[1..]", kPart)},
-        {.text = "fn f(edit p: Vec<u8>) -> ViewMut<u8> {\n    let w: ViewMut<u8> = p\n"
+        {.text = "fn f(mut p: Vec<u8>) -> ViewMut<u8> {\n    let w: ViewMut<u8> = p\n"
                  "    return w[1..]\n}\n",
          .found = immutable(3, "w[1..]", kPart)},
-        {.text = "fn f(edit w: ViewMut<u8>) {\n    _ = w[1..]\n}\n",
+        {.text = "fn f(mut w: ViewMut<u8>) {\n    _ = w[1..]\n}\n",
          .found = immutable(2, "w[1..]", kPart)},
-        {.text = "fn f(edit w: ViewMut<u8>) {\n    fill(w[1..][1..])\n}\n",
+        {.text = "fn f(mut w: ViewMut<u8>) {\n    fill(w[1..][1..])\n}\n",
          .found = immutable(2, "w[1..]", kPart)},
     });
-    expect_clean({"fn f(edit w: ViewMut<u8>) -> usize {\n    fill(w[1..])\n    w[1..][0] = 1\n"
+    expect_clean({"fn f(mut w: ViewMut<u8>) -> usize {\n    fill(w[1..])\n    w[1..][0] = 1\n"
                   "    w[1..][0] += 1\n    keep(w[1..][0])\n    return w[1..].len\n}\n",
-                  "fn f(edit p: Vec<u8>) {\n    let v: View<u8> = p[1..]\n    peek(p[1..])\n"
+                  "fn f(mut p: Vec<u8>) {\n    let v: View<u8> = p[1..]\n    peek(p[1..])\n"
                   "}\n"});
 }
 
@@ -366,17 +366,17 @@ TEST(OwnershipMutability, APartOfAViewMutIsUsedOnlyInPlaceOrForEditing) {
 
 TEST(OwnershipMutability, NothingIsChangedThroughAViewOrAStr) {
     expect_rejected({
-        {.text = "fn f(edit p: Vec<u8>) {\n    var v: View<u8> = p\n    v[0] = 1\n}\n",
+        {.text = "fn f(mut p: Vec<u8>) {\n    var v: View<u8> = p\n    v[0] = 1\n}\n",
          .found = immutable(3, "v[0] = 1", kShared)},
-        {.text = "fn f(edit p: Vec<u8>) {\n    var v: View<u8> = p\n"
+        {.text = "fn f(mut p: Vec<u8>) {\n    var v: View<u8> = p\n"
                  "    let w: ViewMut<u8> = v\n}\n",
          .found = immutable(3, "v", kShared)},
-        {.text = "fn f(edit p: Vec<u8>) {\n    var v: View<u8> = p\n    fill(v)\n}\n",
+        {.text = "fn f(mut p: Vec<u8>) {\n    var v: View<u8> = p\n    fill(v)\n}\n",
          .found = immutable(3, "v", kShared)},
         {.text = "fn f() {\n    var s: str = \"abc\"\n    fill(s[1..])\n}\n",
          .found = immutable(3, "s[1..]", kShared)},
         // A chain that crosses a View, whatever is below it.
-        {.text = "fn f(edit p: Vec<u8>) {\n    var v: View<u8> = p\n    fill(v[1..][1..])\n}\n",
+        {.text = "fn f(mut p: Vec<u8>) {\n    var v: View<u8> = p\n    fill(v[1..][1..])\n}\n",
          .found = immutable(3, "v[1..][1..]", kShared)},
         // The type of a payload is that of the Option.
         {.text = "fn f(o: Option<View<u8>>) {\n    match o {\n        .some(v) => { fill(v) }\n"
@@ -387,29 +387,29 @@ TEST(OwnershipMutability, NothingIsChangedThroughAViewOrAStr) {
          .found = immutable(3, "v[0] = 1", kShared)},
     });
     // The view itself is rebound.
-    expect_clean({"fn f(edit p: Vec<u8>) {\n    var v: View<u8> = p\n    v = p[1..]\n}\n"});
+    expect_clean({"fn f(mut p: Vec<u8>) {\n    var v: View<u8> = p\n    v = p[1..]\n}\n"});
 }
 
 // An element that is a View or a str shares what it views, wherever the element itself is kept.
 TEST(OwnershipMutability, NoViewMutIsFormedOfAnElementThatIsShared) {
     expect_rejected({
-        {.text = "fn f(edit w: ViewMut<View<u8>>) {\n    fill(w[0])\n}\n",
+        {.text = "fn f(mut w: ViewMut<View<u8>>) {\n    fill(w[0])\n}\n",
          .found = immutable(2, "w[0]", kShared)},
-        {.text = "fn g(edit w: ViewMut<str>) {\n    let x: ViewMut<u8> = w[0]\n}\n",
+        {.text = "fn g(mut w: ViewMut<str>) {\n    let x: ViewMut<u8> = w[0]\n}\n",
          .found = immutable(2, "w[0]", kShared)},
         {.text = "fn f(w: View<View<u8>>) {\n    fill(w[0])\n}\n",
          .found = immutable(2, "w[0]", kShared)},
     });
-    expect_clean({"fn h(edit w: ViewMut<ViewMut<u8>>) {\n    fill(w[0])\n}\n"});
+    expect_clean({"fn h(mut w: ViewMut<ViewMut<u8>>) {\n    fill(w[0])\n}\n"});
 }
 
 // A range of an owner has the type of a View, so what is taken of it again is reached through one.
 TEST(OwnershipMutability, OnlyOneRangeOfAnOwnerIsMutable) {
-    expect_clean({"fn f(edit p: Vec<u8>) {\n    fill(p[1..])\n}\n"});
+    expect_clean({"fn f(mut p: Vec<u8>) {\n    fill(p[1..])\n}\n"});
     expect_rejected({
-        {.text = "fn f(edit p: Vec<u8>) {\n    fill(p[1..][1..])\n}\n",
+        {.text = "fn f(mut p: Vec<u8>) {\n    fill(p[1..][1..])\n}\n",
          .found = immutable(2, "p[1..][1..]", kShared)},
-        {.text = "fn f(edit p: Vec<u8>) {\n    p[1..][0] = 1\n}\n",
+        {.text = "fn f(mut p: Vec<u8>) {\n    p[1..][0] = 1\n}\n",
          .found = immutable(2, "p[1..][0] = 1", kShared)},
     });
 }
@@ -417,20 +417,20 @@ TEST(OwnershipMutability, OnlyOneRangeOfAnOwnerIsMutable) {
 // The arms of a match pass the place through, and each forms the ViewMut that is passed.
 TEST(OwnershipMutability, AMatchWhoseArmsFormAViewMutIsPassedForEditing) {
     expect_clean({
-        "fn f(edit p: Vec<u8>, edit q: Vec<u8>, o: Option<usize>) {\n"
+        "fn f(mut p: Vec<u8>, mut q: Vec<u8>, o: Option<usize>) {\n"
         "    fill(match o { .some(_) => p, .none => q })\n}\n",
-        "fn f(edit p: Vec<u8>, edit q: Vec<u8>, o: Option<usize>) {\n"
+        "fn f(mut p: Vec<u8>, mut q: Vec<u8>, o: Option<usize>) {\n"
         "    fill(match o { .some(_) => p[1..], .none => q })\n}\n",
-        "fn f(edit p: Vec<u8>, edit q: Vec<u8>, o: Option<usize>) {\n"
+        "fn f(mut p: Vec<u8>, mut q: Vec<u8>, o: Option<usize>) {\n"
         "    fill(match o { .some(_) => p, .none => match o { .some(_) => q[1..], .none => q } })"
         "\n}\n",
     });
     expect_rejected({
-        {.text = "fn f(edit p: Vec<u8>, edit q: Vec<u8>, o: Option<usize>) {\n"
+        {.text = "fn f(mut p: Vec<u8>, mut q: Vec<u8>, o: Option<usize>) {\n"
                  "    fill(match o { .some(_) => p, .none => whole_mut(q) })\n}\n",
          .found = immutable(2, "match o { .some(_) => p, .none => whole_mut(q) }", kTemporary)},
         // An arm that is refused where it forms is reported there alone.
-        {.text = "fn f(edit p: Vec<u8>, q: Vec<u8>, o: Option<usize>) {\n"
+        {.text = "fn f(mut p: Vec<u8>, q: Vec<u8>, o: Option<usize>) {\n"
                  "    fill(match o { .some(_) => p, .none => q })\n}\n",
          .found = immutable(2, "q", read_only("q"))},
     });
@@ -440,8 +440,8 @@ TEST(OwnershipMutability, AMatchWhoseArmsFormAViewMutIsPassedForEditing) {
 TEST(OwnershipMutability, ACatchThatPassesACallResultIsNotAMutablePlace) {
     expect_rejected({
         {.text = "enum E { bad }\n"
-                 "fn part(edit p: Vec<u8>) -> ViewMut<u8> throws(E) { return p }\n"
-                 "fn f(edit p: Vec<u8>, edit q: Vec<u8>) {\n"
+                 "fn part(mut p: Vec<u8>) -> ViewMut<u8> throws(E) { return p }\n"
+                 "fn f(mut p: Vec<u8>, mut q: Vec<u8>) {\n"
                  "    fill(part(p) catch q)\n}\n",
          .found = immutable(4, "part(p) catch q", kTemporary)},
     });
@@ -487,7 +487,7 @@ TEST(OwnershipMutability, ALentBindingIsMutableWhenItIsLentToEdit) {
             std::format("fn f(take x: Option<Pair>) {{\n    match x {{\n        .some(a) => {{\n"
                         "            {}\n        }}\n        .none => {{}}\n    }}\n}}\n",
                         use);
-        EXPECT_EQ(refused_of_lent(program, nex::AccessMode::edit), Refused{}) << use;
+        EXPECT_EQ(refused_of_lent(program, nex::AccessMode::mut), Refused{}) << use;
         EXPECT_EQ(refused_of_lent(program, nex::AccessMode::read),
                   Refused{"NX0207 `a` is lent by its pattern to be read, so it cannot be changed"})
             << use;
@@ -498,30 +498,30 @@ TEST(OwnershipMutability, ALentBindingIsMutableWhenItIsLentToEdit) {
 // replaced, as what is matched would then hold a view that it was not given.
 TEST(OwnershipMutability, AViewMutInALentBindingIsWrittenThroughAndNotReplaced) {
     const auto program = [](std::string_view use) {
-        return std::format("fn maybe_mut(edit p: Vec<u8>) -> Option<ViewMut<u8>> => maybe_mut(p)\n"
-                           "fn f(edit p: Vec<u8>, edit q: Vec<u8>) {{\n"
+        return std::format("fn maybe_mut(mut p: Vec<u8>) -> Option<ViewMut<u8>> => maybe_mut(p)\n"
+                           "fn f(mut p: Vec<u8>, mut q: Vec<u8>) {{\n"
                            "    let w: ViewMut<u8> = q\n    var m = maybe_mut(p)\n    match m {{\n"
                            "        .some(a) => {{\n            {}\n        }}\n"
                            "        .none => {{}}\n    }}\n}}\n",
                            use);
     };
     for (const std::string_view use : {"a[0] = 1", "fill(a)"}) {
-        EXPECT_EQ(refused_of_lent(program(use), nex::AccessMode::edit), Refused{}) << use;
+        EXPECT_EQ(refused_of_lent(program(use), nex::AccessMode::mut), Refused{}) << use;
         EXPECT_EQ(refused_of_lent(program(use), nex::AccessMode::read),
                   Refused{"NX0207 `a` is lent by its pattern to be read, so it cannot be changed"})
             << use;
     }
     EXPECT_EQ(
-        refused_of_lent(program("a = w"), nex::AccessMode::edit),
+        refused_of_lent(program("a = w"), nex::AccessMode::mut),
         Refused{"NX0207 `a` is lent by its pattern and holds a view, so it cannot be assigned"});
 }
 
-// ----- match edit (ADR 0056, rows 2 and 5), from source -----
+// ----- match mut (ADR 0056, rows 2 and 5), from source -----
 
 constexpr std::string_view kSlots{"enum Job { both(Vec<u8>, u8), idle }\n"
                                   "struct Cell { job: Job }\n"
                                   "struct Holder {\n    job: Job\n"
-                                  "    edit fn reset() { match edit self.job { .both(a, _) => "
+                                  "    mut fn reset() { match mut self.job { .both(a, _) => "
                                   "a.clear(), .idle => {} } }\n}\n"
                                   "fn job() -> Job => job()\n"
                                   "fn tried() -> Job throws(Bad) { throw .one }\n"
@@ -539,7 +539,7 @@ constexpr std::string_view kSlots{"enum Job { both(Vec<u8>, u8), idle }\n"
 }
 
 // Whatever its arms bind, and if they bind nothing.
-TEST(OwnershipMutability, AMatchEditTakesOnlyAMutablePlace) {
+TEST(OwnershipMutability, AMatchMutTakesOnlyAMutablePlace) {
     struct Row {
         std::string_view parameters;
         std::string_view before;
@@ -557,11 +557,11 @@ TEST(OwnershipMutability, AMatchEditTakesOnlyAMutablePlace) {
             .before = "",
             .scrutinee = "v[0]",
             .why = std::string{kShared}},
-        Row{.parameters = "edit p: Vec<Job>",
+        Row{.parameters = "mut p: Vec<Job>",
             .before = "let v: View<Job> = p",
             .scrutinee = "v[0]",
             .why = std::string{kShared}},
-        Row{.parameters = "edit p: Vec<Job>",
+        Row{.parameters = "mut p: Vec<Job>",
             .before = "var v: View<Job> = p",
             .scrutinee = "v[0]",
             .why = std::string{kShared}},
@@ -574,26 +574,26 @@ TEST(OwnershipMutability, AMatchEditTakesOnlyAMutablePlace) {
     for (const Row& row : rows) {
         for (const std::string_view arms : {".both(a, n) => {}, .idle => {}", "_ => {}",
                                             ".both(_, n) => {}, _ => {}", ".idle => {}, _ => {}"}) {
-            SCOPED_TRACE(std::format("match edit {} {{ {} }}", row.scrutinee, arms));
+            SCOPED_TRACE(std::format("match mut {} {{ {} }}", row.scrutinee, arms));
             expect_same(found_in_match(row.parameters, row.before,
-                                       std::format("match edit {} {{ {} }}", row.scrutinee, arms)),
+                                       std::format("match mut {} {{ {} }}", row.scrutinee, arms)),
                         Founds{immutable(2, row.scrutinee, row.why)});
         }
     }
     // A Copy value too, and a named constant.
     for (const std::string_view arms : {".some(n) => {}, .none => {}", "_ => {}"}) {
-        expect_same(found_in_match("x: Option<u8>", "", std::format("match edit x {{ {} }}", arms)),
+        expect_same(found_in_match("x: Option<u8>", "", std::format("match mut x {{ {} }}", arms)),
                     Founds{immutable(2, "x", read_only("x"))});
-        expect_same(found_in_match("", "", std::format("match edit fixed {{ {} }}", arms)),
+        expect_same(found_in_match("", "", std::format("match mut fixed {{ {} }}", arms)),
                     Founds{immutable(2, "fixed", kTemporary)});
     }
     // What another pattern lends to be read.
-    expect_same(found_in_match("edit o: Option<Job>", "",
-                               "match o { .some(a) => match edit a { _ => {} }, .none => {} }"),
+    expect_same(found_in_match("mut o: Option<Job>", "",
+                               "match o { .some(a) => match mut a { _ => {} }, .none => {} }"),
                 Founds{immutable(2, "a", of_a)});
 }
 
-TEST(OwnershipMutability, AMatchEditTakesEveryMutablePlace) {
+TEST(OwnershipMutability, AMatchMutTakesEveryMutablePlace) {
     struct Row {
         std::string_view parameters;
         std::string_view before;
@@ -601,39 +601,39 @@ TEST(OwnershipMutability, AMatchEditTakesEveryMutablePlace) {
     };
 
     for (const auto& [parameters, before, scrutinee] : {
-             Row{.parameters = "edit x: Job", .before = "", .scrutinee = "x"},
+             Row{.parameters = "mut x: Job", .before = "", .scrutinee = "x"},
              Row{.parameters = "take x: Job", .before = "", .scrutinee = "x"},
              Row{.parameters = "", .before = "var x = job()", .scrutinee = "x"},
-             Row{.parameters = "edit c: Cell", .before = "", .scrutinee = "c.job"},
-             Row{.parameters = "edit v: Vec<Job>", .before = "", .scrutinee = "v[0]"},
-             Row{.parameters = "edit v: ViewMut<Job>", .before = "", .scrutinee = "v[0]"},
-             Row{.parameters = "edit v: ViewMut<Cell>", .before = "", .scrutinee = "v[1..][0].job"},
-             Row{.parameters = "edit p: Vec<Job>",
+             Row{.parameters = "mut c: Cell", .before = "", .scrutinee = "c.job"},
+             Row{.parameters = "mut v: Vec<Job>", .before = "", .scrutinee = "v[0]"},
+             Row{.parameters = "mut v: ViewMut<Job>", .before = "", .scrutinee = "v[0]"},
+             Row{.parameters = "mut v: ViewMut<Cell>", .before = "", .scrutinee = "v[1..][0].job"},
+             Row{.parameters = "mut p: Vec<Job>",
                  .before = "let w: ViewMut<Job> = p",
                  .scrutinee = "w[0]"},
          }) {
         for (const std::string_view use :
-             {"reset(edit a)", "a[0] = 1", "a = fresh()", "fill(a[1..])", "a.clear()",
-              "_ = replace(edit a, fresh())", "let w: ViewMut<u8> = a\nw[0] = 1"}) {
+             {"reset(mut a)", "a[0] = 1", "a = fresh()", "fill(a[1..])", "a.clear()",
+              "_ = replace(mut a, fresh())", "let w: ViewMut<u8> = a\nw[0] = 1"}) {
             SCOPED_TRACE(std::format("{}: {}", scrutinee, use));
             EXPECT_EQ(found_in_match(parameters, before,
-                                     std::format("match edit {} {{\n.both(a, _) => {{ {} }}\n"
+                                     std::format("match mut {} {{\n.both(a, _) => {{ {} }}\n"
                                                  ".idle => {{}}\n}}",
                                                  scrutinee, use)),
                       Founds{});
         }
     }
     // Of what a pattern lends to edit, in turn.
-    EXPECT_EQ(found_in_match("edit o: Option<Job>", "",
-                             "match edit o { .some(a) => match edit a { .both(b, _) => b.clear(), "
+    EXPECT_EQ(found_in_match("mut o: Option<Job>", "",
+                             "match mut o { .some(a) => match mut a { .both(b, _) => b.clear(), "
                              "_ => {} }, .none => {} }"),
               Founds{});
 }
 
 // Row 2: a Copy payload is copied, and its binding is no `var`.
-TEST(OwnershipMutability, ACopyPayloadOfAMatchEditIsNotAssigned) {
+TEST(OwnershipMutability, ACopyPayloadOfAMatchMutIsNotAssigned) {
     EXPECT_EQ(
-        found_in_match("edit x: Job", "", "match edit x {\n.both(_, n) => { n = 2 }\n_ => {}\n}"),
+        found_in_match("mut x: Job", "", "match mut x {\n.both(_, n) => { n = 2 }\n_ => {}\n}"),
         Founds{immutable(3, "n = 2", fixed("n"))});
 }
 

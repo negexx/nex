@@ -280,7 +280,7 @@ TEST(GrammarGenerated, TheFirstTwentyProgramsHaveTheRecordedDigest) {
     for (std::uint64_t seed = 1; seed <= 20; ++seed) {
         hash = fnv1a(nex_test::generate_program(seed, coverage).text, hash);
     }
-    EXPECT_EQ(hash, 0xbb23773d7544ffebULL) << std::format("{:#x}", hash);
+    EXPECT_EQ(hash, 0xb485ed99796cf4abULL) << std::format("{:#x}", hash);
 }
 
 TEST(GrammarGenerated, TheBoundsOfTheGeneratorHold) {

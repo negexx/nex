@@ -359,7 +359,7 @@ TEST(LexerRecovery, EveryItemKeywordRecoversAndNoOtherWordDoes) {
             {.text = operator_text, .shape = operator_shape, .breaks = 1, .operations = 0});
     }
     constexpr std::array kOthers{"test", "static", "let",  "var",   "return", "if",     "for",
-                                 "else", "self",   "read", "edit",  "take",   "assert", "a",
+                                 "else", "self",   "read", "mut",   "take",   "assert", "a",
                                  "as",   "in",     "from", "catch", "match",  "throws"};
     for (const std::string_view other : kOthers) {
         SCOPED_TRACE(std::string{other});

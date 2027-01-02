@@ -5,7 +5,7 @@ fn ignore(take packet: Vec<u8>, unused: usize) {
     let spare: usize = 3
 }
 
-fn more_unused(edit buf: Vec<u8>, input: View<u8>) {
+fn more_unused(mut buf: Vec<u8>, input: View<u8>) {
     var counter: usize = 0
     const limit: usize = 8
     let v: View<u8> = input

@@ -11,9 +11,9 @@ fn keep(take bytes: Vec<u8>) { }
 
 fn length(take bytes: Vec<u8>) -> usize => 0
 
-fn resize(edit bytes: Vec<u8>, size: usize) { }
+fn resize(mut bytes: Vec<u8>, size: usize) { }
 
 fn f(take pair: Pair) {
     var own = pair
-    resize(edit own.second, length(take own.first))
+    resize(mut own.second, length(take own.first))
 }

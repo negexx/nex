@@ -236,17 +236,17 @@ namespace examples {
         parser_row(Production::fn_decl, module,
                    "pub fn payload(input: View<u8>) -> View<u8> throws(DecodeError) {\n"
                    "    return input\n}"),
-        parser_row(Production::method_decl, struct_member, "pub edit fn reset() { count = 0 }"),
+        parser_row(Production::method_decl, struct_member, "pub mut fn reset() { count = 0 }"),
         parser_row(Production::method_sig, interface_member, "take fn close() throws(IoError)"),
         // The signature breaks before `->` and before `throws`.
         parser_row(Production::fn_sig, module,
                    "fn add(a: u8)\n    -> u8\n    throws(MathError) { return a }"),
         parser_row(Production::fn_body, module, "fn area() -> f32 => width * height"),
-        parser_row(Production::params, params, "a: u8, edit b: u8,"),
+        parser_row(Production::params, params, "a: u8, mut b: u8,"),
         parser_row(Production::param, params, "read src: View<u8>"),
-        parser_row(Production::access_mode, params, "read a: u8, edit b: u8, take c: u8"),
+        parser_row(Production::access_mode, params, "read a: u8, mut b: u8, take c: u8"),
         parser_row(Production::receiver_mode, struct_member,
-                   "static fn make() { }\n    read fn m() { }\n    edit fn e() { }\n"
+                   "static fn make() { }\n    read fn m() { }\n    mut fn e() { }\n"
                    "    take fn t() { }"),
         parser_row(Production::result, signature_tail, "-> usize"),
         parser_row(Production::from_clause, signature_tail, "-> View<u8> from input"),
@@ -305,7 +305,7 @@ namespace examples {
         parser_row(Production::postfix_expr, expression, "fetch()?.decode()?"),
         parser_row(Production::suffix, expression, "a.b(c)[0]?.d"),
         parser_row(Production::args, expression, "send(connect()?, read_message()?,)"),
-        parser_row(Production::arg, expression, "move(edit dst, take src, len)"),
+        parser_row(Production::arg, expression, "move(mut dst, take src, len)"),
         parser_row(Production::subscript, expression, "input[1..] + body[..count] + x[a..b]"),
         parser_row(Production::bound, expression, "tail[^1]"),
         parser_row(Production::primary, expression, "(a) + self + .missing + 4"),

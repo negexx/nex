@@ -37,8 +37,8 @@ constexpr std::string_view kMemberIndent{"    "};
         case none:
         case read:
             return "";
-        case edit:
-            return "edit ";
+        case mut:
+            return "mut ";
         case take:
             return "take ";
         case static_fn:
@@ -54,8 +54,8 @@ constexpr std::string_view kMemberIndent{"    "};
         case implicit_read:
         case read:
             return "";
-        case edit:
-            return "edit ";
+        case mut:
+            return "mut ";
         case take:
             return "take ";
     }

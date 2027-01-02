@@ -30,8 +30,8 @@ namespace {
     switch (*mode) {
         case ParamMode::read:
             return Site::read;
-        case ParamMode::edit:
-            return Site::edit;
+        case ParamMode::mut:
+            return Site::mut;
         case ParamMode::take:
             return Site::transfer;
     }
@@ -45,8 +45,8 @@ namespace {
     switch (*mode) {
         case ParamMode::read:
             return ArgumentMode::read;
-        case ParamMode::edit:
-            return ArgumentMode::edit;
+        case ParamMode::mut:
+            return ArgumentMode::mut;
         case ParamMode::take:
             return ArgumentMode::take;
     }
@@ -156,7 +156,7 @@ void Lowerer::leave(const ExprFrame& frame, Value value) {
     const std::optional<TypeRef> converted = converted_of(frame.expr);
     if (converted && !std::holds_alternative<std::monostate>(value)) {
         const Access access = analysis_.get().types.get(*converted).kind == TypeKind::view_mut
-                                  ? Access::view_edit
+                                  ? Access::view_mut
                                   : Access::view_read;
         const auto* temp = std::get_if<TempId>(&value);
         Place viewed = temp != nullptr ? Place{.root = *temp, .projections = {}}
@@ -181,7 +181,7 @@ std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site,
     const TypeRef own = state_.graph.temps[temp->index].type;
     const Copyness copy = modes_.copyness(own);
     // A transfer consumes the temporary itself, and a Copy one is passed as it is.
-    if (site == Site::transfer || (site != Site::edit && copy == Copyness::yes)) {
+    if (site == Site::transfer || (site != Site::mut && copy == Copyness::yes)) {
         return *temp;
     }
     return read(access_at(site, copy, modes_.holds_view(own)),
@@ -189,8 +189,8 @@ std::optional<TempId> Lowerer::take(const Value& value, TypeRef type, Site site,
 }
 
 TempId Lowerer::read(Access access, Place place, TypeRef type, Span span, bool pattern) {
-    const bool loan = access == Access::borrow_read || access == Access::borrow_edit ||
-                      access == Access::view_read || access == Access::view_edit;
+    const bool loan = access == Access::borrow_read || access == Access::borrow_mut ||
+                      access == Access::view_read || access == Access::view_mut;
     const TempId result = temporary(type, span, loan ? TempKind::loan : TempKind::value);
     state_.builder.emit(
         Read{.result = result, .access = access, .pattern = pattern, .place = std::move(place)},

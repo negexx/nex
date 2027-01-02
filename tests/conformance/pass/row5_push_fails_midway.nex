@@ -2,7 +2,7 @@
 //! covers: row.5
 //! runs: slice 9
 
-fn encode(edit out: Vec<u8>, take spare: Vec<u8>) throws(AllocError) {
+fn encode(mut out: Vec<u8>, take spare: Vec<u8>) throws(AllocError) {
     out.push(1)?
     out.push(2)?
     out.push(3)?

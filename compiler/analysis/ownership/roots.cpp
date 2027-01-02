@@ -243,7 +243,7 @@ Held Roots::read(const flow::Read& read, Span at) {
             return {.views = has_view(type) ? views_at(read.place, to_edit, at) : HoldSet{},
                     .lends = {}};
         case Access::view_read:
-        case Access::view_edit: {
+        case Access::view_mut: {
             const std::optional<TypeKind> viewed = kind_at(read.place);
             if (!viewed || !is_view(*viewed)) {
                 const HoldSet views = storage_at(read.place, to_edit, at);
@@ -255,14 +255,14 @@ Held Roots::read(const flow::Read& read, Span at) {
             break;
         }
         case Access::borrow_read:
-        case Access::borrow_edit:
+        case Access::borrow_mut:
         case Access::access_open:
             break;
     }
     // A View is what it views. A ViewMut is exclusive, so its binding is lent too, and a view of
     // what it views is formed through it.
     const TypeKind from = kind_at(read.place).value_or(kind_of(type));
-    const bool edits = read.access == Access::borrow_edit || read.access == Access::view_edit;
+    const bool edits = read.access == Access::borrow_mut || read.access == Access::view_mut;
     const HoldSet lends = is_shared_view(from) ? HoldSet{} : storage_at(read.place, edits, at);
     return {.views = has_view(type) ? views_at(read.place, to_edit, at) : HoldSet{},
             .lends = only_holds_view_mut(type) ? marked(lends, &Hold::reborrowed) : lends};
@@ -312,7 +312,7 @@ bool Roots::error_may_lend(TypeRef type) {
 
 bool Roots::takes_views(const flow::Argument& argument) const {
     const TypeRef type = graph_.get().temps[argument.value.index].type;
-    return argument.mode == flow::ArgumentMode::edit && kind_of(type) == TypeKind::view_mut &&
+    return argument.mode == flow::ArgumentMode::mut && kind_of(type) == TypeKind::view_mut &&
            has_view(analysis_.get().types.argument(type, 0));
 }
 
@@ -337,7 +337,7 @@ void Roots::note_stores(const flow::CallInstr& call) {
         storing.target = takes_views(argument);
         storing.exclusive =
             storing.target && has_view_mut_elements(graph_.get().temps[argument.value.index].type);
-        storing.edits = argument.mode == flow::ArgumentMode::edit;
+        storing.edits = argument.mode == flow::ArgumentMode::mut;
         if (!storing.edits && argument.mode != flow::ArgumentMode::read) {
             continue;
         }
@@ -370,7 +370,7 @@ Held Roots::call(const flow::CallInstr& call, TempId result) {
     source.carried = true;
     source.formed = *formed;
     const HoldSet views = unite({held_[origin.index].views, source.formed});
-    const bool edits = call.arguments[*call.origin].mode == flow::ArgumentMode::edit;
+    const bool edits = call.arguments[*call.origin].mode == flow::ArgumentMode::mut;
     return {.views = edits ? marked(views, &Hold::edited) : views, .lends = {}};
 }
 

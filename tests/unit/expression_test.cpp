@@ -1006,50 +1006,67 @@ TEST(ExpressionRejected, AMalformedTokenWhereAnOperandIsWantedIsOneOperandAndNx0
     }
 }
 
-// ----- The edit marker of a call argument (ADR 0054) -----
+// ----- The mut marker of a call argument (ADR 0054) -----
 
 // The parse says nothing about a marker: the type checker does (NX0212).
-TEST(ExpressionEdit, AMarkerBeforeANameOrSelfIsKeptOnItsArgument) {
+TEST(ExpressionMut, AMarkerBeforeANameOrSelfIsKeptOnItsArgument) {
     const std::array shapes{
-        Shape{.expression = "f(edit x)", .text = "(call f (edit x))"},
-        Shape{.expression = "f(y, edit a.b[0])", .text = "(call f y (edit (index a.b [0])))"},
-        Shape{.expression = "f(edit self)", .text = "(call f (edit self))"},
-        Shape{.expression = "f(edit edit)", .text = "(call f (edit edit))"},
+        Shape{.expression = "f(mut x)", .text = "(call f (mut x))"},
+        Shape{.expression = "f(y, mut a.b[0])", .text = "(call f y (mut (index a.b [0])))"},
+        Shape{.expression = "f(mut self)", .text = "(call f (mut self))"},
+        Shape{.expression = "f(mut mut)", .text = "(call f (mut mut))"},
     };
     expect_shapes(shapes);
 }
 
-TEST(ExpressionEdit, TheSpanOfAMarkedArgumentExcludesTheMarker) {
-    const ParsedExpression parsed = nex_test::parse_expression_text("f(edit xy)");
+TEST(ExpressionMut, TheSpanOfAMarkedArgumentExcludesTheMarker) {
+    const ParsedExpression parsed = nex_test::parse_expression_text("f(mut xy)");
     const nex::SyntaxTree& tree = tree_of(parsed.parsed);
     const auto& call = std::get<nex::Call>(root_node(parsed).data);
     ASSERT_EQ(tree.list(call.args).size(), 1U);
     const nex::ExprNode& argument = tree.expr(tree.list(call.args).front().value());
-    EXPECT_EQ(argument.span.begin, 10U + 7U);
-    EXPECT_EQ(argument.span.end, 10U + 9U);
+    EXPECT_EQ(argument.span.begin, 10U + 6U);
+    EXPECT_EQ(argument.span.end, 10U + 8U);
 }
 
-TEST(ExpressionEdit, EditIsAnOrdinaryNameWhereNoNameFollowsIt) {
+TEST(ExpressionMut, MutIsAnOrdinaryNameWhereNoNameFollowsIt) {
     const std::array shapes{
-        Shape{.expression = "f(edit)", .text = "(call f edit)"},
-        Shape{.expression = "f(edit, edit)", .text = "(call f edit edit)"},
-        Shape{.expression = "f(edit(x))", .text = "(call f (call edit x))"},
-        Shape{.expression = "f(edit (x))", .text = "(call f (call edit x))"},
-        Shape{.expression = "f(edit[0])", .text = "(call f (index edit [0]))"},
-        Shape{.expression = "f(edit.g)", .text = "(call f edit.g)"},
-        Shape{.expression = "f(edit + x)", .text = "(call f (+ edit x))"},
-        Shape{.expression = "edit(x)", .text = "(call edit x)"},
-        Shape{.expression = "[edit]", .text = "(array edit)"},
+        Shape{.expression = "f(mut)", .text = "(call f mut)"},
+        Shape{.expression = "f(mut, mut)", .text = "(call f mut mut)"},
+        Shape{.expression = "f(mut(x))", .text = "(call f (call mut x))"},
+        Shape{.expression = "f(mut (x))", .text = "(call f (call mut x))"},
+        Shape{.expression = "f(mut[0])", .text = "(call f (index mut [0]))"},
+        Shape{.expression = "f(mut.g)", .text = "(call f mut.g)"},
+        Shape{.expression = "f(mut + x)", .text = "(call f (+ mut x))"},
+        Shape{.expression = "mut(x)", .text = "(call mut x)"},
+        Shape{.expression = "[mut]", .text = "(array mut)"},
     };
     expect_shapes(shapes);
 }
 
-TEST(ExpressionEdit, AMarkerIsOnlyAtTheStartOfACallArgument) {
-    for (const std::string_view expression : {"f(edit 1)", "(edit x)", "[edit x]", "f(a edit x)"}) {
+TEST(ExpressionMut, AMarkerIsOnlyAtTheStartOfACallArgument) {
+    for (const std::string_view expression : {"f(mut 1)", "(mut x)", "[mut x]", "f(a mut x)"}) {
         SCOPED_TRACE(std::string{expression});
         const ParsedExpression parsed = nex_test::parse_expression_text(expression);
         ASSERT_EQ(parsed.parsed.result.diagnostics.size(), 1U);
         EXPECT_EQ(parsed.parsed.result.diagnostics.front().code, nex::kUnexpectedToken);
+    }
+}
+
+// ----- The mode words (ADR 0061) -----
+
+TEST(ExpressionMut, MutIsTheModeWordAndEditIsNot) {
+    const auto program = [](std::string_view word) {
+        return std::format("struct S {{\n    x: u8\n    {0} fn set() {{}}\n}}\n"
+                           "fn f({0} s: S, o: S) {{\n    g({0} s)\n    match {0} o {{}}\n}}\n",
+                           word);
+    };
+    EXPECT_TRUE(parse_checked(std::string{program("mut")}).result.diagnostics.empty());
+    for (const std::string_view source :
+         {"struct S {\n    edit fn set() {}\n}\n", "fn f(edit s: S) {}\n", "const c = g(edit s)\n",
+          "const c = match edit o {}\n"}) {
+        SCOPED_TRACE(std::string{source});
+        EXPECT_FALSE(parse_checked(std::string{source}).result.diagnostics.empty());
     }
 }
 
@@ -1072,7 +1089,7 @@ TEST(ExpressionMatchMode, AModeIsOneOnlyBeforeANameOrSelf) {
         Mode{.scrutinee = "x", .written = false},
     };
     for (const auto& [word, mode] : {std::pair{std::string_view{"take"}, nex::AccessMode::take},
-                                     std::pair{std::string_view{"edit"}, nex::AccessMode::edit}}) {
+                                     std::pair{std::string_view{"mut"}, nex::AccessMode::mut}}) {
         for (const Mode& row : rows) {
             std::string text = std::format("match {} {{ _ => 1 }}", row.scrutinee);
             for (std::size_t at = text.find("MODE"); at != std::string::npos;
@@ -1088,7 +1105,7 @@ TEST(ExpressionMatchMode, AModeIsOneOnlyBeforeANameOrSelf) {
     }
     // One is written once.
     for (const std::string_view twice :
-         {"match edit take x { _ => 1 }", "match edit edit x { _ => 1 }"}) {
+         {"match mut take x { _ => 1 }", "match mut mut x { _ => 1 }"}) {
         expect_same(nex_test::parse_expression_text(twice).parsed.result.diagnostics.size(), 1U,
                     twice);
     }

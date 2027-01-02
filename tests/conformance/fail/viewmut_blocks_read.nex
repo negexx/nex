@@ -4,7 +4,7 @@
 
 fn peek(packet: Vec<u8>) { }
 
-fn fill_then_read(edit packet: Vec<u8>) {
+fn fill_then_read(mut packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     peek(packet)
     w[0] = 1

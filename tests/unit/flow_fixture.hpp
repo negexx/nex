@@ -375,7 +375,7 @@ inline void lend_to_edit(nex::analysis::flow::Graph& graph,
             if (read == nullptr || !std::ranges::contains(loans, read->result)) {
                 continue;
             }
-            read->access = flow::Access::borrow_edit;
+            read->access = flow::Access::borrow_mut;
             read->matched = std::ranges::contains(matched, read->result);
             const auto* root = std::get_if<flow::TempId>(&read->place.root);
             if (root == nullptr || graph.temps[root->index].kind != flow::TempKind::loan) {
@@ -391,8 +391,8 @@ inline void lend_to_edit(nex::analysis::flow::Graph& graph,
 
 // The graph of that name, each of whose named pattern bindings is lent. With mode read it is as it
 // was lowered. With mode edit they are lent to edit, as is what the pattern is tested on: what the
-// `match edit` in the place of that `match` lowers to (ADR 0056, row 24), as
-// OwnershipLoans.AMatchEditLowersToBindingsThatAreLentToEdit shows. So a program that is a list of
+// `match mut` in the place of that `match` lowers to (ADR 0056, row 24), as
+// OwnershipLoans.AMatchMutLowersToBindingsThatAreLentToEdit shows. So a program that is a list of
 // cases for both modes is written once. The names are of one local each. It must still verify.
 [[nodiscard]] inline nex::analysis::flow::Graph lent(const Lowered& lowered, std::string_view name,
                                                      const std::vector<std::string_view>& bindings,

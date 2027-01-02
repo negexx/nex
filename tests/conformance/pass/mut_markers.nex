@@ -1,0 +1,40 @@
+//! expect: ok
+//! covers: rule.mut-marker
+// ADR 0054: the marker is accepted where the parameter is mut, mut self included, and may be left
+// out. A function, a local and a field named mut are names as before.
+
+struct Counter {
+    count: u32
+    mut: u32
+
+    mut fn clear() {
+        reset(mut self)
+    }
+}
+
+fn reset(mut counter: Counter) {
+    counter.count = 0
+}
+
+fn store(mut counter: Counter, value: u32) {
+    counter.count = value
+}
+
+fn same(value: u32) -> u32 => value
+
+fn mut(value: u32) -> u32 => value
+
+fn run(mut counter: Counter, value: u32) {
+    store(mut counter, value)
+    store(counter, value)
+    counter.clear()
+}
+
+fn field_and_function(counter: Counter) -> u32 {
+    return same(mut(counter.mut))
+}
+
+fn local(counter: Counter) -> u32 {
+    let mut = counter.count
+    return same(mut)
+}

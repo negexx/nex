@@ -4,7 +4,7 @@
 
 enum DecodeError { missing_length, truncated }
 
-fn select_field(input: View<u8>, edit scratch: Vec<u8>)
+fn select_field(input: View<u8>, mut scratch: Vec<u8>)
     -> View<u8> from input throws(DecodeError) {
     if input.len == 0 {
         throw .missing_length

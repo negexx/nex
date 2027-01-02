@@ -1,7 +1,7 @@
 //! expect: ok
 //! covers: ex.append-marker
 
-fn append_marker(edit bytes: Vec<u8>) throws(AllocError) {
+fn append_marker(mut bytes: Vec<u8>) throws(AllocError) {
     bytes.reserve(1)?
     bytes.push_reserved(0xFF)
 }

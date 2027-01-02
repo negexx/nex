@@ -67,7 +67,7 @@ struct ExprFrame {
     ExprId expr;
     std::optional<Site> site;  // nullopt: a place
     std::uint32_t step{};
-    // Of a place: how it is used, which is how an index in it takes its base. read, edit or open.
+    // Of a place: how it is used, which is how an index in it takes its base. read, mut or open.
     Site use{Site::read};
 };
 
@@ -301,7 +301,7 @@ private:
     // The place that case tests read, for the value of an operand that was lowered unread: a
     // temporary and the local of a match or a catch as they are, any other place by a read of it.
     [[nodiscard]] Place tested(const Value& value, ExprId operand);
-    // The same for a `match edit`, which borrows the place to edit, whatever is bound (ADR 0056,
+    // The same for a `match mut`, which borrows the place to edit, whatever is bound (ADR 0056,
     // row 5).
     [[nodiscard]] Place matched_to_edit(const Value& value, ExprId operand);
     // The local of a binding of a pattern or of a catch, begun and known by its symbol. With a mode

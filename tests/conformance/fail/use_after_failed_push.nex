@@ -6,7 +6,7 @@ import std.fs.{File}
 
 fn touch(file: File) { }
 
-fn store(edit files: Vec<File>, take file: File) {
+fn store(mut files: Vec<File>, take file: File) {
     match files.push(take file) {
         .ok()   => { }
         .err(_) => touch(file)

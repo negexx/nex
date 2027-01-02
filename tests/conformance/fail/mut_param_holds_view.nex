@@ -1,0 +1,5 @@
+//! expect: NX0208 line 5
+//! covers: rule.mut-param-holds-view
+// Reference: Mut parameters that hold views (a mut parameter cannot have the type View).
+
+fn set(mut slot: View<u8>) { }

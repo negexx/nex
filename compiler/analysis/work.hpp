@@ -28,7 +28,7 @@ struct ExprRef {
 enum class ViewSite : std::uint8_t {
     none,
     read_parameter,  // an argument of a read parameter: a View
-    edit_parameter,  // an argument of an edit parameter: a ViewMut
+    mut_parameter,   // an argument of a mut parameter: a ViewMut
     value,           // a let or var initializer, or a returned value: either
 };
 
@@ -36,7 +36,7 @@ enum class ViewSite : std::uint8_t {
     switch (site) {
         case ViewSite::read_parameter:
             return view == TypeKind::view;
-        case ViewSite::edit_parameter:
+        case ViewSite::mut_parameter:
             return view == TypeKind::view_mut;
         case ViewSite::value:
             return view == TypeKind::view || view == TypeKind::view_mut;
@@ -53,7 +53,7 @@ enum class ViewSite : std::uint8_t {
     if (at >= modes.size() || modes[at] == AccessMode::take) {
         return ViewSite::none;
     }
-    return modes[at] == AccessMode::edit ? ViewSite::edit_parameter : ViewSite::read_parameter;
+    return modes[at] == AccessMode::mut ? ViewSite::mut_parameter : ViewSite::read_parameter;
 }
 
 struct ExprWork {

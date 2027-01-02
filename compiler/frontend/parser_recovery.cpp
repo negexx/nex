@@ -41,7 +41,7 @@ bool RecoveryTokens::starts_line(std::size_t index) const noexcept {
 
 bool RecoveryTokens::has_public_shape(std::size_t index) const noexcept {
     const std::size_t next = index + 1;
-    if (kind_at(next) == TokenKind::kw_static || is_word(next, "read") || is_word(next, "edit") ||
+    if (kind_at(next) == TokenKind::kw_static || is_word(next, "read") || is_word(next, "mut") ||
         is_word(next, "take")) {
         return kind_at(next + 1) == TokenKind::kw_fn && is_name(next + 2);
     }

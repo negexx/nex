@@ -2,7 +2,7 @@
 //! covers: rule.vec-operations
 // Reference: remove gives the element that it takes out.
 
-fn first(edit groups: Vec<Vec<u8>>) -> Vec<u8> {
+fn first(mut groups: Vec<Vec<u8>>) -> Vec<u8> {
     let group = groups.remove(0)
     return group
 }

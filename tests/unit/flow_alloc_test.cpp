@@ -205,7 +205,7 @@ constexpr std::size_t kUnits = 40;
                         "enum Lookup{0} {{ found(Id{0}), missing }}\n"
                         "const limit{0}: u8 = 80\n"
                         "struct Report{0} {{\n    peak: Option<u8> = .none,\n    alerts: u32 = 0,\n"
-                        "\n    edit fn record(celsius: u8) {{\n"
+                        "\n    mut fn record(celsius: u8) {{\n"
                         "        let next = match peak {{\n            .none => celsius,\n"
                         "            .some(previous) => largest{0}(previous, celsius),\n"
                         "        }}\n        peak = .some(next)\n"

@@ -140,7 +140,7 @@ The parameter supplies the element type of `[]`. The raw result gives `expect.er
 ### What the compiler should reject
 
 ```text
-fn inspect(edit packet: Vec<u8>) -> usize throws(DecodeError) {
+fn inspect(mut packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?
     packet.clear()
     return bytes.len
@@ -165,7 +165,7 @@ help  Save the length before clearing the packet.
 A valid version retains only the information the caller needs.
 
 ```text
-fn inspect(edit packet: Vec<u8>) -> usize throws(DecodeError) {
+fn inspect(mut packet: Vec<u8>) -> usize throws(DecodeError) {
     let bytes = payload(packet)?
     let size = bytes.len
     packet.clear()
@@ -184,13 +184,13 @@ If decoding fails, `?` propagates the error before the clear. On success, the bo
 | Form | Caller grants | Obligation |
 |---|---|---|
 | `data: T` | Temporary shared access | No conflicting mutation or destruction while borrowed |
-| `edit data: T` | Temporary exclusive access | No overlapping access through another path until the borrow ends |
+| `mut data: T` | Temporary exclusive access | No overlapping access through another path until the borrow ends |
 | `take data: T` | Ownership of a value | Callee returns it, transfers it or cleans it up |
 | `take n: u32` | A copy of a `Copy` value | Original remains available |
 | `View<T>` | Read-only access to a contiguous range | Storage and contents remain valid for the view |
 | `ViewMut<T>` | Exclusive access to a range | Cannot be copied into a second active mutable view |
 
-Parameter modes are declared. A call writes `edit` for an argument the callee can change, as in `scan(packet, edit report)`. It writes `take` before a named non-`Copy` argument that the callee takes, as in `destroy(take packet)`. It writes nothing for reading, such as `inspect(packet)`, or for a method receiver. An owning binding or assignment, and a `take fn` receiver, transfer a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let edit p` borrows it for changes. A deep copy such as `clone(alloc)` remains explicit. A `ViewMut` parameter without `edit` is rejected. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
+Parameter modes are declared. A call writes `mut` for an argument the callee can change, as in `scan(packet, mut report)`. It writes `take` before a named non-`Copy` argument that the callee takes, as in `destroy(take packet)`. It writes nothing for reading, such as `inspect(packet)`, or for a method receiver. An owning binding or assignment, and a `take fn` receiver, transfer a non-`Copy` owner implicitly. Scalars and other `Copy` types duplicate in value contexts; a struct is `Copy` only with `@derive(Copy)` and only when every field is. `let p = items[i]` borrows a non-`Copy` element, and `let p = mut items[i]` borrows it for changes. A deep copy such as `clone(alloc)` remains explicit. A `ViewMut` parameter without `mut` is rejected. Changing a parameter mode is an API change. Show the consuming call in any subsequent use-after-move diagnostic.
 
 A move transfers responsibility. Large inline values may still require moving bytes. The compiler should report expensive copies and moves it can identify. Construct same-type fresh results directly in their destination. Treat eliminating relocation of a named local as a separate optimization.
 
@@ -199,7 +199,7 @@ A move transfers responsibility. Large inline values may still require moving by
 **Prototype.** If a function takes one borrowed input that visibly holds data (a view, array, `Vec`, `String` or the receiver), a returned view inherits that source. Borrowing from any other struct parameter needs `from`. This explains the omitted lifetime annotation in `payload`. With multiple plausible sources, a public signature can identify one.
 
 ```text
-fn select_field(input: View<u8>, edit scratch: Vec<u8>)
+fn select_field(input: View<u8>, mut scratch: Vec<u8>)
     -> View<u8> from input throws(DecodeError)
 ```
 
@@ -227,7 +227,7 @@ Arbitrary stored borrows (including local structs that hold views), self-referen
 
 ### Everyday syntax
 
-**Core.** Use braces for blocks, `let` for immutable bindings initialized at runtime or earlier, `var` for mutable bindings, `const` for required compile-time values, `fn` for functions and `pub` for exported declarations. Infer local types from expressions. Public parameter types and non-void returns are explicit. An omitted return type means `void`. A field default is a constant. A bare field name in a method that also names something outside it is an error. `for` is the only loop, with `break` and `continue`. Only `_` catches everything in `match`; `match edit x` lends payloads for changes and `match take x` moves them out. Modules follow files, imports bind names explicitly and only the library root publishes package exports.
+**Core.** Use braces for blocks, `let` for immutable bindings initialized at runtime or earlier, `var` for mutable bindings, `const` for required compile-time values, `fn` for functions and `pub` for exported declarations. Infer local types from expressions. Public parameter types and non-void returns are explicit. An omitted return type means `void`. A field default is a constant. A bare field name in a method that also names something outside it is an error. `for` is the only loop, with `break` and `continue`. Only `_` catches everything in `match`; `match mut x` lends payloads for changes and `match take x` moves them out. Modules follow files, imports bind names explicitly and only the library root publishes package exports.
 
 By [convention](docs/reference.md#names-and-identifiers), use `PascalCase` for types and `snake_case` for functions, variables, fields, modules, enum cases and constants. For example, `DecodeError.missing_length` names a case of `DecodeError`.
 
@@ -243,7 +243,7 @@ struct Counter {
         return count == 0
     }
 
-    edit fn reset() {
+    mut fn reset() {
         count = 0
     }
 }
@@ -256,7 +256,7 @@ fn main() throws(IoError) {
 }
 ```
 
-Assume `File` and `IoError` are in scope. Methods have an implicit receiver. A name that could be both a field and something outside the method is an error; write `self.count` or rename. A plain method reads, `edit fn` mutates and `take fn close()` consumes even on failure. Use `Type.member` for associated operations, `value.member` for instance access and `module.name` for imported declarations. Hosted fallible main reports an unhandled error and exits with status 1 after normal cleanup. Success exits with 0. See [entry points](docs/reference.md#the-main-function).
+Assume `File` and `IoError` are in scope. Methods have an implicit receiver. A name that could be both a field and something outside the method is an error; write `self.count` or rename. A plain method reads, `mut fn` mutates and `take fn close()` consumes even on failure. Use `Type.member` for associated operations, `value.member` for instance access and `module.name` for imported declarations. Hosted fallible main reports an unhandled error and exits with status 1 after normal cleanup. Success exits with 0. See [entry points](docs/reference.md#the-main-function).
 
 ```text
 struct UserId { value: u64 }
@@ -312,7 +312,7 @@ Use a single recoverable-error mechanism initially. An error enum containing an 
 A borrowed view, a fixed array and a growable buffer serve different purposes. Their names and APIs should tell the programmer when memory can move.
 
 ```text
-fn append_marker(edit bytes: Vec<u8>) throws(AllocError) {
+fn append_marker(mut bytes: Vec<u8>) throws(AllocError) {
     bytes.reserve(1)?
     bytes.push_reserved(0xFF)
 }
@@ -575,7 +575,7 @@ The 5% threshold is an investigation trigger. If results vary more than the prop
 ```text
 enum MathError { length_mismatch }
 
-fn add(a: View<f32>, b: View<f32>, edit dst: ViewMut<f32>)
+fn add(a: View<f32>, b: View<f32>, mut dst: ViewMut<f32>)
     throws(MathError) {
     if a.len != dst.len || b.len != dst.len {
         throw .length_mismatch

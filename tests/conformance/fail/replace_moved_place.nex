@@ -8,5 +8,5 @@ fn f(take held: Vec<u8>, take fresh: Vec<u8>, early: bool) {
     if early {
         eat(take held)
     }
-    _ = replace(edit held, take fresh)
+    _ = replace(mut held, take fresh)
 }

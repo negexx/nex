@@ -355,7 +355,7 @@ TEST(FlowAggregate, AStaticViewHasNoOwner) {
 // An element that is no literal gives the array an owner, and a ViewMut is never of static data.
 TEST(FlowAggregate, OtherArraysAreViewedInATemporary) {
     const Lowered made = lowered_main("const LIMIT: u8 = 9\n"
-                                      "fn fill(edit v: ViewMut<u8>) {}\n"
+                                      "fn fill(mut v: ViewMut<u8>) {}\n"
                                       "fn f(n: u8) {\n"
                                       "    let a: View<u8> = [n]\n"
                                       "    let b: View<u8> = [LIMIT]\n"
@@ -383,7 +383,7 @@ TEST(FlowAggregate, OtherArraysAreViewedInATemporary) {
                                   "  %7: u8 = const 1\n"
                                   "  begin %8\n"
                                   "  %8: [u8; 1] = aggregate [%7]\n"
-                                  "  %9: ViewMut<u8> = view edit %8\n"
+                                  "  %9: ViewMut<u8> = view mut %8\n"
                                   "  call main.fill(%9)\n"
                                   "  end-scope %8\n"
                                   "  jump c3\n"

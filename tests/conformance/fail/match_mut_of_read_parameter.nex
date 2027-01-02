@@ -1,0 +1,10 @@
+//! expect: NX0207 line 6
+//! covers: rule.match-mut-rejected
+// ADR 0056 row 5: what is matched must be a mutable place, also where no arm binds anything.
+
+fn f(slot: Option<Vec<u8>>) {
+    match mut slot {
+        .some(_) => {}
+        .none => {}
+    }
+}

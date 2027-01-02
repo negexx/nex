@@ -104,8 +104,8 @@ using Names = std::vector<std::string_view>;
             return "-";
         case Receiver::read:
             return "read";
-        case Receiver::edit:
-            return "edit";
+        case Receiver::mut:
+            return "mut";
         case Receiver::take:
             return "take";
         case Receiver::static_fn:
@@ -120,8 +120,8 @@ using Names = std::vector<std::string_view>;
             return "implicit";
         case AccessMode::read:
             return "read";
-        case AccessMode::edit:
-            return "edit";
+        case AccessMode::mut:
+            return "mut";
         case AccessMode::take:
             return "take";
     }
@@ -292,16 +292,16 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
         "ViewMut.len -",
         "Vec.len -",
         "Vec.get read read",
-        "Vec.clear edit",
-        "Vec.reserve edit read",
-        "Vec.push_reserved edit take",
-        "Vec.push edit take",
+        "Vec.clear mut",
+        "Vec.reserve mut read",
+        "Vec.push_reserved mut take",
+        "Vec.push mut take",
         "Vec.allocator read",
         "Vec.clone read read",
-        "Vec.insert edit read take",
-        "Vec.remove edit read",
-        "Vec.extend edit read",
-        "Vec.pop edit",
+        "Vec.insert mut read take",
+        "Vec.remove mut read",
+        "Vec.extend mut read",
+        "Vec.pop mut",
         "Vec.new static",
         "Vec.new_in static read",
         "Allocator.heap static",
@@ -318,7 +318,7 @@ TEST(NamesBuiltins, MembersHaveTheReceiverAndParameterModesOfTheReference) {
     for (const nex::names::BuiltinFunction& function : nex::names::builtin_functions()) {
         const std::vector<AccessMode> modes(function.modes.begin(), function.modes.end());
         EXPECT_EQ(modes, function.name == "replace"
-                             ? (std::vector<AccessMode>{AccessMode::edit, AccessMode::take})
+                             ? (std::vector<AccessMode>{AccessMode::mut, AccessMode::take})
                              : std::vector<AccessMode>{})
             << function.name;
     }

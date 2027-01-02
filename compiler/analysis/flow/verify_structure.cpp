@@ -76,7 +76,7 @@ private:
             findings_.get().add(Rule::structure,
                                 std::format("{} is lent what is Copy", local_text(id)));
         }
-        if (local.mode != AccessMode::read && local.mode != AccessMode::edit) {
+        if (local.mode != AccessMode::read && local.mode != AccessMode::mut) {
             findings_.get().add(
                 Rule::structure,
                 std::format("{} is lent neither to read nor to edit", local_text(id)));
@@ -221,8 +221,8 @@ private:
         const std::vector<Instruction>& all = graph_.get().blocks[where.block.index].instructions;
         const std::size_t at = where.at - 1;  // a position counts from 1
         const auto* read = at > 0 ? std::get_if<Read>(&all[at - 1].data) : nullptr;
-        const Access access = graph_.get().locals[init.local.index].mode == AccessMode::edit
-                                  ? Access::borrow_edit
+        const Access access = graph_.get().locals[init.local.index].mode == AccessMode::mut
+                                  ? Access::borrow_mut
                                   : Access::borrow_read;
         return read != nullptr && read->result == init.value && read->access == access &&
                std::holds_alternative<TempId>(read->place.root) &&

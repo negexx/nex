@@ -112,21 +112,21 @@ fn s${i}(a: u32) { q${i}(may(a), true) }
   gconform: n => R(n, k => `interface Iface${k} {
     fn a(x: u32) -> u32
     fn b(x: u32, y: u64) -> u64
-    edit fn c()
+    mut fn c()
     static fn d() -> u32
 }
 struct Imp${k}: Iface${k} {
     v: u32,
     fn a(x: u32) -> u32 { return x + v }
     fn b(x: u32, y: u64) -> u64 { return y }
-    edit fn c() { v += 1 }
+    mut fn c() { v += 1 }
     static fn d() -> u32 { return 1 }
 }
 struct Ext${k} { v: u32 }
 impl Iface${k} for Ext${k} {
     fn a(x: u32) -> u32 { return x }
     fn b(x: u32, y: u64) -> u64 { return y }
-    edit fn c() { v += 1 }
+    mut fn c() { v += 1 }
     static fn d() -> u32 { return 2 }
 }
 fn call${k}<T: Iface${k}>(x: T) -> u32 { let y = x.b(1, 2)

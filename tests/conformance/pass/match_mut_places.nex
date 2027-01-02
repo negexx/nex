@@ -1,0 +1,74 @@
+//! expect: ok
+//! covers: rule.match-mut
+// ADR 0056 rows 2, 5 and 16: what is matched may be any mutable place, and a payload of a payload
+// is lent as its own is. A `Copy` payload beside one is copied.
+
+struct Cell {
+    slot: Option<Vec<u8>>
+    count: usize
+
+    mut fn mark(n: u8) {
+        match mut self.slot {
+            .some(bytes) => {
+                bytes[0] = n
+                self.count += 1
+            }
+            .none => {}
+        }
+    }
+}
+
+enum Job {
+    framed(Vec<u8>, usize, Vec<u8>),
+    idle,
+}
+
+fn reset(mut slot: Option<Vec<u8>>) {
+    match mut slot {
+        .some(buffer) => buffer.clear()
+        .none => {}
+    }
+}
+
+fn each(mut slots: ViewMut<Option<Vec<u8>>>, n: u8) {
+    for at in 0..slots.len {
+        match mut slots[at] {
+            .some(buffer) => { buffer[0] = n }
+            .none => {}
+        }
+    }
+}
+
+fn nested(mut slot: Option<Option<Vec<u8>>>) {
+    match mut slot {
+        .some(.some(buffer)) => { buffer[1] = 0 }
+        .some(inner) => { inner = .none }
+        .none => { slot = .some(.none) }
+    }
+}
+
+fn framed(mut job: Job) -> usize {
+    return match mut job {
+        .framed(head, count, tail) => {
+            tail.clear()
+            head[0] = 9
+            return count
+        }
+        .idle => 0
+    }
+}
+
+enum Full {
+    of(Vec<u8>),
+}
+
+fn first(mut full: Full) -> ViewMut<u8> from full {
+    match mut full {
+        .of(buffer) => { return buffer[..1] }
+    }
+}
+
+fn filled(mut full: Full, n: u8) {
+    let bytes: ViewMut<u8> = first(mut full)
+    bytes[0] = n
+}

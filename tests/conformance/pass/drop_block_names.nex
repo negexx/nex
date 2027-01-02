@@ -14,7 +14,7 @@ struct Flagged {
 struct Named {
     count: u32,
 
-    edit fn drop() {
+    mut fn drop() {
         count = 0
     }
 }
@@ -24,7 +24,7 @@ enum Step {
     keep,
 }
 
-fn drop(edit named: Named, flagged: Flagged) -> bool {
+fn drop(mut named: Named, flagged: Flagged) -> bool {
     named.drop()
     return flagged.drop
 }

@@ -117,17 +117,17 @@ TEST(FlowLower, ReadArgumentsBorrowAndCopyArgumentsCopy) {
                                       "  jump c1\n");
 }
 
-TEST(FlowLower, EditArgumentsAndReceivers) {
+TEST(FlowLower, MutArgumentsAndReceivers) {
     const Lowered made = lowered_main("struct Counter {\n"
                                       "    n: u8\n"
                                       "    fn get() -> u8 => n\n"
-                                      "    edit fn bump() {}\n"
-                                      "    edit fn add(m: u8) {}\n"
+                                      "    mut fn bump() {}\n"
+                                      "    mut fn add(m: u8) {}\n"
                                       "    take fn finish() {}\n"
                                       "}\n"
-                                      "fn fill(edit b: Vec<u8>) {}\n"
+                                      "fn fill(mut b: Vec<u8>) {}\n"
                                       "fn make() -> Counter => make()\n"
-                                      "fn f(edit b: Vec<u8>, take c: Counter) {\n"
+                                      "fn f(mut b: Vec<u8>, take c: Counter) {\n"
                                       "    fill(b)\n"
                                       "    c.bump()\n"
                                       "    c.add(c.n)\n"
@@ -135,16 +135,16 @@ TEST(FlowLower, EditArgumentsAndReceivers) {
                                       "    c.finish()\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param edit b: Vec<u8>\n"
+                                  "  param mut b: Vec<u8>\n"
                                   "  param take c: Counter\n"
                                   "  local x: u8\n"
                                   "b0:\n"
                                   "  begin c\n"
-                                  "  %1: Vec<u8> = borrow edit b\n"
+                                  "  %1: Vec<u8> = borrow mut b\n"
                                   "  call main.fill(%1)\n"
-                                  "  %2: Counter = borrow edit c\n"
+                                  "  %2: Counter = borrow mut c\n"
                                   "  call main.Counter.bump(%2)\n"
-                                  "  %3: Counter = borrow edit c\n"
+                                  "  %3: Counter = borrow mut c\n"
                                   "  %4: u8 = copy c.n\n"
                                   "  call main.Counter.add(%3, %4)\n"
                                   "  begin x\n"
@@ -169,18 +169,18 @@ TEST(FlowLower, EditArgumentsAndReceivers) {
                                   "  jump c2\n");
 }
 
-TEST(FlowLower, ReadAndEditArgumentsAreToldApart) {
+TEST(FlowLower, ReadAndMutArgumentsAreToldApart) {
     using Mode = flow::ArgumentMode;
     const Lowered made =
         lowered_main("struct Counter {\n"
                      "    n: u8\n"
                      "    fn get() -> u8 => n\n"
-                     "    edit fn bump() {}\n"
+                     "    mut fn bump() {}\n"
                      "    take fn finish() {}\n"
                      "}\n"
-                     "fn mix(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, read d: Vec<u8>) {}\n"
-                     "fn f(a: Vec<u8>, edit b: Vec<u8>, take c: Vec<u8>, d: Vec<u8>,\n"
-                     "     edit x: Counter, take y: Counter) {\n"
+                     "fn mix(a: Vec<u8>, mut b: Vec<u8>, take c: Vec<u8>, read d: Vec<u8>) {}\n"
+                     "fn f(a: Vec<u8>, mut b: Vec<u8>, take c: Vec<u8>, d: Vec<u8>,\n"
+                     "     mut x: Counter, take y: Counter) {\n"
                      "    mix(a, b, take c, d)\n"
                      "    let v = x.get()\n"
                      "    x.bump()\n"
@@ -200,9 +200,9 @@ TEST(FlowLower, ReadAndEditArgumentsAreToldApart) {
         }
     }
     EXPECT_EQ(calls,
-              (std::vector<std::vector<Mode>>{{Mode::read, Mode::edit, Mode::take, Mode::read},
+              (std::vector<std::vector<Mode>>{{Mode::read, Mode::mut, Mode::take, Mode::read},
                                               {Mode::read},
-                                              {Mode::edit},
+                                              {Mode::mut},
                                               {Mode::take}}));
 }
 
@@ -291,7 +291,7 @@ TEST(FlowLower, ExpressionBodiesWriteTheResult) {
 // Only a var can be assigned again: not a let, a parameter, a loop binding or what the compiler
 // makes.
 TEST(FlowLower, ABindingRecordsLetOrVar) {
-    const Lowered made = lowered_main("fn f(edit n: u8) -> u8 {\n"
+    const Lowered made = lowered_main("fn f(mut n: u8) -> u8 {\n"
                                       "    let a: u8 = 1\n"
                                       "    var b: u8 = 2\n"
                                       "    for i in 0..n {}\n"
@@ -387,10 +387,10 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                       "    take fn into() -> Counter => self\n"
                                       "}\n"
                                       "interface Reset {\n"
-                                      "    edit fn reset()\n"
+                                      "    mut fn reset()\n"
                                       "}\n"
                                       "impl Reset for Counter {\n"
-                                      "    edit fn reset() {\n"
+                                      "    mut fn reset() {\n"
                                       "        let was = n\n"
                                       "    }\n"
                                       "}\n"
@@ -428,7 +428,7 @@ TEST(FlowLower, MethodsReadFieldsThroughSelf) {
                                              "  end-scope %1\n"
                                              "  jump c2\n");
     EXPECT_EQ(printed(made, "Counter.reset"), "fn main.Counter.reset\n"
-                                              "  param edit self: Counter\n"
+                                              "  param mut self: Counter\n"
                                               "  local was: u8\n"
                                               "b0:\n"
                                               "  begin was\n"
@@ -497,7 +497,7 @@ TEST(FlowLower, ADropBlockIsAGraphOfItsOwnKind) {
     EXPECT_EQ(made.graphs.graphs[1].kind, GraphKind::drop_block);
     EXPECT_EQ(made.graphs.graphs[2].kind, GraphKind::function);
     EXPECT_EQ(printed(made, "Guard"), "drop main.Guard\n"
-                                      "  param edit self: Guard\n"
+                                      "  param mut self: Guard\n"
                                       "b0:\n"
                                       "  %1: u8 = copy self.n\n"
                                       "  %2: u8 = const 0\n"
@@ -534,19 +534,19 @@ TEST(FlowLower, ACallThroughAConstraintNamesTheSignature) {
                                      "  return\n");
 }
 
-TEST(FlowLower, AConstraintCallUsesEditAndTakeModes) {
+TEST(FlowLower, AConstraintCallUsesMutAndTakeModes) {
     const Lowered made = lowered_main("interface Sink {\n"
-                                      "    edit fn put(take b: Vec<u8>)\n"
+                                      "    mut fn put(take b: Vec<u8>)\n"
                                       "}\n"
-                                      "fn fill<T: Sink>(edit x: T, take b: Vec<u8>) {\n"
+                                      "fn fill<T: Sink>(mut x: T, take b: Vec<u8>) {\n"
                                       "    x.put(take b)\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "fill"), "fn main.fill\n"
-                                     "  param edit x: T\n"
+                                     "  param mut x: T\n"
                                      "  param take b: Vec<u8>\n"
                                      "b0:\n"
                                      "  begin b\n"
-                                     "  %1: T = borrow edit x\n"
+                                     "  %1: T = borrow mut x\n"
                                      "  begin %2\n"
                                      "  %2: Vec<u8> = move b\n"
                                      "  call main.Sink.put(%1, take %2)\n"
@@ -928,12 +928,12 @@ using Lines = std::vector<std::string>;
 // takes its place.
 TEST(FlowLower, ParenthesesAroundAnOwnerConvertedToAViewDoNotMoveIt) {
     const Lowered made = lowered_main("fn see(v: View<u8>) {}\n"
-                                      "fn fill(edit w: ViewMut<u8>) {}\n"
+                                      "fn fill(mut w: ViewMut<u8>) {}\n"
                                       "fn returned(take x: Vec<u8>) -> View<u8> {\n"
                                       "    return (x)\n"
                                       "}\n"
                                       "fn passed(x: Vec<u8>) { see((x)) }\n"
-                                      "fn filled(edit x: Vec<u8>) { fill((x)) }\n"
+                                      "fn filled(mut x: Vec<u8>) { fill((x)) }\n"
                                       "fn bound(x: Vec<u8>) {\n"
                                       "    let v: View<u8> = (x)\n"
                                       "}\n"
@@ -945,7 +945,7 @@ TEST(FlowLower, ParenthesesAroundAnOwnerConvertedToAViewDoNotMoveIt) {
     EXPECT_EQ(first_block(made, "passed"),
               (Lines{"%1: View<u8> = view read x", "call main.see(%1)", "jump c1"}));
     EXPECT_EQ(first_block(made, "filled"),
-              (Lines{"%1: ViewMut<u8> = view edit x", "call main.fill(%1)", "jump c1"}));
+              (Lines{"%1: ViewMut<u8> = view mut x", "call main.fill(%1)", "jump c1"}));
     const Lines bound{"begin v", "%1: View<u8> = view read x", "init v = %1", "jump c2"};
     EXPECT_EQ(first_block(made, "bound"), bound);
     EXPECT_EQ(first_block(made, "nested"), bound);
@@ -960,8 +960,8 @@ TEST(FlowLower, ParenthesesAroundAnOwnerThatIsIndexedOrReadDoNotMoveIt) {
                                       "}\n"
                                       "fn length(x: Vec<u8>) -> usize => (x).len\n"
                                       "fn element(x: Vec<u8>) -> u8 => (x)[0]\n"
-                                      "fn set(edit s: S) { (s).a = 1 }\n"
-                                      "fn set_element(edit x: Vec<u8>) { (x)[0] = 1 }\n");
+                                      "fn set(mut s: S) { (s).a = 1 }\n"
+                                      "fn set_element(mut x: Vec<u8>) { (x)[0] = 1 }\n");
     EXPECT_EQ(first_block(made, "ranged"),
               (Lines{"begin v", "%1: Vec<u8> = borrow read x", "%2: usize = const 1",
                      "%3: usize = len %1", "check-range %2, %3, %3",
@@ -974,7 +974,7 @@ TEST(FlowLower, ParenthesesAroundAnOwnerThatIsIndexedOrReadDoNotMoveIt) {
                      "check-index %2, %3", "%4: u8 = copy %1[%2]", "init $ret = %4", "jump c1"}));
     EXPECT_EQ(first_block(made, "set"), (Lines{"%1: u8 = const 1", "store s.a = %1", "jump c1"}));
     EXPECT_EQ(first_block(made, "set_element"),
-              (Lines{"%1: Vec<u8> = borrow edit x", "%2: usize = const 0", "%3: usize = len %1",
+              (Lines{"%1: Vec<u8> = borrow mut x", "%2: usize = const 0", "%3: usize = len %1",
                      "check-index %2, %3", "%4: u8 = const 1", "store %1[%2] = %4", "jump c1"}));
 }
 
@@ -990,14 +990,14 @@ constexpr std::string_view kDeclarations{"enum E { bad }\n"
                                          "struct S {\n"
                                          "    a: u8\n"
                                          "    fn get() -> u8 => a\n"
-                                         "    edit fn bump() {}\n"
+                                         "    mut fn bump() {}\n"
                                          "    take fn eat() {}\n"
                                          "}\n"
                                          "fn peek(b: Vec<u8>) {}\n"
-                                         "fn grow(edit b: Vec<u8>) {}\n"
+                                         "fn grow(mut b: Vec<u8>) {}\n"
                                          "fn eat(take b: Vec<u8>) {}\n"
                                          "fn see(v: View<u8>) {}\n"
-                                         "fn fill(edit w: ViewMut<u8>) {}\n"
+                                         "fn fill(mut w: ViewMut<u8>) {}\n"
                                          "fn show(n: u8) {}\n"
                                          "fn keep(take s: Shape) {}\n"
                                          "fn one() {}\n"
@@ -1017,7 +1017,7 @@ constexpr std::array kForms{
          .function = "fn f() { see({}) }",
          .operand = "mkh().buf"},
     Form{.name = "range converted to a ViewMut",
-         .function = "fn f(edit x: Vec<u8>) { fill({}) }",
+         .function = "fn f(mut x: Vec<u8>) { fill({}) }",
          .operand = "x[1..]"},
     Form{.name = "scrutinee that is a field",
          .function = "fn f(h: H) { match {} { .ok(_) => one(), .err(_) => one() } }",
@@ -1027,12 +1027,12 @@ constexpr std::array kForms{
          .operand = "h.r"},
     Form{.name = "discard of a field", .function = "fn f(h: H) { _ = {} }", .operand = "h.r"},
     Form{.name = "read argument", .function = "fn f(take x: Vec<u8>) { peek({}) }", .operand = "x"},
-    Form{.name = "edit argument", .function = "fn f(edit x: Vec<u8>) { grow({}) }", .operand = "x"},
+    Form{.name = "mut argument", .function = "fn f(mut x: Vec<u8>) { grow({}) }", .operand = "x"},
     Form{.name = "read receiver", .function = "fn f(s: S) -> u8 => {}.get()", .operand = "s"},
-    Form{.name = "edit receiver", .function = "fn f(edit s: S) { {}.bump() }", .operand = "s"},
+    Form{.name = "mut receiver", .function = "fn f(mut s: S) { {}.bump() }", .operand = "s"},
     Form{.name = "take receiver", .function = "fn f(take s: S) { {}.eat() }", .operand = "s"},
     Form{.name = "built-in receiver",
-         .function = "fn f(edit x: Vec<u8>) { {}.clear() }",
+         .function = "fn f(mut x: Vec<u8>) { {}.clear() }",
          .operand = "x"},
     Form{.name = "scrutinee",
          .function = "fn f(take o: Option<Vec<u8>>) { match {} { .some(_) => one(), .none => "
@@ -1048,9 +1048,8 @@ constexpr std::array kForms{
     Form{.name = "range",
          .function = "fn f(x: Vec<u8>) { let v: View<u8> = {}[1..] }",
          .operand = "x"},
-    Form{
-        .name = "indexed write", .function = "fn f(edit x: Vec<u8>) { {}[0] = 1 }", .operand = "x"},
-    Form{.name = "field write", .function = "fn f(edit s: S) { {}.a = 1 }", .operand = "s"},
+    Form{.name = "indexed write", .function = "fn f(mut x: Vec<u8>) { {}[0] = 1 }", .operand = "x"},
+    Form{.name = "field write", .function = "fn f(mut s: S) { {}.a = 1 }", .operand = "s"},
     Form{.name = "view binding",
          .function = "fn f(x: Vec<u8>) { let v: View<u8> = {} }",
          .operand = "x"},
@@ -1060,10 +1059,10 @@ constexpr std::array kForms{
     Form{.name = "view argument", .function = "fn f(x: Vec<u8>) { see({}) }", .operand = "x"},
     Form{.name = "static view", .function = "fn f() { see({}) }", .operand = "[1, 2]"},
     Form{.name = "ViewMut reborrow",
-         .function = "fn f(edit w: ViewMut<u8>) { fill({}) }",
+         .function = "fn f(mut w: ViewMut<u8>) { fill({}) }",
          .operand = "w"},
     Form{.name = "ViewMut of an owner",
-         .function = "fn f(edit x: Vec<u8>) { fill({}) }",
+         .function = "fn f(mut x: Vec<u8>) { fill({}) }",
          .operand = "x"},
     Form{.name = "binding", .function = "fn f(take x: Vec<u8>) { let c = {} }", .operand = "x"},
     Form{.name = "result",
@@ -1071,7 +1070,7 @@ constexpr std::array kForms{
          .operand = "x"},
     Form{.name = "discard", .function = "fn f(take x: Vec<u8>) { _ = {} }", .operand = "x"},
     Form{.name = "assignment",
-         .function = "fn f(take x: Vec<u8>, edit y: Vec<u8>) { y = {} }",
+         .function = "fn f(take x: Vec<u8>, mut y: Vec<u8>) { y = {} }",
          .operand = "x"},
     Form{.name = "array element",
          .function = "fn f(take x: Vec<u8>) { let a = [{}] }",
@@ -1130,24 +1129,24 @@ TEST(FlowLower, AParenthesizedBindingAtATakeArgumentIsMissingItsMarker) {
     }
 }
 
-// The same, as goldens from the rule: a parenthesized binding at a read or edit argument is
-// borrowed, in the receiver of an edit method it is borrowed to edit, and a ViewMut that is passed
+// The same, as goldens from the rule: a parenthesized binding at a read or mut argument is
+// borrowed, in the receiver of a mut method it is borrowed to edit, and a ViewMut that is passed
 // on is reborrowed. Nothing is moved but where the unparenthesized binding is, as in `takes`.
 TEST(FlowLower, AParenthesizedBindingIsBorrowedWhereItsSiteBorrows) {
-    const Lowered made = lowered_main(std::string{kDeclarations} +
-                                      "fn reads(take x: Vec<u8>) { peek((x)) }\n"
-                                      "fn edits(edit x: Vec<u8>) { grow(((x))) }\n"
-                                      "fn clears(edit x: Vec<u8>) { (x).clear() }\n"
-                                      "fn reborrows(edit w: ViewMut<u8>) { fill((w)) }\n"
-                                      "fn takes(take x: Vec<u8>) { eat(take x) }\n");
+    const Lowered made =
+        lowered_main(std::string{kDeclarations} + "fn reads(take x: Vec<u8>) { peek((x)) }\n"
+                                                  "fn edits(mut x: Vec<u8>) { grow(((x))) }\n"
+                                                  "fn clears(mut x: Vec<u8>) { (x).clear() }\n"
+                                                  "fn reborrows(mut w: ViewMut<u8>) { fill((w)) }\n"
+                                                  "fn takes(take x: Vec<u8>) { eat(take x) }\n");
     EXPECT_EQ(first_block(made, "reads"),
               (Lines{"begin x", "%1: Vec<u8> = borrow read x", "call main.peek(%1)", "jump c2"}));
     EXPECT_EQ(first_block(made, "edits"),
-              (Lines{"%1: Vec<u8> = borrow edit x", "call main.grow(%1)", "jump c1"}));
+              (Lines{"%1: Vec<u8> = borrow mut x", "call main.grow(%1)", "jump c1"}));
     EXPECT_EQ(first_block(made, "clears"),
-              (Lines{"%1: Vec<u8> = borrow edit x", "call Vec.clear(%1)", "jump c1"}));
+              (Lines{"%1: Vec<u8> = borrow mut x", "call Vec.clear(%1)", "jump c1"}));
     EXPECT_EQ(first_block(made, "reborrows"),
-              (Lines{"%1: ViewMut<u8> = borrow edit w", "call main.fill(%1)", "jump c1"}));
+              (Lines{"%1: ViewMut<u8> = borrow mut w", "call main.fill(%1)", "jump c1"}));
     EXPECT_EQ(first_block(made, "takes"),
               (Lines{"begin x", "begin %1", "%1: Vec<u8> = move x", "call main.eat(take %1)",
                      "end-scope %1", "jump c2"}));
@@ -1217,21 +1216,21 @@ TEST(FlowLower, TheSpansOfWhatParenthesesHoldAreTheirOwn) {
 
 TEST(FlowLower, AViewIsFormedWhereTheTypeAsksForOne) {
     const Lowered made = lowered_main("fn see(v: View<u8>) {}\n"
-                                      "fn fill(edit w: ViewMut<u8>) {}\n"
+                                      "fn fill(mut w: ViewMut<u8>) {}\n"
                                       "fn make() -> Vec<u8> => make()\n"
-                                      "fn f(edit b: Vec<u8>) {\n"
+                                      "fn f(mut b: Vec<u8>) {\n"
                                       "    see(b)\n"
                                       "    fill(b)\n"
                                       "    see(make())\n"
                                       "    let v: View<u8> = b\n"
                                       "}\n");
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
-                                  "  param edit b: Vec<u8>\n"
+                                  "  param mut b: Vec<u8>\n"
                                   "  local v: View<u8>\n"
                                   "b0:\n"
                                   "  %1: View<u8> = view read b\n"
                                   "  call main.see(%1)\n"
-                                  "  %2: ViewMut<u8> = view edit b\n"
+                                  "  %2: ViewMut<u8> = view mut b\n"
                                   "  call main.fill(%2)\n"
                                   "  begin %3\n"
                                   "  %3: Vec<u8> = call main.make()\n"
@@ -1342,7 +1341,7 @@ TEST(FlowLower, BuiltInCalls) {
 // A built-in method takes its receiver, which comes first, and its arguments as the built-in table
 // says. Every array has one built-in type.
 TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
-    const Lowered made = lowered_main("fn f(a: [u8; 2], v: View<u8>, edit b: Vec<Vec<u8>>,\n"
+    const Lowered made = lowered_main("fn f(a: [u8; 2], v: View<u8>, mut b: Vec<Vec<u8>>,\n"
                                       "     take item: Vec<u8>) {\n"
                                       "    _ = a.get(0)\n"
                                       "    _ = v.get(0)\n"
@@ -1351,7 +1350,7 @@ TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
     EXPECT_EQ(printed(made, "f"), "fn main.f\n"
                                   "  param a: [u8; 2]\n"
                                   "  param v: View<u8>\n"
-                                  "  param edit b: Vec<Vec<u8>>\n"
+                                  "  param mut b: Vec<Vec<u8>>\n"
                                   "  param take item: Vec<u8>\n"
                                   "b0:\n"
                                   "  begin item\n"
@@ -1361,7 +1360,7 @@ TEST(FlowLower, BuiltInMembersTakeTheirReceiverFirst) {
                                   "  %4: View<u8> = borrow read v\n"
                                   "  %5: usize = const 0\n"
                                   "  %6: Option<u8> = call View.get(%4, %5)\n"
-                                  "  %7: Vec<Vec<u8>> = borrow edit b\n"
+                                  "  %7: Vec<Vec<u8>> = borrow mut b\n"
                                   "  begin %8\n"
                                   "  %8: Vec<u8> = move item\n"
                                   "  %9: Result<void, AllocError> = call Vec.push(%7, take %8)\n"
@@ -1442,8 +1441,8 @@ TEST(FlowLower, GraphsComeInModuleThenSourceOrder) {
 TEST(FlowLower, ReplaceEvaluatesTheIndexOfThePlaceBeforeTheNewValue) {
     const Lowered made = lowered_main("fn at() -> usize { return 0 }\n"
                                       "fn fresh() -> Vec<u8> { return Vec.new() }\n"
-                                      "fn f(edit v: Vec<Vec<u8>>) {\n"
-                                      "    _ = replace(edit v[at()], fresh())\n"
+                                      "fn f(mut v: Vec<Vec<u8>>) {\n"
+                                      "    _ = replace(mut v[at()], fresh())\n"
                                       "}\n");
     std::string text;
     for (const std::string& line : first_block(made, "f")) {
@@ -1456,6 +1455,6 @@ TEST(FlowLower, ReplaceEvaluatesTheIndexOfThePlaceBeforeTheNewValue) {
     EXPECT_LT(index, value) << text;
     EXPECT_LT(value, exchange) << text;
     // The place is lent for change, and the new value is taken.
-    EXPECT_NE(text.find("= borrow edit %1["), std::string::npos) << text;
+    EXPECT_NE(text.find("= borrow mut %1["), std::string::npos) << text;
     EXPECT_NE(text.find("call replace(%4, take %5)"), std::string::npos) << text;
 }

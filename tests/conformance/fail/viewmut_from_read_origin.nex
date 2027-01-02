@@ -1,6 +1,6 @@
 //! expect: NX0206 line 5
-//! covers: rule.viewmut-edit-origin
-// Reference: ViewMut results need an edit origin (packet is a read parameter).
+//! covers: rule.viewmut-mut-origin
+// Reference: ViewMut results need a mut origin (packet is a read parameter).
 
 fn whole_mut(packet: Vec<u8>) -> ViewMut<u8> {
     return packet

@@ -26,7 +26,7 @@ inline constexpr DiagnosticCode kHeldView = DiagnosticCode::code<208>();
 // A part of a value moved out of it, and a move of what the function does not own.
 inline constexpr DiagnosticCode kPartialMove = DiagnosticCode::code<210>();
 inline constexpr DiagnosticCode kMoveOfBorrowed = DiagnosticCode::code<211>();
-// An `edit` marker on an argument that is not lent for change (ADR 0054). A code of the ownership
+// A `mut` marker on an argument that is not lent for change (ADR 0054). A code of the ownership
 // group, which the type checker gives once it knows the callee.
 inline constexpr DiagnosticCode kBadMarker = DiagnosticCode::code<212>();
 // Three codes of name resolution, for the lookups and declarations that it left to the checker.

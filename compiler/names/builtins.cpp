@@ -29,7 +29,7 @@ constexpr std::array<AccessMode, 1> kRead{AccessMode::read};
 constexpr std::array<AccessMode, 1> kTake{AccessMode::take};
 constexpr std::array<AccessMode, 2> kReadRead{AccessMode::read, AccessMode::read};
 constexpr std::array<AccessMode, 2> kReadTake{AccessMode::read, AccessMode::take};
-constexpr std::array<AccessMode, 2> kEditTake{AccessMode::edit, AccessMode::take};
+constexpr std::array<AccessMode, 2> kMutTake{AccessMode::mut, AccessMode::take};
 
 using Modes = std::span<const AccessMode>;
 
@@ -106,16 +106,16 @@ constexpr std::array kViewMutMembers{field("len", "usize")};
 constexpr std::array kVecMembers{
     field("len", "usize"),
     method_of("get", "Option", "T", kUsize, kRead, true),
-    method("clear", "void", Receiver::edit),
-    method("reserve", "void", Receiver::edit, kUsize, kRead, "AllocError"),
-    method("push_reserved", "void", Receiver::edit, kElement, kTake),
-    method("push", "void", Receiver::edit, kElement, kTake, "AllocError"),
+    method("clear", "void", Receiver::mut),
+    method("reserve", "void", Receiver::mut, kUsize, kRead, "AllocError"),
+    method("push_reserved", "void", Receiver::mut, kElement, kTake),
+    method("push", "void", Receiver::mut, kElement, kTake, "AllocError"),
     method("allocator", "Allocator", Receiver::read),
     method("clone", "Vec", Receiver::read, kAllocator, kRead, "AllocError", "T", true),
-    method("insert", "void", Receiver::edit, kUsizeAndElement, kReadTake, "AllocError"),
-    method("remove", "T", Receiver::edit, kUsize, kRead),
-    method("extend", "void", Receiver::edit, kViewOfElements, kRead, "AllocError", {}, true),
-    method("pop", "Option", Receiver::edit, {}, {}, {}, "T"),
+    method("insert", "void", Receiver::mut, kUsizeAndElement, kReadTake, "AllocError"),
+    method("remove", "T", Receiver::mut, kUsize, kRead),
+    method("extend", "void", Receiver::mut, kViewOfElements, kRead, "AllocError", {}, true),
+    method("pop", "Option", Receiver::mut, {}, {}, {}, "T"),
     static_method("new", "Vec", {}, {}, {}, "T"),
     static_method("new_in", "Vec", kAllocator, kRead, {}, "T"),
 };
@@ -187,8 +187,7 @@ constexpr std::array kTypes{
 constexpr std::array kFunctions{
     BuiltinFunction{.name = "print", .result = "void", .params = {}, .modes = {}},
     BuiltinFunction{.name = "assert", .result = "void", .params = kBool, .modes = {}},
-    BuiltinFunction{
-        .name = "replace", .result = "T", .params = kElementElement, .modes = kEditTake},
+    BuiltinFunction{.name = "replace", .result = "T", .params = kElementElement, .modes = kMutTake},
 };
 
 constexpr std::array<std::string_view, 2> kConstraints{"Copy", "Ordered"};

@@ -57,7 +57,7 @@ struct Local {
     std::string_view name;  // views the source map; empty for join, counter, scrutinee and result
     TypeRef type{};
     Span span{};
-    // Of a parameter or self, and of a lent binding, where it is read or edit. implicit_read prints
+    // Of a parameter or self, and of a lent binding, where it is read or mut. implicit_read prints
     // nothing, read prints "read".
     std::optional<AccessMode> mode = std::nullopt;
     bool marked{};        // it has begin and end-scope markers
@@ -100,9 +100,9 @@ enum class Access : std::uint8_t {
     move,
     transfer_open,
     borrow_read,
-    borrow_edit,
+    borrow_mut,
     view_read,
-    view_edit,
+    view_mut,
     access_open,
 };
 
@@ -110,7 +110,7 @@ struct Read {
     TempId result{};
     Access access{};
     bool pattern{};  // a match pattern made it
-    bool matched{};  // it lends a `match edit` what it matches, which must be a mutable place
+    bool matched{};  // it lends a `match mut` what it matches, which must be a mutable place
     Place place{};
 };
 
@@ -184,7 +184,7 @@ struct CalleeId {
     std::uint32_t index{};
 };
 
-enum class ArgumentMode : std::uint8_t { take, read, edit, open };
+enum class ArgumentMode : std::uint8_t { take, read, mut, open };
 
 struct Argument {
     TempId value{};
@@ -333,7 +333,7 @@ struct Block {
     bool chain{};  // an exit-chain block, printed c<k>
 };
 
-// drop_block: that of a struct, whose one parameter is an edit self (ADR 0057). What may not be
+// drop_block: that of a struct, whose one parameter is a mut self (ADR 0057). What may not be
 // done with that self as a whole is asked of the kind.
 enum class GraphKind : std::uint8_t { function, test, field_default, drop_block };
 // function or method; test; field or drop block

@@ -1,18 +1,18 @@
 //! expect: ok
 //! covers: rule.edit-exclusivity, rule.last-use-in-call
 
-fn append(edit dst: Vec<u8>, src: Vec<u8>) { }
-fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }
-fn resize(edit packet: Vec<u8>, n: usize) { }
+fn append(mut dst: Vec<u8>, src: Vec<u8>) { }
+fn exchange(mut a: Vec<u8>, mut b: Vec<u8>) { }
+fn resize(mut packet: Vec<u8>, n: usize) { }
 fn sized(n: usize, take a: Vec<u8>) { }
 
-fn merge(edit first: Vec<u8>, edit second: Vec<u8>) {
+fn merge(mut first: Vec<u8>, mut second: Vec<u8>) {
     append(first, second)
     exchange(first, second)
     resize(first, first.len)
 }
 
-fn grow(edit packet: Vec<u8>) throws(AllocError) {
+fn grow(mut packet: Vec<u8>) throws(AllocError) {
     let bytes: View<u8> = packet
     packet.reserve(bytes.len)?
 }

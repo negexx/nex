@@ -277,7 +277,7 @@ TEST(AnalysisAggregates, MembersOfAValueThatNamesDoNotKnow) {
 }
 
 TEST(AnalysisAggregates, BuiltinMembersHaveTheirTypes) {
-    EXPECT_EQ(type_errors("fn f(v: View<u16>, edit b: Vec<u8>, edit w: ViewMut<u8>) {\n"
+    EXPECT_EQ(type_errors("fn f(v: View<u16>, mut b: Vec<u8>, mut w: ViewMut<u8>) {\n"
                           "    let n: usize = v.len + b.len + w.len\n"
                           "    let o: Option<u16> = v.get(0)\n"
                           "    let p: Option<u8> = b.get(n)\n"
