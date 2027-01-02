@@ -1,7 +1,7 @@
 //! expect: NX0201 line 6
 //! covers: fixture
-fn put(edit w: ViewMut<View<u8>>, v: View<u8>) { w[0] = v }
-fn f(edit w: ViewMut<View<u8>>, edit p: Vec<u8>) {
+fn put(mut w: ViewMut<View<u8>>, v: View<u8>) { w[0] = v }
+fn f(mut w: ViewMut<View<u8>>, mut p: Vec<u8>) {
     put(w, p[..])
     p.clear()
 }

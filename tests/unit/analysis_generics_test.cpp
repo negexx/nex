@@ -1216,17 +1216,16 @@ TEST(AnalysisGenerics, AStaticOfABuiltInTypeIsNoGenericUse) {
 TEST(AnalysisGenerics, ReplaceTakesItsTypeFromThePlace) {
     expect_rows(
         {
-            {.statements = "var s: Option<Vec<u8>> = .none\nlet o = replace(edit s, .none)",
+            {.statements = "var s: Option<Vec<u8>> = .none\nlet o = replace(mut s, .none)",
              .code = ""},
-            {.statements = "var a: u8 = 1\nlet v: u8 = replace(edit a, 2)", .code = ""},
-            {.statements = "var a: u8 = 1\nlet v: u8 = id(replace(edit a, 2))", .code = ""},
-            {.statements = "var a: Vec<u8> = Vec.new()\n_ = replace(edit a, Vec.new())",
-             .code = ""},
-            {.statements = "var a: u8 = 1\n_ = replace(edit a, 300)", .code = "NX0403"},
-            {.statements = "var a: u8 = 1\nlet n: u16 = 2\n_ = replace(edit a, n)",
+            {.statements = "var a: u8 = 1\nlet v: u8 = replace(mut a, 2)", .code = ""},
+            {.statements = "var a: u8 = 1\nlet v: u8 = id(replace(mut a, 2))", .code = ""},
+            {.statements = "var a: Vec<u8> = Vec.new()\n_ = replace(mut a, Vec.new())", .code = ""},
+            {.statements = "var a: u8 = 1\n_ = replace(mut a, 300)", .code = "NX0403"},
+            {.statements = "var a: u8 = 1\nlet n: u16 = 2\n_ = replace(mut a, n)",
              .code = "NX0401"},
-            {.statements = "var a: u8 = 1\nlet v: u16 = replace(edit a, 2)", .code = "NX0401"},
-            {.statements = "var a: u8 = 1\n_ = replace(edit a)", .code = "NX0401"},
+            {.statements = "var a: u8 = 1\nlet v: u16 = replace(mut a, 2)", .code = "NX0401"},
+            {.statements = "var a: u8 = 1\n_ = replace(mut a)", .code = "NX0401"},
             {.statements = "var a: u8 = 1\n_ = replace(a, 2)", .code = "NX0212"},
         },
         kGenerics);
@@ -1236,19 +1235,19 @@ TEST(AnalysisGenerics, ReplaceTakesItsTypeFromThePlace) {
 TEST(AnalysisGenerics, ReplaceTakesNoViewAndNoAllocator) {
     expect_rows(
         {
-            {.statements = "var s: str = \"a\"\n_ = replace(edit s, \"b\")", .code = "NX0602"},
-            {.statements = "var a: Option<str> = .none\n_ = replace(edit a, .none)",
+            {.statements = "var s: str = \"a\"\n_ = replace(mut s, \"b\")", .code = "NX0602"},
+            {.statements = "var a: Option<str> = .none\n_ = replace(mut a, .none)",
              .code = "NX0602"},
             {.statements = "var a = Allocator.heap()\nlet b = Allocator.heap()\n"
-                           "_ = replace(edit a, b)",
+                           "_ = replace(mut a, b)",
              .code = "NX0602"},
-            {.statements = "var a: Option<Allocator> = .none\n_ = replace(edit a, .none)",
+            {.statements = "var a: Option<Allocator> = .none\n_ = replace(mut a, .none)",
              .code = "NX0602"},
         },
         kGenerics);
 }
 
 TEST(AnalysisGenerics, ReplaceOfATypeParameterChecks) {
-    expect_clean("fn put<T>(edit a: T, take b: T) -> T { return replace(edit a, take b) }\n"
-                 "fn f(edit n: u8) { _ = put(edit n, 2) }\n");
+    expect_clean("fn put<T>(mut a: T, take b: T) -> T { return replace(mut a, take b) }\n"
+                 "fn f(mut n: u8) { _ = put(mut n, 2) }\n");
 }

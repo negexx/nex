@@ -40,7 +40,7 @@ inline Parsed<TypeHead> Parser::parse_type_head() {
 }
 
 // The receiver that a method names before its "fn": nothing consumed when "fn" is next, the
-// word consumed for "static", "read", "edit" or "take" followed by "fn", and nothing for any
+// word consumed for "static", "read", "mut" or "take" followed by "fn", and nothing for any
 // other token, which then is no method. A word that is not followed by "fn" is a name: a
 // field called take stays a field.
 inline std::optional<Receiver> Parser::take_receiver() {
@@ -58,7 +58,7 @@ inline std::optional<Receiver> Parser::take_receiver() {
     return receiver;
 }
 
-// The receiver that a word is: "static", or "read", "edit" or "take" (names, spelled).
+// The receiver that a word is: "static", or "read", "mut" or "take" (names, spelled).
 inline std::optional<Receiver> Parser::receiver_of(const Token& token) const noexcept {
     if (token.kind == Kind::kw_static) {
         return Receiver::static_fn;
@@ -66,8 +66,8 @@ inline std::optional<Receiver> Parser::receiver_of(const Token& token) const noe
     switch (access_mode_of(token).value_or(AccessMode::implicit_read)) {
         case AccessMode::read:
             return Receiver::read;
-        case AccessMode::edit:
-            return Receiver::edit;
+        case AccessMode::mut:
+            return Receiver::mut;
         case AccessMode::take:
             return Receiver::take;
         case AccessMode::implicit_read:

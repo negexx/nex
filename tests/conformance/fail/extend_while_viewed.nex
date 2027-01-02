@@ -2,7 +2,7 @@
 //! covers: rule.vec-live-view
 // Reference: extend needs exclusive access, which a live view of the Vec denies.
 
-fn change(edit values: Vec<u8>, more: View<u8>) -> usize throws(AllocError) {
+fn change(mut values: Vec<u8>, more: View<u8>) -> usize throws(AllocError) {
     let view = values[..]
     values.extend(more)?
     return view.len

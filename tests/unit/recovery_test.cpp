@@ -992,7 +992,7 @@ TEST(RecoveryKeywordName, EveryFormThatAnItemStartsWithStillEndsTheBody) {
     const std::array rows{
         Ender{.source = "pub static fn good() {}", .found = "`pub`"},
         Ender{.source = "pub read fn good() {}", .found = "`pub`"},
-        Ender{.source = "pub edit fn good() {}", .found = "`pub`"},
+        Ender{.source = "pub mut fn good() {}", .found = "`pub`"},
         Ender{.source = "pub take fn good() {}", .found = "`pub`"},
         Ender{.source = "pub struct S {}", .found = "`pub`"},
         Ender{.source = "pub enum E { A }", .found = "`pub`"},
@@ -1063,10 +1063,11 @@ TEST(RecoveryLimits, ABlockAfterAMistypedIntroducerIsNotSeenAsABlock) {
 // ----- What recovery leaves alone -----
 
 TEST(RecoveryUnchanged, MultiLineListsAndContextualWordsAreValid) {
-    for (const std::string_view source :
-         {"fn f(\n  a: u8,\n  b: u8\n) { }\nfn g() {\n  f(\n  test)\n}\n",
-          "fn f() {\n  const x = 1\n  comptime assert(x == 1)\n  let read = 1\n  let edit = 2\n"
-          "  let take = 3\n  let test = 4\n  let assert = 5\n}\n"}) {
+    for (
+        const std::string_view source :
+        {"fn f(\n  a: u8,\n  b: u8\n) { }\nfn g() {\n  f(\n  test)\n}\n",
+         "fn f() {\n  const x = 1\n  comptime assert(x == 1)\n  let read = 1\n  let mut = 2\n  let edit = 3\n"
+         "  let take = 3\n  let test = 4\n  let assert = 5\n}\n"}) {
         SCOPED_TRACE(std::string{source});
         const Parsed parsed = parse_checked(std::string{source});
         EXPECT_TRUE(parsed.result.diagnostics.empty());

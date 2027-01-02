@@ -52,7 +52,7 @@ struct GenericSignature {
     bool of_type{};
     // Of a static of a built-in type: it has no body, so a use of it is no instance.
     bool built_in{};
-    // Of the prelude's replace: its first argument is marked `edit`, and its T is checked as a
+    // Of the prelude's replace: its first argument is marked `mut`, and its T is checked as a
     // type argument.
     bool replaces{};
     // Of a constructor: its number, which tells its solutions from those for another order of
@@ -131,7 +131,7 @@ private:
     // Of a static of a built-in type that has an element: the element is its one parameter.
     [[nodiscard]] std::optional<GenericSignature> made_builtin(const names::Symbol& named,
                                                                names::SymbolId declared);
-    // Of the prelude's replace<T>(edit place: T, take fresh: T) -> T.
+    // Of the prelude's replace<T>(mut place: T, take fresh: T) -> T.
     [[nodiscard]] GenericSignature made_replace(names::SymbolId declared);
     // Keeps what was made under a key that has nothing yet.
     [[nodiscard]] std::optional<std::reference_wrapper<const GenericSignature>>

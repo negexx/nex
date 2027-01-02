@@ -1,0 +1,15 @@
+//! expect: NX0207 line 13
+//! covers: rule.drop-block-rejected
+// ADR 0057 row 12: a `mut fn` could change `self`.
+
+struct Guard {
+    count: u32,
+
+    mut fn reset() {
+        count = 0
+    }
+
+    drop {
+        self.reset()
+    }
+}

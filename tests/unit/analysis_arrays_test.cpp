@@ -92,7 +92,7 @@ void expect_rows(const std::vector<Row>& rows, std::string_view declarations) {
 constexpr std::string_view kViews{"struct Point { x: u8, y: u8 }\n"
                                   "enum E { bad, worse }\n"
                                   "fn take_view(v: View<u8>) {}\n"
-                                  "fn edit_view(edit v: ViewMut<u8>) {}\n"};
+                                  "fn edit_view(mut v: ViewMut<u8>) {}\n"};
 
 TEST(AnalysisArrays, TheTableOfTheBrief) {
     expect_rows(
@@ -258,10 +258,10 @@ TEST(AnalysisArrays, ConvertedTypesAreRecorded) {
 
     const Typed sites = type_check({{.path = "main",
                                      .text = "fn take_view(v: View<u8>) {}\n"
-                                             "fn edit_view(edit v: ViewMut<u8>) {}\n"
+                                             "fn edit_view(mut v: ViewMut<u8>) {}\n"
                                              "fn first(a: [u8; 1]) -> View<u8> {\n    return a\n}\n"
                                              "fn second(b: Vec<u8>) -> View<u8> => b\n"
-                                             "fn f(c: [u8; 2], edit d: Vec<u8>) {\n"
+                                             "fn f(c: [u8; 2], mut d: Vec<u8>) {\n"
                                              "    let v: View<u8> = c\n"
                                              "    var w: ViewMut<u8> = d\n"
                                              "    take_view((c))\n"
@@ -294,8 +294,8 @@ TEST(AnalysisArrays, AGenericCallRecordsTheViewThatItsParameterTakes) {
 
 TEST(AnalysisArrays, AViewFromAViewMutBindingIsNotReportedHere) {
     const Typed typed = type_check({{.path = "main",
-                                     .text = "fn edit_view(edit v: ViewMut<u8>) {}\n"
-                                             "fn f(s: str, v: View<u8>, edit w: ViewMut<u8>) {\n"
+                                     .text = "fn edit_view(mut v: ViewMut<u8>) {}\n"
+                                             "fn f(s: str, v: View<u8>, mut w: ViewMut<u8>) {\n"
                                              "    edit_view(s)\n"
                                              "    edit_view(v)\n"
                                              "    let x: ViewMut<u8> = v\n"
@@ -333,8 +333,8 @@ TEST(AnalysisArrays, NoViewIsFormedAnywhereElse) {
 
 TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot) {
     EXPECT_EQ(type_errors("fn a(x: [u8; 2]) -> View<u8> { return x }\n"
-                          "fn b(edit x: Vec<u8>) -> ViewMut<u8> => x\n"
-                          "fn c(edit o: Vec<u8>, x: View<u8>) -> ViewMut<u8> from o { return x }\n"
+                          "fn b(mut x: Vec<u8>) -> ViewMut<u8> => x\n"
+                          "fn c(mut o: Vec<u8>, x: View<u8>) -> ViewMut<u8> from o { return x }\n"
                           "fn d() -> View<u8> { return [] }\n"),
               std::vector<Reported>{});
     EXPECT_EQ(type_errors("fn a(x: [u8; 2]) -> View<u16> {\n    return x\n}\n"),
@@ -352,7 +352,7 @@ TEST(AnalysisArrays, AReturnedValueFormsAViewAndATakeParameterOfABuiltInDoesNot)
 
 TEST(AnalysisArrays, AViewParameterOfAGenericFunctionTakesAnOwner) {
     constexpr std::string_view kDeclarations{"fn read_it<T>(v: View<T>) {}\n"
-                                             "fn edit_it<T>(edit v: ViewMut<T>) {}\n"};
+                                             "fn edit_it<T>(mut v: ViewMut<T>) {}\n"};
     expect_rows(
         {
             {.statements = "var a: [u8; 1] = [1]\nread_it(a)\nedit_it(a)", .code = ""},
@@ -531,7 +531,7 @@ TEST(AnalysisArrays, OnlyWhatHasElementsIsIndexed) {
 TEST(AnalysisArrays, TheTypeOfAnIndexAndOfARange) {
     const Typed typed = type_check(
         {{.path = "main",
-          .text = "fn f(a: [u8; 3], b: Vec<u16>, v: View<u32>, edit w: ViewMut<u64>, s: str) {\n"
+          .text = "fn f(a: [u8; 3], b: Vec<u16>, v: View<u32>, mut w: ViewMut<u64>, s: str) {\n"
                   "    _ = a[0]\n    _ = a[1..]\n    _ = b[0]\n    _ = b[1..]\n"
                   "    _ = v[0]\n    _ = v[1..]\n    _ = w[0]\n    _ = w[1..]\n"
                   "    _ = s[1..]\n}\n"}});
@@ -1028,7 +1028,7 @@ TEST(AnalysisArrays, ACompoundAssignmentGivesAValueOfTheVariablesType) {
 // results.
 TEST(AnalysisArrays, TheOperationsOfAVecHaveTheTypesOfItsElement) {
     constexpr std::string_view kDeclarations{
-        "fn f(edit v: Vec<u8>, w: Vec<u8>, part: View<u8>, edit owners: Vec<Vec<u8>>,\n"
+        "fn f(mut v: Vec<u8>, w: Vec<u8>, part: View<u8>, mut owners: Vec<Vec<u8>>,\n"
         "     take one: Vec<u8>, mem: Allocator) throws(AllocError) {\n"};
     const auto checked = [kDeclarations](std::string_view statements) {
         return type_errors(std::format("{}{}\n}}\n", kDeclarations, statements));
@@ -1056,7 +1056,7 @@ TEST(AnalysisArrays, TheOperationsOfAVecHaveTheTypesOfItsElement) {
 // Inside a generic body only a `Copy` element can be copied out.
 TEST(AnalysisArrays, CloneAndExtendOfATypeParameterNeedCopy) {
     constexpr std::string_view kBody{
-        "(edit v: Vec<T>, part: View<T>, m: Allocator) throws(AllocError) {\n"
+        "(mut v: Vec<T>, part: View<T>, m: Allocator) throws(AllocError) {\n"
         "    v.extend(part)?\n    _ = v.clone(m)?\n}\n"};
     EXPECT_EQ(type_errors(std::format("fn g<T: Copy>{}", kBody)), std::vector<Reported>{});
     EXPECT_EQ(type_errors(std::format("fn g<T>{}", kBody)),

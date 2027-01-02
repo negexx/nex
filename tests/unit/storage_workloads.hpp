@@ -194,7 +194,7 @@ inline constexpr std::size_t kNestedFailureLines = 2000;
     workloads.push_back({.name = "functions",
                          .text = repeat_each(kWorkloadItems, [](std::size_t i) {
                              return std::format(
-                                 "pub fn f{}(a: u8, edit b: View<u8>, take c: T) -> u8 => a\n", i);
+                                 "pub fn f{}(a: u8, mut b: View<u8>, take c: T) -> u8 => a\n", i);
                          })});
     workloads.push_back(
         {.name = "structs",
@@ -215,7 +215,7 @@ inline constexpr std::size_t kNestedFailureLines = 2000;
          .text = repeat_each(kWorkloadItems, [](std::size_t i) {
              switch (i % 5) {
                  case 0:
-                     return std::format("@repr(C)\nstruct M{} {{ a: u8, edit fn f() {{ }} }}\n", i);
+                     return std::format("@repr(C)\nstruct M{} {{ a: u8, mut fn f() {{ }} }}\n", i);
                  case 1:
                      return std::format("enum M{} {{ a, b(u8) }}\n", i);
                  case 2:

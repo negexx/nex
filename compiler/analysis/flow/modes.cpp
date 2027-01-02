@@ -94,8 +94,8 @@ template <class Value, class Leaf, class Join>
         case AccessMode::implicit_read:
         case AccessMode::read:
             return ParamMode::read;
-        case AccessMode::edit:
-            return ParamMode::edit;
+        case AccessMode::mut:
+            return ParamMode::mut;
         case AccessMode::take:
             return ParamMode::take;
     }
@@ -108,8 +108,8 @@ template <class Value, class Leaf, class Join>
         case Receiver::none:
         case Receiver::read:
             return ParamMode::read;
-        case Receiver::edit:
-            return ParamMode::edit;
+        case Receiver::mut:
+            return ParamMode::mut;
         case Receiver::take:
             return ParamMode::take;
         case Receiver::static_fn:

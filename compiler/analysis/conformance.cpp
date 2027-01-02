@@ -73,8 +73,8 @@ struct Lookup {
 
 [[nodiscard]] std::string_view receiver_name(Receiver receiver) noexcept {
     switch (normal(receiver)) {
-        case Receiver::edit:
-            return "edit";
+        case Receiver::mut:
+            return "mut";
         case Receiver::take:
             return "take";
         case Receiver::static_fn:

@@ -282,9 +282,9 @@ struct Program {
                    "    return x\n"
                    "}\n",
          .runs = {on("main.f", none, "6", {"two", "one", "minus", "one", "two"})}},
-        {.test = "LowerScalars.AnEditParameterChangesTheVariableOfTheCaller",
-         .source = "fn bump(edit x: u32, by: u32) { x += by }\n"
-                   "fn twice(edit x: u32) {\n    bump(x, 1)\n    bump(x, x)\n}\n"
+        {.test = "LowerScalars.AMutParameterChangesTheVariableOfTheCaller",
+         .source = "fn bump(mut x: u32, by: u32) { x += by }\n"
+                   "fn twice(mut x: u32) {\n    bump(x, 1)\n    bump(x, x)\n}\n"
                    "fn f() -> u32 {\n    var a: u32 = 4\n    twice(a)\n    return a\n}\n",
          .runs = {on("main.f", none, "10", {"twice", "bump", "bump"})}},
         {.test = "LowerScalars.MethodsAndFieldDefaultsAreFunctions",
@@ -330,7 +330,7 @@ inline constexpr std::string_view kGrid{"fn i(at: usize) -> usize { return at }\
                                         "fn get(a: [[u8; 2]; 2], x: usize, y: usize) -> u8 {\n"
                                         "    return a[i(x)][j(y)]\n"
                                         "}\n"
-                                        "fn set(edit a: [[u8; 2]; 2], x: usize, y: usize) {\n"
+                                        "fn set(mut a: [[u8; 2]; 2], x: usize, y: usize) {\n"
                                         "    a[i(x)][j(y)] = next()\n"
                                         "}\n"};
 
@@ -395,10 +395,10 @@ inline constexpr std::string_view kGrid{"fn i(at: usize) -> usize { return at }\
                       "main.all", [] { return std::vector{lent(list({5, 6, 7, 8}))}; },
                       "view 4 in storage 0 at 0", {}, four)}},
         {.test = "LowerScalars.AWriteThroughAnExclusiveViewIsSeenByTheCaller",
-         .source = "fn fill(edit w: ViewMut<u8>, by: u8) {\n"
+         .source = "fn fill(mut w: ViewMut<u8>, by: u8) {\n"
                    "    for i in 0..w.len { w[i] += by }\n"
                    "}\n"
-                   "fn f(edit a: [u8; 4]) {\n"
+                   "fn f(mut a: [u8; 4]) {\n"
                    "    fill(a, 10)\n"
                    "    fill(a[2..], 1)\n"
                    "    a[0] = a[^1]\n"
@@ -596,7 +596,7 @@ inline constexpr std::string_view kPoint{
     "    x: u8\n"
     "    y: u8\n"
     "    fn sum() -> u8 { return x + self.y }\n"
-    "    edit fn move_by(dx: u8) { self.x += dx }\n"
+    "    mut fn move_by(dx: u8) { self.x += dx }\n"
     "    take fn swapped() -> Point { return Point { x: y, y: x } }\n"
     "    static fn at(x: u8) -> Point { return Point { x: x, y: 0 } }\n"
     "}\n"};
@@ -628,13 +628,13 @@ inline constexpr std::string_view kPoint{
         {.test = "LowerAggregates.NestedPartsAreReadAndWritten",
          .source = "struct Inner { items: [u8; 2], on: bool }\n"
                    "struct Outer { before: u16, inner: Inner }\n"
-                   "fn f(edit o: Outer, i: usize) -> u8 {\n"
+                   "fn f(mut o: Outer, i: usize) -> u8 {\n"
                    "    o.inner.items[i] += 5\n"
                    "    o.inner.on = o.inner.items[0] == 6\n"
                    "    let v: View<u8> = o.inner.items\n"
                    "    return v[1] + v[0]\n"
                    "}\n"
-                   "fn g(edit o: Outer) { o.inner = Inner { on: false, items: [8, 9] } "
+                   "fn g(mut o: Outer) { o.inner = Inner { on: false, items: [8, 9] } "
                    "}\n",
          .runs = {on("main.f", [outer] { return std::vector{outer(1, 2, false), number(0)}; }, "8",
                      {}, {"[1, [[6, 2], true]]"}),
@@ -659,7 +659,7 @@ inline constexpr std::string_view kPoint{
          .source = "struct S { a: u8 }\n"
                    "fn next() -> u8 { return 1 }\n"
                    "fn at(i: usize) -> usize { return i }\n"
-                   "fn g(edit p: [S; 2], i: usize) { p[at(i)].a = next() }\n",
+                   "fn g(mut p: [S; 2], i: usize) { p[at(i)].a = next() }\n",
          .runs = {on("main.g", pair_at(1), "nothing", {"at", "next"}, {"[[5], [1]]"}),
                   on("main.g", pair_at(2), "trap index at 'p[at(i)]'", {"at"})}},
         {.test = "LowerAggregates.AnArrayLiteralAndItsSpreads",
@@ -1109,11 +1109,11 @@ inline constexpr std::string_view kRows{
                    "fn given() -> View<u8> => match g.o { .some(.some(a)) => a[..], _ => [] }\n"
                    "fn read() -> u8 => match c.o { .some(.some(a)) => a[1], _ => 0 }\n",
          .runs = {on("main.read", none, "8", {"S.o"}), on("main.given", none, "view [5, 6]")}},
-        {.test = "LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchEdit",
+        {.test = "LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchMut",
          .source = "struct S { n: u8, items: [u8; 2] = [7, 8] }\n"
                    "const c = S { n: 1 }\n"
-                   "fn all(edit o: Option<S>) -> View<u8> from o {\n"
-                   "    match edit o {\n"
+                   "fn all(mut o: Option<S>) -> View<u8> from o {\n"
+                   "    match mut o {\n"
                    "        .some(a) => {\n"
                    "            a = c\n"
                    "            return a.items[..]\n"
@@ -1123,7 +1123,7 @@ inline constexpr std::string_view kRows{
                    "}\n"
                    "fn f() -> u8 {\n"
                    "    var o: Option<S> = .some(S { n: 2, items: [1, 2] })\n"
-                   "    let v = all(edit o)\n"
+                   "    let v = all(mut o)\n"
                    "    return v[0] * 10 + v[1]\n"
                    "}\n",
          .runs = {on("main.f", none, "78", {"all", "S.items"})}}};
@@ -1290,12 +1290,12 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                      {"allocated 1 provider 2 size 2 align 1"},
                      {"vec [7, 8] capacity 5 provider 0", "allocator 2"})}},
         {.test = "LowerBuiltins.InsertRemoveAndPopMoveTheElements",
-         .source = "fn f(edit v: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+         .source = "fn f(mut v: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
                    "    v.insert(v.len, x)?\n"
                    "    v.insert(0, 1)?\n"
                    "    return v.remove(1)\n"
                    "}\n"
-                   "fn last(edit v: Vec<u8>) -> Option<u8> => v.pop()\n",
+                   "fn last(mut v: Vec<u8>) -> Option<u8> => v.pop()\n",
          .runs = {on("main.f", held, "case 0(10)",
                      {"allocated 1 provider 0 size 4 align 1",
                       "released 0 provider 0 size 2 align 1"},
@@ -1304,12 +1304,12 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                      {"vec [1, 20] capacity 3 provider 0"}),
                   on("main.last", last({}), "case 1", {}, {std::string{kEmpty}})}},
         {.test = "LowerBuiltins.AnInsertTakesItsValueAlsoWhereItFails",
-         .source = with_helpers("fn f(edit files: Vec<File>, i: usize, take a: File, take b: File)"
+         .source = with_helpers("fn f(mut files: Vec<File>, i: usize, take a: File, take b: File)"
                                 " throws(AllocError) {\n"
                                 "    files.insert(i, take a)?\n"
                                 "    touch(b)\n"
                                 "}\n"
-                                "fn g(edit files: Vec<File>, i: usize) -> File {\n"
+                                "fn g(mut files: Vec<File>, i: usize) -> File {\n"
                                 "    return files.remove(i)\n"
                                 "}\n"),
          .runs = {failing_allocation(0, on("main.f", insert_at(0), std::string{kNoMemory},
@@ -1319,7 +1319,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                       "main.g", [] { return std::vector{lent(ir::eval::vec(0)), number(0)}; },
                       "trap index at 'files.remove(i)'")}},
         {.test = "LowerBuiltins.AnExtendCopiesAVecAnArrayASliceOrAView",
-         .source = "fn f(edit out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {\n"
+         .source = "fn f(mut out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {\n"
                    "    let fixed: [u8; 2] = [3, 4]\n"
                    "    out.extend(more)?\n"
                    "    out.extend(fixed)?\n"
@@ -1344,7 +1344,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
     const Arguments two = vec_and_two_files();
     all.push_back(
         {.test = "LowerBuiltins.APushTakesItsValueAlsoWhereItFails",
-         .source = with_helpers("fn f(edit files: Vec<File>, take first: File, take second: File)"
+         .source = with_helpers("fn f(mut files: Vec<File>, take first: File, take second: File)"
                                 " throws(AllocError) {\n"
                                 "    files.push(take first)?\n"
                                 "    files.push(take second)?\n"
@@ -1363,7 +1363,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
           "match files.push(take file) { .ok() => { }, .err(_) => { } }"}) {
         all.push_back({.test = "LowerBuiltins.TheResultOfAPushIsHandledInEveryWay",
                        .source = with_helpers(
-                           std::format("fn f(edit files: Vec<File>, take file: File, "
+                           std::format("fn f(mut files: Vec<File>, take file: File, "
                                        "take other: File) {{\n    {}\n    touch(other)\n}}\n",
                                        push)),
                        .runs = {failing_allocation(0, on("main.f", two, "nothing",
@@ -1375,7 +1375,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
 
     all.push_back(
         {.test = "LowerBuiltins.ACopyValueStaysUsableAfterAPush",
-         .source = with_helpers("fn f(edit out: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
+         .source = with_helpers("fn f(mut out: Vec<u8>, x: u8) -> u8 throws(AllocError) {\n"
                                 "    out.push(x)?\n"
                                 "    out.push(7)?\n"
                                 "    return x\n"
@@ -1393,7 +1393,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
     no_second.script.failing_opens = {1};
     all.push_back(
         {.test = "LowerBuiltins.APushOfAFreshValue",
-         .source = with_helpers("fn f(edit pairs: Vec<Two>) throws(IoError) {\n"
+         .source = with_helpers("fn f(mut pairs: Vec<Two>) throws(IoError) {\n"
                                 "    _ = pairs.push(Two { x: open(\"x\")?, y: open(\"y\")? })\n"
                                 "}\n"),
          .runs = {std::move(no_second),
@@ -1408,7 +1408,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
 
     all.push_back(
         {.test = "LowerBuiltins.AReserveMakesRoomForPushesThatCannotFail",
-         .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File)"
+         .source = with_helpers("fn f(mut files: Vec<File>, take a: File, take b: File)"
                                 " throws(AllocError) {\n"
                                 "    files.reserve(2)?\n"
                                 "    files.push_reserved(take a)\n"
@@ -1428,7 +1428,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
     };
     all.push_back(
         {.test = "LowerBuiltins.APushReservedWithoutCapacityTraps",
-         .source = with_helpers("fn f(edit files: Vec<File>, take a: File, take b: File) {\n"
+         .source = with_helpers("fn f(mut files: Vec<File>, take a: File, take b: File) {\n"
                                 "    let held = b\n"
                                 "    files.push_reserved(take a)\n"
                                 "    touch(held)\n"
@@ -1439,7 +1439,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
 
     all.push_back(
         {.test = "LowerBuiltins.AClearCleansTheElementsFromTheLastAndKeepsTheRoom",
-         .source = with_helpers("fn f(edit pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
+         .source = with_helpers("fn f(mut pairs: Vec<Two>, take next: Two) throws(AllocError) {\n"
                                 "    pairs.clear()\n"
                                 "    pairs.push(take next)?\n"
                                 "}\n"),
@@ -1459,9 +1459,9 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
          .source = with_helpers("struct S {\n"
                                 "    n: u8\n"
                                 "    files: Vec<File>\n"
-                                "    edit fn reset() { files.clear() }\n"
+                                "    mut fn reset() { files.clear() }\n"
                                 "}\n"
-                                "fn f(edit s: S, edit rows: Vec<Vec<File>>, i: usize) {\n"
+                                "fn f(mut s: S, mut rows: Vec<Vec<File>>, i: usize) {\n"
                                 "    s.reset()\n"
                                 "    rows[i].clear()\n"
                                 "}\n"),
@@ -1540,7 +1540,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
             {.test = "LowerBuiltins.AReserveBeyondAddressableCapacityFails",
              .source = std::format("struct Wide {{ a: u64, b: [u32; 6] }}\n"
                                    "struct Gap {{ gap: void }}\n"
-                                   "fn f(edit b: Vec<{}>, n: usize)"
+                                   "fn f(mut b: Vec<{}>, n: usize)"
                                    " throws(AllocError) {{\n    b.reserve(n)?\n}}\n",
                                    row.element),
              .runs = {on("main.f", arguments, std::string{row.reserved ? cases::kDone : kNoMemory},
@@ -1562,7 +1562,7 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
     constexpr std::string_view kGrown{"allocated 0 provider 0 size 8 align 8"};
     return {
         {.test = "LowerCorpus.EncodeWithEachPushFailingInTurn",
-         .source = "fn encode(edit out: Vec<u8>, take spare: Vec<u8>) throws(AllocError) {\n"
+         .source = "fn encode(mut out: Vec<u8>, take spare: Vec<u8>) throws(AllocError) {\n"
                    "    out.push(1)?\n"
                    "    out.push(2)?\n"
                    "    out.push(3)?\n"
@@ -1580,10 +1580,10 @@ inline constexpr std::string_view kNoMemory{"case 1(case 0)"};
                                            {"vec [1, 2] capacity 2 provider 0"}))}},
         {.test = "LowerCorpus.StoreWithEachPushFailingInTurn",
          .source = "import std.fs.{File}\n"
-                   "fn store(edit files: Vec<File>, take file: File) throws(AllocError) {\n"
+                   "fn store(mut files: Vec<File>, take file: File) throws(AllocError) {\n"
                    "    files.push(take file)?\n"
                    "}\n"
-                   "fn store_two(edit files: Vec<File>, take first: File, take second: File)"
+                   "fn store_two(mut files: Vec<File>, take first: File, take second: File)"
                    " throws(AllocError) {\n"
                    "    files.push(take first)?\n"
                    "    files.push(take second)?\n"
@@ -1697,7 +1697,7 @@ inline constexpr std::string_view kByHand{
         copied("LowerScalars.NestedLoops", "control_programs"),
         copied("LowerScalars.ArgumentsRunFromTheLeftAndTheBoundsOnce", "control_programs"),
         copied("LowerScalars.CallsAcrossModulesAndToItself", "module_cases"),
-        copied("LowerScalars.AnEditParameterChangesTheVariableOfTheCaller", "control_programs"),
+        copied("LowerScalars.AMutParameterChangesTheVariableOfTheCaller", "control_programs"),
         copied("LowerScalars.MethodsAndFieldDefaultsAreFunctions", "control_programs"),
         copied("LowerScalars.AReceiverOfVoidIsLeftOut", "control_programs"),
         copied("LowerScalars.ArgumentsOfVoidAreLeftOut", "control_programs"),
@@ -1781,7 +1781,7 @@ inline constexpr std::string_view kByHand{
                "default_programs", kNoIr),
         copied("LowerAggregates.AViewOfAPayloadOfAnOmittedDefaultIsNotLowered", "default_programs",
                kNoIr),
-        copied("LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchEdit", "default_programs",
+        copied("LowerAggregates.AConstantWithAnOmittedDefaultAndAMatchMut", "default_programs",
                kNoIr),
         copied("LowerAggregates.TypesThatHoldThemselves", "aggregate_programs"),
         copied("LowerAggregates.PartsOfVoid", "aggregate_programs", kNoIr)};
@@ -1878,7 +1878,7 @@ inline constexpr std::string_view kByHand{
                 {"an operand of every second pass", "an operand that fails"}),
         cleanup("AStoreMakesTheNewValueAndThenCleansTheOld", "store_programs",
                 {"the new value, then the old", "no new value", "stores to parameters",
-                 "an edit parameter that is kept"}),
+                 "a mut parameter that is kept"}),
         cleanup("AStoreToAPartCleansWhatWasThere", "part_store_programs", {"two fields"}),
         cleanup("AStoreToAnElementCleansWhatWasThere", "part_store_programs",
                 {"an element", "no element"}),
@@ -1941,7 +1941,7 @@ inline constexpr std::string_view kByHand{
                          "result_programs"));
     all.append_range(left_out("LowerCleanup", kTestBlock, {"AFailedTestCleansItsErrorOnce"}));
     all.push_back(cleanup("ReplaceCleansNothingInTheCall", "replace_programs",
-                          {"a local", "an edit parameter", "a field", "an element", "an Option"}));
+                          {"a local", "a mut parameter", "a field", "an element", "an Option"}));
     all.push_back(cleanup("TheResultOfReplaceIsATemporaryOfItsOwn", "replace_programs",
                           {"a discarded result", "a result stored to its place"}));
     all.push_back(cleanup("AFailingSecondArgumentOfReplaceLeavesThePlaceAsItWas",
@@ -2038,15 +2038,15 @@ inline constexpr std::string_view kByHand{
     all.push_back(cleanup("WhatIsMatchedIsCleanedByItsOwnerAlone", "match_lend_programs",
                           {"a lent field and a part of a temporary"}));
     all.push_back(
-        cleanup("AStoreThroughAMatchEditCleansTheOldPayloadOnce", "match_edit_programs",
+        cleanup("AStoreThroughAMatchMutCleansTheOldPayloadOnce", "match_edit_programs",
                 {"a store through a binding", "a return after a store", "a throw after a store",
                  "a failing ? after a store", "a trap after a store", "a right side that fails",
                  "the next right side that fails"}));
-    all.push_back(cleanup("AMatchEditInALoopKeepsNoStateBetweenPasses", "match_edit_programs",
+    all.push_back(cleanup("AMatchMutInALoopKeepsNoStateBetweenPasses", "match_edit_programs",
                           {"stores in a loop"}));
     all.push_back(cleanup("ReplaceOfAPayloadThatIsLentToEdit", "match_edit_programs",
                           {"replace of a payload"}));
-    all.push_back(cleanup("AMatchEditReachesAFieldAnElementAndAParameter", "match_edit_programs",
+    all.push_back(cleanup("AMatchMutReachesAFieldAnElementAndAParameter", "match_edit_programs",
                           {"a field, an element and a parameter"}));
     return all;
 }

@@ -40,7 +40,7 @@ constexpr std::string_view kTemporary{"a temporary value or a constant cannot be
 constexpr std::string_view kShared{"nothing can be changed through a `View` or a `str`"};
 constexpr std::string_view kDropped{"`self` cannot be changed as a whole in its `drop` block"};
 constexpr std::string_view kPart{
-    "a part of a `ViewMut` can only be an `edit` argument, or be read, written or measured in place"};
+    "a part of a `ViewMut` can only be a `mut` argument, or be read, written or measured in place"};
 
 // Why something is refused, or none where it is allowed.
 using Refusal = std::optional<std::string>;
@@ -179,12 +179,12 @@ private:
                 return std::format("`{}` is not a `var` binding, so it cannot be changed", at.name);
             case LocalKind::parameter:
             case LocalKind::self:
-                if (at.mode == AccessMode::edit || at.mode == AccessMode::take) {
+                if (at.mode == AccessMode::mut || at.mode == AccessMode::take) {
                     return std::nullopt;
                 }
                 return std::format("`{}` is a `read` parameter, so it cannot be changed", at.name);
             case LocalKind::lent:
-                if (at.mode == AccessMode::edit) {
+                if (at.mode == AccessMode::mut) {
                     return std::nullopt;
                 }
                 return std::format(
@@ -232,7 +232,7 @@ private:
     }
 
     // Whether the ViewMut at the place is one that holds its own exclusive view, which may be
-    // written through and passed on: that of an edit or take parameter, or of a binding.
+    // written through and passed on: that of a mut or take parameter, or of a binding.
     [[nodiscard]] Refusal held(Place place) const {
         for (;;) {
             if (through_element(place)) {
@@ -290,7 +290,7 @@ private:
             for (const TempId value : joined_[join.index]) {
                 const flow::Read* read = reads_[value.index];
                 if (ranges_[value.index] != nullptr ||
-                    (read != nullptr && read->access == Access::view_edit)) {
+                    (read != nullptr && read->access == Access::view_mut)) {
                     continue;
                 }
                 // A match as an arm gives what its own join holds.
@@ -331,14 +331,14 @@ private:
         }
     }
 
-    // An argument for an edit parameter, the receiver of an edit fn included. A ViewMut that is
+    // An argument for a mut parameter, the receiver of a mut fn included. A ViewMut that is
     // formed for it is judged where it is formed.
     [[nodiscard]] Refusal editable(TempId argument) const {
         const flow::Read* read = loan(argument);
         if (read == nullptr) {
             return ranges_[argument.index] != nullptr ? std::nullopt : refused(kTemporary);
         }
-        if (read->access == Access::view_edit) {
+        if (read->access == Access::view_mut) {
             return std::nullopt;
         }
         if (const std::optional<TempId> part = part_of(argument)) {
@@ -362,13 +362,13 @@ private:
             check(*store, instruction.span);
         } else if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
             for (const flow::Argument& argument : call->arguments) {
-                if (argument.mode == flow::ArgumentMode::edit) {
+                if (argument.mode == flow::ArgumentMode::mut) {
                     // The argument's own place in the source is that of its temporary.
                     refuse(temp(argument.value).span, editable(argument.value));
                 }
             }
         } else if (const auto* read = std::get_if<flow::Read>(&instruction.data)) {
-            if (read->access == Access::view_edit) {
+            if (read->access == Access::view_mut) {
                 refuse(instruction.span, formable(read->place));
             } else if (read->matched) {
                 refuse(instruction.span, editable(read->result));
@@ -389,14 +389,14 @@ private:
         if (root != nullptr && store.place.projections.empty()) {
             const flow::Local& to = local(*root);
             // What is matched would hold a view that nothing gave it by name.
-            if (to.kind == LocalKind::lent && to.mode == AccessMode::edit && may_view(to.type)) {
+            if (to.kind == LocalKind::lent && to.mode == AccessMode::mut && may_view(to.type)) {
                 refuse(at, std::format("`{}` is lent by its pattern and holds a view, so it cannot "
                                        "be assigned",
                                        to.name));
                 return;
             }
             // What the caller lent is written through, not replaced.
-            if (to.mode == AccessMode::edit && kind_of(to.type) == TypeKind::view_mut) {
+            if (to.mode == AccessMode::mut && kind_of(to.type) == TypeKind::view_mut) {
                 refuse(at, std::format("`{}` is lent to this function, so it cannot be assigned",
                                        to.name));
                 return;
@@ -424,7 +424,7 @@ private:
             // A borrow of the whole of a part is judged by what is done with the loan.
             const bool alias =
                 read->place.projections.empty() &&
-                (read->access == Access::borrow_read || read->access == Access::borrow_edit);
+                (read->access == Access::borrow_read || read->access == Access::borrow_mut);
             if (!alias) {
                 note_place(read->place);
             }
@@ -441,7 +441,7 @@ private:
         }
         if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
             for (const flow::Argument& argument : call->arguments) {
-                note(argument.value, argument.mode == flow::ArgumentMode::edit ||
+                note(argument.value, argument.mode == flow::ArgumentMode::mut ||
                                          argument.mode == flow::ArgumentMode::open);
             }
             return;

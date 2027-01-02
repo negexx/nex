@@ -187,7 +187,7 @@ void Walker::set_conditional(names::SymbolId declared) {
     }
 }
 
-// The drop block of a struct is typed as an edit fn with no parameters, no result and no throws
+// The drop block of a struct is typed as a mut fn with no parameters, no result and no throws
 // (ADR 0057). It has no symbol but that of its self.
 void Walker::check_drop_block(ModuleId module, MemberId member, StmtId block) {
     empty_logs();

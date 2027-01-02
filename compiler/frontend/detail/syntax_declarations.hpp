@@ -208,7 +208,7 @@ struct TestDecl {
 // The mode that a method takes its receiver in: a method with no word reads it, and a method with
 // "static" has none (reference, functions and methods). A free function has none either, and the
 // parser makes no FnDecl with a receiver: only MethodDecl and MethodSig have one.
-enum class Receiver : std::uint8_t { none, read, edit, take, static_fn };
+enum class Receiver : std::uint8_t { none, read, mut, take, static_fn };
 
 // ----- Attributes -----
 

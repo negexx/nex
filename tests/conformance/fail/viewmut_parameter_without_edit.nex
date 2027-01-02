@@ -1,5 +1,0 @@
-//! expect: NX0208 line 5
-//! covers: rule.viewmut-parameter-without-edit
-// Reference: Access modes and call sites (a ViewMut parameter is an edit parameter).
-
-fn write(dst: ViewMut<u8>) { }

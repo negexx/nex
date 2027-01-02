@@ -12,5 +12,5 @@ fn make() -> u8 throws(E) {
 
 fn f() throws(E) {
     var held = make()
-    _ = replace(edit held, make())
+    _ = replace(mut held, make())
 }

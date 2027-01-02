@@ -93,7 +93,7 @@ bool Lowerer::may_store_made(const flow::Graph& graph, const flow::CallInstr& ca
     const auto takes_views = [this, &graph](const flow::Argument& argument) {
         const analysis::TypeTable& types = analysis_.get().types;
         analysis::TypeRef type = graph.temps[argument.value.index].type;
-        if (argument.mode != flow::ArgumentMode::edit ||
+        if (argument.mode != flow::ArgumentMode::mut ||
             kind_of(type) != analysis::TypeKind::view_mut) {
             return false;
         }
@@ -127,7 +127,7 @@ std::optional<std::string> Lowerer::view_of_made(const flow::Graph& graph,
                                  ? made.temps[root->index]
                                  : made.lent[std::get<flow::LocalId>(read->place.root).index];
         viewed = of_made && (read->access == flow::Access::view_read ||
-                             read->access == flow::Access::view_edit);
+                             read->access == flow::Access::view_mut);
         made.temps[read->result.index] = of_made && read->access == flow::Access::borrow_read;
     } else if (const auto* init = std::get_if<flow::Init>(&instruction)) {
         // Any other binding has a value of its own.

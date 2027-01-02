@@ -191,7 +191,7 @@ void walk_function(Context& context, BodyFacts& facts, ModuleId module, FnId fn)
     return scopes.open(TypeScope{}, std::move(declared));
 }
 
-// The body of the drop block of a struct: that of an edit fn with no parameters.
+// The body of the drop block of a struct: that of a mut fn with no parameters.
 void walk_drop_block(Context& context, BodyFacts& facts, ModuleId module, SymbolId type,
                      TypeScope types, MemberId member, const DropBlock& block) {
     const std::optional<SymbolId> self =

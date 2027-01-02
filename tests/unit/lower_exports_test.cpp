@@ -367,7 +367,7 @@ TEST(LowerExports, ATypeThatIsNotBuiltYet) {
     const std::string errors = "pub enum E { bad }\n";
     for (const std::string_view type : {"bool", "ViewMut<u8>", "View<u16>", "View<bool>"}) {
         expect_rejected(std::format("{}@export(C)\npub fn f({}x: {}) throws(E) {{}}\n", errors,
-                                    type.starts_with("ViewMut") ? "edit " : "", type),
+                                    type.starts_with("ViewMut") ? "mut " : "", type),
                         {limit(type, std::format("an export with a parameter of type {}", type))});
     }
     expect_rejected("@export(C)\npub fn f() -> bool { return true }\n",
@@ -377,8 +377,8 @@ TEST(LowerExports, ATypeThatIsNotBuiltYet) {
                     {limit("View<u8>", "an export with a result of type View<u8>")});
     expect_rejected(errors + "@export(C)\npub fn f() -> Result<u8, E> { return .ok(1) }\n",
                     {limit("Result<u8, E>", "an export with a result of type Result<u8, E>")});
-    expect_rejected("@export(C)\npub fn f(edit x: u8) {}\n",
-                    {limit("u8", "an export with an edit parameter")});
+    expect_rejected("@export(C)\npub fn f(mut x: u8) {}\n",
+                    {limit("u8", "an export with a mut parameter")});
     // C has the type, and the body reports it too.
     const Strings found = reports(built("@export(C)\npub fn f(x: f64) {}\n"));
     ASSERT_FALSE(found.empty());

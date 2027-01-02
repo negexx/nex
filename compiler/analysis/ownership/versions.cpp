@@ -565,7 +565,7 @@ private:
             link(into, *value);
         }
         if (change.value && local(change.local).kind == LocalKind::lent) {
-            link(into, lend(*change.value, local(change.local).mode == AccessMode::edit));
+            link(into, lend(*change.value, local(change.local).mode == AccessMode::mut));
         }
         if (passing) {
             return;

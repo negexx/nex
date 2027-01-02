@@ -15,8 +15,8 @@ namespace nex::detail {
 
 // ----- Match and patterns -----
 
-// match_expr = "match" [ "edit" | "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}",
-// list_sep being a comma or a line break. At "match". "edit" and "take" are the mode only when a
+// match_expr = "match" [ "mut" | "take" ] expr "{" [ arm { list_sep arm } [ list_sep ] ] "}",
+// list_sep being a comma or a line break. At "match". "mut" and "take" are the mode only when a
 // name or `self` follows; `match take {` matches a value of that name. The head is an expression in
 // which a struct literal is forbidden (the head restriction), so the "{" after it opens the body.
 // The arms are read in a loop, so a match of any number of arms opens no level of its own: the
@@ -50,7 +50,7 @@ inline Parsed<ExprId> Parser::parse_match() {
 
 // The mode of a match, consumed where its word is one. At the word or at the head.
 inline std::optional<AccessMode> Parser::take_match_mode(const Token& word) {
-    for (const AccessMode mode : {AccessMode::edit, AccessMode::take}) {
+    for (const AccessMode mode : {AccessMode::mut, AccessMode::take}) {
         if (take_mode_marker(word, mode)) {
             return mode;
         }

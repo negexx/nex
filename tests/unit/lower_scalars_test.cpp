@@ -280,9 +280,9 @@ TEST(LowerScalars, CallsAcrossModulesAndToItself) {
     EXPECT_EQ(end_of(ran.made, ran.outcome), "120");
 }
 
-TEST(LowerScalars, AnEditParameterChangesTheVariableOfTheCaller) {
-    EXPECT_EQ(result_of("fn bump(edit x: u32, by: u32) { x += by }\n"
-                        "fn twice(edit x: u32) {\n    bump(x, 1)\n    bump(x, x)\n}\n"
+TEST(LowerScalars, AMutParameterChangesTheVariableOfTheCaller) {
+    EXPECT_EQ(result_of("fn bump(mut x: u32, by: u32) { x += by }\n"
+                        "fn twice(mut x: u32) {\n    bump(x, 1)\n    bump(x, x)\n}\n"
                         "fn f() -> u32 {\n    var a: u32 = 4\n    twice(a)\n    return a\n}\n",
                         "main.f"),
               "10");
@@ -412,10 +412,10 @@ TEST(LowerScalars, AViewPointsIntoTheStorageOfTheCaller) {
 }
 
 TEST(LowerScalars, AWriteThroughAnExclusiveViewIsSeenByTheCaller) {
-    const Made made = made_one("fn fill(edit w: ViewMut<u8>, by: u8) {\n"
+    const Made made = made_one("fn fill(mut w: ViewMut<u8>, by: u8) {\n"
                                "    for i in 0..w.len { w[i] += by }\n"
                                "}\n"
-                               "fn f(edit a: [u8; 4]) {\n"
+                               "fn f(mut a: [u8; 4]) {\n"
                                "    fill(a, 10)\n"
                                "    fill(a[2..], 1)\n"
                                "    a[0] = a[^1]\n"
@@ -431,7 +431,7 @@ constexpr std::string_view kGrid{"fn i(at: usize) -> usize { return at }\n"
                                  "fn get(a: [[u8; 2]; 2], x: usize, y: usize) -> u8 {\n"
                                  "    return a[i(x)][j(y)]\n"
                                  "}\n"
-                                 "fn set(edit a: [[u8; 2]; 2], x: usize, y: usize) {\n"
+                                 "fn set(mut a: [[u8; 2]; 2], x: usize, y: usize) {\n"
                                  "    a[i(x)][j(y)] = next()\n"
                                  "}\n"};
 

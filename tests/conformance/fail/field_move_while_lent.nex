@@ -9,9 +9,9 @@ struct Pair {
 
 fn keep(take bytes: Vec<u8>) { }
 
-fn both(edit pair: Pair, take bytes: Vec<u8>) { }
+fn both(mut pair: Pair, take bytes: Vec<u8>) { }
 
 fn f(take pair: Pair) {
     var own = pair
-    both(edit own, take own.first)
+    both(mut own, take own.first)
 }

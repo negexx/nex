@@ -24,7 +24,7 @@ enum class Copyness : std::uint8_t { yes, no, open };
 
 // Where a value is taken. transfer: an implicit transfer site of the reference. open: an operand
 // whose modes are not known.
-enum class Site : std::uint8_t { transfer, read, edit, view_read, view_edit, open };
+enum class Site : std::uint8_t { transfer, read, mut, view_read, view_mut, open };
 
 [[nodiscard]] constexpr Access transfer_of(Copyness copy) noexcept {
     switch (copy) {
@@ -45,19 +45,19 @@ enum class Site : std::uint8_t { transfer, read, edit, view_read, view_edit, ope
             return transfer_of(copy);
         case Site::read:
             return copy == Copyness::yes && !holds_view ? Access::copy : Access::borrow_read;
-        case Site::edit:
-            return Access::borrow_edit;
+        case Site::mut:
+            return Access::borrow_mut;
         case Site::view_read:
             return Access::view_read;
-        case Site::view_edit:
-            return Access::view_edit;
+        case Site::view_mut:
+            return Access::view_mut;
         case Site::open:
             return Access::access_open;
     }
     std::unreachable();
 }
 
-enum class ParamMode : std::uint8_t { read, edit, take };
+enum class ParamMode : std::uint8_t { read, mut, take };
 
 struct CallModes {
     std::optional<ParamMode> receiver;  // none: a static call or a function

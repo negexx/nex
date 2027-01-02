@@ -2,6 +2,6 @@
 //! covers: rule.vec-copy-elements
 // Reference: extend copies each element, so the element must be Copy.
 
-fn gather(edit groups: Vec<Vec<u8>>, more: View<Vec<u8>>) throws(AllocError) {
+fn gather(mut groups: Vec<Vec<u8>>, more: View<Vec<u8>>) throws(AllocError) {
     groups.extend(more)?
 }

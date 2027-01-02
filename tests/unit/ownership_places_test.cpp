@@ -166,7 +166,7 @@ TEST(OwnershipPlaces, AnElementIsNotMovedOutWhateverOwnsTheRoot) {
          .found = borrowed(2, "files[0]", kElement)},
         {.text = "fn f(files: Vec<File>) {\n    let g = files[0]\n}\n",
          .found = borrowed(2, "files[0]", kElement)},
-        {.text = "fn f(edit files: Vec<File>) {\n    keep(take files[0])\n}\n",
+        {.text = "fn f(mut files: Vec<File>) {\n    keep(take files[0])\n}\n",
          .found = borrowed(2, "files[0]", kElement)},
         {.text = "fn f(take pairs: [Vec<u8>; 2]) -> Vec<u8> {\n    return pairs[1]\n}\n",
          .found = borrowed(2, "pairs[1]", kElement)},
@@ -175,7 +175,7 @@ TEST(OwnershipPlaces, AnElementIsNotMovedOutWhateverOwnsTheRoot) {
 
 TEST(OwnershipPlaces, AFieldIsNotMovedOutWhateverOwnsTheRoot) {
     expect_rejected({
-        {.text = "fn f(edit pair: Pair) -> Vec<u8> {\n    return pair.first\n}\n",
+        {.text = "fn f(mut pair: Pair) -> Vec<u8> {\n    return pair.first\n}\n",
          .found = partial(2, "pair.first", kField)},
         {.text = "fn f(pair: Pair) {\n    let first = pair.first\n}\n",
          .found = partial(2, "pair.first", kField)},
@@ -200,7 +200,7 @@ TEST(OwnershipPlaces, TheLastStepOfAPathDecidesTheCode) {
 // A payload of a place is lent to its binding, whoever owns the place, and a move of the binding is
 // refused (ADR 0056, rows 1 and 9).
 TEST(OwnershipPlaces, APatternLendsAPayloadThatIsNotCopy) {
-    for (const std::string_view parameter : {"take s: Search", "edit s: Search", "s: Search"}) {
+    for (const std::string_view parameter : {"take s: Search", "mut s: Search", "s: Search"}) {
         const auto program = [parameter](std::string_view arm) {
             return std::format("fn f({}) {{\n    match s {{\n        .found(b) => {}\n"
                                "        _ => {{ }}\n    }}\n}}\n",
@@ -300,15 +300,15 @@ TEST(OwnershipPlaces, AQuestionOrACatchDoesNotTakeAPayloadThroughALoan) {
 
 TEST(OwnershipPlaces, AParameterThatIsNotTakeIsNotMoved) {
     expect_rejected({
-        {.text = "fn f(edit packet: Vec<u8>) {\n    keep(take packet)\n}\n",
+        {.text = "fn f(mut packet: Vec<u8>) {\n    keep(take packet)\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
         {.text = "fn f(packet: Vec<u8>) -> Vec<u8> {\n    return packet\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
         {.text = "fn f(read packet: Vec<u8>) {\n    let p = packet\n}\n",
          .found = borrowed(2, "packet", lent("packet"))},
-        {.text = "fn f(edit w: ViewMut<u8>) -> ViewMut<u8> {\n    return w\n}\n",
+        {.text = "fn f(mut w: ViewMut<u8>) -> ViewMut<u8> {\n    return w\n}\n",
          .found = borrowed(2, "w", lent("w"))},
-        {.text = "fn f(edit w: ViewMut<u8>) {\n    let w2: ViewMut<u8> = w\n}\n",
+        {.text = "fn f(mut w: ViewMut<u8>) {\n    let w2: ViewMut<u8> = w\n}\n",
          .found = borrowed(2, "w", lent("w"))},
         {.text = "fn f<T>(value: T) {\n    keep(take value)\n}\n",
          .found = borrowed(2, "value", lent("value"))},
@@ -338,7 +338,7 @@ TEST(OwnershipPlaces, APatternDoesNotBindAWholeBorrowedValue) {
          .found = partial(3, "s", kBorrowed)},
         {.text = "fn f(r: Search) {\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = borrowed(3, "s", kBorrowed)},
-        {.text = "fn f(edit r: Search) {\n    match r {\n        s => keep(take s)\n    }\n}\n",
+        {.text = "fn f(mut r: Search) {\n    match r {\n        s => keep(take s)\n    }\n}\n",
          .found = borrowed(3, "s", kBorrowed)},
         {.text =
              "fn f() {\n    let r = search()\n    match r {\n        s => keep(take s)\n    }\n}\n",
@@ -362,9 +362,9 @@ TEST(OwnershipPlaces, ALoanOfALoanIsFollowedToItsPlace) {
     };
 
     const std::vector<Row> rows{
-        {.mode = nex::AccessMode::edit, .way = {}, .code = "NX0211"},
+        {.mode = nex::AccessMode::mut, .way = {}, .code = "NX0211"},
         {.mode = nex::AccessMode::take, .way = {}, .code = "NX0210"},
-        {.mode = nex::AccessMode::edit,
+        {.mode = nex::AccessMode::mut,
          .way = {{.kind = flow::ProjectionKind::field, .name = "first"}},
          .code = "NX0210"},
     };
@@ -456,7 +456,7 @@ TEST(OwnershipPlaces, WhatTheFunctionOwnsIsMoved) {
     }
 }
 )",
-        R"(fn f(edit packet: Vec<u8>) -> ViewMut<u8> {
+        R"(fn f(mut packet: Vec<u8>) -> ViewMut<u8> {
     let w: ViewMut<u8> = packet
     return w
 }
@@ -563,7 +563,7 @@ TEST(OwnershipPlaces, AViewIsBoundStoredAndChosenFreely) {
 // ----- With what is used after it was moved -----
 
 TEST(OwnershipPlaces, ARejectedMoveMovesNothing) {
-    EXPECT_EQ(found_in(R"(fn f(edit packet: Vec<u8>) {
+    EXPECT_EQ(found_in(R"(fn f(mut packet: Vec<u8>) {
     keep(take packet)
     peek(packet)
 })"),
@@ -673,7 +673,7 @@ TEST(OwnershipPlaces, TheLimitCountsMovesAndMutationsTogetherInSourceOrder) {
 
 // One access has one diagnostic: what is not mutable comes before a use of what was moved.
 TEST(OwnershipPlaces, AnAccessThatBothRefuseIsReportedAsNotMutable) {
-    constexpr std::string_view kOne{R"(fn reset(edit b: Vec<u8>) { }
+    constexpr std::string_view kOne{R"(fn reset(mut b: Vec<u8>) { }
 fn f(take b: Vec<u8>) {
     let a = b
     keep(take a)
@@ -681,7 +681,7 @@ fn f(take b: Vec<u8>) {
 })"};
     EXPECT_EQ(found_in(kOne), (Founds{immutable(5, "a", "a")}));
     // The dropped one is not counted, whether or not the limit has room for it.
-    constexpr std::string_view kPast{R"(fn reset(edit b: Vec<u8>) { }
+    constexpr std::string_view kPast{R"(fn reset(mut b: Vec<u8>) { }
 fn f(take b: Vec<u8>) {
     let n: usize = 0
     n = 1
@@ -753,7 +753,7 @@ TEST(OwnershipPlaces, NoOtherPartMovesOut) {
     const std::string field = std::format("NX0210 {}", kField);
     for (const std::string_view program : {
              "fn f(pair: Pair) { keep(take pair.first) }\n",
-             "fn f(edit pair: Pair) { keep(take pair.first) }\n",
+             "fn f(mut pair: Pair) { keep(take pair.first) }\n",
              "struct Outer { pair: Pair }\nfn f(take o: Outer) { keep(take o.pair.first) }\n",
              "fn f() { keep(make_pair().first) }\n",
              "fn f(take pairs: Vec<Pair>) { keep(take pairs[0].first) }\n",
@@ -871,8 +871,8 @@ TEST(OwnershipPlaces, AWholeValueWithADropBlockMoves) {
     for (const std::string_view function : {
              "fn f(take g: Guard) { keep(take g) }\n",
              "struct Outer { guard: Guard }\nfn f(take o: Outer) { keep(take o.guard) }\n",
-             "fn f(edit g: Guard, take h: Guard) {\n let old = replace(edit g, take h)\n}\n",
-             "fn f(edit g: Guard) { _ = replace(edit g.slot, .none) }\n",
+             "fn f(mut g: Guard, take h: Guard) {\n let old = replace(mut g, take h)\n}\n",
+             "fn f(mut g: Guard) { _ = replace(mut g.slot, .none) }\n",
              "fn f(take g: Guard) -> usize { return g.size }\n",
          }) {
         EXPECT_EQ(found_in(std::format("{}}}\n{}", kGuard, function)), Founds{}) << function;
@@ -944,7 +944,7 @@ void expect_refused(const std::vector<ownership::detail::Violation>& refused, st
 }
 
 TEST(OwnershipPlaces, ALentBindingIsNotMoved) {
-    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::mut}) {
         // That the function owns x changes nothing: the arm does not.
         for (const std::string_view program : {
                  "fn f(x: Option<Vec<u8>>) {\n"

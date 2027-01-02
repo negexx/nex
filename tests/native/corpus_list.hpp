@@ -279,23 +279,23 @@ using ir::eval::parts;
             run_of("an error", given({io_error()}), kIoError, {kUnwrap})};
 }
 
-[[nodiscard]] inline std::vector<Case> viewmut_edit_parameter_passed_on() {
-    constexpr std::string_view kForward{"viewmut_edit_parameter_passed_on.forward"};
-    constexpr std::string_view kZero{"viewmut_edit_parameter_passed_on.zero_first"};
+[[nodiscard]] inline std::vector<Case> viewmut_mut_parameter_passed_on() {
+    constexpr std::string_view kForward{"viewmut_mut_parameter_passed_on.forward"};
+    constexpr std::string_view kZero{"viewmut_mut_parameter_passed_on.zero_first"};
     return {
         run_of("a write after the call", bytes({8, 9}), "nothing", {kForward, kZero}, {"[1, 9]"}),
         run_of("the write of the call", bytes({8, 9}), "nothing", {kZero}, {"[0, 9]"}),
         run_of("no first element", bytes({}),
-               "trap index at viewmut_edit_parameter_passed_on.nex:5:5-5:11", {kForward, kZero})};
+               "trap index at viewmut_mut_parameter_passed_on.nex:5:5-5:11", {kForward, kZero})};
 }
 
-[[nodiscard]] inline std::vector<Case> viewmut_part_as_edit_argument() {
-    constexpr std::string_view kF{"viewmut_part_as_edit_argument.f"};
-    constexpr std::string_view kFill{"viewmut_part_as_edit_argument.fill"};
+[[nodiscard]] inline std::vector<Case> viewmut_part_as_mut_argument() {
+    constexpr std::string_view kF{"viewmut_part_as_mut_argument.f"};
+    constexpr std::string_view kFill{"viewmut_part_as_mut_argument.fill"};
     return {run_of("a part", bytes({8, 9}), "nothing", {kF, kFill}, {"[8, 9]"}),
             run_of("an empty part", bytes({8}), "nothing", {kF, kFill}, {"[8]"}),
-            run_of("no part", bytes({}),
-                   "trap range at viewmut_part_as_edit_argument.nex:7:10-7:16", {kF})};
+            run_of("no part", bytes({}), "trap range at viewmut_part_as_mut_argument.nex:7:10-7:16",
+                   {kF})};
 }
 
 // ----- The programs with a Vec or an Allocator -----
@@ -394,20 +394,20 @@ using ir::eval::vec;
 }
 
 // The marked and the unmarked call do the same.
-[[nodiscard]] inline std::vector<Case> edit_markers() {
-    constexpr std::string_view kRun{"edit_markers.run"};
-    constexpr std::string_view kStore{"edit_markers.store"};
-    constexpr std::string_view kSame{"edit_markers.same"};
+[[nodiscard]] inline std::vector<Case> mut_markers() {
+    constexpr std::string_view kRun{"mut_markers.run"};
+    constexpr std::string_view kStore{"mut_markers.store"};
+    constexpr std::string_view kSame{"mut_markers.same"};
     const auto counter = [] { return std::vector{lent(parts({number(7), number(9)}))}; };
     const auto and_value = [] {
         return std::vector{lent(parts({number(7), number(9)})), number(5)};
     };
     return {run_of("a store twice, then a clear", and_value, "nothing",
-                   {kRun, kStore, kStore, "edit_markers.Counter.clear", "edit_markers.reset"},
+                   {kRun, kStore, kStore, "mut_markers.Counter.clear", "mut_markers.reset"},
                    {"[0, 9]"}),
-            run_of("a function and a field named edit", counter, "9",
-                   {"edit_markers.field_and_function", "edit_markers.edit", kSame}, {"[7, 9]"}),
-            run_of("a local named edit", counter, "7", {"edit_markers.local", kSame}, {"[7, 9]"})};
+            run_of("a function and a field named mut", counter, "9",
+                   {"mut_markers.field_and_function", "mut_markers.mut", kSame}, {"[7, 9]"}),
+            run_of("a local named mut", counter, "7", {"mut_markers.local", kSame}, {"[7, 9]"})};
 }
 
 // ----- Field moves (ADR 0055): each value is cleaned once -----
@@ -675,32 +675,32 @@ using ir::eval::vec;
                    {"match_lends_owner.passed"})};
 }
 
-// ----- match edit (ADR 0056): a store cleans the old payload, and the owner the last -----
+// ----- match mut (ADR 0056): a store cleans the old payload, and the owner the last -----
 
-[[nodiscard]] inline std::vector<Case> match_edit_payloads() {
-    constexpr std::string_view kLook{"match_edit_payloads.look"};
+[[nodiscard]] inline std::vector<Case> match_mut_payloads() {
+    constexpr std::string_view kLook{"match_mut_payloads.look"};
     const auto job = [] { return chosen(0, {file(1, "a"), file(2, "b")}); };
     const auto store = [job](bool early) -> Arguments {
         return [job, early] { return std::vector{lent(job()), file(3, "c"), boolean(early)}; };
     };
-    return {
-        run_of("a store", store(false), "nothing",
-               {"match_edit_payloads.store", "cleaned 1 a", kLook}, {"case 0(file 3 c, file 2 b)"}),
-        run_of("a store, left early", store(true), "nothing",
-               {"match_edit_payloads.store", "cleaned 1 a"}, {"case 0(file 3 c, file 2 b)"}),
-        run_of("nothing to store in",
-               [] { return std::vector{lent(chosen(1)), file(3, "c"), boolean(false)}; }, "nothing",
-               {"match_edit_payloads.store", "cleaned 3 c"}, {"case 1"}),
-        run_of("one payload moves to the other",
-               [job] { return std::vector{lent(job()), file(3, "c")}; }, "nothing",
-               {"match_edit_payloads.swap", "match_edit_payloads.exchange", kLook, "cleaned 2 b"},
-               {"case 0(file 3 c, file 1 a)"}),
-        run_of("the whole after a payload", [job] { return std::vector{job(), file(3, "c")}; },
-               "nothing",
-               {"match_edit_payloads.finish", "cleaned 2 b", "cleaned 3 c", "cleaned 1 a"})};
+    return {run_of("a store", store(false), "nothing",
+                   {"match_mut_payloads.store", "cleaned 1 a", kLook},
+                   {"case 0(file 3 c, file 2 b)"}),
+            run_of("a store, left early", store(true), "nothing",
+                   {"match_mut_payloads.store", "cleaned 1 a"}, {"case 0(file 3 c, file 2 b)"}),
+            run_of("nothing to store in",
+                   [] { return std::vector{lent(chosen(1)), file(3, "c"), boolean(false)}; },
+                   "nothing", {"match_mut_payloads.store", "cleaned 3 c"}, {"case 1"}),
+            run_of("one payload moves to the other",
+                   [job] { return std::vector{lent(job()), file(3, "c")}; }, "nothing",
+                   {"match_mut_payloads.swap", "match_mut_payloads.exchange", kLook, "cleaned 2 b"},
+                   {"case 0(file 3 c, file 1 a)"}),
+            run_of("the whole after a payload", [job] { return std::vector{job(), file(3, "c")}; },
+                   "nothing",
+                   {"match_mut_payloads.finish", "cleaned 2 b", "cleaned 3 c", "cleaned 1 a"})};
 }
 
-[[nodiscard]] inline std::vector<Case> match_edit_places() {
+[[nodiscard]] inline std::vector<Case> match_mut_places() {
     const auto some = [](const std::vector<std::uint64_t>& of) {
         return chosen(0, {cases::byte_vec(of)});
     };
@@ -708,13 +708,13 @@ using ir::eval::vec;
         return [value] { return std::vector{lent(value)}; };
     };
     return {
-        run_of("cleared", one(some({7, 8})), "nothing", {"match_edit_places.reset"},
+        run_of("cleared", one(some({7, 8})), "nothing", {"match_mut_places.reset"},
                {"case 0(vec [] capacity 2 provider 0)"}),
-        run_of("nothing to clear", one(chosen(1)), "nothing", {"match_edit_places.reset"},
+        run_of("nothing to clear", one(chosen(1)), "nothing", {"match_mut_places.reset"},
                {"case 1"}),
         run_of("self",
                [some] { return std::vector{lent(parts({some({7, 8}), number(4)})), number(9)}; },
-               "nothing", {"match_edit_places.Cell.mark"},
+               "nothing", {"match_mut_places.Cell.mark"},
                {"[case 0(vec [9, 8] capacity 2 provider 0), 5]"}),
         run_of("each element behind a ViewMut",
                [some] {
@@ -722,32 +722,32 @@ using ir::eval::vec;
                        ir::eval::view_of(ir::eval::store(parts({some({7}), chosen(1), some({5})}))),
                        number(3)};
                },
-               "nothing", {"match_edit_places.each"},
+               "nothing", {"match_mut_places.each"},
                {"[case 0(vec [3] capacity 1 provider 0), case 1, case 0(vec [3] capacity 1 "
                 "provider 0)]"}),
         run_of("a payload of a payload", one(chosen(0, {some({7, 8})})), "nothing",
-               {"match_edit_places.nested"}, {"case 0(case 0(vec [7, 0] capacity 2 provider 0))"}),
+               {"match_mut_places.nested"}, {"case 0(case 0(vec [7, 0] capacity 2 provider 0))"}),
         run_of("the inner case", one(chosen(0, {chosen(1)})), "nothing",
-               {"match_edit_places.nested"}, {"case 0(case 1)"}),
-        run_of("the whole", one(chosen(1)), "nothing", {"match_edit_places.nested"},
+               {"match_mut_places.nested"}, {"case 0(case 1)"}),
+        run_of("the whole", one(chosen(1)), "nothing", {"match_mut_places.nested"},
                {"case 0(case 1)"}),
         run_of("two beside a Copy one",
                one(chosen(0, {cases::byte_vec({1, 2}), number(3), cases::byte_vec({4})})), "3",
-               {"match_edit_places.framed"},
+               {"match_mut_places.framed"},
                {"case 0(vec [9, 2] capacity 2 provider 0, 3, vec [] capacity 1 provider 0)"}),
         run_of("a view that is given back",
                [some] { return std::vector{lent(some({7, 8})), number(6)}; }, "nothing",
-               {"match_edit_places.filled", "match_edit_places.first"},
+               {"match_mut_places.filled", "match_mut_places.first"},
                {"case 0(vec [6, 8] capacity 2 provider 0)"})};
 }
 
-[[nodiscard]] inline std::vector<Case> match_edit_name() {
+[[nodiscard]] inline std::vector<Case> match_mut_name() {
     const auto some = chosen(0, {number(5)});
     const auto one = [some] { return std::vector{lent(some)}; };
-    return {run_of("a value named edit", one, "5", {"match_edit_name.named"}, {"case 0(5)"}),
+    return {run_of("a value named mut", one, "5", {"match_mut_name.named"}, {"case 0(5)"}),
             run_of("a member of it", [] { return std::vector{lent(parts({chosen(1)}))}; }, "1",
-                   {"match_edit_name.member"}, {"[case 1]"}),
-            run_of("the mode and the name", one, "5", {"match_edit_name.both"}, {"case 0(5)"})};
+                   {"match_mut_name.member"}, {"[case 1]"}),
+            run_of("the mode and the name", one, "5", {"match_mut_name.both"}, {"case 0(5)"})};
 }
 
 // ----- match take (ADR 0056): each payload is cleaned once -----
@@ -810,9 +810,8 @@ using ir::eval::vec;
     const auto three = [] { return std::vector{file(1, "a"), file(2, "b"), file(3, "c")}; };
     return {run_of("a local", two, "nothing",
                    {"replace_places.local", kLook, "cleaned 1 a", "cleaned 2 b"}),
-            run_of("an edit parameter",
-                   [] { return std::vector{lent(file(1, "a")), file(2, "b")}; }, "file 1 a",
-                   {"replace_places.parameter"}, {"file 2 b"}),
+            run_of("a mut parameter", [] { return std::vector{lent(file(1, "a")), file(2, "b")}; },
+                   "file 1 a", {"replace_places.parameter"}, {"file 2 b"}),
             run_of("a field", three, "nothing",
                    {"replace_places.field", kLook, "cleaned 1 a", "cleaned 2 b", "cleaned 3 c"}),
             run_of("an element", three, "nothing",
@@ -1190,7 +1189,7 @@ inline constexpr std::array kPrograms{
     built("pass/drop_block_names.nex", corpus::drop_block_names),
     built("pass/drop_block_reads_self.nex", corpus::drop_block_reads_self),
     built("pass/drop_block_return.nex", corpus::drop_block_return),
-    built("pass/edit_markers.nex", corpus::edit_markers),
+    built("pass/mut_markers.nex", corpus::mut_markers),
     built("pass/error_type_across_modules", error_type_across_modules),
     built_only(
         "pass/file_closable.nex",
@@ -1217,9 +1216,9 @@ inline constexpr std::array kPrograms{
     built("pass/lookup_display_code.nex", lookup_display_code),
     built("pass/match_arm_returns_binding.nex", match_arm_returns_binding),
     built("pass/match_binds_temporary.nex", corpus::match_binds_temporary),
-    built("pass/match_edit_name.nex", corpus::match_edit_name),
-    built("pass/match_edit_payloads.nex", corpus::match_edit_payloads),
-    built("pass/match_edit_places.nex", corpus::match_edit_places),
+    built("pass/match_mut_name.nex", corpus::match_mut_name),
+    built("pass/match_mut_payloads.nex", corpus::match_mut_payloads),
+    built("pass/match_mut_places.nex", corpus::match_mut_places),
     built("pass/match_lends_owner.nex", corpus::match_lends_owner),
     built("pass/match_lends_payload.nex", corpus::match_lends_payload),
     built("pass/match_take_copy_and_name.nex", corpus::match_take_copy_and_name),
@@ -1266,8 +1265,8 @@ inline constexpr std::array kPrograms{
     built("pass/vec_pop.nex", corpus::vec_pop),
     built("pass/vec_remove.nex", corpus::vec_remove),
     built("pass/view_rebound_before_edit.nex", corpus::view_rebound_before_edit),
-    built("pass/viewmut_edit_parameter_passed_on.nex", viewmut_edit_parameter_passed_on),
-    built("pass/viewmut_part_as_edit_argument.nex", viewmut_part_as_edit_argument),
+    built("pass/viewmut_mut_parameter_passed_on.nex", viewmut_mut_parameter_passed_on),
+    built("pass/viewmut_part_as_mut_argument.nex", viewmut_part_as_mut_argument),
     built("pass/viewmut_reborrow.nex", corpus::viewmut_reborrow)};
 
 }  // namespace nex::native::corpus

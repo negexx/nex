@@ -338,7 +338,7 @@ constexpr auto kValueNames =
     std::to_array<std::string_view>({"a", "b", "c", "x", "y", "n", "i", "count", "len", "data",
                                      "input", "value", "err", "item", "bytes", "dst"});
 constexpr auto kContextualNames =
-    std::to_array<std::string_view>({"read", "edit", "take", "test", "assert"});
+    std::to_array<std::string_view>({"read", "mut", "take", "test", "assert"});
 constexpr auto kTypeNames = std::to_array<std::string_view>(
     {"u8", "u16", "u32", "usize", "f32", "bool", "T", "Packet", "Counter"});
 constexpr auto kLibraryTypes =
@@ -364,8 +364,8 @@ constexpr auto kOrOperators = std::to_array<std::string_view>({"||"});
 constexpr auto kAndOperators = std::to_array<std::string_view>({"&&"});
 constexpr auto kAddOperators = std::to_array<std::string_view>({"+", "-"});
 constexpr auto kMulOperators = std::to_array<std::string_view>({"*", "/", "%"});
-constexpr auto kModes = std::to_array<std::string_view>({"read", "edit", "take"});
-constexpr auto kReceivers = std::to_array<std::string_view>({"read", "edit", "take", "static"});
+constexpr auto kModes = std::to_array<std::string_view>({"read", "mut", "take"});
+constexpr auto kReceivers = std::to_array<std::string_view>({"read", "mut", "take", "static"});
 
 // ----- The derivation -----
 

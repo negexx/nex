@@ -965,7 +965,7 @@ private:
     // False where the call is not of a thrown case; else its values are checked for the throw.
     [[nodiscard]] bool check_thrown_case(ExprId call, const Callee& callee,
                                          std::span<const CallArg> arguments);
-    // NX0404 where a value of a type parameter that is not Copy is returned from a read or edit
+    // NX0404 where a value of a type parameter that is not Copy is returned from a read or mut
     // parameter, or from a part of one or of self.
     void check_returned(ExprId value);
     // Whether the place is, or is a part of, a parameter that is not taken, or self where the

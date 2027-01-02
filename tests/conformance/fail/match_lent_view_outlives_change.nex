@@ -4,7 +4,7 @@
 
 fn peek(bytes: View<u8>) { }
 
-fn f(edit slot: Option<Vec<u8>>) {
+fn f(mut slot: Option<Vec<u8>>) {
     match slot {
         .some(bytes) => {
             let all: View<u8> = bytes

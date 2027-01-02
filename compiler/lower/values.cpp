@@ -255,7 +255,7 @@ void Lowerer::read(const flow::Read& read) {
             }
             return;
         case flow::Access::borrow_read:
-        case flow::Access::borrow_edit:
+        case flow::Access::borrow_mut:
             // A view is lent as itself.
             if (type_in(dst).kind == ir::TypeKind::reference) {
                 emit(ir::Ref{.dst = dst, .source = std::move(source)});
@@ -264,7 +264,7 @@ void Lowerer::read(const flow::Read& read) {
             }
             return;
         case flow::Access::view_read:
-        case flow::Access::view_edit:
+        case flow::Access::view_mut:
             emit(ir::View{.dst = dst, .source = std::move(source)});
             return;
         case flow::Access::transfer_open:

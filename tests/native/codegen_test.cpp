@@ -685,7 +685,7 @@ TEST(NativeCodegen, AValueInMemoryIsCopiedByTheCalleeAndGivenThroughATemporary) 
 
 TEST(NativeCodegen, AnAggregateIsBuiltInATemporary) {
     const std::string made = definition(llvm_ir_of("struct P { a: u64, b: u8 }\n"
-                                                   "fn f(edit p: P) { p = P { a: 1, b: 2 } }\n"),
+                                                   "fn f(mut p: P) { p = P { a: 1, b: 2 } }\n"),
                                         "nex$main$f");
     EXPECT_TRUE(has_in_order(made, {"%made = alloca [16 x i8], align 8", "store i64 %, ptr %made",
                                     "getelementptr i8, ptr %made, i64 8", "store i8 ",
@@ -745,7 +745,7 @@ TEST(NativeCodegen, NothingIsAssumed) {
                                       "fn open(s: str, take old: [Option<File>; 2])"
                                       " throws(IoError) { File.open(s)?.close()? }\n"
                                       "struct P { a: [u16; 3], b: u8 }\n"
-                                      "fn part(take p: P, edit q: P, i: usize) -> Option<u16> {\n"
+                                      "fn part(take p: P, mut q: P, i: usize) -> Option<u16> {\n"
                                       "    let one = p.a[1]\n"
                                       "    q = p\n"
                                       "    q.a[i] = one\n"

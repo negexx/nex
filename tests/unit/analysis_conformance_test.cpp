@@ -116,14 +116,13 @@ struct SignatureRow {
 
 TEST(AnalysisConformance, EachPartOfTheSignatureIsCompared) {
     constexpr std::array kRows{
-        SignatureRow{.interface = "fn m()", .method = "edit fn m() {}", .conforms = false},
+        SignatureRow{.interface = "fn m()", .method = "mut fn m() {}", .conforms = false},
         SignatureRow{.interface = "fn m()", .method = "take fn m() {}", .conforms = false},
         SignatureRow{.interface = "fn m()", .method = "static fn m() {}", .conforms = false},
         SignatureRow{.interface = "static fn m()", .method = "fn m() {}", .conforms = false},
         SignatureRow{
             .interface = "fn m(x: u8)", .method = "fn m(take x: u8) {}", .conforms = false},
-        SignatureRow{
-            .interface = "fn m(x: u8)", .method = "fn m(edit x: u8) {}", .conforms = false},
+        SignatureRow{.interface = "fn m(x: u8)", .method = "fn m(mut x: u8) {}", .conforms = false},
         SignatureRow{.interface = "fn m(x: u8)", .method = "fn m(x: u16) {}", .conforms = false},
         SignatureRow{
             .interface = "fn m(x: u8)", .method = "fn m(x: u8, y: u8) {}", .conforms = false},
@@ -149,7 +148,7 @@ TEST(AnalysisConformance, EachPartOfTheSignatureIsCompared) {
         SignatureRow{.interface = "fn m(x: u8)", .method = "fn m(y: u8) {}", .conforms = true},
         SignatureRow{.interface = "read fn m()", .method = "fn m() {}", .conforms = true},
         SignatureRow{.interface = "fn m()", .method = "read fn m() {}", .conforms = true},
-        SignatureRow{.interface = "edit fn m()", .method = "edit fn m() {}", .conforms = true},
+        SignatureRow{.interface = "mut fn m()", .method = "mut fn m() {}", .conforms = true},
         SignatureRow{.interface = "static fn m() -> u8",
                      .method = "static fn m() -> u8 { return 0 }",
                      .conforms = true},
@@ -573,16 +572,16 @@ TEST(AnalysisConformance, ATargetWithAnErrorPartLacksNoMethod) {
 TEST(AnalysisConformance, TheSignatureOfABuiltInMethodIsCompared) {
     const names_fixture::Checked checked =
         names_fixture::check_one("interface Same {\n"
-                                 "    edit fn reserve(n: usize) throws(AllocError)\n"
+                                 "    mut fn reserve(n: usize) throws(AllocError)\n"
                                  "}\n"
                                  "interface AnotherType {\n"
-                                 "    edit fn reserve(n: u8) throws(AllocError)\n"
+                                 "    mut fn reserve(n: u8) throws(AllocError)\n"
                                  "}\n"
                                  "interface AnotherMode {\n"
-                                 "    edit fn reserve(take n: usize) throws(AllocError)\n"
+                                 "    mut fn reserve(take n: usize) throws(AllocError)\n"
                                  "}\n"
                                  "interface NoThrows {\n"
-                                 "    edit fn reserve(n: usize)\n"
+                                 "    mut fn reserve(n: usize)\n"
                                  "}\n");
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});
@@ -614,7 +613,7 @@ TEST(AnalysisConformance, WithoutAWalkerNoBuiltInMemberGivesAnElement) {
                                  "    fn get(i: usize) -> Option<u8>\n"
                                  "}\n"
                                  "interface Clears {\n"
-                                 "    edit fn clear()\n"
+                                 "    mut fn clear()\n"
                                  "}\n");
     ASSERT_EQ(names_fixture::reported(checked), std::vector<Reported>{});
     Context context = make_context(checked.map, checked.package, checked.resolution, {});

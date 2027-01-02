@@ -1,0 +1,8 @@
+//! expect: NX0212 line 7
+//! covers: rule.mut-marker
+// ADR 0054 row 7: expect.equal has no parameter with a mode.
+
+test "a marker on expect.equal" {
+    let value: u32 = 1
+    expect.equal(mut value, 1)
+}

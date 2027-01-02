@@ -7,6 +7,6 @@ fn make() -> Guard => Guard { count: 0 }
 struct Guard {
     count: u32,
     drop {
-        _ = replace(edit self, make())
+        _ = replace(mut self, make())
     }
 }

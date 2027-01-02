@@ -40,14 +40,14 @@ constexpr std::string_view kHelpers{
     "fn consume(take packet: Vec<u8>) { }\n"
     "fn peek(packet: Vec<u8>) { }\n"
     "fn touch(file: File) { }\n"
-    "fn fill(edit dst: ViewMut<u8>) { }\n"
+    "fn fill(mut dst: ViewMut<u8>) { }\n"
     "fn both(take a: Vec<u8>, b: Vec<u8>) { }\n"
     "fn sized(n: usize, take a: Vec<u8>) { }\n"
     "fn take_view(take a: Vec<u8>, b: View<u8>) { }\n"
     "fn pair(take a: u32, b: u32) { }\n"
-    "fn append(edit dst: Vec<u8>, src: Vec<u8>) { }\n"
-    "fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }\n"
-    "fn resize(edit packet: Vec<u8>, n: usize) { }\n"
+    "fn append(mut dst: Vec<u8>, src: Vec<u8>) { }\n"
+    "fn exchange(mut a: Vec<u8>, mut b: Vec<u8>) { }\n"
+    "fn resize(mut packet: Vec<u8>, n: usize) { }\n"
     "fn fresh() -> Vec<u8> => fresh()\n"
     "fn accepts(take packet: Vec<u8>) -> bool => true\n"
     "fn first_of(take pair: Pair) -> Vec<u8> => first_of(take pair)\n"};
@@ -219,12 +219,12 @@ TEST(OwnershipMoves, TheAcceptedExamplesOfTheReferenceAreClean) {
         {.name = "Edit exclusivity", .text = R"(fn use_pair(n: u32) {
     pair(n, n)
 }
-fn merge(edit first: Vec<u8>, edit second: Vec<u8>) {
+fn merge(mut first: Vec<u8>, mut second: Vec<u8>) {
     append(first, second)
     exchange(first, second)
     resize(first, first.len)
 }
-fn read_after_last_use(edit packet: Vec<u8>) {
+fn read_after_last_use(mut packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     w[0] = 1
     peek(packet)
@@ -235,7 +235,7 @@ fn read_after_last_use(edit packet: Vec<u8>) {
     file.close()?
 })"},
         {.name = "Take arguments of failing calls",
-         .text = R"(fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
+         .text = R"(fn store(mut files: Vec<File>, take file: File) throws(AllocError) {
     files.push(take file)?
 })"},
     };
@@ -332,7 +332,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 3,
                    .moved = "moved here, as the value of this branch"}},
         {.name = "Implicit transfer sites, reborrow",
-         .text = R"(fn reborrow(edit packet: Vec<u8>) {
+         .text = R"(fn reborrow(mut packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     fill(w)
     let w2 = w
@@ -405,7 +405,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 3,
                    .moved = "moved here: `close` takes its receiver"}},
         {.name = "Take arguments of failing calls, store",
-         .text = R"(fn store(edit files: Vec<File>, take file: File) throws(AllocError) {
+         .text = R"(fn store(mut files: Vec<File>, take file: File) throws(AllocError) {
     files.push(take file)?
     touch(file)
 })",
@@ -414,7 +414,7 @@ TEST(OwnershipMoves, TheRejectedExamplesOfTheReferenceAreReported) {
                    .moved_line = 2,
                    .moved = "moved here: the parameter of `push` is `take`"}},
         {.name = "Take arguments of failing calls, store_match",
-         .text = R"(fn store_match(edit files: Vec<File>, take file: File) {
+         .text = R"(fn store_match(mut files: Vec<File>, take file: File) {
     match files.push(take file) {
         .ok()   => { }
         .err(_) => touch(file)

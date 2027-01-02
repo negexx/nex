@@ -3,5 +3,5 @@
 // ADR 0036: the place is lent while the second argument is taken.
 
 fn f(take held: Vec<u8>) {
-    _ = replace(edit held, take held)
+    _ = replace(mut held, take held)
 }

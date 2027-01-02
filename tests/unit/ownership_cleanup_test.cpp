@@ -74,7 +74,7 @@ public:
          ownership::CleanupTypes& types, const ownership::CleanupPlan& plan)
         : graph_{graph}, resolution_{resolution}, types_{types}, plan_{plan} {
         for (const flow::LocalId local : graph.parameters) {
-            if (graph.locals[local.index].mode == nex::AccessMode::edit) {
+            if (graph.locals[local.index].mode == nex::AccessMode::mut) {
                 hold(local, std::string{graph.locals[local.index].name});
             }
         }
@@ -158,7 +158,7 @@ private:
             const auto* local = std::get_if<flow::LocalId>(&other);
             const bool stays = local != nullptr &&
                                (graph_.get().result == *local ||
-                                graph_.get().locals[local->index].mode == nex::AccessMode::edit);
+                                graph_.get().locals[local->index].mode == nex::AccessMode::mut);
             if (!stays && held_.contains(item) &&
                 (leaves || ends_with_statement(other) == ends_with_statement(item))) {
                 EXPECT_LE(made_[other], made_[item])
@@ -369,7 +369,7 @@ private:
     void perform(const flow::Init& init, const std::optional<std::string>& taken, Point /*at*/) {
         const flow::Local& local = graph_.get().locals[init.local.index];
         // What it is lent to edit is there all the time, and is cleaned by who lends it.
-        if (is_lent(init.local) && local.mode == nex::AccessMode::edit) {
+        if (is_lent(init.local) && local.mode == nex::AccessMode::mut) {
             hold(init.local, std::string{local.name});
         }
         if (taken) {
@@ -436,7 +436,7 @@ private:
                 continue;
             }
             EXPECT_TRUE(local != nullptr &&
-                        graph_.get().locals[local->index].mode == nex::AccessMode::edit)
+                        graph_.get().locals[local->index].mode == nex::AccessMode::mut)
                 << named(item) << " still holds " << label << " at the return";
         }
     }
@@ -624,8 +624,8 @@ TEST(OwnershipCleanup, AnExitDropsWhatIsInitializedInnermostFirst) {
 
 TEST(OwnershipCleanup, TheReceiverFollowsItsMode) {
     constexpr std::string_view kText{"struct S {\n    file: File,\n    fn peek() { }\n"
-                                     "    edit fn reset(take next: File) { file = next }\n"
-                                     "    edit fn change() { }\n"
+                                     "    mut fn reset(take next: File) { file = next }\n"
+                                     "    mut fn change() { }\n"
                                      "    take fn end(take other: S) { }\n}\n"};
     EXPECT_EQ(events(kText, {}, "S.peek"), Events{});
     // A store to a part takes the value, and what it replaces is not in the plan.
@@ -918,7 +918,7 @@ TEST(OwnershipCleanup, AStoreDropsWhatItReplaces) {
     // y begins after x is first initialized, so x keeps its place after it.
     EXPECT_EQ(events("fn f() {\n    var x = one()\n    let y = two()\n    x = three()\n}\n"),
               (Events{"one", "two", "three", "~one", "~two", "~three"}));
-    EXPECT_EQ(events("fn f(edit p: File) {\n    p = one()\n    p = two()\n}\n"),
+    EXPECT_EQ(events("fn f(mut p: File) {\n    p = one()\n    p = two()\n}\n"),
               (Events{"one", "~p", "two", "~one"}));
     EXPECT_EQ(events("fn f(take p: File) {\n    p = one()\n}\n"), (Events{"one", "~p", "~one"}));
 }
@@ -1170,7 +1170,7 @@ TEST(OwnershipCleanup, ALentBindingIsCleanedOnlyWhereItIsStoredTo) {
                                         "        .none => {}\n"
                                         "    }\n"
                                         "}\n"};
-    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::edit}) {
+    for (const nex::AccessMode mode : {nex::AccessMode::read, nex::AccessMode::mut}) {
         for (const bool leaves : {false, true}) {
             EXPECT_EQ(lent_events(kTouched, mode, {true, leaves}), (Events{"touch", "~x"}));
         }
@@ -1184,7 +1184,7 @@ TEST(OwnershipCleanup, ALentBindingIsCleanedOnlyWhereItIsStoredTo) {
                           "        .none => {}\n"
                           "    }\n"
                           "}\n",
-                          nex::AccessMode::edit, {true}),
+                          nex::AccessMode::mut, {true}),
               (Events{"one", "~a", "two", "~one", "~x"}));
 }
 

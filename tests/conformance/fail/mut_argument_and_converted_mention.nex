@@ -1,0 +1,9 @@
+//! expect: NX0204 line 8
+//! covers: rule.mut-argument-and-mention
+// Reference: Edit exclusivity (a mut argument and a mention of packet converted to a View, with no view binding involved).
+
+fn append_view(mut dst: Vec<u8>, src: View<u8>) { }
+
+fn convert(mut packet: Vec<u8>) {
+    append_view(packet, packet)
+}

@@ -1,0 +1,5 @@
+//! expect: NX0208 line 5
+//! covers: rule.viewmut-parameter-without-mut
+// Reference: Access modes and call sites (a ViewMut parameter is a mut parameter).
+
+fn write(dst: ViewMut<u8>) { }

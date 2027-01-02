@@ -223,7 +223,7 @@ template <class Visit> void for_each_payload_taken(const Instruction& instructio
     if (const auto* read = std::get_if<Read>(&instruction.data)) {
         const bool moves = read->access == Access::move || read->access == Access::transfer_open;
         const bool lends =
-            read->access == Access::borrow_read || read->access == Access::borrow_edit;
+            read->access == Access::borrow_read || read->access == Access::borrow_mut;
         if ((moves || lends) && std::ranges::contains(read->place.projections,
                                                       ProjectionKind::payload, &Projection::kind)) {
             visit(read->place.root, std::span{read->place.projections},

@@ -1,9 +1,9 @@
 //! expect: NX0204 line 8
 //! covers: rule.edit-exclusivity
-// Reference: Edit exclusivity (two edit arguments of one root binding).
+// Reference: Edit exclusivity (two mut arguments of one root binding).
 
-fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }
+fn exchange(mut a: Vec<u8>, mut b: Vec<u8>) { }
 
-fn merge(edit packet: Vec<u8>) {
+fn merge(mut packet: Vec<u8>) {
     exchange(packet, packet)
 }

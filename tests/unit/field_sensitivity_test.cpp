@@ -388,9 +388,9 @@ constexpr std::array kRows{
         .before = "fn f(a: u8) {}",
         .after = "fn f(b: u8) {}",
         .label = "params"},
-    Row{.field = "Param.mode (implicit to edit)",
+    Row{.field = "Param.mode (implicit to mut)",
         .before = "fn f(a: u8) {}",
-        .after = "fn f(edit a: u8) {}",
+        .after = "fn f(mut a: u8) {}",
         .label = "params"},
     Row{.field = "Param.mode (implicit read to read)",
         .before = "fn f(a: u8) {}",
@@ -594,9 +594,9 @@ constexpr std::array kRows{
         .before = "fn f() {\n    match a { _ => 1 }\n}",
         .after = "fn f() {\n    match take a { _ => 1 }\n}",
         .label = "mode"},
-    Row{.field = "Match.mode (take to edit)",
+    Row{.field = "Match.mode (take to mut)",
         .before = "fn f() {\n    match take a { _ => 1 }\n}",
-        .after = "fn f() {\n    match edit a { _ => 1 }\n}",
+        .after = "fn f() {\n    match mut a { _ => 1 }\n}",
         .label = "mode"},
     Row{.field = "Match.arms count",
         .before = "fn f() {\n    match a { _ => 1 }\n}",
@@ -813,12 +813,12 @@ constexpr std::array kRows{
         .label = "default"},
     // MethodDecl: the receiver, and the function (pub, name, generics, params, result, throws,
     // body).
-    Row{.field = "MethodDecl.receiver (none to edit)",
+    Row{.field = "MethodDecl.receiver (none to mut)",
         .before = "struct S { fn f() { } }",
-        .after = "struct S { edit fn f() { } }",
+        .after = "struct S { mut fn f() { } }",
         .label = "receiver"},
-    Row{.field = "MethodDecl.receiver (edit to take)",
-        .before = "struct S { edit fn f() { } }",
+    Row{.field = "MethodDecl.receiver (mut to take)",
+        .before = "struct S { mut fn f() { } }",
         .after = "struct S { take fn f() { } }",
         .label = "receiver"},
     Row{.field = "MethodDecl.receiver (take to read)",
@@ -927,12 +927,12 @@ constexpr std::array kRows{
         .before = "interface I { fn f(), fn g() }",
         .after = "interface I { fn g(), fn f() }",
         .label = "sigs"},
-    Row{.field = "MethodSig.receiver (none to edit)",
+    Row{.field = "MethodSig.receiver (none to mut)",
         .before = "interface I { fn f() }",
-        .after = "interface I { edit fn f() }",
+        .after = "interface I { mut fn f() }",
         .label = "receiver"},
-    Row{.field = "MethodSig.receiver (edit to take)",
-        .before = "interface I { edit fn f() }",
+    Row{.field = "MethodSig.receiver (mut to take)",
+        .before = "interface I { mut fn f() }",
         .after = "interface I { take fn f() }",
         .label = "receiver"},
     Row{.field = "MethodSig.receiver (take to read)",
@@ -957,7 +957,7 @@ constexpr std::array kRows{
         .label = "params"},
     Row{.field = "MethodSig.params mode",
         .before = "interface I { fn f(a: u8) }",
-        .after = "interface I { fn f(edit a: u8) }",
+        .after = "interface I { fn f(mut a: u8) }",
         .label = "params"},
     Row{.field = "MethodSig.params type",
         .before = "interface I { fn f(a: u8) }",
@@ -1060,9 +1060,9 @@ TEST(FieldSensitivity, TheSameProgramGivesTheSameDump) {
 }
 
 // The marker of a call argument (ADR 0054). Not a row: until it is checked, a marker is reported.
-TEST(FieldSensitivity, TheEditMarkerOfACallArgumentIsShown) {
+TEST(FieldSensitivity, TheMutMarkerOfACallArgumentIsShown) {
     constexpr std::string_view kPlain = "const c = f(x, y)";
-    constexpr std::string_view kMarked = "const c = f(x, edit y)";
+    constexpr std::string_view kMarked = "const c = f(x, mut y)";
     const nex_test::DumpOptions shape{.offsets = false, .header = false, .omit = {}};
     EXPECT_NE(dump_program(kPlain, shape), dump_program(kMarked, shape));
     EXPECT_EQ(dump_program(kPlain, without("marks")), dump_program(kMarked, without("marks")));

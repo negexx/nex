@@ -1,0 +1,10 @@
+//! expect: NX0207 line 9
+//! covers: rule.mut-marker
+// ADR 0054 row 10: the marker does not make a let binding mutable.
+
+fn fill(mut dst: Vec<u8>, src: View<u8>) { }
+
+fn run(src: View<u8>) {
+    let a: Vec<u8> = Vec.new()
+    fill(mut a, src)
+}

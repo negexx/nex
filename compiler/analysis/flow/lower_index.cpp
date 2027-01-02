@@ -57,12 +57,12 @@ std::optional<TypeRef> Lowerer::view_mut_of(const ExprFrame& frame) const {
 Site Lowerer::use_of(const ExprFrame& frame) const {
     // An exclusive view grants writes to what it is formed of.
     if (view_mut_of(frame)) {
-        return Site::edit;
+        return Site::mut;
     }
     if (!frame.site) {
         return frame.use;
     }
-    return *frame.site == Site::edit || *frame.site == Site::open ? *frame.site : Site::read;
+    return *frame.site == Site::mut || *frame.site == Site::open ? *frame.site : Site::read;
 }
 
 // The base, then the lower bound, then the upper one, each once.
@@ -73,7 +73,7 @@ void Lowerer::expression(const ExprFrame& frame, const Index& index) {
         const bool exclusive =
             subscript.is_range &&
             analysis_.get().types.get(info(frame.expr).type).kind == TypeKind::view_mut;
-        const Site base = exclusive ? Site::edit : use_of(frame);
+        const Site base = exclusive ? Site::mut : use_of(frame);
         state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
         if (subscript.upper) {
             state_.work.emplace_back(ExprFrame{.expr = *subscript.upper, .site = Site::read});
@@ -153,7 +153,7 @@ bool Lowerer::is_indexed(ExprId place) const {
 void Lowerer::statement(const StmtFrame& frame, const Assignment& assignment) {
     const bool compound = assignment.op != AssignOp::assign;
     const bool place_first = compound || is_indexed(assignment.place);
-    const ExprFrame place{.expr = assignment.place, .site = std::nullopt, .use = Site::edit};
+    const ExprFrame place{.expr = assignment.place, .site = std::nullopt, .use = Site::mut};
     const ExprFrame value{.expr = assignment.value, .site = compound ? Site::read : Site::transfer};
     if (frame.step == 0) {
         state_.builder.begin_statement();

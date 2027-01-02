@@ -262,7 +262,7 @@ constexpr std::string_view kInspectMain{
     "    packet.extend(bytes)?\n"
     "    return packet\n"
     "}\n"
-    "fn size_of(edit packet: Vec<u8>) -> usize {\n"
+    "fn size_of(mut packet: Vec<u8>) -> usize {\n"
     "    return inspect(packet) catch 99\n"
     "}\n"
     "fn check() -> i32 throws(AllocError) {\n"

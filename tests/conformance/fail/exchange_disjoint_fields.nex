@@ -4,8 +4,8 @@
 
 struct Message { head: Vec<u8>, body: Vec<u8> }
 
-fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }
+fn exchange(mut a: Vec<u8>, mut b: Vec<u8>) { }
 
-fn swap_parts(edit message: Message) {
+fn swap_parts(mut message: Message) {
     exchange(message.head, message.body)
 }

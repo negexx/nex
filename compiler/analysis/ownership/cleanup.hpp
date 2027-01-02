@@ -91,7 +91,7 @@ private:
 };
 
 // The drops of one graph. Only values with cleanup are in it. A read parameter and $ret are never
-// dropped, and an edit parameter only where it is stored to.
+// dropped, and a mut parameter only where it is stored to.
 class CleanupPlan {
 public:
     // What is dropped just before the end of a scope at that point, in order; nothing at any other

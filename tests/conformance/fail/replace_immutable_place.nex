@@ -3,5 +3,5 @@
 // ADR 0055 row 26: the place is one that could be assigned to.
 
 fn f(held: Vec<u8>, take fresh: Vec<u8>) {
-    _ = replace(edit held, take fresh)
+    _ = replace(mut held, take fresh)
 }

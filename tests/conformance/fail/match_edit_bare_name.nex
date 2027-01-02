@@ -1,9 +1,0 @@
-//! expect: NX0409 line 7
-//! covers: rule.match-edit-rejected
-// ADR 0056 question 4: a bare name cannot be a whole arm where a mode is written.
-
-fn f(edit slot: Option<Vec<u8>>) {
-    match edit slot {
-        whole => {}
-    }
-}

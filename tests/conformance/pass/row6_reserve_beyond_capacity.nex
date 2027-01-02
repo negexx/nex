@@ -2,7 +2,7 @@
 //! covers: row.6
 //! runs: slice 12
 
-fn reserve_more(edit packet: Vec<u8>, count: usize) -> bool {
+fn reserve_more(mut packet: Vec<u8>, count: usize) -> bool {
     let r = packet.reserve(count)
     return match r {
         .ok()   => true,
@@ -10,6 +10,6 @@ fn reserve_more(edit packet: Vec<u8>, count: usize) -> bool {
     }
 }
 
-fn reserve_all(edit packet: Vec<u8>) -> bool {
+fn reserve_all(mut packet: Vec<u8>) -> bool {
     return reserve_more(packet, 0xFFFF_FFFF_FFFF_FFFF)
 }

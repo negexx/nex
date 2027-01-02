@@ -141,8 +141,8 @@ struct Entry {
             return "none";
         case nex::Receiver::read:
             return "read";
-        case nex::Receiver::edit:
-            return "edit";
+        case nex::Receiver::mut:
+            return "mut";
         case nex::Receiver::take:
             return "take";
         case nex::Receiver::static_fn:
@@ -169,8 +169,8 @@ struct Entry {
             return "implicit";
         case nex::AccessMode::read:
             return "read";
-        case nex::AccessMode::edit:
-            return "edit";
+        case nex::AccessMode::mut:
+            return "mut";
         case nex::AccessMode::take:
             return "take";
     }
@@ -627,8 +627,8 @@ private:
         std::string marks;
         for (const nex::CallArg argument : arguments) {
             marks += marks.empty() ? "" : ",";
-            if (argument.marker() == nex::ArgMarker::edit) {
-                marks += "edit";
+            if (argument.marker() == nex::ArgMarker::mut) {
+                marks += "mut";
             } else if (argument.marker() == nex::ArgMarker::take) {
                 marks += "take";
             } else {
@@ -712,7 +712,7 @@ private:
     void describe(const nex::Match& match, Entry& entry) const {
         // Listed only where it is written, so that any other match reads as it did.
         if (match.mode && shown("mode")) {
-            entry.line += match.mode == nex::AccessMode::edit ? " mode=edit" : " mode=take";
+            entry.line += match.mode == nex::AccessMode::mut ? " mode=mut" : " mode=take";
         }
         child(entry, "scrutinee", match.scrutinee);
         if (!shown("arms")) {

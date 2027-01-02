@@ -94,7 +94,7 @@ TypeRef Walker::arm_type(const ExprWork& work, std::span<const ArrayElement> bod
     const bool holds = data.kind == TypeKind::array || data.kind == TypeKind::vec ||
                        data.kind == TypeKind::view || data.kind == TypeKind::view_mut ||
                        data.kind == TypeKind::str;
-    if (!holds || (!read && work.site != ViewSite::edit_parameter)) {
+    if (!holds || (!read && work.site != ViewSite::mut_parameter)) {
         return type;
     }
     const TypeRef element =

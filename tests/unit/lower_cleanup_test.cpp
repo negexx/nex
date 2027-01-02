@@ -257,7 +257,7 @@ TEST(LowerCleanup, TheReceiverFollowsItsMode) {
     const Made made = lowered("struct S {\n"
                               "    file: File\n"
                               "    fn peek() { }\n"
-                              "    edit fn change() { }\n"
+                              "    mut fn change() { }\n"
                               "    take fn end(take other: S) { }\n"
                               "}\n"
                               "fn f(take a: S, take b: S) {\n"
@@ -517,7 +517,7 @@ TEST(LowerCleanup, AStoreMakesTheNewValueAndThenCleansTheOld) {
     EXPECT_EQ(run(local), (Events{"+a", "+y", "+b", "~a", "touch", "~y", "~b", "= case 0"}));
     EXPECT_EQ(run(local, {}, failing_open(2)), (Events{"+a", "+y", "~y", "~a", "= case 1"}));
 
-    const Made parameters = lowered("fn f(take p: File, edit q: File) throws(IoError) {\n"
+    const Made parameters = lowered("fn f(take p: File, mut q: File) throws(IoError) {\n"
                                     "    p = open(\"a\")?\n"
                                     "    q = open(\"b\")?\n"
                                     "}\n");
@@ -532,7 +532,7 @@ TEST(LowerCleanup, AStoreMakesTheNewValueAndThenCleansTheOld) {
 }
 
 TEST(LowerCleanup, AStoreToAPartCleansWhatWasThere) {
-    const Made fields = lowered("fn f(edit t: Two, take p: File) throws(IoError) {\n"
+    const Made fields = lowered("fn f(mut t: Two, take p: File) throws(IoError) {\n"
                                 "    t.x = open(\"a\")?\n"
                                 "    t.y = p\n"
                                 "}\n");
@@ -544,7 +544,7 @@ TEST(LowerCleanup, AStoreToAPartCleansWhatWasThere) {
 
 TEST(LowerCleanup, AStoreToAnElementCleansWhatWasThere) {
     for (const std::string_view type : {"[File; 3]", "Vec<File>", "ViewMut<File>"}) {
-        const Made elements = lowered(std::format("fn f(edit files: {}, i: usize, take p: File) {{ "
+        const Made elements = lowered(std::format("fn f(mut files: {}, i: usize, take p: File) {{ "
                                                   "files[i] = p }}\n",
                                                   type));
         const std::vector<Value> values{file(0, "a"), file(1, "b"), file(2, "c")};
@@ -564,8 +564,8 @@ TEST(LowerCleanup, AStoreToAPartOfALocalAndOfTheReceiver) {
     const Made made = lowered("struct S {\n"
                               "    n: u8\n"
                               "    file: Option<File>\n"
-                              "    edit fn reset(take next: File) { file = .some(next) }\n"
-                              "    edit fn drop_it() { self.file = .none }\n"
+                              "    mut fn reset(take next: File) { file = .some(next) }\n"
+                              "    mut fn drop_it() { self.file = .none }\n"
                               "}\n"
                               "fn f(take a: File, take b: File) {\n"
                               "    var s = S { n: 1, file: .some(a) }\n"
@@ -579,12 +579,12 @@ TEST(LowerCleanup, AStoreToAPartOfALocalAndOfTheReceiver) {
 
 // The right side fails before the old value is touched.
 TEST(LowerCleanup, AStoreToAPartWhoseRightSideFailsKeepsTheOldValue) {
-    const Made field = lowered("fn f(edit t: Two) throws(IoError) { t.x = open(\"n\")? }\n");
+    const Made field = lowered("fn f(mut t: Two) throws(IoError) { t.x = open(\"n\")? }\n");
     const std::shared_ptr<Storage> pair = store(parts({file(0, "x"), file(1, "y")}));
     EXPECT_EQ(run(field, {reference_to(pair)}, failing_open(0)), Events{"= case 1"});
     EXPECT_EQ(files_in(pair->value), (Events{"x", "y"}));
 
-    const Made element = lowered("fn f(edit files: Vec<File>, i: usize) throws(IoError) {\n"
+    const Made element = lowered("fn f(mut files: Vec<File>, i: usize) throws(IoError) {\n"
                                  "    files[i] = open(\"n\")?\n"
                                  "}\n");
     const std::shared_ptr<Storage> all = store(vec(2, {file(0, "a"), file(1, "b")}));
@@ -593,7 +593,7 @@ TEST(LowerCleanup, AStoreToAPartWhoseRightSideFailsKeepsTheOldValue) {
 }
 
 TEST(LowerCleanup, AStoreToAFieldOfAnElement) {
-    const Made made = lowered("fn f(edit pairs: [Two; 2], i: usize, take p: File) {\n"
+    const Made made = lowered("fn f(mut pairs: [Two; 2], i: usize, take p: File) {\n"
                               "    pairs[i].x = p\n"
                               "}\n");
     const std::shared_ptr<Storage> pairs =
@@ -1392,35 +1392,35 @@ TEST(LowerCleanup, ReplaceCleansNothingInTheCall) {
                                "    var x = open(\"a\")?\n"
                                "    let n = open(\"b\")?\n"
                                "    touch(x)\n"
-                               "    let old = replace(edit x, take n)\n"
+                               "    let old = replace(mut x, take n)\n"
                                "    touch(x)\n"
                                "}\n");
     EXPECT_EQ(run(local), (Events{"+a", "+b", "touch", "touch", "~a", "~b", "= case 0"}));
     const Made parameter =
-        lowered("fn swap(edit slot: File, take fresh: File) -> File throws(IoError) {\n"
-                "    return replace(edit slot, take fresh)\n"
+        lowered("fn swap(mut slot: File, take fresh: File) -> File throws(IoError) {\n"
+                "    return replace(mut slot, take fresh)\n"
                 "}\n"
                 "fn f() throws(IoError) {\n"
                 "    var x = open(\"a\")?\n"
-                "    let old = swap(edit x, open(\"b\")?)?\n"
+                "    let old = swap(mut x, open(\"b\")?)?\n"
                 "    touch(x)\n"
                 "}\n");
     EXPECT_EQ(run(parameter), (Events{"+a", "+b", "swap", "touch", "~a", "~b", "= case 0"}));
     const Made field = lowered("fn f() throws(IoError) {\n"
                                "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
-                               "    let old = replace(edit t.x, open(\"n\")?)\n"
+                               "    let old = replace(mut t.x, open(\"n\")?)\n"
                                "    touch(t.x)\n"
                                "}\n");
     EXPECT_EQ(run(field), (Events{"+x", "+y", "+n", "touch", "~x", "~y", "~n", "= case 0"}));
     const Made element = lowered("fn f() throws(IoError) {\n"
                                  "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
-                                 "    let old = replace(edit v[1], open(\"n\")?)\n"
+                                 "    let old = replace(mut v[1], open(\"n\")?)\n"
                                  "    touch(v[1])\n"
                                  "}\n");
     EXPECT_EQ(run(element), (Events{"+a", "+b", "+n", "touch", "~b", "~n", "~a", "= case 0"}));
     const Made slot = lowered("fn f() throws(IoError) {\n"
                               "    var o: Option<File> = .some(open(\"a\")?)\n"
-                              "    let old = replace(edit o, .none)\n"
+                              "    let old = replace(mut o, .none)\n"
                               "    keep(open(\"m\")?)\n"
                               "}\n");
     EXPECT_EQ(run(slot), (Events{"+a", "+m", "keep", "~m", "~a", "= case 0"}));
@@ -1431,25 +1431,25 @@ TEST(LowerCleanup, ReplaceCleansNothingInTheCall) {
 TEST(LowerCleanup, TheResultOfReplaceIsATemporaryOfItsOwn) {
     const Made discarded = lowered("fn f() throws(IoError) {\n"
                                    "    var x = open(\"a\")?\n"
-                                   "    _ = replace(edit x, open(\"b\")?)\n"
+                                   "    _ = replace(mut x, open(\"b\")?)\n"
                                    "    touch(x)\n"
                                    "}\n");
     EXPECT_EQ(run(discarded), (Events{"+a", "+b", "~a", "touch", "~b", "= case 0"}));
     const Made stored = lowered("fn f() throws(IoError) {\n"
                                 "    var x = open(\"a\")?\n"
-                                "    x = replace(edit x, open(\"b\")?)\n"
+                                "    x = replace(mut x, open(\"b\")?)\n"
                                 "    touch(x)\n"
                                 "}\n");
     EXPECT_EQ(run(stored), (Events{"+a", "+b", "~b", "touch", "~a", "= case 0"}));
 }
 
 TEST(LowerCleanup, AFailingSecondArgumentOfReplaceLeavesThePlaceAsItWas) {
-    const Made made = lowered("fn swap(edit slot: File) throws(IoError) {\n"
-                              "    _ = replace(edit slot, open(\"b\")?)\n"
+    const Made made = lowered("fn swap(mut slot: File) throws(IoError) {\n"
+                              "    _ = replace(mut slot, open(\"b\")?)\n"
                               "}\n"
                               "fn f() throws(IoError) {\n"
                               "    var x = open(\"a\")?\n"
-                              "    swap(edit x)?\n"
+                              "    swap(mut x)?\n"
                               "}\n");
     EXPECT_EQ(run(made, {}, failing_open(1)), (Events{"+a", "swap", "~a", "= case 1"}));
 }
@@ -1457,7 +1457,7 @@ TEST(LowerCleanup, AFailingSecondArgumentOfReplaceLeavesThePlaceAsItWas) {
 TEST(LowerCleanup, ReplaceChecksItsIndexBeforeTheSecondArgument) {
     const Made made = lowered("fn f(i: usize) throws(IoError) {\n"
                               "    var v: [File; 2] = [open(\"a\")?, open(\"b\")?]\n"
-                              "    _ = replace(edit v[i], open(\"n\")?)\n"
+                              "    _ = replace(mut v[i], open(\"n\")?)\n"
                               "}\n");
     const Events events = run(made, {number(2)});
     ASSERT_EQ(events.size(), 3U) << ::testing::PrintToString(events);
@@ -1465,17 +1465,17 @@ TEST(LowerCleanup, ReplaceChecksItsIndexBeforeTheSecondArgument) {
 }
 
 TEST(LowerCleanup, ReplaceTakesSelfAndAFieldOfSelf) {
-    const Made made = lowered(
-        "struct Holder { file: File\n"
-        "    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)\n"
-        "    edit fn reset(take fresh: Holder) -> Holder => replace(edit self, take fresh)\n"
-        "}\n"
-        "fn f() throws(IoError) {\n"
-        "    var h = Holder { file: open(\"a\")? }\n"
-        "    let old = h.swap(open(\"b\")?)\n"
-        "    let was = h.reset(Holder { file: open(\"c\")? })\n"
-        "    touch(h.file)\n"
-        "}\n");
+    const Made made =
+        lowered("struct Holder { file: File\n"
+                "    mut fn swap(take fresh: File) -> File => replace(mut self.file, take fresh)\n"
+                "    mut fn reset(take fresh: Holder) -> Holder => replace(mut self, take fresh)\n"
+                "}\n"
+                "fn f() throws(IoError) {\n"
+                "    var h = Holder { file: open(\"a\")? }\n"
+                "    let old = h.swap(open(\"b\")?)\n"
+                "    let was = h.reset(Holder { file: open(\"c\")? })\n"
+                "    touch(h.file)\n"
+                "}\n");
     EXPECT_EQ(run(made),
               (Events{"+a", "+b", "swap", "+c", "reset", "touch", "~b", "~a", "~c", "= case 0"}));
 }
@@ -1486,7 +1486,7 @@ TEST(LowerCleanup, ReplaceBesideAMovedField) {
     const Made made = lowered("fn f(how: u8) throws(IoError) {\n"
                               "    var t = Two { x: open(\"x\")?, y: open(\"y\")? }\n"
                               "    if how == 1 { keep(take t.y) }\n"
-                              "    let old = replace(edit t.x, open(\"n\")?)\n"
+                              "    let old = replace(mut t.x, open(\"n\")?)\n"
                               "    if how == 2 { keep(take old) }\n"
                               "}\n");
     EXPECT_EQ(run(made, {number(0)}), (Events{"+x", "+y", "+n", "~x", "~y", "~n", "= case 0"}));
@@ -1501,17 +1501,17 @@ TEST(LowerCleanup, ReplaceBesideAMovedField) {
 // A scalar, and a constant as the second argument. The assertions are the check.
 TEST(LowerCleanup, ReplaceOfACopyValue) {
     const Made made = lowered("const pair: [u8; 2] = [3, 4]\n"
-                              "fn swap(edit a: u8, take b: u8) -> u8 => replace(edit a, b)\n"
+                              "fn swap(mut a: u8, take b: u8) -> u8 => replace(mut a, b)\n"
                               "fn f() {\n"
                               "    var a: u8 = 1\n"
-                              "    let old = swap(edit a, 2)\n"
+                              "    let old = swap(mut a, 2)\n"
                               "    assert(old == 1 && a == 2)\n"
-                              "    let same = replace(edit a, a + 1)\n"
+                              "    let same = replace(mut a, a + 1)\n"
                               "    assert(same == 2 && a == 3)\n"
-                              "    let kept = replace(edit a, a)\n"
+                              "    let kept = replace(mut a, a)\n"
                               "    assert(kept == 3 && a == 3)\n"
                               "    var b: [u8; 2] = [1, 2]\n"
-                              "    let was = replace(edit b, pair)\n"
+                              "    let was = replace(mut b, pair)\n"
                               "    assert(was[0] == 1 && was[1] == 2 && b[0] == 3 && b[1] == 4)\n"
                               "}\n");
     EXPECT_EQ(run(made), (Events{"swap"}));
@@ -1522,14 +1522,14 @@ TEST(LowerCleanup, ReplaceNestedRepeatedAndOnABranch) {
     const Made nested = lowered("fn f() throws(IoError) {\n"
                                 "    var x = open(\"x\")?\n"
                                 "    var y = open(\"y\")?\n"
-                                "    let old = replace(edit x, replace(edit y, open(\"n\")?))\n"
+                                "    let old = replace(mut x, replace(mut y, open(\"n\")?))\n"
                                 "    touch(x)\n"
                                 "}\n");
     EXPECT_EQ(run(nested), (Events{"+x", "+y", "+n", "touch", "~x", "~n", "~y", "= case 0"}));
     const Made looped = lowered("fn f(n: u8) throws(IoError) {\n"
                                 "    var x = open(\"x\")?\n"
                                 "    for _ in 0..n {\n"
-                                "        _ = replace(edit x, open(\"n\")?)\n"
+                                "        _ = replace(mut x, open(\"n\")?)\n"
                                 "        touch(x)\n"
                                 "    }\n"
                                 "}\n");
@@ -1538,7 +1538,7 @@ TEST(LowerCleanup, ReplaceNestedRepeatedAndOnABranch) {
     const Made branched = lowered("fn f(how: u8) throws(IoError) {\n"
                                   "    var x = open(\"x\")?\n"
                                   "    let n = open(\"n\")?\n"
-                                  "    if how == 1 { _ = replace(edit x, take n) }\n"
+                                  "    if how == 1 { _ = replace(mut x, take n) }\n"
                                   "    touch(x)\n"
                                   "    if how == 2 { keep(take x) }\n"
                                   "}\n");
@@ -1551,7 +1551,7 @@ TEST(LowerCleanup, ReplaceNestedRepeatedAndOnABranch) {
 TEST(LowerCleanup, AnArmThatLeavesInTheSecondArgumentOfReplaceLeavesThePlace) {
     const Made made = lowered("fn f(pick: Option<u8>) throws(IoError) {\n"
                               "    var x = open(\"x\")?\n"
-                              "    let old = replace(edit x, match pick {\n"
+                              "    let old = replace(mut x, match pick {\n"
                               "        .some(_) => open(\"n\")?,\n"
                               "        .none => { return },\n"
                               "    })\n"
@@ -1564,8 +1564,8 @@ TEST(LowerCleanup, AnArmThatLeavesInTheSecondArgumentOfReplaceLeavesThePlace) {
 }
 
 TEST(LowerCleanup, ReplaceReachesAnElementThroughAViewMut) {
-    const Made made = lowered("fn swap(edit w: ViewMut<File>, take n: File) -> File {\n"
-                              "    return replace(edit w[0], take n)\n"
+    const Made made = lowered("fn swap(mut w: ViewMut<File>, take n: File) -> File {\n"
+                              "    return replace(mut w[0], take n)\n"
                               "}\n"
                               "fn f() throws(IoError) {\n"
                               "    var v: [File; 1] = [open(\"a\")?]\n"
@@ -1583,7 +1583,7 @@ TEST(LowerCleanup, ReplaceReleasesNoBlock) {
                               "    v.push(1)?\n"
                               "    var n: Vec<u8> = Vec.new()\n"
                               "    n.push(2)?\n"
-                              "    let old = replace(edit v, take n)\n"
+                              "    let old = replace(mut v, take n)\n"
                               "    mark()\n"
                               "    assert(old[0] == 1 && v[0] == 2)\n"
                               "}\n");
@@ -1596,14 +1596,14 @@ TEST(LowerCleanup, ReplaceOfVoidRunsItsSecondArgumentAndMovesNothing) {
     const Made made = lowered("struct S { v: void }\n"
                               "fn mark() { }\n"
                               "fn last() { }\n"
-                              "fn param(edit a: void, take b: void) { _ = replace(edit a, b) }\n"
-                              "fn field(edit s: S) { replace(edit s.v, mark()) }\n"
+                              "fn param(mut a: void, take b: void) { _ = replace(mut a, b) }\n"
+                              "fn field(mut s: S) { replace(mut s.v, mark()) }\n"
                               "fn f() {\n"
                               "    var a: void = mark()\n"
-                              "    let old = replace(edit a, last())\n"
-                              "    param(edit a, mark())\n"
+                              "    let old = replace(mut a, last())\n"
+                              "    param(mut a, mark())\n"
                               "    var s = S { v: mark() }\n"
-                              "    field(edit s)\n"
+                              "    field(mut s)\n"
                               "}\n");
     EXPECT_EQ(run(made), (Events{"mark", "last", "mark", "param", "mark", "field", "mark"}));
 }
@@ -1634,7 +1634,7 @@ TEST(LowerCleanup, AStructWithOnlyADropBlockIsDropped) {
              Row{.body = "fn f() { let g = Guard { n: 1 } }\n", .drops = 1},
              Row{.body = "fn f() { _ = Guard { n: 1 } }\n", .drops = 1},
              Row{.body = "fn f() -> Guard { let g = Guard { n: 1 }\n return g }\n", .drops = 0},
-             Row{.body = "fn f(edit g: Guard) { g = Guard { n: 1 } }\n", .drops = 1},
+             Row{.body = "fn f(mut g: Guard) { g = Guard { n: 1 } }\n", .drops = 1},
              Row{.body = "fn f(g: Guard) { }\n", .drops = 0},
              Row{.body = "struct Holder { guard: Guard }\nfn f(take h: Holder) { }\n", .drops = 1},
              Row{.body = "fn f(take g: [Guard; 2]) { }\n", .drops = 1},
@@ -2092,14 +2092,14 @@ TEST(LowerCleanup, WhatIsMatchedIsCleanedByItsOwnerAlone) {
                                  "touch", "~o", "~s", "touch", "~o", "= case 0"}));
 }
 
-// ----- match edit (ADR 0056, rows 2 and 17; ADR 0055, row 27) -----
+// ----- match mut (ADR 0056, rows 2 and 17; ADR 0055, row 27) -----
 
 // A store to a binding cleans the payload that was there, once the new one is made, and the arm
 // cleans nothing. The owner cleans what is there last, whichever way the arm is left.
-TEST(LowerCleanup, AStoreThroughAMatchEditCleansTheOldPayloadOnce) {
+TEST(LowerCleanup, AStoreThroughAMatchMutCleansTheOldPayloadOnce) {
     const Made made = lowered(std::format("{}fn f(how: u8) throws(Fault) {{\n"
                                           "    var j = job()?\n"
-                                          "    match edit j {{\n"
+                                          "    match mut j {{\n"
                                           "        .all(a, _, c) => {{\n"
                                           "            a = file(\"x\")?\n"
                                           "            if how == 1 {{ return }}\n"
@@ -2136,22 +2136,22 @@ TEST(LowerCleanup, AStoreThroughAMatchEditCleansTheOldPayloadOnce) {
 }
 
 // Payloads of payloads, a match inside an arm, and a payload that is itself an Option, in a loop.
-TEST(LowerCleanup, AMatchEditInALoopKeepsNoStateBetweenPasses) {
+TEST(LowerCleanup, AMatchMutInALoopKeepsNoStateBetweenPasses) {
     const Made made =
         lowered(std::format("{}fn f() throws(Fault) {{\n"
                             "    var j = nest()?\n"
                             "    for i in 0..3 {{\n"
-                            "        match edit j {{\n"
+                            "        match mut j {{\n"
                             "            .nest(.some(s), _) => {{\n"
                             "                s = file(\"p\")?\n"
-                            "                match edit j {{\n"
+                            "                match mut j {{\n"
                             "                    .nest(slot, _) => {{ slot = .none }}\n"
                             "                    _ => {{}}\n"
                             "                }}\n"
                             "            }}\n"
                             "            .nest(slot, n) => {{\n"
                             "                slot = .some(file(\"r\")?)\n"
-                            "                match edit slot {{\n"
+                            "                match mut slot {{\n"
                             "                    .some(r) => touch(r)\n"
                             "                    .none => {{}}\n"
                             "                }}\n"
@@ -2170,16 +2170,16 @@ TEST(LowerCleanup, AMatchEditInALoopKeepsNoStateBetweenPasses) {
 // `replace` takes a payload out and cleans nothing, here and in a function that is passed the
 // binding. What it gives may go into another binding, whose old value is then cleaned.
 TEST(LowerCleanup, ReplaceOfAPayloadThatIsLentToEdit) {
-    const Made made = lowered(std::format("{}fn swap(edit slot: File, take n: File) -> File {{\n"
-                                          "    return replace(edit slot, take n)\n"
+    const Made made = lowered(std::format("{}fn swap(mut slot: File, take n: File) -> File {{\n"
+                                          "    return replace(mut slot, take n)\n"
                                           "}}\n"
                                           "fn f() throws(Fault) {{\n"
                                           "    var j = job()?\n"
-                                          "    match edit j {{\n"
+                                          "    match mut j {{\n"
                                           "        .all(a, b, _) => {{\n"
-                                          "            let old = replace(edit a, file(\"x\")?)\n"
+                                          "            let old = replace(mut a, file(\"x\")?)\n"
                                           "            touch(a)\n"
-                                          "            keep(swap(edit b, file(\"y\")?))\n"
+                                          "            keep(swap(mut b, file(\"y\")?))\n"
                                           "            b = old\n"
                                           "        }}\n"
                                           "        _ => {{}}\n"
@@ -2190,21 +2190,21 @@ TEST(LowerCleanup, ReplaceOfAPayloadThatIsLentToEdit) {
                                    "~c", "~a", "~x", "= case 0"}));
 }
 
-// What is matched may be a field, an `edit` parameter, or an element behind a ViewMut, and a store
+// What is matched may be a field, a `mut` parameter, or an element behind a ViewMut, and a store
 // may be to a field of the payload. Each is seen after the match, by the one who owns it.
-TEST(LowerCleanup, AMatchEditReachesAFieldAnElementAndAParameter) {
+TEST(LowerCleanup, AMatchMutReachesAFieldAnElementAndAParameter) {
     const Made made =
         lowered(std::format("{}struct Shelf {{ pair: Option<Two>, n: u8 }}\n"
-                            "fn change(edit s: Shelf, edit w: ViewMut<Option<File>>)"
+                            "fn change(mut s: Shelf, mut w: ViewMut<Option<File>>)"
                             " throws(Fault) {{\n"
-                            "    match edit s.pair {{\n"
+                            "    match mut s.pair {{\n"
                             "        .some(t) => {{\n"
                             "            t.x = file(\"x2\")?\n"
                             "            s.n = 1\n"
                             "        }}\n"
                             "        .none => {{}}\n"
                             "    }}\n"
-                            "    match edit w[1] {{\n"
+                            "    match mut w[1] {{\n"
                             "        .some(g) => {{ g = file(\"g2\")? }}\n"
                             "        .none => {{}}\n"
                             "    }}\n"
@@ -2213,7 +2213,7 @@ TEST(LowerCleanup, AMatchEditReachesAFieldAnElementAndAParameter) {
                             "    var s = Shelf {{ pair: .some(Two {{ x: file(\"x\")?, "
                             "y: file(\"y\")? }}), n: 0 }}\n"
                             "    var w: [Option<File>; 2] = [.none, .some(file(\"g\")?)]\n"
-                            "    change(edit s, edit w)?\n"
+                            "    change(mut s, mut w)?\n"
                             "    assert(s.n == 1)\n"
                             "}}\n",
                             kTaken));

@@ -1,6 +1,6 @@
 //! expect: NX0210 line 13
 //! covers: rule.field-move
-// ADR 0055 row 7: the function does not own what an edit parameter lends.
+// ADR 0055 row 7: the function does not own what a mut parameter lends.
 
 struct Pair {
     first: Vec<u8>,
@@ -9,6 +9,6 @@ struct Pair {
 
 fn keep(take bytes: Vec<u8>) { }
 
-fn f(edit pair: Pair) {
+fn f(mut pair: Pair) {
     keep(take pair.first)
 }

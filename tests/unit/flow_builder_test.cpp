@@ -76,13 +76,12 @@ TEST(FlowBuilder, AccessAtEverySite) {
             .expected = {copy, copy, move, move, transfer_open, transfer_open}},
         Row{.site = Site::read,
             .expected = {copy, borrow_read, borrow_read, borrow_read, borrow_read, borrow_read}},
-        Row{.site = Site::edit,
-            .expected = {borrow_edit, borrow_edit, borrow_edit, borrow_edit, borrow_edit,
-                         borrow_edit}},
+        Row{.site = Site::mut,
+            .expected = {borrow_mut, borrow_mut, borrow_mut, borrow_mut, borrow_mut, borrow_mut}},
         Row{.site = Site::view_read,
             .expected = {view_read, view_read, view_read, view_read, view_read, view_read}},
-        Row{.site = Site::view_edit,
-            .expected = {view_edit, view_edit, view_edit, view_edit, view_edit, view_edit}},
+        Row{.site = Site::view_mut,
+            .expected = {view_mut, view_mut, view_mut, view_mut, view_mut, view_mut}},
         Row{.site = Site::open,
             .expected = {access_open, access_open, access_open, access_open, access_open,
                          access_open}},
@@ -115,7 +114,7 @@ constexpr std::string_view kTypes{
     "    fn keep(crated: T) {}\n"
     "}\n"
     "fn scalars(a: u8, ok: bool, wide: f64, s: str, io: IoError, alloc: AllocError) {}\n"
-    "fn owners(v: View<u8>, edit m: ViewMut<u8>, arr: [u8; 2], buf: Vec<u8>,\n"
+    "fn owners(v: View<u8>, mut m: ViewMut<u8>, arr: [u8; 2], buf: Vec<u8>,\n"
     "          text: String, file: File, p: P, flat: Flat, full: Full) {}\n"
     "fn wrapped(o: Option<u8>, ob: Option<Vec<u8>>, ov: Option<View<u8>>,\n"
     "           rf: Result<File, IoError>, ru: Result<u8, IoError>,\n"
@@ -273,12 +272,12 @@ constexpr std::string_view kCallees{"import util.{far}\n"
                                     "    n: u8\n"
                                     "    fn plain(a: u8) {}\n"
                                     "    read fn look() {}\n"
-                                    "    edit fn bump() {}\n"
+                                    "    mut fn bump() {}\n"
                                     "    take fn finish(take b: Vec<u8>) {}\n"
                                     "    static fn make() -> u8 { return 0 }\n"
                                     "}\n"
                                     "interface Shape { fn area() -> u8 }\n"
-                                    "fn f(a: u8, read b: u8, edit c: u8, take d: u8) {}\n"};
+                                    "fn f(a: u8, read b: u8, mut c: u8, take d: u8) {}\n"};
 
 [[nodiscard]] Target target_of(const Typed& typed, TargetKind kind, SymbolKind symbol_kind,
                                std::string_view name) {
@@ -295,7 +294,7 @@ constexpr std::string_view kCallees{"import util.{far}\n"
 
 TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
     const Typed typed = type_check({{.path = "main", .text = std::string{kCallees}},
-                                    {.path = "util", .text = "pub fn far(edit x: u8) {}\n"}});
+                                    {.path = "util", .text = "pub fn far(mut x: u8) {}\n"}});
     const Modes modes{typed.checked.map, typed.checked.package, typed.checked.resolution,
                       typed.analysis};
     const auto expect_modes = [&](TargetKind kind, SymbolKind symbol_kind, std::string_view name,
@@ -312,11 +311,11 @@ TEST(FlowBuilder, CallModesOfFunctionsAndMethods) {
     };
     using enum ParamMode;
     expect_modes(TargetKind::function, SymbolKind::function, "f", std::nullopt,
-                 {read, read, edit, take});
-    expect_modes(TargetKind::function, SymbolKind::function, "far", std::nullopt, {edit});
+                 {read, read, mut, take});
+    expect_modes(TargetKind::function, SymbolKind::function, "far", std::nullopt, {mut});
     expect_modes(TargetKind::method, SymbolKind::method, "plain", read, {read});
     expect_modes(TargetKind::method, SymbolKind::method, "look", read, {});
-    expect_modes(TargetKind::method, SymbolKind::method, "bump", edit, {});
+    expect_modes(TargetKind::method, SymbolKind::method, "bump", mut, {});
     expect_modes(TargetKind::method, SymbolKind::method, "finish", take, {take});
     expect_modes(TargetKind::method, SymbolKind::method, "make", std::nullopt, {});
     expect_modes(TargetKind::builtin_function, SymbolKind::function, "print", std::nullopt, {read});
@@ -368,10 +367,10 @@ TEST(FlowBuilder, BuiltInMethodModes) {
         expect_built_in_modes(modes, owner, name, receiver, params);
     };
     using enum ParamMode;
-    expect_modes("Vec", "clear", edit, {});
-    expect_modes("Vec", "reserve", edit, {read});
-    expect_modes("Vec", "push_reserved", edit, {take});
-    expect_modes("Vec", "push", edit, {take});
+    expect_modes("Vec", "clear", mut, {});
+    expect_modes("Vec", "reserve", mut, {read});
+    expect_modes("Vec", "push_reserved", mut, {take});
+    expect_modes("Vec", "push", mut, {take});
     expect_modes("Vec", "get", read, {read});
     expect_modes("View", "get", read, {read});
     expect_modes("[T; n]", "get", read, {read});
@@ -393,8 +392,8 @@ TEST(FlowBuilder, ListedParametersOfExpectEqualDecide) {
     using nex::analysis::flow::detail::builtin_params;
     using enum ParamMode;
     EXPECT_EQ(builtin_params("expect", "equal", {}), (std::vector{read, read}));
-    constexpr std::array kListed{AccessMode::edit, AccessMode::take};
-    EXPECT_EQ(builtin_params("expect", "equal", kListed), (std::vector{edit, take}));
+    constexpr std::array kListed{AccessMode::mut, AccessMode::take};
+    EXPECT_EQ(builtin_params("expect", "equal", kListed), (std::vector{mut, take}));
 }
 
 // A builder over an empty graph. Every value is a bool, so that only the builder is in question.

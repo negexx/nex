@@ -1243,7 +1243,7 @@ std::optional<std::uint32_t> ResultReader::replaced(ExprId expr, const Call& cal
         names::symbol(context.resolution, *target->symbol).name != "replace") {
         return std::nullopt;
     }
-    // No parentheses to look through: "edit (" is a call of a function named edit.
+    // No parentheses to look through: "mut (" is a call of a function named mut.
     const auto arguments = syntax_->list(call.args);
     return arguments.size() == 2 ? named_variable(arguments.front().value()) : std::nullopt;
 }

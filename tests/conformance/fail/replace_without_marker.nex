@@ -2,6 +2,6 @@
 //! covers: rule.replace-rejected
 // ADR 0054 row 9: replace shows at the call what it changes.
 
-fn f(edit held: u8) {
+fn f(mut held: u8) {
     _ = replace(held, 1)
 }

@@ -1,0 +1,9 @@
+//! expect: NX0211 line 8
+//! covers: rule.move-out-of-borrowed
+// Reference: Implicit transfer sites (a mut parameter lends its value, so it cannot be moved).
+
+fn consume(take packet: Vec<u8>) { }
+
+fn pass_on(mut packet: Vec<u8>) {
+    consume(take packet)
+}

@@ -63,16 +63,16 @@ struct Lenders {
 };
 
 // What is wrong with the mode of a view that is passed, or nullopt. `take` is never right, and a
-// ViewMut needs `edit`, written as `edit_form`. A wrapped ViewMut has no mode that is accepted, so
-// `edit` is not offered for one.
+// ViewMut needs `mut`, written as `mut_form`. A wrapped ViewMut has no mode that is accepted, so
+// `mut` is not offered for one.
 [[nodiscard]] std::optional<std::string> mode_error(PassedView passed, bool taken, bool edited,
-                                                    std::string_view edit_form) {
+                                                    std::string_view mut_form) {
     if (passed.mut && passed.wrapped) {
         return "holds a `ViewMut` in an `Option` or a `Result`, which cannot be passed: use a "
                "`View`";
     }
     if (passed.mut && !edited) {
-        return std::format("is a `ViewMut` without `edit`: write `{}`, or use a `View`", edit_form);
+        return std::format("is a `ViewMut` without `mut`: write `{}`, or use a `View`", mut_form);
     }
     if (taken) {
         return "holds a view: a view is not owned, so read it";
@@ -547,7 +547,7 @@ bool ViewRules::check_receiver(ModuleId module, const Header& header) {
     // The one view that a receiver can be is a str: no impl is for a type with arguments (NX0606).
     const Receiver receiver = *header.receiver;
     if (context.result.types.get(*header.self).kind != TypeKind::str ||
-        (receiver != Receiver::take && receiver != Receiver::edit)) {
+        (receiver != Receiver::take && receiver != Receiver::mut)) {
         return true;
     }
     const Span name = tree(context, module).span(header.signature->name);
@@ -555,7 +555,7 @@ bool ViewRules::check_receiver(ModuleId module, const Header& header) {
            receiver == Receiver::take
                ? std::format("the receiver of `{}` holds a view: a view is not owned, so read it",
                              spelling(context, name))
-               : std::format("the `edit` receiver of `{}` holds a view", spelling(context, name)),
+               : std::format("the `mut` receiver of `{}` holds a view", spelling(context, name)),
            Placement::signature);
     return false;
 }
@@ -567,22 +567,22 @@ bool ViewRules::check_param(ModuleId module, const Param& param) {
         return false;
     }
     const std::optional<TypeRef> type = known_type(module, param.type);
-    // Before the rule of `edit`, so that a wrapped ViewMut has one message in every mode.
+    // Before the rule of `mut`, so that a wrapped ViewMut has one message in every mode.
     if (const std::optional<PassedView> passed = type ? passed_view(*type) : std::nullopt) {
         const std::string_view name = spelling(context, param.name);
         const std::optional<std::string> wrong =
-            mode_error(*passed, param.mode == AccessMode::take, param.mode == AccessMode::edit,
-                       std::format("edit {}", name));
+            mode_error(*passed, param.mode == AccessMode::take, param.mode == AccessMode::mut,
+                       std::format("mut {}", name));
         if (wrong) {
             report(context, module, kHeldView, param.name,
                    std::format("the parameter `{}` {}", name, *wrong), Placement::signature);
             return false;
         }
     }
-    if (param.mode == AccessMode::edit && found->view && type &&
+    if (param.mode == AccessMode::mut && found->view && type &&
         context.result.types.get(*type).kind != TypeKind::view_mut) {
         report(context, module, kHeldView, param.name,
-               std::format("the `edit` parameter `{}` holds a view: read it, or use a `ViewMut`",
+               std::format("the `mut` parameter `{}` holds a view: read it, or use a `ViewMut`",
                            spelling(context, param.name)),
                Placement::signature);
         return false;
@@ -638,7 +638,7 @@ std::optional<Origin> ViewRules::written_origin(ModuleId module, const Header& h
         }
     }
     report_origin(module, header, result,
-                  std::format("`{}` cannot be an origin: `from` names a `read` or `edit` "
+                  std::format("`{}` cannot be an origin: `from` names a `read` or `mut` "
                               "parameter, or `self`, that contains borrowable storage or holds a "
                               "type parameter by value",
                               name));
@@ -654,15 +654,15 @@ std::string_view ViewRules::name_of(ModuleId module, const Header& header, Origi
 std::optional<std::string> ViewRules::view_mut_error(ModuleId module, const Header& header,
                                                      std::optional<Origin> origin) const {
     if (!origin) {
-        return "a `ViewMut` result needs an `edit` origin: borrow from an `edit` parameter or "
+        return "a `ViewMut` result needs a `mut` origin: borrow from a `mut` parameter or "
                "receiver, and name a struct or a type parameter with `from`";
     }
     const auto params = tree(context_, module).list(header.signature->params);
-    if (origin->self ? header.receiver == Receiver::edit
-                     : params[origin->parameter].mode == AccessMode::edit) {
+    if (origin->self ? header.receiver == Receiver::mut
+                     : params[origin->parameter].mode == AccessMode::mut) {
         return std::nullopt;
     }
-    return std::format("a `ViewMut` result needs an `edit` origin, and `{}` is read",
+    return std::format("a `ViewMut` result needs a `mut` origin, and `{}` is read",
                        name_of(module, header, *origin));
 }
 
@@ -729,7 +729,7 @@ void ViewRules::check_origin(ModuleId module, const Header& header, TypeId resul
     if (from && from->static_data) {
         if (returned && returned->mut) {
             report_origin(module, header, result,
-                          "a `ViewMut` result needs an `edit` origin, and static data is never "
+                          "a `ViewMut` result needs a `mut` origin, and static data is never "
                           "edited");
         } else if (header.symbol) {
             record_static(*header.symbol);

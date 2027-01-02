@@ -124,7 +124,7 @@ TEST(NamesDeclaredTypes, EachSourceOfAKnownType) {
     // A struct literal.
     const Checked literal = check_one("struct C {\n"
                                       "    count: usize,\n"
-                                      "    edit fn reset() {\n"
+                                      "    mut fn reset() {\n"
                                       "    }\n"
                                       "}\n"
                                       "fn f() {\n"

@@ -12,35 +12,35 @@ struct Pair {
 
 struct Holder {
     file: File,
-    edit fn swap(take fresh: File) -> File => replace(edit self.file, take fresh)
+    mut fn swap(take fresh: File) -> File => replace(mut self.file, take fresh)
 }
 
 fn look(file: File) { }
 
 fn local(take a: File, take b: File) {
     var held = a
-    let old = replace(edit held, take b)
+    let old = replace(mut held, take b)
     look(held)
 }
 
-fn parameter(edit slot: File, take fresh: File) -> File {
-    return replace(edit slot, take fresh)
+fn parameter(mut slot: File, take fresh: File) -> File {
+    return replace(mut slot, take fresh)
 }
 
 fn field(take a: File, take b: File, take c: File) {
     var pair = Pair { first: a, second: b }
-    let old = replace(edit pair.first, take c)
+    let old = replace(mut pair.first, take c)
     look(pair.first)
 }
 
 fn element(take a: File, take b: File, take c: File) {
     var files: [File; 2] = [a, b]
-    _ = replace(edit files[1], take c)
+    _ = replace(mut files[1], take c)
     look(files[1])
 }
 
-fn slot(edit held: Option<File>) -> Option<File> {
-    return replace(edit held, .none)
+fn slot(mut held: Option<File>) -> Option<File> {
+    return replace(mut held, .none)
 }
 
 fn receiver(take a: File, take b: File) {

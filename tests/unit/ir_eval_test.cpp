@@ -1082,7 +1082,7 @@ TEST(IrEval, ACopyTakesAStepForEachPart) {
 
 // ----- References -----
 
-// An edit parameter: the caller still owns what it leads to, so holding it at the return is fine.
+// A mut parameter: the caller still owns what it leads to, so holding it at the return is fine.
 TEST(IrEval, AReferenceWritesToTheCallersStorage) {
     Pairs body;
     const SlotId held = body.parameter(body.b.reference(body.pair), "held");

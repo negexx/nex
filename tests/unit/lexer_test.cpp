@@ -268,10 +268,10 @@ TEST(Lexer, EveryReservedWordIsReserved) {
 }
 
 TEST(Lexer, ContextualWordsAreOrdinaryNames) {
-    expect_tokens("read edit take test assert",
-                  std::array{tok(TokenKind::ident, 0, 4), tok(TokenKind::ident, 5, 9),
-                             tok(TokenKind::ident, 10, 14), tok(TokenKind::ident, 15, 19),
-                             tok(TokenKind::ident, 20, 26)});
+    expect_tokens("read mut take test assert",
+                  std::array{tok(TokenKind::ident, 0, 4), tok(TokenKind::ident, 5, 8),
+                             tok(TokenKind::ident, 9, 13), tok(TokenKind::ident, 14, 18),
+                             tok(TokenKind::ident, 19, 25)});
     // Words that no document defines as forms or types are names too.
     for (const std::string_view text :
          {"while", "loop", "break", "continue", "u8", "Option", "usize"}) {

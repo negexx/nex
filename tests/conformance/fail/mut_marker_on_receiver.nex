@@ -1,0 +1,9 @@
+//! expect: NX0102 line 8
+//! covers: rule.mut-marker
+// ADR 0054 row 8: a receiver is never marked.
+
+fn peek(value: u32) { }
+
+fn run(value: u32) {
+    (mut value).peek()
+}

@@ -54,7 +54,7 @@ using flow::TempId;
 enum class Role : std::uint8_t {
     ignored,    // no cleanup, a loan, or dropped by nobody here: a read parameter, a binding that
                 // is lent to read, $ret
-    lent,       // an edit parameter, or a binding that is lent to edit: always held, and dropped
+    lent,       // a mut parameter, or a binding that is lent to edit: always held, and dropped
                 // only where it is stored to
     taken,      // a take parameter: held once it begins
     binding,    // held once it is initialized
@@ -79,14 +79,14 @@ enum class Role : std::uint8_t {
             if (local.mode == AccessMode::take) {
                 return Role::taken;
             }
-            return local.mode == AccessMode::edit ? Role::lent : Role::ignored;
+            return local.mode == AccessMode::mut ? Role::lent : Role::ignored;
         case LocalKind::binding:
             return Role::binding;
         case LocalKind::join:
         case LocalKind::scrutinee:
             return Role::statement;
         case LocalKind::lent:
-            return local.mode == AccessMode::edit ? Role::lent : Role::ignored;
+            return local.mode == AccessMode::mut ? Role::lent : Role::ignored;
         case LocalKind::counter:
         case LocalKind::result:
             return Role::ignored;

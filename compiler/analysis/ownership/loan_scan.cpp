@@ -162,7 +162,7 @@ bool Scan::lends_to_edit(const Instruction& instruction) const {
         return false;
     }
     const flow::Local& local = graph_.get().locals[init->local.index];
-    return local.kind == flow::LocalKind::lent && local.mode == AccessMode::edit;
+    return local.kind == flow::LocalKind::lent && local.mode == AccessMode::mut;
 }
 
 std::optional<TempId> Scan::matched_by(const Instruction& instruction) const {
@@ -203,7 +203,7 @@ void Scan::note_access(const Instruction& instruction, Point point) {
     if (const auto* call = std::get_if<flow::CallInstr>(&instruction.data)) {
         compare(*call, point);
         for (const flow::Argument& argument : call->arguments) {
-            if (argument.mode == flow::ArgumentMode::edit) {
+            if (argument.mode == flow::ArgumentMode::mut) {
                 edit(argument.value, point, span_of(argument.value));
             }
             if (roots_.get().storing(argument.value).source) {
@@ -261,7 +261,7 @@ void Scan::note_init(const flow::Init& init, Point point) {
     }
     const TempId value = *init.value;
     if (local.kind == flow::LocalKind::lent) {
-        if (local.mode == AccessMode::edit) {
+        if (local.mode == AccessMode::mut) {
             form(value, roots_.get().held(value).lends, point);
         }
         return;
@@ -346,8 +346,8 @@ void Scan::note_read(const flow::Read& read, Span span, Point point) {
                                      .path = roots_.get().path_of(read.place)});
             }
             break;
-        case flow::Access::borrow_edit:
-        case flow::Access::view_edit:
+        case flow::Access::borrow_mut:
+        case flow::Access::view_mut:
             // The edit is made by what takes it. Where that is a range which is only read, so
             // is the read.
         case flow::Access::transfer_open:

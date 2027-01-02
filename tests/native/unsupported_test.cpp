@@ -93,8 +93,8 @@ TEST(NativeUnsupported, AStringInASignatureOrALocal) {
 
 // emit passes these as an address, so it would build them; the report is stricter.
 TEST(NativeUnsupported, AStringThatIsOnlyLent) {
-    EXPECT_EQ(reports_of("fn f(edit s: String) {}\n"),
-              Strings{said("fn f(edit s: String) {}", "a String")});
+    EXPECT_EQ(reports_of("fn f(mut s: String) {}\n"),
+              Strings{said("fn f(mut s: String) {}", "a String")});
     // Through a view, an array and a Vec.
     EXPECT_EQ(reports_of("fn f(v: View<String>) {}\n"),
               Strings{said("fn f(v: View<String>) {}", "a String")});
@@ -114,7 +114,7 @@ TEST(NativeUnsupported, AVecAndAnAllocatorAreBuilt) {
 }
 
 TEST(NativeUnsupported, EveryOperationOfAVecIsBuilt) {
-    EXPECT_EQ(reports_of("fn f(edit v: Vec<u8>, mem: Allocator, more: View<u8>)"
+    EXPECT_EQ(reports_of("fn f(mut v: Vec<u8>, mem: Allocator, more: View<u8>)"
                          " throws(AllocError) {\n"
                          "    let copy = v.clone(mem)?\n"
                          "    v.insert(0, 1)?\n"

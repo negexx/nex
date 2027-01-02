@@ -304,7 +304,7 @@ Place Lowerer::matched_to_edit(const Value& value, ExprId operand) {
     const Span span = value_span(operand);
     const TempId lent = temporary(info(operand).type, span, TempKind::loan);
     state_.builder.emit(Read{.result = lent,
-                             .access = Access::borrow_edit,
+                             .access = Access::borrow_mut,
                              .matched = true,
                              .place = std::move(from)},
                         span);
@@ -322,7 +322,7 @@ LocalId Lowerer::bind(names::SymbolSite site, TypeRef type, Span name, const Pla
 LocalId Lowerer::lend(names::SymbolSite site, TypeRef type, Span name, const Place& payload,
                       AccessMode mode) {
     const LocalId local = begin_binding(site, type, name, mode);
-    const Access access = mode == AccessMode::edit ? Access::borrow_edit : Access::borrow_read;
+    const Access access = mode == AccessMode::mut ? Access::borrow_mut : Access::borrow_read;
     state_.builder.emit(Init{.local = local, .value = read(access, payload, type, name, true)},
                         name);
     return local;
@@ -361,7 +361,7 @@ void Lowerer::expression(const ExprFrame& frame, const BlockExpr& block) {
 void Lowerer::expression(const ExprFrame& frame, const Match& match) {
     if (frame.step == 0) {
         state_.work.emplace_back(ExprFrame{.expr = frame.expr, .site = frame.site, .step = 1});
-        const Site use = match.mode == AccessMode::edit ? Site::edit : Site::read;
+        const Site use = match.mode == AccessMode::mut ? Site::mut : Site::read;
         state_.work.emplace_back(
             ExprFrame{.expr = match.scrutinee, .site = std::nullopt, .use = use});
         return;
@@ -379,8 +379,8 @@ void Lowerer::expression(const ExprFrame& frame, const Match& match) {
                                value_span(match.scrutinee)));
         }
     }
-    Place scrutinee = match.mode == AccessMode::edit ? matched_to_edit(value, match.scrutinee)
-                                                     : tested(value, match.scrutinee);
+    Place scrutinee = match.mode == AccessMode::mut ? matched_to_edit(value, match.scrutinee)
+                                                    : tested(value, match.scrutinee);
     // An owned temporary moves into a local, so that an arm that binds the whole value does not
     // consume what the other arms read.
     if (const auto* temp = std::get_if<TempId>(&scrutinee.root);
@@ -504,8 +504,8 @@ void Lowerer::lower_arm(MatchFrame& frame, const Arm& arm) {
     if (frame.unpacks) {
         unpack_arm(frame, arm);
     } else {
-        const bool edits = std::get<Match>(tree().expr(frame.expr).data).mode == AccessMode::edit;
-        const AccessMode mode = edits ? AccessMode::edit : AccessMode::read;
+        const bool edits = std::get<Match>(tree().expr(frame.expr).data).mode == AccessMode::mut;
+        const AccessMode mode = edits ? AccessMode::mut : AccessMode::read;
         for (const PatternFrame& bound : state_.bound) {
             const Span name =
                 tree().span(std::get<BindingPattern>(tree().pattern(bound.pattern).data).name);

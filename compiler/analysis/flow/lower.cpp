@@ -33,8 +33,8 @@ namespace {
             return AccessMode::implicit_read;
         case Receiver::read:
             return AccessMode::read;
-        case Receiver::edit:
-            return AccessMode::edit;
+        case Receiver::mut:
+            return AccessMode::mut;
         case Receiver::take:
             return AccessMode::take;
         case Receiver::static_fn:
@@ -157,13 +157,13 @@ Graph Lowerer::field_default(names::ModuleId module, MemberId field) {
     return finish();
 }
 
-// As an edit fn with no parameters, no result and no throws (ADR 0057).
+// As a mut fn with no parameters, no result and no throws (ADR 0057).
 Graph Lowerer::drop_block(names::ModuleId module, MemberId member) {
     start(GraphKind::drop_block, module, member);
     const names::SymbolId self =
         given(queries_.declared(module, names::SymbolKind::self_value, member));
     state_.graph.symbol = names::symbol(resolution_.get(), self).parent;
-    add_self(self, Receiver::edit, drop_word(tree(), member));
+    add_self(self, Receiver::mut, drop_word(tree(), member));
     const StmtId body = std::get<DropBlock>(tree().member(member).data).body;
     state_.body = body;
     state_.builder.switch_to(state_.builder.new_block(tree().span(tree().stmt(body).span)));

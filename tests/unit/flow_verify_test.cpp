@@ -1027,9 +1027,9 @@ struct Lending {
 }
 
 TEST(FlowVerify, ALentPayloadNeedsTheTestOfItsEdge) {
-    for (const Access access : {Access::borrow_read, Access::borrow_edit}) {
+    for (const Access access : {Access::borrow_read, Access::borrow_mut}) {
         const nex::AccessMode mode =
-            access == Access::borrow_read ? nex::AccessMode::read : nex::AccessMode::edit;
+            access == Access::borrow_read ? nex::AccessMode::read : nex::AccessMode::mut;
         EXPECT_EQ(lending({.mode = mode, .access = access}), Found{});
         EXPECT_EQ(lending({.mode = mode, .access = access, .taken = "other"}),
                   Found{"consumption b1"});
@@ -1047,8 +1047,8 @@ TEST(FlowVerify, ALentBindingIsGivenALoan) {
 
 // The loan is of a payload, in the mode of the binding, and is made right before it is given.
 TEST(FlowVerify, ALentBindingIsGivenThePayloadInItsMode) {
-    EXPECT_EQ(lending({.bound = nex::AccessMode::edit}), Found{"structure b1"});
-    EXPECT_EQ(lending({.access = Access::borrow_edit}), Found{"structure b1"});
+    EXPECT_EQ(lending({.bound = nex::AccessMode::mut}), Found{"structure b1"});
+    EXPECT_EQ(lending({.access = Access::borrow_mut}), Found{"structure b1"});
     EXPECT_EQ(lending({.access = Access::view_read}), Found{"structure b1"});
     EXPECT_EQ(lending({.whole = true}), Found{"structure b1"});
     EXPECT_EQ(lending({.apart = true}), Found{"structure b1"});
@@ -1067,7 +1067,7 @@ TEST(FlowVerify, ALentBindingIsOfWhatIsNotCopy) {
     }
 }
 
-TEST(FlowVerify, ALentBindingIsReadOrEdit) {
+TEST(FlowVerify, ALentBindingIsReadOrMut) {
     EXPECT_EQ(lending({.mode = std::nullopt}), Found{"structure graph"});
     EXPECT_EQ(lending({.mode = nex::AccessMode::implicit_read}), Found{"structure graph"});
     EXPECT_EQ(lending({.mode = nex::AccessMode::take}), Found{"structure graph"});

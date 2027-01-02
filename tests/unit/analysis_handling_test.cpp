@@ -146,7 +146,7 @@ TEST(AnalysisHandling, AnUnhandledTakeParameterIsReportedAtTheBrace) {
 }
 
 TEST(AnalysisHandling, AReadParameterNeedsNoHandling) {
-    expect_functions("fn f(r: Result<u8, E>) {}\nfn h(edit r: Result<u8, E>) {}", {});
+    expect_functions("fn f(r: Result<u8, E>) {}\nfn h(mut r: Result<u8, E>) {}", {});
 }
 
 TEST(AnalysisHandling, AMoveCarriedRoundTheLoop) {
@@ -449,15 +449,15 @@ TEST(AnalysisHandling, AResultPayloadThatAnArmOwnsIsHandled) {
 // it gives is an owned value as any other.
 TEST(AnalysisHandling, ReplaceLeavesANewResultInALocal) {
     expect_rows({
-        {.lines = {"var r = g()", "_ = replace(edit r, g())"}, .reported = {0}},
-        {.lines = {"var r = g()", "_ = replace(edit r, g())", "use(r)"}, .reported = {}},
-        {.lines = {"var r = g()", "let old = replace(edit r, g())", "use(r)"}, .reported = {1}},
-        {.lines = {"var r = g()", "let old = replace(edit r, g())", "use(r)", "use(old)"},
+        {.lines = {"var r = g()", "_ = replace(mut r, g())"}, .reported = {0}},
+        {.lines = {"var r = g()", "_ = replace(mut r, g())", "use(r)"}, .reported = {}},
+        {.lines = {"var r = g()", "let old = replace(mut r, g())", "use(r)"}, .reported = {1}},
+        {.lines = {"var r = g()", "let old = replace(mut r, g())", "use(r)", "use(old)"},
          .reported = {}},
-        {.lines = {"var r = g()", "replace(edit r, g())", "use(r)"}, .reported = {1}},
-        {.lines = {"var r = g()", "let s = g()", "_ = replace(edit r, s)", "use(r)"},
+        {.lines = {"var r = g()", "replace(mut r, g())", "use(r)"}, .reported = {1}},
+        {.lines = {"var r = g()", "let s = g()", "_ = replace(mut r, s)", "use(r)"},
          .reported = {}},
     });
-    expect_functions("fn f(take p: Result<u8, E>) { _ = replace(edit p, g()) }", {0});
-    expect_functions("fn f(edit p: Result<u8, E>) { _ = replace(edit p, g()) }", {});
+    expect_functions("fn f(take p: Result<u8, E>) { _ = replace(mut p, g()) }", {0});
+    expect_functions("fn f(mut p: Result<u8, E>) { _ = replace(mut p, g()) }", {});
 }

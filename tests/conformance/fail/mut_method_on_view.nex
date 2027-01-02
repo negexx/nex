@@ -1,0 +1,8 @@
+//! expect: NX0208 line 7
+//! covers: rule.mut-method-on-view
+// Reference: Mut parameters that hold views (the receiver of a mut fn holds a view, so it is rejected for a view type).
+
+interface I { mut fn n() }
+impl I for str {
+    mut fn n() { }
+}

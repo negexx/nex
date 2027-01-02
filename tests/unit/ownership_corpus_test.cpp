@@ -27,10 +27,10 @@ namespace ownership = nex::analysis::ownership;
 
 constexpr std::string_view kHelpers{"struct Pair { first: Vec<u8>, second: Vec<u8> }\n"
                                     "struct Outer { a: Pair, b: Pair }\n"
-                                    "fn exchange(edit a: Vec<u8>, edit b: Vec<u8>) { }\n"
-                                    "fn three(a: Vec<u8>, b: Vec<u8>, edit c: Vec<u8>) { }\n"
-                                    "fn resize(edit packet: Vec<u8>, n: usize) { }\n"
-                                    "fn empty_out(edit packet: Vec<u8>) -> usize { return 0 }\n"};
+                                    "fn exchange(mut a: Vec<u8>, mut b: Vec<u8>) { }\n"
+                                    "fn three(a: Vec<u8>, b: Vec<u8>, mut c: Vec<u8>) { }\n"
+                                    "fn resize(mut packet: Vec<u8>, n: usize) { }\n"
+                                    "fn empty_out(mut packet: Vec<u8>) -> usize { return 0 }\n"};
 
 // All that a diagnostic says, to compare two lists of them.
 [[nodiscard]] std::vector<std::string> said(const std::vector<nex::Diagnostic>& diagnostics) {
@@ -87,20 +87,20 @@ void expect_counted(const std::initializer_list<Counted> programs) {
 
 TEST(OwnershipCorpus, TwoArgumentsOfDifferentFieldsAreConservative) {
     expect_counted({
-        {.text = "fn f(edit p: Pair) { exchange(p.first, p.second) }\n",
+        {.text = "fn f(mut p: Pair) { exchange(p.first, p.second) }\n",
          .errors = 1,
          .disjoint_fields = 1},
-        {.text = "fn f(edit p: Pair) { exchange(p.first, p.first) }\n",
+        {.text = "fn f(mut p: Pair) { exchange(p.first, p.first) }\n",
          .errors = 1,
          .disjoint_fields = 0},
-        {.text = "fn f(edit p: Outer) { exchange(p.a.first, p.b.first) }\n",
+        {.text = "fn f(mut p: Outer) { exchange(p.a.first, p.b.first) }\n",
          .errors = 1,
          .disjoint_fields = 1},
-        {.text = "fn f(edit p: Outer) { exchange(p.a.first, p.a.first) }\n",
+        {.text = "fn f(mut p: Outer) { exchange(p.a.first, p.a.first) }\n",
          .errors = 1,
          .disjoint_fields = 0},
         // The third overlaps the second, though not the first one that it is compared with.
-        {.text = "fn f(edit p: Pair) { three(p.first, p.second, p.second) }\n",
+        {.text = "fn f(mut p: Pair) { three(p.first, p.second, p.second) }\n",
          .errors = 1,
          .disjoint_fields = 0},
     });
@@ -108,10 +108,10 @@ TEST(OwnershipCorpus, TwoArgumentsOfDifferentFieldsAreConservative) {
 
 TEST(OwnershipCorpus, AnEditInsideAnOperandIsConservativeForAnotherField) {
     expect_counted({
-        {.text = "fn f(edit p: Pair) { resize(p.first, empty_out(p.second)) }\n",
+        {.text = "fn f(mut p: Pair) { resize(p.first, empty_out(p.second)) }\n",
          .errors = 1,
          .disjoint_fields = 1},
-        {.text = "fn f(edit p: Pair) { resize(p.first, empty_out(p.first)) }\n",
+        {.text = "fn f(mut p: Pair) { resize(p.first, empty_out(p.first)) }\n",
          .errors = 1,
          .disjoint_fields = 0},
     });
@@ -120,40 +120,40 @@ TEST(OwnershipCorpus, AnEditInsideAnOperandIsConservativeForAnotherField) {
 TEST(OwnershipCorpus, ALiveViewIsConservativeForAnotherField) {
     expect_counted({
         {.text =
-             "fn f(edit p: Pair) {\n let v = p.first[..]\n resize(p.second, 0)\n print(v.len)\n}\n",
+             "fn f(mut p: Pair) {\n let v = p.first[..]\n resize(p.second, 0)\n print(v.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 1},
         {.text =
-             "fn f(edit p: Pair) {\n let v = p.first[..]\n resize(p.first, 0)\n print(v.len)\n}\n",
+             "fn f(mut p: Pair) {\n let v = p.first[..]\n resize(p.first, 0)\n print(v.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
         // Either of two live views of the same field makes it a true conflict.
-        {.text = "fn f(edit p: Pair) {\n let v = p.first[..]\n let w = p.second[..]\n"
+        {.text = "fn f(mut p: Pair) {\n let v = p.first[..]\n let w = p.second[..]\n"
                  " resize(p.first, 0)\n print(v.len)\n print(w.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
-        {.text = "fn f(edit p: Pair) {\n let v = p.first[..]\n let w = p.second[..]\n"
+        {.text = "fn f(mut p: Pair) {\n let v = p.first[..]\n let w = p.second[..]\n"
                  " resize(p.second, 0)\n print(v.len)\n print(w.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
         // A write of an element, through the borrow of its field.
-        {.text = "fn f(edit p: Pair) {\n let v = p.first[..]\n p.second[0] = 1\n print(v.len)\n}\n",
+        {.text = "fn f(mut p: Pair) {\n let v = p.first[..]\n p.second[0] = 1\n print(v.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 1},
-        {.text = "fn f(edit p: Pair) {\n let v = p.first[..]\n p.first[0] = 1\n print(v.len)\n}\n",
+        {.text = "fn f(mut p: Pair) {\n let v = p.first[..]\n p.first[0] = 1\n print(v.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
         // One view of either field.
-        {.text = "fn f(edit p: Pair, c: Option<u8>) {\n"
+        {.text = "fn f(mut p: Pair, c: Option<u8>) {\n"
                  " let v = match c { .some(_) => p.first[..], .none => p.second[..] }\n"
                  " resize(p.second, 0)\n print(v.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
-        {.text = "fn f(edit p: Pair) {\n let w: ViewMut<u8> = p.first\n print(p.second.len)\n"
+        {.text = "fn f(mut p: Pair) {\n let w: ViewMut<u8> = p.first\n print(p.second.len)\n"
                  " print(w.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 1},
-        {.text = "fn f(edit p: Pair) {\n let w: ViewMut<u8> = p.first\n print(p.first.len)\n"
+        {.text = "fn f(mut p: Pair) {\n let w: ViewMut<u8> = p.first\n print(p.first.len)\n"
                  " print(w.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
@@ -162,20 +162,20 @@ TEST(OwnershipCorpus, ALiveViewIsConservativeForAnotherField) {
 
 TEST(OwnershipCorpus, EachErrorIsCountedByItself) {
     expect_counted({
-        {.text = "fn f(edit p: Pair) {\n exchange(p.first, p.second)\n"
+        {.text = "fn f(mut p: Pair) {\n exchange(p.first, p.second)\n"
                  " exchange(p.first, p.first)\n}\n",
          .errors = 2,
          .disjoint_fields = 1},
         {.text = "fn f(take p: Vec<u8>) {\n let q = p\n print(p.len)\n}\n",
          .errors = 1,
          .disjoint_fields = 0},
-        {.text = "fn f(edit p: Pair) { resize(p.first, 0) }\n", .errors = 0, .disjoint_fields = 0},
+        {.text = "fn f(mut p: Pair) { resize(p.first, 0) }\n", .errors = 0, .disjoint_fields = 0},
     });
 }
 
 TEST(OwnershipCorpus, AReturnFromAnotherEligibleParameterIsConservative) {
     expect_counted({
-        {.text = "fn f(a: View<u8>, edit p: Pair) -> View<u8> from a { return p.first[..] }\n",
+        {.text = "fn f(a: View<u8>, mut p: Pair) -> View<u8> from a { return p.first[..] }\n",
          .errors = 1,
          .several_origins = 1},
         {.text = "fn f(p: Pair) -> View<u8> { return p.first[..] }\n",
@@ -195,7 +195,7 @@ TEST(OwnershipCorpus, AReturnFromAnotherEligibleParameterIsConservative) {
          .errors = 1,
          .several_origins = 0},
         // Each cause by itself.
-        {.text = "fn f(a: View<u8>, edit p: Pair) -> View<u8> from a {\n"
+        {.text = "fn f(a: View<u8>, mut p: Pair) -> View<u8> from a {\n"
                  " exchange(p.first, p.second)\n return p.first[..]\n}\n",
          .errors = 2,
          .disjoint_fields = 1,
@@ -207,9 +207,9 @@ TEST(OwnershipCorpus, AReturnFromAnotherEligibleParameterIsConservative) {
 // counts.
 TEST(OwnershipCorpus, ACallThatMayStoreAViewAddsNoCause) {
     constexpr std::string_view kPut{
-        "fn put(edit w: ViewMut<View<u8>>, v: View<u8>) { }\n"
-        "fn put_all(edit w: ViewMut<View<u8>>, b: Vec<u8>) { }\n"
-        "fn f(edit w: ViewMut<View<u8>>, edit p: Pair, take q: Vec<u8>) {\n "};
+        "fn put(mut w: ViewMut<View<u8>>, v: View<u8>) { }\n"
+        "fn put_all(mut w: ViewMut<View<u8>>, b: Vec<u8>) { }\n"
+        "fn f(mut w: ViewMut<View<u8>>, mut p: Pair, take q: Vec<u8>) {\n "};
     for (const std::string_view store :
          {"w[0] = p.first[..]", "put(w, p.first[..])", "put(w, p.first)", "put_all(w, p.first)"}) {
         const std::string same = std::format("{}{}\n p.first.clear()\n}}\n", kPut, store);

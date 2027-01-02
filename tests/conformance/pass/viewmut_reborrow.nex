@@ -1,15 +1,15 @@
 //! expect: ok
 //! covers: rule.viewmut-reborrow
 
-fn zero_first(edit dst: ViewMut<u8>) {
+fn zero_first(mut dst: ViewMut<u8>) {
     dst[0] = 0
 }
 
-fn clear_head(edit packet: Vec<u8>) {
+fn clear_head(mut packet: Vec<u8>) {
     zero_first(packet)
 }
 
-fn reborrow(edit packet: Vec<u8>) {
+fn reborrow(mut packet: Vec<u8>) {
     let w: ViewMut<u8> = packet
     zero_first(w)
     zero_first(w)

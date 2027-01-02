@@ -2,7 +2,7 @@
 //! covers: rule.nested-move-in-call
 // Reference: Edit exclusivity (the nested call moves first while the first argument holds its loan).
 
-fn resize(edit packet: Vec<u8>, n: usize) { }
+fn resize(mut packet: Vec<u8>, n: usize) { }
 
 fn consume_len(take packet: Vec<u8>) -> usize {
     return packet.len

@@ -2,7 +2,7 @@
 //! covers: rule.match-lends-rejected
 // ADR 0056 row 1: a plain `match` lends the payload for reading only.
 
-fn f(edit slot: Option<Vec<u8>>) {
+fn f(mut slot: Option<Vec<u8>>) {
     match slot {
         .some(bytes) => bytes.clear()
         .none => {}

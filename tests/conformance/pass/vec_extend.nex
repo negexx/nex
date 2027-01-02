@@ -2,7 +2,7 @@
 //! covers: rule.vec-operations
 // Reference: extend copies what a view holds, of another Vec, an array or a slice.
 
-fn gather(edit out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {
+fn gather(mut out: Vec<u8>, more: Vec<u8>, part: View<u8>) throws(AllocError) {
     let fixed: [u8; 4] = [1, 2, 3, 4]
     out.extend(more)?
     out.extend(fixed)?

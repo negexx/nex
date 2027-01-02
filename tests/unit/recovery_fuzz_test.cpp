@@ -137,7 +137,7 @@ constexpr std::array kPieces{
     "true",    "type",   "var",       "alignof",  "async",    "await",
     "dyn",     "init",   "meta",      "nameof",   "offsetof", "sizeof",
     "typeof",  "unsafe", "where",     "_",        "_x",       "a",
-    "b",       "x",      "T",         "main",     "read",     "edit",
+    "b",       "x",      "T",         "main",     "read",     "mut",
     "take",    "test",   "assert",    "u8",       "Option",   "0",
     "1",       "42",     "1_000",     "0xFF",     "0b101",    "2.5",
     "1e9",     R"("s")", R"("a\n")",  "(",        ")",        "[",
@@ -755,7 +755,7 @@ TEST(RecoveryFuzzInputs, TheFirstTwentyInputsOfPartZeroHaveTheRecordedDigest) {
     for (std::size_t index = 0; index < 20; ++index) {
         hash = nex_test::fnv1a_of(input_at(index, rng).text, hash);
     }
-    EXPECT_EQ(hash, 0xab126f14cd4bed0bULL) << std::format("{:#x}", hash);
+    EXPECT_EQ(hash, 0xad0843bad124be85ULL) << std::format("{:#x}", hash);
 }
 
 // The pieces cover every kind of token of the lexer (the line break and the end of the file are

@@ -1,0 +1,62 @@
+{
+  "schema": 1,
+  "id": "rename-edit-to-mut",
+  "title": "Rename the Nex keyword edit to mut",
+  "mode": "critical",
+  "criteria": [
+    {
+      "id": "spelling",
+      "text": "mut is the marker, edit is not; only spelling, columns and digests move",
+      "check": "ctest --preset clang-cl-release -j 6"
+    }
+  ],
+  "tasks": [
+    {
+      "id": "rename",
+      "title": "Rename in compiler, tests, bench and docs, tests first",
+      "check": "ctest --preset clang-cl-release -j 6",
+      "after": [],
+      "covers": [
+        "spelling"
+      ],
+      "inputs": [],
+      "refs": [],
+      "files": [
+        "compiler",
+        "tests",
+        "bench/compiler",
+        "Nex.md",
+        "docs"
+      ],
+      "resources": [],
+      "state": "todo",
+      "needs": [],
+      "decisions": [],
+      "complexity": "medium",
+      "failureCost": "medium"
+    }
+  ],
+  "events": [
+    {
+      "at": "2027-01-02T00:21:15.395Z",
+      "action": "new"
+    },
+    {
+      "at": "2027-01-02T00:21:15.400Z",
+      "action": "criterion",
+      "key": "spelling"
+    },
+    {
+      "at": "2027-01-02T00:21:15.401Z",
+      "action": "task",
+      "key": "rename"
+    },
+    {
+      "at": "2027-01-02T00:21:15.499Z",
+      "action": "approve",
+      "note": "User, 2 January 2027: 'Approve plan' (ADR 0061 for the rename only, mut contextual, plain-English edit kept)"
+    }
+  ],
+  "challengeRequired": true,
+  "approved": "User, 2 January 2027: 'Approve plan' (ADR 0061 for the rename only, mut contextual, plain-English edit kept)"
+}

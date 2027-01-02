@@ -118,8 +118,8 @@ struct Source {
     bool of_lent{};
 };
 
-// What a call may store of one of its arguments, or in it: after the call, each edit argument that
-// is a ViewMut of views may hold what every other read or edit argument holds or lends. That
+// What a call may store of one of its arguments, or in it: after the call, each mut argument that
+// is a ViewMut of views may hold what every other read or mut argument holds or lends. That
 // follows from the signature alone.
 struct Storing {
     bool target{};     // another argument may be stored in it

@@ -480,7 +480,7 @@ TEST(NamesSignatures, FromClauseIsNotLookedUp) {
 TEST(NamesSignatures, FunctionInformationDescribesAMethodAndAFunction) {
     const Checked checked = check_one("struct Box<T> {\n"
                                       "    value: T,\n"
-                                      "    edit fn set<U>(u: U, t: T) { }\n"
+                                      "    mut fn set<U>(u: U, t: T) { }\n"
                                       "    static fn make() { }\n"
                                       "}\n"
                                       "interface I { }\n"

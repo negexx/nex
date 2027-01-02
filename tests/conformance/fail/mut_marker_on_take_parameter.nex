@@ -1,0 +1,9 @@
+//! expect: NX0212 line 8
+//! covers: rule.mut-marker
+// ADR 0054 row 6: a take parameter is not a mut parameter.
+
+fn consume(take packet: Vec<u8>) { }
+
+fn run(take packet: Vec<u8>) {
+    consume(mut packet)
+}
