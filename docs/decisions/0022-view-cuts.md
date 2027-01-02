@@ -2,6 +2,8 @@
 
 **Accepted** by the owner on 29 December 2026 · 23 December 2026. Rows marked "owner" were answered by the owner on that date. The acceptance covers the rows marked "proposed" too.
 
+Partly superseded by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (generalized `view` types prototype replaces the blanket ban on view-holding structs; exact-instance `impl` cut NX0606 and static constant arrays stay).
+
 ## Context
 
 Rulings 32 and 36 of ADR 0021 (feature audit, accepted 23 December 2026, on `main` since negexx/nex#23) cut `take` on views, structs that hold views and `impl` for one exact generic instance, require `edit` on a `ViewMut` parameter and make named constant arrays static data. They leave open what follows.

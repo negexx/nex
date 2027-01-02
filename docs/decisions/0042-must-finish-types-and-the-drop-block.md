@@ -1,6 +1,6 @@
 # 0042. Types that must be finished, and the edges of `drop`
 
-- Status: accepted by the owner on 29 December 2026. Partly implemented: the `drop` block, as [ADR 0057](0057-drop-block.md) builds it; must-finish types are not. Revised the same day after [review](../reviews/evaluations/adr-review-borrowing.md)
+- Status: partly refused by [ADR 0060](0060-language-surface-and-ownership-simplification.md) (`@must_finish` and `T: Discard` refused; the `drop {}` block rules stay accepted and are implemented as [ADR 0057](0057-drop-block.md) builds them). Previously accepted by the owner on 29 December 2026.
 - Date: 2026-12-29
 - Replaces ruling 34 of [ADR 0021](0021-feature-audit-rulings.md), adds to the attributes of ruling 27 and widens `Discard` (ruling 24)
 
