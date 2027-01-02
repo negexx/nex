@@ -7,7 +7,14 @@
     {
       "id": "spelling",
       "text": "mut is the marker, edit is not; only spelling, columns and digests move",
-      "check": "ctest --preset clang-cl-release -j 6"
+      "check": "ctest --preset clang-cl-release -j 6",
+      "result": {
+        "status": "passed",
+        "at": "2027-01-02T01:23:33.175Z",
+        "run": "85b96b72-7161-4738-ad21-34436a15fdb6",
+        "commit": "bf4bcedaaae42daff358373e8e261152d4a085f0",
+        "exit": 0
+      }
     }
   ],
   "tasks": [
@@ -29,11 +36,15 @@
         "docs"
       ],
       "resources": [],
-      "state": "todo",
+      "state": "done",
       "needs": [],
       "decisions": [],
       "complexity": "medium",
-      "failureCost": "medium"
+      "failureCost": "medium",
+      "lastCheck": "passed",
+      "failures": 0,
+      "revision": "6012e96f-77e7-49b9-9462-7d067feb9709",
+      "evidence": "ctest release 3756/3756, native 4105/4106 with the one scaling test passing alone, format-check, tidy"
     }
   ],
   "events": [
@@ -55,8 +66,46 @@
       "at": "2027-01-02T00:21:15.499Z",
       "action": "approve",
       "note": "User, 2 January 2027: 'Approve plan' (ADR 0061 for the rename only, mut contextual, plain-English edit kept)"
+    },
+    {
+      "at": "2027-01-02T01:20:05.544Z",
+      "action": "start",
+      "key": "rename"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-02T01:21:22.030Z",
+      "key": "rename",
+      "note": "failed (exit 8)"
+    },
+    {
+      "action": "check",
+      "at": "2027-01-02T01:22:31.200Z",
+      "key": "rename",
+      "note": "passed (exit 0)"
+    },
+    {
+      "at": "2027-01-02T01:22:31.325Z",
+      "action": "done",
+      "key": "rename",
+      "note": "ctest release 3756/3756, native 4105/4106 with the one scaling test passing alone, format-check, tidy"
+    },
+    {
+      "action": "verify",
+      "key": "spelling",
+      "at": "2027-01-02T01:23:33.175Z",
+      "note": "passed"
+    },
+    {
+      "at": "2027-01-02T01:23:33.482Z",
+      "action": "review",
+      "note": "ultraflow:branch-reviewer read the diff; release and native suites, format-check and tidy pass; rollback is reverting the commit"
     }
   ],
   "challengeRequired": true,
-  "approved": "User, 2 January 2027: 'Approve plan' (ADR 0061 for the rename only, mut contextual, plain-English edit kept)"
+  "approved": "User, 2 January 2027: 'Approve plan' (ADR 0061 for the rename only, mut contextual, plain-English edit kept)",
+  "branchReview": "REVISE, findings fixed and suites rerun",
+  "counterexamples": "mut as a name, edit in the four mode positions, marker before a non-name, recovery at pub mut fn",
+  "reviewedCommit": "bf4bcedaaae42daff358373e8e261152d4a085f0",
+  "review": "ultraflow:branch-reviewer read the diff; release and native suites, format-check and tidy pass; rollback is reverting the commit"
 }
